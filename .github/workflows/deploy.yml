@@ -113,6 +113,7 @@ jobs:
 
       # Signs in once before anything is sent, and says in plain words what is wrong if it cannot
       - name: Check the server connection
+        id: connect
         run: |
           if out=$(ssh vps 'echo "Signed in as $(whoami) on $(hostname)"' 2>&1); then
             echo "$out"
@@ -161,3 +162,39 @@ jobs:
           for host in kurinjiroots.com agro.kurinjiroots.com admin.kurinjiroots.com seller.kurinjiroots.com api.kurinjiroots.com; do
             ssh vps "curl -fsS -o /dev/null -w '$host %{http_code}\n' -H 'Host: $host' http://127.0.0.1:$APP_PORT/"
           done
+
+      # Only when a deploy fails after signing in: what the server has (where the app runs, how it
+      # is started, which ports, what this user may do), shown on the run's summary page so the
+      # cause can be found without signing in to the server. Read-only. A public repository's run
+      # pages are public, so it lists folders, services and ports only, never settings or passwords.
+      - name: Describe the server (only when the deploy fails)
+        if: failure() && steps.connect.outcome == 'success'
+        run: |
+          cat > /tmp/describe.sh <<'REMOTE'
+          echo "== signed in as: $(id -un) (groups: $(id -Gn))"
+          echo "== tools: node $(node -v 2>/dev/null || echo missing), npm $(command -v npm >/dev/null && echo ok || echo missing), rsync $(command -v rsync >/dev/null && echo ok || echo missing), pm2 $(command -v pm2 >/dev/null && echo yes || echo no)"
+          if sudo -n true 2>/dev/null; then echo "== sudo: yes, without a password"
+          else echo "== sudo rules for systemctl:"; sudo -n -l 2>/dev/null | grep -i systemctl | sed 's/^ */   /' || echo "   none (or a password is needed)"; fi
+          echo "== node and pm2 processes (user pid folder command)"
+          for p in $(pgrep -x node; pgrep -f PM2); do
+            u=$(ps -o user= -p "$p"); c=$(ps -o args= -p "$p" | awk '{print $1, $2}' | cut -c1-80)
+            d=$(readlink "/proc/$p/cwd" 2>/dev/null || echo "(another user's)")
+            echo "   $u $p $d $c"
+          done
+          echo "== services"
+          systemctl list-units --type=service --all --no-legend --plain 2>/dev/null | awk '{print $1}' | grep -iE "kurinji|agri|node|pm2|shop" | while read -r s; do
+            echo "   $s: $(systemctl is-active "$s")"
+            systemctl cat "$s" 2>/dev/null | grep -E "^(User|WorkingDirectory|ExecStart)=" | sed 's/^/      /'
+          done
+          echo "== listening ports: $(ss -ltnH 2>/dev/null | awk '{print $4}' | sed 's/.*://' | sort -un | tr '\n' ' ')"
+          echo "== nginx sends requests to:"; grep -rhoE "proxy_pass [^;]+" /etc/nginx/sites-enabled/ 2>/dev/null | sort -u | sed 's/^/   /'
+          echo "== app folders (with a server.js) and whether this user can write to them:"
+          find /srv /var/www /opt /home -maxdepth 5 -name server.js -not -path "*/node_modules/*" 2>/dev/null | while read -r f; do
+            d=$(dirname "$f"); w=no; [ -w "$d" ] && w=yes; echo "   $d (owner $(stat -c %U "$d"), writable: $w)"
+          done
+          echo "== /srv and /var/www:"; ls -ld /srv /srv/* /var/www /var/www/* 2>/dev/null | awk '{print "   " $3 " " $NF}'
+          REMOTE
+          out=$(ssh vps 'bash -s' < /tmp/describe.sh 2>&1) || true
+          echo "$out"
+          # On the summary page too (newlines encoded the way GitHub expects)
+          echo "::notice title=Server details::$(printf '%s' "$out" | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\r/%0D/g;s/\n/%0A/g')"
