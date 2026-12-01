@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
@@ -27,12 +29,19 @@ const PAGE = {
   admin: { title: 'Admin · Kurinji Roots', colour: '#5b3d8f', track: '#e6dcf2', bg: '#f3f5f9', text: '#64748b', mark: HILLS },
   seller: { title: 'Seller panel · Kurinji Roots', colour: '#5b3d8f', track: '#e6dcf2', bg: '#f3f5f9', text: '#64748b', mark: HILLS },
 };
+// A file or folder next to this config, wherever the build is started from
+const here = (relative) => fileURLToPath(new URL(relative, import.meta.url));
+// The shops' icons are files in public/<shop>/ (favicon.svg, favicon-48.png, apple-touch-icon.png,
+// icon-512.png), as search engines need; the panels keep the icon drawn in index.html
+const ICONS = '<link rel="icon" href="/favicon.svg" type="image/svg+xml" />\n    <link rel="icon" href="/favicon-48.png" type="image/png" sizes="48x48" />\n    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />';
 const sitePage = (site) => ({
   name: 'site-page',
   transformIndexHtml(html) {
     const p = PAGE[site];
-    return html
+    const page = fs.existsSync(here(`public/${site}/favicon.svg`)) ? html.replace(/<link rel="icon"[^>]*>/, ICONS) : html;
+    return page
       .replace('<title>Store</title>', `<title>${p.title}</title>`)
+      .replace('</title>', `</title>\n    <meta name="theme-color" content="${p.colour}" />`)
       .replaceAll(`d='${LEAF}'`, `d='${p.mark}'`).replaceAll(`d="${LEAF}"`, `d="${p.mark}"`)
       .replaceAll('%230f766e', encodeURIComponent(p.colour)).replaceAll('#0f766e', p.colour)
       .replaceAll('#d3ebe7', p.track).replaceAll('#f3f7f6', p.bg).replaceAll('#566a69', p.text);
@@ -59,6 +68,8 @@ export default defineConfig(({ command, mode }) => {
       strictPort: true,
       proxy: { '/api': API, '/uploads': API, '/webhooks': API },
     },
+    // Files copied into the site as they are (the shops' icons); each site has its own folder
+    publicDir: fs.existsSync(here(`public/${site}`)) ? here(`public/${site}`) : false,
     build: { outDir: `dist/${site}`, emptyOutDir: true },
   };
 });

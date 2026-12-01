@@ -67,7 +67,7 @@ function call(site, method, url, body, headers = {}) {
       res.on('end', () => {
         let json;
         try { json = JSON.parse(text); } catch { json = text; }
-        resolve({ status: res.statusCode, json, text });
+        resolve({ status: res.statusCode, json, text, headers: res.headers });
       });
     });
     req.on('error', reject);
@@ -306,12 +306,44 @@ async function run() {
   r = await call('api', 'GET', '/');
   check('the API domain answers', r.status === 200 && r.json.ok === true, r.status);
 
+  // ---- Search engines (src/seo.js) ----
+  r = await call('hills', 'GET', '/robots.txt');
+  check('Kurinji Roots robots.txt points to its sitemap', r.status === 200 && r.text.includes(`Sitemap: ${URLS.hills}/sitemap.xml`) && !/Disallow: \/api/.test(r.text), r.status);
+  r = await call('admin', 'GET', '/robots.txt');
+  check('the admin panel is kept out of search', /Disallow: \/\s*$/.test(r.text) && r.headers['x-robots-tag'] === 'noindex, nofollow');
+  check('the seller panel and the API are kept out of search', (await call('seller', 'GET', '/robots.txt')).text.includes('Disallow: /')
+    && (await call('api', 'GET', '/')).headers['x-robots-tag'] === 'noindex, nofollow');
+  r = await call('hills', 'GET', '/sitemap.xml');
+  const agroSlugs = agroList.map((p) => p.slug);
+  check('the Kurinji Roots sitemap lists its products and not Agro\'s', r.status === 200 && r.text.includes(`<loc>${URLS.hills}/product/${honeyProduct.slug}</loc>`)
+    && r.text.includes('<image:loc>') && !agroSlugs.some((slug) => r.text.includes(`/product/${slug}<`)), r.status);
+  check('only the shops have a sitemap', (await call('admin', 'GET', '/sitemap.xml')).status === 404);
+  r = await call('hills', 'GET', `/api/meta?path=${encodeURIComponent(`/product/${honeyProduct.slug}`)}`);
+  const tag = (key) => (r.json.tags || []).find(([, attrs]) => attrs.name === key || attrs.property === key || attrs.rel === key);
+  const productData = (r.json.tags || []).filter(([name]) => name === 'script').map(([, , text]) => JSON.parse(text)).find((d) => d['@type'] === 'Product');
+  check('a product page has its own title, description and canonical address', r.status === 200 && r.json.title === `${honeyProduct.name} – Kurinji Roots Test`
+    && !!tag('description') && tag('canonical')[1].href === `${URLS.hills}/product/${honeyProduct.slug}` && tag('robots')[1].content.startsWith('index'), JSON.stringify(r.json.title));
+  check('a product page has Google product data with its price', !!productData && productData.offers.price === (honeyProduct.price / 100).toFixed(2) && productData.offers.priceCurrency === 'INR');
+  r = await call('hills', 'GET', '/api/meta?path=%2Fproduct%2Fno-such-product');
+  check('a missing product is "not found" for search engines', r.json.status === 404 && tag('robots')[1].content.startsWith('noindex'));
+  r = await call('hills', 'GET', '/api/meta?path=%2Fcart');
+  check('the cart is kept out of search', r.json.status === 200 && tag('robots')[1].content.startsWith('noindex'));
+  r = await call(`www.${HOSTS.hills}`, 'GET', '/shop?category=x');
+  check('www addresses go to the main domain', r.status === 301 && r.headers.location.endsWith(`//${HOSTS.hills}/shop?category=x`), `${r.status} ${r.headers.location}`);
+  if (fs.existsSync(path.join(DIST, 'hills', 'index.html'))) {
+    r = await call('hills', 'GET', `/product/${honeyProduct.slug}`);
+    check('the product page is sent with its title and product data in it', r.status === 200 && r.text.includes(`<title>${honeyProduct.name} – Kurinji Roots Test</title>`)
+      && r.text.includes('application/ld+json') && r.text.includes('og:image'), r.status);
+    check('a page that does not exist is sent as 404', (await call('hills', 'GET', '/no-such-page')).status === 404);
+  }
+
   // ---- Each domain gets its own app (once the frontend is built) ----
   if (fs.existsSync(path.join(DIST, 'hills', 'index.html'))) {
     const entry = (site) => (/assets\/index-[\w-]+\.js/.exec(fs.readFileSync(path.join(DIST, site, 'index.html'), 'utf8')) || [])[0];
     for (const site of ['hills', 'agro', 'admin', 'seller']) {
       for (const host of [HOSTS[site], local(HOSTS[site])]) {
-        r = await call(host, 'GET', '/some/page');
+        // A page every site has (on the shops an unknown address is a 404, still with the app)
+        r = await call(host, 'GET', '/about');
         check(`${host} serves the ${site} app`, r.status === 200 && r.text.includes(entry(site)), r.status);
       }
     }

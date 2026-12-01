@@ -86,6 +86,11 @@ const findPublicBySlug = async (slug, store = 'agro') => {
 // A product on sale in that shop
 const findActiveById = async (id, store = 'agro') => P().findOne({ $and: [{ id, store }, await onSale()] }, PUBLIC);
 
+// For search engines (seo.js): every product on sale in a shop, and one with a photo
+const forSitemap = async (store) => P().find({ $and: [{ store }, await onSale()] }, { projection: { _id: 0, slug: 1, image: 1, images: 1, created_at: 1, updated_at: 1 } })
+  .sort({ id: 1 }).toArray();
+const anyWithPhoto = async (store) => P().findOne({ $and: [{ store, image: { $ne: null } }, await onSale()] }, { projection: { _id: 0, name: 1, image: 1 }, sort: { featured: -1, id: 1 } });
+
 // ---- Admin: every product ----
 
 // Every product of one shop, or of both when no shop is named (a seller's own list)
@@ -133,7 +138,7 @@ async function create(v, photos) {
 
 // Without `v.store` the product stays in the shop it is in
 async function update(id, v, photos) {
-  const set = { ...Object.fromEntries(FIELDS.map((field) => [field, v[field] ?? null])), weight: v.weight ?? null, images: photos, image: photos[0] || null };
+  const set = { ...Object.fromEntries(FIELDS.map((field) => [field, v[field] ?? null])), weight: v.weight ?? null, images: photos, image: photos[0] || null, updated_at: now() };
   for (const field of ['description', 'unit', 'hsn', 'brand']) set[field] = v[field] || '';
   if (v.store) set.store = v.store;
   await P().updateOne({ id }, { $set: set });
@@ -166,5 +171,5 @@ const lowStock = (store) => P().find({ active: 1, stock: { $lte: 5 }, store }, {
   .sort({ stock: 1, name: 1 }).limit(10).toArray();
 
 module.exports = {
-  listPublic, findPublicBySlug, findActiveById, listAll, brands, setApproval, countPending, stockCounts, findById, create, update, remove, adjustStock, countActive, lowStock,
+  listPublic, findPublicBySlug, findActiveById, forSitemap, anyWithPhoto, listAll, brands, setApproval, countPending, stockCounts, findById, create, update, remove, adjustStock, countActive, lowStock,
 };

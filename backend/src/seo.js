@@ -1,0 +1,280 @@
+// Search engines and link previews (Google, WhatsApp, Facebook). Every shop page is sent with its
+// own title, description, canonical address, preview picture and Google product data, written
+// into the page by the server so they are there before any script runs; the app asks for the
+// same (GET /api/meta) when a visitor moves to another page. Also each domain's robots.txt and
+// each shop's sitemap.xml. The admin and seller panels and the API stay out of search (app.js).
+//
+// The shop pages are the routes in frontend/src/App.jsx. A new public page there also goes in
+// PAGES below, otherwise it is sent as "not found" (404) to search engines.
+const fs = require('fs');
+const path = require('path');
+const { URLS } = require('./config/sites');
+const Setting = require('./models/settingModel');
+const Product = require('./models/productModel');
+const Category = require('./models/categoryModel');
+const Banner = require('./models/bannerModel');
+
+const DIST_DIR = path.join(__dirname, '..', '..', 'frontend', 'dist');
+
+// Pages for shoppers that search engines should list (titles are "<title> – <shop name>")
+const PAGES = { '/categories': 'All categories', '/about': 'About us', '/terms': 'Terms and policies' };
+// A shopper's own pages: shown to them, kept out of search
+const PRIVATE = {
+  '/cart': 'Your cart', '/wishlist': 'Your wishlist', '/checkout': 'Checkout', '/login': 'Sign in',
+  '/register': 'Create an account', '/account': 'Your account',
+};
+const PRIVATE_PREFIX = [[/^\/order\/[^/]+(\/invoice)?$/, 'Your order'], [/^\/pay\/mock\/[^/]+$/, 'Payment']];
+
+// ---- Text ----
+
+const clean = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
+// At most `max` characters, cut at a word
+function clip(text, max = 160) {
+  const t = clean(text);
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max - 1);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > max * 0.6 ? cut.slice(0, space) : cut).replace(/[\s,.;:–-]+$/, '')}…`;
+}
+// "A", "A and B", "A, B and C"
+const and = (names) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
+const attr = (text) => String(text).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+// ---- Addresses ----
+
+const LOCAL = /(^|\.)localhost$|^127\.\d+\.\d+\.\d+$|^\[?::1\]?$/;
+// The shop's address: its real domain (also when reached by the server's IP address), or the
+// local address while developing
+const baseUrl = (req, store) => (LOCAL.test(req.hostname) ? `${req.protocol}://${req.get('host')}` : URLS[store]);
+const photo = (base, image) => (image ? `${base}/uploads/${encodeURIComponent(image)}` : '');
+const hasFile = (store, file) => fs.existsSync(path.join(DIST_DIR, store, file));
+
+// ---- What each page is ----
+
+// `url` is the page's path with its query ("/shop?category=spices"). Returns the page's title,
+// tags for the <head> and the HTTP status (404 for a page or product that does not exist).
+async function describe(req, store, url) {
+  const base = baseUrl(req, store);
+  const { pathname, searchParams } = new URL(url, 'http://shop.local');
+  const pathOnly = pathname.replace(/\/+$/, '') || '/';
+  const settings = await Setting.all(store);
+  const name = settings.store_name;
+  const categories = await Category.all(store);
+  const topNames = categories.filter((c) => !c.parent_id).map((c) => c.name);
+
+  const page = {
+    status: 200, index: true, type: 'website', name, title: name, canonical: `${base}${pathOnly === '/' ? '/' : pathOnly}`,
+    description: '', image: '', imageAlt: '', extra: [], jsonld: [],
+  };
+  const titled = (title) => `${title} – ${name}`;
+  const notFound = () => Object.assign(page, { status: 404, index: false, title: titled('Page not found'), description: `This page is not at ${name}.` });
+  const crumbs = (items) => ({
+    '@context': 'https://schema.org', '@type': 'BreadcrumbList',
+    itemListElement: items.map(([label, link], i) => ({ '@type': 'ListItem', position: i + 1, name: label, item: link })),
+  });
+
+  if (pathOnly === '/') {
+    page.title = topNames.length ? `${name} – ${topNames.slice(0, 3).join(', ')}` : name;
+    page.description = clip(`${clean(settings.tagline)}${topNames.length ? ` Shop ${and(topNames)} online.` : ''}`);
+    const contact = {};
+    if (settings.contact_email) contact.email = settings.contact_email;
+    const phone = String(settings.contact_phone || '').replace(/\D/g, '');
+    if (phone.length === 10) contact.telephone = `+91 ${phone}`;
+    page.jsonld.push(
+      {
+        '@context': 'https://schema.org', '@type': 'WebSite', name, url: `${base}/`,
+        potentialAction: { '@type': 'SearchAction', target: { '@type': 'EntryPoint', urlTemplate: `${base}/shop?q={search_term_string}` }, 'query-input': 'required name=search_term_string' },
+      },
+      {
+        '@context': 'https://schema.org', '@type': 'OnlineStore', name, url: `${base}/`, description: page.description,
+        ...(hasFile(store, 'icon-512.png') ? { logo: `${base}/icon-512.png` } : {}), ...contact,
+      },
+    );
+  } else if (pathOnly === '/shop') {
+    const q = clean(searchParams.get('q'));
+    const slug = searchParams.get('category');
+    const brandName = clean(searchParams.get('brand'));
+    if (q) {
+      // Search results change all the time: shown, not listed
+      Object.assign(page, { index: false, title: titled(`Search results for “${q}”`), description: `Products at ${name} matching “${q}”.` });
+      page.canonical = `${base}/shop?q=${encodeURIComponent(q)}`;
+    } else if (slug) {
+      const category = categories.find((c) => c.slug === slug);
+      if (!category) return finish(notFound());
+      const products = await Product.listPublic({ store, category: slug });
+      const parent = categories.find((c) => c.id === category.parent_id);
+      page.title = titled(category.name);
+      page.description = clip(products.length
+        ? `Buy ${category.name} online from ${name}: ${and(products.slice(0, 4).map((p) => p.name))}.`
+        : `${category.name} from ${name}.`);
+      page.canonical = `${base}/shop?category=${encodeURIComponent(slug)}`;
+      const first = products.find((p) => p.image);
+      if (first) Object.assign(page, { image: photo(base, first.image), imageAlt: first.name });
+      page.jsonld.push(crumbs([
+        [name, `${base}/`],
+        ...(parent ? [[parent.name, `${base}/shop?category=${encodeURIComponent(parent.slug)}`]] : []),
+        [category.name, page.canonical],
+      ]));
+    } else if (brandName) {
+      page.title = titled(brandName);
+      page.description = `${brandName} products at ${name}.`;
+      page.canonical = `${base}/shop?brand=${encodeURIComponent(brandName)}`;
+    } else {
+      page.title = titled('All products');
+      page.description = clip(`Shop all products at ${name}${topNames.length ? `: ${and(topNames)}` : ''}.`);
+    }
+  } else if (/^\/product\/[^/]+$/.test(pathOnly)) {
+    let slug;
+    try { slug = decodeURIComponent(pathOnly.slice('/product/'.length)); } catch { return finish(notFound()); }
+    const p = await Product.findPublicBySlug(slug, store);
+    if (!p) return finish(notFound());
+    const price = (p.price / 100).toFixed(2);
+    const currency = settings.currency || 'INR';
+    const images = (p.images && p.images.length ? p.images : [p.image]).filter(Boolean).map((image) => photo(base, image));
+    Object.assign(page, {
+      type: 'product', title: titled(p.name), image: images[0] || '', imageAlt: p.name,
+      description: clip(p.description) || `Buy ${p.name} online from ${name}.`,
+      canonical: `${base}/product/${encodeURIComponent(p.slug)}`,
+    });
+    page.extra.push(['product:price:amount', price], ['product:price:currency', currency]);
+    page.jsonld.push({
+      '@context': 'https://schema.org', '@type': 'Product', name: p.name, description: clean(p.description) || page.description,
+      ...(images.length ? { image: images } : {}), sku: String(p.id), brand: { '@type': 'Brand', name: p.brand || name },
+      ...(p.category_name ? { category: p.category_name } : {}),
+      offers: {
+        '@type': 'Offer', url: page.canonical, priceCurrency: currency, price,
+        availability: p.stock > 0 ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
+        itemCondition: 'https://schema.org/NewCondition', seller: { '@type': 'Organization', name },
+      },
+    });
+    page.jsonld.push(crumbs([
+      [name, `${base}/`],
+      ...(p.category_slug ? [[p.category_name, `${base}/shop?category=${encodeURIComponent(p.category_slug)}`]] : []),
+      [p.name, page.canonical],
+    ]));
+  } else if (PAGES[pathOnly]) {
+    page.title = titled(PAGES[pathOnly]);
+    page.description = clip(pathOnly === '/about'
+      ? `About ${name}. ${clean(settings.tagline)}`
+      : pathOnly === '/terms' ? `Delivery, payment, returns and privacy at ${name}.` : `Every category at ${name}: ${and(topNames)}.`);
+  } else {
+    const own = PRIVATE[pathOnly] || (PRIVATE_PREFIX.find(([pattern]) => pattern.test(pathOnly)) || [])[1];
+    if (!own) return finish(notFound());
+    Object.assign(page, { index: false, title: titled(own), description: `${own} at ${name}.` });
+  }
+  return finish(page);
+
+  // Pages without a picture of their own use the shop's: its first banner, or else a product's
+  async function finish(done) {
+    if (!done.image) {
+      const banner = (await Banner.listActive(store)).find((b) => b.image);
+      const product = banner ? null : await Product.anyWithPhoto(store);
+      if (banner) Object.assign(done, { image: photo(base, banner.image), imageAlt: clean(banner.title) || name });
+      else if (product) Object.assign(done, { image: photo(base, product.image), imageAlt: product.name });
+    }
+    if (!done.description) done.description = clip(settings.tagline) || name;
+    return { status: done.status, title: done.title, tags: tagsFor(done) };
+  }
+}
+
+// The <head> tags for a page, as [tag, attributes, text]. Each carries data-seo, so the app can
+// swap them for the next page's.
+function tagsFor(page) {
+  const meta = (key, content, kind = 'name') => content && ['meta', { [kind]: key, content }];
+  return [
+    meta('description', page.description),
+    meta('robots', page.index ? 'index, follow, max-image-preview:large' : 'noindex, follow'),
+    ['link', { rel: 'canonical', href: page.canonical }],
+    meta('og:site_name', page.name, 'property'),
+    meta('og:locale', 'en_IN', 'property'),
+    meta('og:type', page.type, 'property'),
+    meta('og:title', page.title, 'property'),
+    meta('og:description', page.description, 'property'),
+    meta('og:url', page.canonical, 'property'),
+    meta('og:image', page.image, 'property'),
+    meta('og:image:alt', page.image && page.imageAlt, 'property'),
+    ...page.extra.map(([key, value]) => meta(key, value, 'property')),
+    meta('twitter:card', page.image ? 'summary_large_image' : 'summary'),
+    meta('twitter:title', page.title),
+    meta('twitter:description', page.description),
+    meta('twitter:image', page.image),
+    ...page.jsonld.map((data) => ['script', { type: 'application/ld+json' }, JSON.stringify(data)]),
+  ].filter(Boolean);
+}
+
+const tagHtml = ([tag, attrs, text]) => {
+  const list = Object.entries(attrs).map(([key, value]) => ` ${key}="${attr(value)}"`).join('');
+  // "<" never appears raw inside the script, so text in the data cannot end it
+  return tag === 'script' ? `<script data-seo${list}>${text.replace(/</g, '\\u003c')}</script>` : `<${tag} data-seo${list}>`;
+};
+
+// The built page (frontend/dist/<shop>/index.html) with this page's title and tags in its <head>
+function inject(shell, described) {
+  const head = [`<title>${attr(described.title)}</title>`, ...described.tags.map(tagHtml)].join('\n    ');
+  return shell.replace(/<title>[\s\S]*?<\/title>/, () => head);
+}
+
+// The built page, read again only when a new build replaces it
+const shells = new Map();
+function shell(store) {
+  const file = path.join(DIST_DIR, store, 'index.html');
+  let stat;
+  try { stat = fs.statSync(file); } catch { return null; }
+  const cached = shells.get(file);
+  if (cached && cached.mtime === stat.mtimeMs) return cached.html;
+  const html = fs.readFileSync(file, 'utf8');
+  shells.set(file, { mtime: stat.mtimeMs, html });
+  return html;
+}
+
+// ---- robots.txt and sitemap.xml ----
+
+// `store` is the shop on this domain, or null for the panels and the API (kept out of search).
+// The API under /api stays open on the shops: Google needs it to draw their pages.
+function robots(req, store) {
+  if (!store) return 'User-agent: *\nDisallow: /\n';
+  return [
+    'User-agent: *',
+    ...['/cart', '/checkout', '/account', '/wishlist', '/order/', '/pay/'].map((p) => `Disallow: ${p}`),
+    'Allow: /',
+    '',
+    `Sitemap: ${baseUrl(req, store)}/sitemap.xml`,
+    '',
+  ].join('\n');
+}
+
+const xml = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+// The shop's home page, its pages, categories (with products) and every product on sale
+async function sitemap(req, store) {
+  const base = baseUrl(req, store);
+  const categories = (await Category.allWithProductCounts(store)).filter((c) => c.product_count > 0);
+  const products = await Product.forSitemap(store);
+  const entry = (loc, { lastmod, images = [], priority } = {}) => [
+    '  <url>',
+    `    <loc>${xml(loc)}</loc>`,
+    lastmod && `    <lastmod>${lastmod}</lastmod>`,
+    priority && `    <priority>${priority}</priority>`,
+    ...images.map((image) => `    <image:image><image:loc>${xml(image)}</image:loc></image:image>`),
+    '  </url>',
+  ].filter(Boolean).join('\n');
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">',
+    entry(`${base}/`, { priority: '1.0' }),
+    entry(`${base}/shop`, { priority: '0.8' }),
+    entry(`${base}/categories`),
+    ...categories.map((c) => entry(`${base}/shop?category=${encodeURIComponent(c.slug)}`, { priority: '0.8' })),
+    ...products.map((p) => entry(`${base}/product/${encodeURIComponent(p.slug)}`, {
+      lastmod: String(p.updated_at || p.created_at || '').slice(0, 10) || undefined,
+      images: (p.images && p.images.length ? p.images : [p.image]).filter(Boolean).map((image) => photo(base, image)),
+      priority: '0.9',
+    })),
+    entry(`${base}/about`),
+    entry(`${base}/terms`),
+    '</urlset>',
+    '',
+  ].join('\n');
+}
+
+module.exports = { describe, inject, shell, robots, sitemap, clip };

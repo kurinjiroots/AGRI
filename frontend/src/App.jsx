@@ -23,6 +23,7 @@ import About from './pages/About.jsx';
 import Terms from './pages/Terms.jsx';
 import Invoice from './pages/Invoice.jsx';
 import NotFound from './pages/NotFound.jsx';
+import PageMeta from './components/PageMeta.jsx';
 import { BUSINESS_NAME, isShop, SITE } from './site.js';
 import { brand } from './brand.js';
 import BoutiqueLayout from './components/boutique/BoutiqueLayout.jsx';
@@ -43,28 +44,32 @@ const AboutPage = boutique ? BoutiqueAbout : About;
 const AdminApp = SITE === 'admin' ? lazy(() => import('./admin/AdminApp.jsx')) : null;
 const SellerApp = SITE === 'seller' ? lazy(() => import('./seller/SellerApp.jsx')) : null;
 
+// A new public page here also goes in PAGES in backend/src/seo.js, so search engines get its title
 function ShopRoutes() {
   return (
-    <Routes>
-      <Route path="/order/:token/invoice" element={<Invoice />} />
-      <Route element={<ShopFrame />}>
-        <Route index element={<HomePage />} />
-        <Route path="shop" element={<Shop />} />
-        <Route path="categories" element={<CategoriesPage />} />
-        <Route path="product/:slug" element={<Product />} />
-        <Route path="cart" element={<Cart />} />
-        <Route path="wishlist" element={<Wishlist />} />
-        <Route path="checkout" element={<Checkout />} />
-        <Route path="login" element={<Login />} />
-        <Route path="register" element={<Login register />} />
-        <Route path="account" element={<Account />} />
-        <Route path="about" element={<AboutPage />} />
-        <Route path="terms" element={<Terms />} />
-        <Route path="order/:token" element={<Order />} />
-        <Route path="pay/mock/:token" element={<MockPay />} />
-        <Route path="*" element={<NotFound />} />
-      </Route>
-    </Routes>
+    <>
+      <PageMeta />
+      <Routes>
+        <Route path="/order/:token/invoice" element={<Invoice />} />
+        <Route element={<ShopFrame />}>
+          <Route index element={<HomePage />} />
+          <Route path="shop" element={<Shop />} />
+          <Route path="categories" element={<CategoriesPage />} />
+          <Route path="product/:slug" element={<Product />} />
+          <Route path="cart" element={<Cart />} />
+          <Route path="wishlist" element={<Wishlist />} />
+          <Route path="checkout" element={<Checkout />} />
+          <Route path="login" element={<Login />} />
+          <Route path="register" element={<Login register />} />
+          <Route path="account" element={<Account />} />
+          <Route path="about" element={<AboutPage />} />
+          <Route path="terms" element={<Terms />} />
+          <Route path="order/:token" element={<Order />} />
+          <Route path="pay/mock/:token" element={<MockPay />} />
+          <Route path="*" element={<NotFound />} />
+        </Route>
+      </Routes>
+    </>
   );
 }
 
@@ -78,11 +83,11 @@ export default function App() {
     if (isShop) dispatch(fetchAccount());
   }, [dispatch]);
 
+  // The shops' page titles come from the server, one per page (PageMeta)
   useEffect(() => {
     if (!settings) return;
     if (SITE === 'admin') document.title = `Admin · ${settings.store_name}`;
     else if (SITE === 'seller') document.title = `Seller panel · ${BUSINESS_NAME}`;
-    else document.title = settings.store_name;
   }, [settings]);
 
   if (!loaded) {

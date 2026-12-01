@@ -1,9 +1,12 @@
 const path = require('path');
 const express = require('express');
 const helmet = require('helmet');
+const compression = require('compression');
 const cookieSession = require('cookie-session');
 const { UPLOAD_DIR } = require('./config/db');
+const { isStore } = require('./config/sites');
 const orders = require('./controllers/orderController');
+const seo = require('./seo');
 const { site } = require('./middleware/site');
 const { errorHandler } = require('./middleware/errorHandler');
 
@@ -23,13 +26,28 @@ const app = express();
 // Behind a reverse proxy in production, so secure cookies, req.protocol and req.hostname work
 if (isProd) app.set('trust proxy', 1);
 
+// One address per page for search engines: www.kurinjiroots.com/... goes to kurinjiroots.com/...
+app.use((req, res, next) => {
+  const host = req.get('host') || '';
+  if (!/^www\./i.test(host)) return next();
+  // The live sites are only on https, whatever the proxy in front says
+  res.redirect(301, `${isProd ? 'https' : req.protocol}://${host.slice(4)}${req.originalUrl}`);
+});
+
 app.use(helmet({
   contentSecurityPolicy: {
     directives: { 'img-src': ["'self'", 'data:', 'blob:'], 'upgrade-insecure-requests': null },
   },
 }));
+// Pages and scripts are sent compressed (the app's script shrinks to about a third)
+app.use(compression());
 // Sets req.site (which domain) and req.store (which shop's catalogue)
 app.use(site);
+// The admin and seller panels and the API are kept out of search engines
+app.use((req, res, next) => {
+  if (['admin', 'seller', 'api'].includes(req.site)) res.set('X-Robots-Tag', 'noindex, nofollow');
+  next();
+});
 app.use('/uploads', express.static(UPLOAD_DIR, { maxAge: '7d', fallthrough: false }));
 app.use(express.json({ limit: '100kb' }));
 // The cookie belongs to the one domain that set it, so signing in to a shop, the admin panel
@@ -46,6 +64,25 @@ app.use(cookieSession({
 // Outside /api because payment providers cannot send the header the API requires
 app.post('/webhooks/payment', orders.webhook);
 
+// The shop on this domain (also at an address that is none of the sites', e.g. the server's
+// IP), or null on the panels and the API
+const shopHere = (req) => (isStore(req.site) ? req.site : req.site === null && isStore(DEFAULT_APP) ? DEFAULT_APP : null);
+
+// For search engines (seo.js): what they may visit, and every page of the shop
+app.get('/robots.txt', (req, res) => res.type('text/plain').set('Cache-Control', 'public, max-age=3600').send(seo.robots(req, shopHere(req))));
+app.get('/sitemap.xml', async (req, res) => {
+  const store = shopHere(req);
+  if (!store) return res.status(404).type('text/plain').send('Not found');
+  res.type('application/xml').set('Cache-Control', 'public, max-age=3600').send(await seo.sitemap(req, store));
+});
+// The title and <head> tags of a shop page, for the app when a visitor moves to another page
+app.get('/api/meta', async (req, res) => {
+  const store = shopHere(req);
+  const url = String(req.query.path || '');
+  if (!store || !url.startsWith('/') || url.startsWith('//') || url.length > 500) return res.status(404).json({ error: 'Not found' });
+  res.set('Cache-Control', 'no-cache').json(await seo.describe(req, store, url));
+});
+
 app.use('/api', require('./routes'));
 
 // The API's own domain has no pages, only this sign of life
@@ -54,9 +91,28 @@ app.get('/', (req, res, next) => (req.site === 'api' ? res.json({ ok: true, serv
 // Every other address on a site is handled by that site's React app and its own router
 const serve = Object.fromEntries(APPS.map((name) => {
   const dir = path.join(DIST_DIR, name);
-  const files = express.static(dir, { index: false, maxAge: isProd ? '1d' : 0 });
-  const page = (req, res, next) => {
+  const files = express.static(dir, {
+    index: false,
+    maxAge: isProd ? '1d' : 0,
+    // Built scripts and styles have their content in their name, so they never change: kept a year
+    setHeaders: (res, file) => {
+      if (isProd && /[\\/]assets[\\/]/.test(file)) res.set('Cache-Control', 'public, max-age=31536000, immutable');
+    },
+  });
+  const page = async (req, res, next) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+    // A shop page is sent with its own title and tags for search engines and link previews (seo.js)
+    if (isStore(name)) {
+      try {
+        const shell = seo.shell(name);
+        // Not built yet: falls through to "not found"
+        if (!shell) return next();
+        const described = await seo.describe(req, name, req.originalUrl);
+        return res.status(described.status).set('Cache-Control', 'no-cache').type('html').send(seo.inject(shell, described));
+      } catch (err) {
+        return next(err);
+      }
+    }
     // Not built yet: falls through to "not found"
     res.set('Cache-Control', 'no-cache').sendFile(path.join(dir, 'index.html'), (err) => err && next());
   };
