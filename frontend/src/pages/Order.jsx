@@ -1,0 +1,151 @@
+import { useEffect, useState } from 'react';
+import { useDispatch } from 'react-redux';
+import { Link as RouterLink, useNavigate, useParams } from 'react-router';
+import Alert from '@mui/material/Alert';
+import AlertTitle from '@mui/material/AlertTitle';
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import Divider from '@mui/material/Divider';
+import Link from '@mui/material/Link';
+import Stack from '@mui/material/Stack';
+import Step from '@mui/material/Step';
+import StepLabel from '@mui/material/StepLabel';
+import Stepper from '@mui/material/Stepper';
+import Typography from '@mui/material/Typography';
+import DownloadOutlinedIcon from '@mui/icons-material/DownloadOutlined';
+import ReceiptLongOutlinedIcon from '@mui/icons-material/ReceiptLongOutlined';
+import { useLoad } from '../hooks.js';
+import { sessionExpired } from '../slices/accountSlice.js';
+import { clearCart } from '../slices/cartSlice.js';
+import { fetchOrder, payOrder } from '../slices/orderSlice.js';
+import { formatDate, formatMoney, signInPath } from '../utils/format.js';
+import { AddressLines, billingOf, deliveryOf } from '../components/Address.jsx';
+import { Tracking } from '../components/Delivery.jsx';
+import * as orderService from '../services/orderService.js';
+import { EmptyState, Loading, OrderItems, Panel, StatusChip } from '../components/ui.jsx';
+import { PENDING_ORDER_KEY } from './Checkout.jsx';
+import { brand } from '../brand.js';
+
+// Where a paid order is on its way to the customer
+const PROGRESS = ['processing', 'shipped', 'delivered'];
+const PROGRESS_LABELS = ['Payment received', 'Shipped', 'Delivered'];
+
+export default function Order() {
+  const { token } = useParams();
+  const dispatch = useDispatch();
+  const navigate = useNavigate();
+  // Loading the order makes the server re-check an unpaid order with the payment provider
+  const { data: order, error, loading } = useLoad(fetchOrder, (state) => state.orders.current, token);
+  const [payError, setPayError] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const paid = order?.payment_status === 'paid';
+
+  useEffect(() => {
+    if (!paid) return;
+    try {
+      if (localStorage.getItem(PENDING_ORDER_KEY) === token) {
+        localStorage.removeItem(PENDING_ORDER_KEY);
+        dispatch(clearCart());
+      }
+    } catch { /* ignore */ }
+  }, [paid, token, dispatch]);
+
+  async function payAgain() {
+    setBusy(true);
+    setPayError(null);
+    try {
+      const { url } = await dispatch(payOrder(token)).unwrap();
+      window.location.assign(url);
+    } catch (err) {
+      if (err.status === 401) {
+        dispatch(sessionExpired());
+        return navigate(signInPath(`/order/${token}`));
+      }
+      setPayError(err.message);
+      setBusy(false);
+    }
+  }
+
+  if (loading && !order) return <Loading label="Checking your order…" />;
+  if (error) {
+    return <EmptyState text={error.status === 404 ? 'We could not find that order.' : error.message} to="/" action="Back to the store" />;
+  }
+
+  const cancelled = order.status === 'cancelled';
+
+  return (
+    <Stack spacing={2.5} sx={{ maxWidth: 720, mx: 'auto' }}>
+      {paid && !cancelled && (
+        <Alert severity="success">
+          <AlertTitle>Thank you, {order.customer_name}. Your payment was received.</AlertTitle>
+          You can check this order any time under <Link component={RouterLink} to="/account?tab=orders">My account</Link>.
+        </Alert>
+      )}
+      {!paid && !cancelled && (
+        <Alert severity="warning">
+          <AlertTitle>Payment not completed.</AlertTitle>
+          Your order is saved but has not been paid, so it will not be shipped yet.
+          {payError && <Typography color="error" variant="body2" sx={{ mt: 1 }}>{payError}</Typography>}
+          <Box sx={{ mt: 1.5 }}>
+            <Button variant="contained" disabled={busy} onClick={payAgain}>
+              {busy ? 'Redirecting…' : `Pay ${formatMoney(order.total, order.currency)} now`}
+            </Button>
+          </Box>
+        </Alert>
+      )}
+      {cancelled && <Alert severity="error"><AlertTitle>This order was cancelled.</AlertTitle></Alert>}
+
+      <Panel>
+        <Stack direction="row" spacing={2} sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', rowGap: 1 }}>
+          <Typography variant="h1" sx={{ fontSize: '1.6rem' }}>Order {order.order_no}</Typography>
+          <StatusChip status={order.status} />
+        </Stack>
+        <Typography color="text.secondary" sx={{ mb: 2 }}>Placed {formatDate(order.created_at)}</Typography>
+
+        {paid && !cancelled && (
+          <Stepper activeStep={PROGRESS.indexOf(order.status) + 1} alternativeLabel sx={{ my: 3 }}>
+            {PROGRESS_LABELS.map((label) => <Step key={label}><StepLabel>{label}</StepLabel></Step>)}
+          </Stepper>
+        )}
+
+        <OrderItems order={order} />
+
+        {order.awb && <Box sx={{ mt: 2.5 }}><Tracking order={order} load={() => orderService.trackOrder(order.token)} /></Box>}
+
+        {/* The invoice comes with the parcel: it is there from the moment the order is shipped */}
+        {paid && !cancelled && (
+          <Stack direction="row" spacing={1.5} data-order-invoice={order.invoice ? 'ready' : 'waiting'}
+            sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', rowGap: 1, mt: 2.5, p: 2, borderRadius: 3, bgcolor: order.invoice ? brand.tintMid : brand.bg, border: '1px solid', borderColor: order.invoice ? '#bfe3dd' : 'divider' }}>
+            <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', minWidth: 0 }}>
+              <ReceiptLongOutlinedIcon sx={{ color: order.invoice ? 'primary.main' : 'text.secondary' }} />
+              <Box sx={{ minWidth: 0 }}>
+                <Typography sx={{ fontWeight: 600 }}>{order.invoice ? `Invoice ${order.invoice.number}` : 'Invoice'}</Typography>
+                <Typography variant="body2" color="text.secondary">
+                  {order.invoice ? 'Open it to print or save as a PDF.' : 'Your invoice will be ready as soon as the order is shipped.'}
+                </Typography>
+              </Box>
+            </Stack>
+            {order.invoice && <Button component={RouterLink} to={`/order/${order.token}/invoice`} variant="contained" startIcon={<DownloadOutlinedIcon />}>Download invoice</Button>}
+          </Stack>
+        )}
+
+        <Divider sx={{ my: 2.5 }} />
+        <Box sx={{ display: 'grid', gap: 2.5, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } }}>
+          <Box>
+            <Typography variant="h3" sx={{ mb: 1 }}>Delivery address</Typography>
+            <AddressLines address={deliveryOf(order)} />
+          </Box>
+          <Box>
+            <Typography variant="h3" sx={{ mb: 1 }}>Billing address</Typography>
+            <AddressLines address={billingOf(order)} />
+          </Box>
+        </Box>
+        <Typography color="text.secondary" sx={{ mt: 1.5, overflowWrap: 'anywhere' }}>Order updates go to {order.email}</Typography>
+        {order.notes && <Typography color="text.secondary" sx={{ mt: 1 }}>Notes: {order.notes}</Typography>}
+      </Panel>
+
+      <Box><Button component={RouterLink} to="/shop">Continue shopping</Button></Box>
+    </Stack>
+  );
+}

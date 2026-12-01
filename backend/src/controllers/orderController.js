@@ -1,0 +1,129 @@
+// Checkout, order pages and payment
+const Address = require('../models/addressModel');
+const Order = require('../models/orderModel');
+const Setting = require('../models/settingModel');
+const payments = require('../services/paymentService');
+const orderService = require('../services/orderService');
+const shiprocket = require('../services/shiprocketService');
+const { storeUrl } = require('../config/sites');
+const { text } = require('../utils/helpers');
+
+function publicOrder(order) {
+  const { id, order_no, token, customer_name, email, phone, address, city, state, pincode,
+    billing_name, billing_phone, billing_address, billing_city, billing_state, billing_pincode,
+    notes, subtotal, shipping, total, tax, tax_inclusive, tax_label, currency, status, payment_status, payment_provider, created_at, paid_at, awb, courier } = order;
+  return { id, order_no, token, customer_name, email, phone, address, city, state, pincode,
+    billing_name, billing_phone, billing_address, billing_city, billing_state, billing_pincode,
+    notes, subtotal, shipping, total, tax, tax_inclusive, tax_label, currency, status, payment_status, payment_provider, created_at, paid_at, awb, courier,
+    // The store's commission on a line is between the store and the seller
+    items: Order.items(order.id).map(({ commission, ...line }) => line), invoice: Order.invoiceOf(order) };
+}
+
+const PAYMENT_START_FAILED = { error: 'We could not start the card payment. Please try again.' };
+
+// Requires a signed-in customer (see routes). The customer picks one entry from their own
+// address book; it carries both the delivery address and the billing address.
+exports.checkout = async (req, res) => {
+  const body = req.body || {};
+  const address = Address.findForCustomer(Number(body.address_id), req.customer.id);
+  if (!address) {
+    return res.status(422).json({ error: 'Choose an address for this order', errors: { address_id: 'Choose an address for this order' } });
+  }
+  const delivery = Address.deliveryForOrder(address);
+  const billing = Address.billingForOrder(address);
+
+  // Delivery is priced to the address the order is going to, whatever the browser showed
+  const cart = await orderService.priceCart(body.items, delivery.pincode, req.store);
+  if (!cart.lines.length) return res.status(409).json({ error: 'Your cart is empty', cart });
+  if (cart.adjusted) {
+    return res.status(409).json({ error: 'Some items in your cart are no longer available in the quantity you chose. Please review your cart.', cart });
+  }
+
+  if (cart.delivery.pending) {
+    const message = 'This address has no PIN code. Please edit it and add one.';
+    return res.status(422).json({ error: message, errors: { address_id: message } });
+  }
+  if (cart.delivery.serviceable === false) {
+    const message = `${cart.delivery.message}. Please choose another address.`;
+    return res.status(422).json({ error: message, errors: { address_id: message } });
+  }
+
+  const configError = payments.configError();
+  if (configError) {
+    console.error(`Payment not configured: ${configError}`);
+    return res.status(503).json({ error: 'Card payment is not available right now. Please try again later.' });
+  }
+
+  const order = Order.create({
+    store: req.store, customer: req.customer, delivery, billing, notes: text(body.notes, 500), cart: orderService.addCommission(cart),
+    currency: Setting.all().currency, provider: payments.PROVIDER,
+  });
+  try {
+    // The customer comes back to the shop the order was placed in
+    const url = await orderService.startPayment(order, storeUrl(order.store, req));
+    res.json({ token: order.token, url });
+  } catch (err) {
+    console.error('Could not start payment:', err.message);
+    Order.setStatus(order, 'cancelled');
+    res.status(502).json(PAYMENT_START_FAILED);
+  }
+};
+
+// Anyone with the order link can see the order; loading it re-checks an unpaid payment
+exports.show = async (req, res) => {
+  let order = Order.findByToken(req.params.token);
+  if (!order) return res.status(404).json({ error: 'Order not found' });
+  if (order.payment_status === 'unpaid' && order.status !== 'cancelled') {
+    try {
+      order = await orderService.refreshPayment(order);
+    } catch (err) {
+      console.error('Could not check payment:', err.message);
+    }
+  }
+  res.json(publicOrder(order));
+};
+
+// Where the parcel is, for anyone with the order link
+exports.track = async (req, res) => {
+  const order = Order.findByToken(req.params.token);
+  if (!order || !order.awb) return res.status(404).json({ error: 'No tracking for this order yet' });
+  try {
+    res.json(await shiprocket.track(order.awb));
+  } catch (err) {
+    res.status(502).json({ error: 'Tracking is not available right now. Please try again later.' });
+  }
+};
+
+// Retry payment for an order that was not paid. Only the customer who placed it may pay.
+exports.pay = async (req, res) => {
+  const order = Order.findByToken(req.params.token);
+  if (!order) return res.status(404).json({ error: 'Order not found' });
+  if (order.customer_id !== req.customer.id) {
+    return res.status(403).json({ error: 'This order belongs to a different account' });
+  }
+  if (order.payment_status === 'paid' || order.status === 'cancelled') {
+    return res.status(400).json({ error: 'This order cannot be paid' });
+  }
+  try {
+    res.json({ url: await orderService.startPayment(order, storeUrl(order.store, req)) });
+  } catch (err) {
+    console.error('Could not start payment:', err.message);
+    res.status(502).json(PAYMENT_START_FAILED);
+  }
+};
+
+// Test-mode payment page backend. Only routed when PAYMENT_PROVIDER=mock.
+exports.mockPay = async (req, res) => {
+  const order = Order.findByToken(req.params.token);
+  if (!order || order.status === 'cancelled') return res.status(404).json({ error: 'Order not found' });
+  Order.setMockPaid(order.id);
+  res.json(publicOrder(await orderService.refreshPayment(Order.findById(order.id))));
+};
+
+// Payment provider notifications. The body is only used to find the order; the payment
+// itself is confirmed with the provider before anything is marked paid.
+exports.webhook = async (req, res) => {
+  const order = Order.findByToken(payments.tokenFromWebhook(req.body));
+  if (order) await orderService.refreshPayment(order);
+  res.json({ received: true });
+};

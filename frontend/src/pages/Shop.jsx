@@ -1,0 +1,272 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Link as RouterLink, useSearchParams } from 'react-router';
+import Badge from '@mui/material/Badge';
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import Checkbox from '@mui/material/Checkbox';
+import Chip from '@mui/material/Chip';
+import Collapse from '@mui/material/Collapse';
+import Drawer from '@mui/material/Drawer';
+import FormControlLabel from '@mui/material/FormControlLabel';
+import IconButton from '@mui/material/IconButton';
+import MenuItem from '@mui/material/MenuItem';
+import Slider from '@mui/material/Slider';
+import Stack from '@mui/material/Stack';
+import TextField from '@mui/material/TextField';
+import Typography from '@mui/material/Typography';
+import AddIcon from '@mui/icons-material/Add';
+import CloseIcon from '@mui/icons-material/Close';
+import RemoveIcon from '@mui/icons-material/Remove';
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
+import SearchOffIcon from '@mui/icons-material/SearchOff';
+import TuneIcon from '@mui/icons-material/Tune';
+import { useCategoryTree, useLoad, useMoney } from '../hooks.js';
+import { fetchProducts } from '../slices/productSlice.js';
+import { ProductGrid, ProductGridSkeleton } from '../components/ProductCard.jsx';
+import { EmptyState, ErrorAlert } from '../components/ui.jsx';
+import { displayFont, ease, panel } from '../theme.js';
+import { categoryPath, discountOf } from '../utils/format.js';
+import { brand } from '../brand.js';
+
+// Kurinji Roots' boutique look (brand.js): the filters sit beside the products with a hairline
+// between them, and the heading is large and open, with no boxes round either
+const flat = brand.style === 'boutique';
+const FLAT_ASIDE = { borderRight: 1, borderColor: 'divider', pr: 1, '& [data-filter]:first-of-type': { borderTop: 0 } };
+const FLAT_HEAD = { pb: 2.5, mb: 3.5, borderBottom: 1, borderColor: 'divider' };
+
+const SORTS = [['newest', 'Newest'], ['price_asc', 'Price: low to high'], ['price_desc', 'Price: high to low'], ['name', 'Name']];
+
+// One block of the filter panel, with a heading that folds it away
+function FilterSection({ title, children, startOpen = true }) {
+  const [open, setOpen] = useState(startOpen);
+  return (
+    <Box data-filter={title} sx={{ borderTop: 1, borderColor: 'divider' }}>
+      <Stack component="button" type="button" direction="row" aria-expanded={open} onClick={() => setOpen(!open)}
+        sx={{ width: '100%', alignItems: 'center', justifyContent: 'space-between', px: 2, py: 1.5, border: 0, bgcolor: 'transparent', cursor: 'pointer', color: 'text.primary', fontFamily: displayFont, fontWeight: 700, fontSize: '.8rem', letterSpacing: '.08em', textTransform: 'uppercase' }}>
+        {title}
+        <ExpandMoreIcon sx={{ color: 'text.secondary', transform: open ? 'rotate(180deg)' : 'none', transition: `transform .25s ${ease}` }} />
+      </Stack>
+      <Collapse in={open}><Box sx={{ px: 2, pb: 2 }}>{children}</Box></Collapse>
+    </Box>
+  );
+}
+
+// A line in the category list. The open one is marked; `level` 1 is a subcategory.
+// `level` is how deep the category is: 0 for a main category, then 1 and 2.
+// A category with something inside it gets a + at the end of its line (− while it is open):
+// `open` says which, and `onToggle` flips it without leaving the page.
+function CategoryLine({ to, label, active, level = 0, onPick, open, onToggle }) {
+  return (
+    <Stack direction="row" data-filter-category={label} data-open={onToggle ? String(!!open) : undefined}
+      sx={{
+        alignItems: 'center', borderRadius: 1.5, bgcolor: active ? brand.tint : 'transparent', transition: 'background-color .2s',
+        '&:hover': { bgcolor: active ? brand.tint : `rgba(${brand.rgb.primary},.07)` },
+      }}>
+      <Box component={RouterLink} to={to} onClick={onPick} aria-current={active ? 'true' : undefined}
+        sx={{
+          flex: 1, minWidth: 0, display: 'block', py: 0.6, pl: 1 + level * 1.5, pr: 1, textDecoration: 'none', fontSize: level ? '.9rem' : '.95rem',
+          color: active ? 'primary.dark' : level ? 'text.secondary' : 'text.primary', fontWeight: active ? 700 : level ? 400 : 500,
+          transition: 'color .2s, padding-left .2s', '&:hover': { color: 'primary.dark', pl: 1.5 + level * 1.5 },
+        }}>
+        {label}
+      </Box>
+      {onToggle && (
+        <IconButton size="small" onClick={onToggle} aria-expanded={!!open} aria-label={`${open ? 'Hide' : 'Show'} what is inside ${label}`}
+          sx={{ mr: 0.25, color: open ? 'primary.main' : 'text.secondary', '&:hover': { color: 'primary.main', bgcolor: `rgba(${brand.rgb.primary},.12)` } }}>
+          {open ? <RemoveIcon fontSize="small" /> : <AddIcon fontSize="small" />}
+        </IconButton>
+      )}
+    </Stack>
+  );
+}
+
+export default function Shop() {
+  const categories = useCategoryTree();
+  const money = useMoney();
+  const [params, setParams] = useSearchParams();
+  const category = params.get('category') || '';
+  const q = params.get('q') || '';
+  const brand = params.get('brand') || '';
+  const sort = params.get('sort') || 'newest';
+
+  const { data: products, error, loading } = useLoad(fetchProducts, (state) => state.products.list, { category, q, sort, brand });
+
+  // Changing category, search or sort must not flash an empty page: the last list that
+  // loaded stays on screen (dimmed) until the next one arrives. `id` counts the swaps.
+  const [shown, setShown] = useState({ products: null, id: 0 });
+  useEffect(() => {
+    if (products) setShown((last) => (last.products === products ? last : { products, id: last.id + 1 }));
+  }, [products]);
+  const list = products || shown.products;
+  const switching = !!list && (loading || products !== shown.products);
+
+  // The way down to the open category: [category, group, kind], as far as it goes
+  const path = categoryPath(categories, category);
+  const current = path[path.length - 1];
+  const place = current ? current.name : 'All products';
+  const title = q ? `Results for “${q}”` : brand ? (current ? `${brand} · ${current.name}` : brand) : place;
+
+  // Price and availability narrow the list that is already loaded, so they answer at once.
+  // `price` is [from, to] in whole rupees, or null while it has not been touched.
+  const [price, setPrice] = useState(null);
+  const [inStock, setInStock] = useState(false);
+  const [onOffer, setOnOffer] = useState(false);
+  const [picked, setPicked] = useState([]); // the brands ticked in the panel
+  const [brandSearch, setBrandSearch] = useState('');
+  const [drawer, setDrawer] = useState(false);
+  // Categories opened or closed by hand with their + / − button: { id: true | false }
+  const [toggled, setToggled] = useState({});
+  // Another category, brand or search starts without the previous one's filters
+  useEffect(() => { setPrice(null); setInStock(false); setOnOffer(false); setPicked([]); setBrandSearch(''); }, [category, q, brand]);
+
+  // The brands among the products that loaded, most products first
+  const listBrands = useMemo(() => {
+    const counts = new Map();
+    for (const p of list || []) if (p.brand) counts.set(p.brand, (counts.get(p.brand) || 0) + 1);
+    return [...counts].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0]));
+  }, [list]);
+
+  const top = useMemo(() => Math.max(1, Math.ceil(Math.max(0, ...(list || []).map((p) => p.price)) / 100)), [list]);
+  const range = price ? [Math.min(price[0], top), Math.min(price[1], top)] : [0, top];
+  const narrowed = range[0] > 0 || range[1] < top;
+  const visible = useMemo(() => (list || []).filter((p) => (!inStock || p.stock > 0) && (!onOffer || discountOf(p) > 0)
+    && (!picked.length || picked.includes(p.brand)) && p.price >= range[0] * 100 && p.price <= range[1] * 100),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [list, inStock, onOffer, picked, range[0], range[1]]);
+  const active = (narrowed ? 1 : 0) + (inStock ? 1 : 0) + (onOffer ? 1 : 0) + picked.length;
+  const clear = () => { setPrice(null); setInStock(false); setOnOffer(false); setPicked([]); };
+  const toggleBrand = (name) => setPicked((now) => (now.includes(name) ? now.filter((b) => b !== name) : [...now, name]));
+
+  // The link to the same page without the brand, for the "x" on the brand chip
+  const withoutBrand = (() => { const next = new URLSearchParams(params); next.delete('brand'); const rest = next.toString(); return rest ? `/shop?${rest}` : '/shop'; })();
+
+  // A category and what is directly inside it. It is open while it is on the way to the
+  // category being looked at, unless its + / − was used: then that choice stands.
+  const branch = (node, level) => {
+    const hasInside = node.children.length > 0;
+    const open = hasInside && (node.id in toggled ? toggled[node.id] : path.includes(node));
+    return (
+      <Box key={node.id}>
+        <CategoryLine level={level} to={`/shop?category=${node.slug}`} label={node.name} active={node === current} onPick={closeDrawer}
+          open={open} onToggle={hasInside ? () => setToggled({ ...toggled, [node.id]: !open }) : undefined} />
+        <Collapse in={open} unmountOnExit>
+          {node.children.map((child) => branch(child, level + 1))}
+        </Collapse>
+      </Box>
+    );
+  };
+
+  function setSort(value) {
+    const next = new URLSearchParams(params);
+    next.set('sort', value);
+    setParams(next);
+  }
+
+  const closeDrawer = () => setDrawer(false);
+  const filters = (
+    <Box data-filters>
+      <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', px: 2, py: 1.5 }}>
+        <Typography variant="h2" sx={{ fontSize: '1.15rem' }}>Filters</Typography>
+        {active > 0 && <Button size="small" onClick={clear} sx={{ mr: -1 }}>Clear all</Button>}
+      </Stack>
+
+      <FilterSection title="Categories">
+        <CategoryLine to="/shop" label="All products" active={!category && !q && !brand} onPick={closeDrawer} />
+        {categories.map((c) => branch(c, 0))}
+      </FilterSection>
+
+      {/* Brands among the products shown. Opened through a brand link, the brand is already fixed. */}
+      {!brand && listBrands.length > 0 && (
+        <FilterSection title="Brands">
+          {listBrands.length > 8 && (
+            <TextField value={brandSearch} onChange={(event) => setBrandSearch(event.target.value)} placeholder="Search brands" sx={{ mb: 1 }} slotProps={{ htmlInput: { 'aria-label': 'Search brands' } }} />
+          )}
+          <Box sx={{ maxHeight: 216, overflowY: 'auto', scrollbarWidth: 'thin' }}>
+            {listBrands.filter(([name]) => name.toLowerCase().includes(brandSearch.trim().toLowerCase())).map(([name, count]) => (
+              <FormControlLabel key={name} sx={{ display: 'flex', ml: -0.75, mr: 0 }} data-filter-brand={name}
+                label={<Box component="span" sx={{ fontSize: '.92rem' }}>{name} <Box component="span" sx={{ color: 'text.secondary' }}>({count})</Box></Box>}
+                control={<Checkbox size="small" checked={picked.includes(name)} onChange={() => toggleBrand(name)} sx={{ py: 0.5 }} />} />
+            ))}
+          </Box>
+        </FilterSection>
+      )}
+
+      <FilterSection title="Price">
+        <Box sx={{ px: 1 }}>
+          <Slider value={range} min={0} max={top} step={top > 200 ? 10 : 1} disableSwap onChange={(event, value) => setPrice(value)}
+            getAriaLabel={(index) => (index === 0 ? 'Lowest price' : 'Highest price')} valueLabelDisplay="auto" valueLabelFormat={(value) => money(value * 100)} />
+        </Box>
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+          <Box data-price-from sx={{ flex: 1, px: 1.25, py: 0.75, borderRadius: 2, border: 1, borderColor: 'divider', fontWeight: 600, fontSize: '.9rem' }}>{money(range[0] * 100)}</Box>
+          <Typography color="text.secondary">to</Typography>
+          <Box data-price-to sx={{ flex: 1, px: 1.25, py: 0.75, borderRadius: 2, border: 1, borderColor: 'divider', fontWeight: 600, fontSize: '.9rem' }}>{money(range[1] * 100)}</Box>
+        </Stack>
+      </FilterSection>
+
+      <FilterSection title="Availability">
+        <FormControlLabel label="In stock only" sx={{ ml: -0.75 }}
+          control={<Checkbox name="in_stock" size="small" checked={inStock} onChange={(event) => setInStock(event.target.checked)} />} />
+      </FilterSection>
+
+      <FilterSection title="Offers">
+        <FormControlLabel label="On offer only" sx={{ ml: -0.75 }}
+          control={<Checkbox name="on_offer" size="small" checked={onOffer} onChange={(event) => setOnOffer(event.target.checked)} />} />
+      </FilterSection>
+    </Box>
+  );
+
+  return (
+    <Box sx={{ display: 'grid', gap: flat ? 5 : 3, alignItems: 'start', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: '264px minmax(0, 1fr)' } }}>
+      {/* Computers: the filters stay at the side */}
+      <Box component="aside" aria-label="Filters" sx={{ ...(flat ? FLAT_ASIDE : { ...panel, borderRadius: 4 }), overflow: 'hidden', display: { xs: 'none', md: 'block' }, position: 'sticky', top: 150, maxHeight: 'calc(100vh - 170px)', overflowY: 'auto' }}>
+        {filters}
+      </Box>
+      {/* Phones and tablets: the same filters slide in */}
+      <Drawer anchor="left" open={drawer} onClose={closeDrawer} sx={{ display: { md: 'none' }, '& .MuiDrawer-paper': { width: 300, maxWidth: '88vw' } }}>
+        <Stack direction="row" sx={{ justifyContent: 'flex-end', px: 1, pt: 1 }}><IconButton aria-label="Close filters" onClick={closeDrawer}><CloseIcon /></IconButton></Stack>
+        {filters}
+        <Box sx={{ p: 2 }}><Button variant="contained" fullWidth onClick={closeDrawer}>Show {visible.length} product{visible.length === 1 ? '' : 's'}</Button></Box>
+      </Drawer>
+
+      <Box sx={{ minWidth: 0 }}>
+        <Stack direction="row" data-shop-head sx={{ ...(flat ? FLAT_HEAD : { ...panel, borderRadius: 4, px: { xs: 2, sm: 2.5 }, py: 1.75, mb: 2.5 }), alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', columnGap: 2, rowGap: 1.5 }}>
+          <Box sx={{ minWidth: 0 }}>
+            <Typography variant="h1" sx={{ fontSize: flat ? { xs: '1.9rem', md: '2.6rem' } : { xs: '1.35rem', md: '1.6rem' }, overflowWrap: 'anywhere' }}>{title}</Typography>
+            <Typography variant="body2" color="text.secondary" data-shop-count>
+              {list ? `${visible.length} product${visible.length === 1 ? '' : 's'}${active ? ` of ${list.length}` : ''}` : 'Loading…'}
+              {path.length > 1 ? ` in ${path.slice(0, -1).map((c) => c.name).join(' › ')}` : ''}
+            </Typography>
+            {brand && <Chip size="small" color="primary" variant="outlined" label={`Brand: ${brand}`} data-brand-chip component={RouterLink} to={withoutBrand} clickable onDelete={() => {}} deleteIcon={<CloseIcon />} sx={{ mt: 0.75 }} />}
+          </Box>
+          <Stack direction="row" spacing={1.25} sx={{ alignItems: 'center' }}>
+            <Badge badgeContent={active} color="secondary" sx={{ display: { md: 'none' } }}>
+              <Button variant="outlined" startIcon={<TuneIcon />} onClick={() => setDrawer(true)} data-open-filters>Filters</Button>
+            </Badge>
+            <TextField select label="Sort by" value={sort} onChange={(e) => setSort(e.target.value)} fullWidth={false} sx={{ minWidth: { xs: 150, sm: 190 } }}>
+              {SORTS.map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
+            </TextField>
+          </Stack>
+        </Stack>
+
+        <Stack sx={{ minHeight: { xs: 260, md: 380 } }}>
+          {error && <ErrorAlert>{error.message}</ErrorAlert>}
+          {/* Placeholders only on the very first load; after that the old list stays until the new one is ready */}
+          {!list && !error && <ProductGridSkeleton count={6} columns={3} />}
+          {list && (
+            <Box key={shown.id} aria-busy={switching}
+              sx={{ animation: `settle .45s ${ease}`, transition: 'opacity .2s, filter .2s', opacity: switching ? 0.45 : 1, filter: switching ? 'saturate(.6)' : 'none', pointerEvents: switching ? 'none' : 'auto' }}>
+              {list.length === 0 && <EmptyState icon={<SearchOffIcon />} text="No products found." to="/shop" action="View all products" />}
+              {list.length > 0 && visible.length === 0 && (
+                <Stack sx={{ alignItems: 'center' }}>
+                  <EmptyState icon={<SearchOffIcon />} text="No products match these filters." />
+                  <Button variant="contained" onClick={clear} sx={{ mt: -4 }}>Clear filters</Button>
+                </Stack>
+              )}
+              {visible.length > 0 && <ProductGrid products={visible} reveal={false} columns={3} />}
+            </Box>
+          )}
+        </Stack>
+      </Box>
+    </Box>
+  );
+}

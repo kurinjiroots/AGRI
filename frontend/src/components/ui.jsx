@@ -1,0 +1,149 @@
+// Small building blocks shared by the storefront and the admin panel
+import { useSelector } from 'react-redux';
+import { Link as RouterLink } from 'react-router';
+import Alert from '@mui/material/Alert';
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import Chip from '@mui/material/Chip';
+import Divider from '@mui/material/Divider';
+import Paper from '@mui/material/Paper';
+import Stack from '@mui/material/Stack';
+import TableContainer from '@mui/material/TableContainer';
+import Typography from '@mui/material/Typography';
+import { panel } from '../theme.js';
+import { formatMoney, STATUS_LABELS } from '../utils/format.js';
+import { brand } from '../brand.js';
+
+export { Loading } from './Loader.jsx';
+
+export const ErrorAlert = ({ children, sx }) => <Alert severity="error" sx={{ mb: 2, ...sx }}>{children}</Alert>;
+
+// Bordered white box
+export function Panel({ children, sx, ...props }) {
+  return <Paper sx={{ ...panel, p: { xs: 2, sm: 3 }, ...sx }} {...props}>{children}</Paper>;
+}
+
+// Wraps a <Table>; wide tables scroll sideways on small screens instead of breaking the page
+export function TablePanel({ children }) {
+  return <TableContainer component={Paper} sx={{ ...panel, '& tbody tr:last-child td': { borderBottom: 0 } }}>{children}</TableContainer>;
+}
+
+// Page title with an optional action on the right
+export function PageHeader({ title, action, subtitle }) {
+  return (
+    <Stack direction="row" spacing={2} sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', rowGap: 1, mb: 2.5 }}>
+      <Box>
+        <Typography variant="h1">{title}</Typography>
+        {subtitle && <Typography color="text.secondary" sx={{ mt: 0.5 }}>{subtitle}</Typography>}
+      </Box>
+      {action}
+    </Stack>
+  );
+}
+
+// The top of a section inside a panel: an icon tile, the title with a line of help, and an optional action
+export function SectionHead({ icon, title, text, action }) {
+  return (
+    <Stack direction="row" spacing={2} data-section-head
+      sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', rowGap: 1.5, mb: 3, pb: 2.5, borderBottom: 1, borderColor: 'divider' }}>
+      <Stack direction="row" spacing={1.75} sx={{ alignItems: 'center', minWidth: 0 }}>
+        {icon && (
+          <Box sx={{ display: 'grid', placeItems: 'center', width: 48, height: 48, borderRadius: 3, flexShrink: 0, color: '#fff', background: `linear-gradient(135deg, ${brand.primary.main}, ${brand.primary.light})`, boxShadow: `0 8px 18px rgba(${brand.rgb.primary},.28)`, '& svg': { fontSize: 26 } }}>
+            {icon}
+          </Box>
+        )}
+        <Box sx={{ minWidth: 0 }}>
+          <Typography variant="h2">{title}</Typography>
+          {text && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25 }}>{text}</Typography>}
+        </Box>
+      </Stack>
+      {action}
+    </Stack>
+  );
+}
+
+export function EmptyState({ icon, title, text, to, action }) {
+  return (
+    <Stack spacing={1.5} sx={{ alignItems: 'center', textAlign: 'center', py: { xs: 6, md: 9 }, px: 2 }}>
+      {icon && (
+        <Box sx={{ display: 'grid', placeItems: 'center', width: 104, height: 104, borderRadius: '50%', bgcolor: brand.tint, color: 'primary.light', animation: 'float 6s ease-in-out infinite', '& svg': { fontSize: 52 } }}>
+          {icon}
+        </Box>
+      )}
+      {title && <Typography variant="h1">{title}</Typography>}
+      {text && <Typography color="text.secondary">{text}</Typography>}
+      {to && <Button component={RouterLink} to={to} variant="contained" size="large" sx={{ mt: 1 }}>{action}</Button>}
+    </Stack>
+  );
+}
+
+const STATUS_COLORS = { awaiting_payment: 'default', processing: 'warning', shipped: 'info', delivered: 'success', cancelled: 'error' };
+
+export const StatusChip = ({ status }) => <Chip size="small" color={STATUS_COLORS[status] || 'default'} label={STATUS_LABELS[status] || status} />;
+
+export const PaymentChip = ({ order }) => (order.payment_status === 'paid'
+  ? <Chip size="small" color="success" variant="outlined" label="Paid" />
+  : <Chip size="small" variant="outlined" label="Not paid" />);
+
+// Label on the left, value on the right
+export function Row({ label, children, strong }) {
+  return (
+    <Stack direction="row" spacing={2} sx={{ justifyContent: 'space-between', py: 0.75, fontWeight: strong ? 700 : 400, fontSize: strong ? '1.1rem' : 'inherit' }}>
+      <Box component="span" sx={{ color: strong ? 'text.primary' : 'text.secondary' }}>{label}</Box>
+      <Box component="span" sx={{ textAlign: 'right', wordBreak: 'break-word' }}>{children}</Box>
+    </Stack>
+  );
+}
+
+// Subtotal, delivery and total. Works for a priced cart and for an order.
+export function Totals({ of, currency }) {
+  const money = (minor) => formatMoney(minor, currency);
+  return (
+    <Box>
+      <Row label="Subtotal">{money(of.subtotal)}</Row>
+      {/* Tax charged on top of the listed prices is a line of its own… */}
+      {of.tax > 0 && !of.tax_inclusive && <Row label={of.tax_label || 'Tax'}><span data-tax="added">{money(of.tax)}</span></Row>}
+      <Row label="Delivery">
+        <span data-shipping>
+          {of.shipping === null || of.shipping === undefined
+            ? (of.delivery?.serviceable === false ? 'Not available' : 'Worked out at checkout')
+            : of.shipping > 0 ? money(of.shipping) : 'Free'}
+        </span>
+      </Row>
+      <Divider sx={{ my: 1 }} />
+      <Row label={of.shipping === null ? 'Total before delivery' : 'Total'} strong>{money(of.total)}</Row>
+      {/* …and tax already inside the prices is mentioned under the total */}
+      {of.tax > 0 && !!of.tax_inclusive && (
+        <Typography variant="body2" color="text.secondary" data-tax="included" sx={{ textAlign: 'right' }}>Includes {of.tax_label || 'tax'} of {money(of.tax)}</Typography>
+      )}
+    </Box>
+  );
+}
+
+// The lines of an order with its totals
+export function OrderItems({ order }) {
+  const money = (minor) => formatMoney(minor, order.currency);
+  const storeName = useSelector((state) => state.store.settings.store_name);
+  const mixed = order.items.some((item) => item.seller_id);
+  return (
+    <Box>
+      {order.items.map((item) => (
+        <Stack key={item.id} direction="row" spacing={2} sx={{ justifyContent: 'space-between', py: 1.25, borderBottom: 1, borderColor: 'divider' }}>
+          <Box component="span" sx={{ minWidth: 0 }}>
+            {item.quantity} × {item.name}
+            {item.unit && <Typography component="span" color="text.secondary"> ({item.unit})</Typography>}
+            {/* With sellers involved, each line says who sends it and how far it has got */}
+            {mixed && (
+              <Typography component="span" variant="body2" color="text.secondary" data-line-seller sx={{ display: 'block' }}>
+                Sold by {item.seller_name || storeName}
+                {order.payment_status === 'paid' && order.status !== 'cancelled' && <> · <Box component="span" sx={{ fontWeight: 600, color: item.status === 'delivered' ? 'success.main' : item.status === 'shipped' ? 'info.main' : 'text.secondary' }}>{STATUS_LABELS[item.status] || item.status}</Box></>}
+              </Typography>
+            )}
+          </Box>
+          <Box component="span" sx={{ whiteSpace: 'nowrap' }}>{money(item.price * item.quantity)}</Box>
+        </Stack>
+      ))}
+      <Box sx={{ mt: 1.5 }}><Totals of={order} currency={order.currency} /></Box>
+    </Box>
+  );
+}

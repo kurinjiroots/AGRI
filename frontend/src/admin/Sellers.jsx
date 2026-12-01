@@ -1,0 +1,373 @@
+// Sellers, from the store's side: who may sell, at what commission, and what they are owed
+import { useState } from 'react';
+import { useDispatch, useSelector } from 'react-redux';
+import { Link as RouterLink, useParams } from 'react-router';
+import Alert from '@mui/material/Alert';
+import Avatar from '@mui/material/Avatar';
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import Chip from '@mui/material/Chip';
+import Dialog from '@mui/material/Dialog';
+import DialogActions from '@mui/material/DialogActions';
+import DialogContent from '@mui/material/DialogContent';
+import DialogTitle from '@mui/material/DialogTitle';
+import FormControlLabel from '@mui/material/FormControlLabel';
+import Link from '@mui/material/Link';
+import Stack from '@mui/material/Stack';
+import Switch from '@mui/material/Switch';
+import Table from '@mui/material/Table';
+import TableBody from '@mui/material/TableBody';
+import TableCell from '@mui/material/TableCell';
+import TableHead from '@mui/material/TableHead';
+import TableRow from '@mui/material/TableRow';
+import TextField from '@mui/material/TextField';
+import Typography from '@mui/material/Typography';
+import AddIcon from '@mui/icons-material/Add';
+import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
+import EmailOutlinedIcon from '@mui/icons-material/EmailOutlined';
+import PaymentsOutlinedIcon from '@mui/icons-material/PaymentsOutlined';
+import PercentOutlinedIcon from '@mui/icons-material/PercentOutlined';
+import PhoneOutlinedIcon from '@mui/icons-material/PhoneOutlined';
+import SavingsOutlinedIcon from '@mui/icons-material/SavingsOutlined';
+import ShoppingBagOutlinedIcon from '@mui/icons-material/ShoppingBagOutlined';
+import { useLoad, useMoney } from '../hooks.js';
+import { fetchSellerDetail, fetchSellers, recordPayout, saveSeller, setSellerApproval } from '../slices/adminSellerSlice.js';
+import { confirmAction, notifyError, notifySuccess } from '../utils/alerts.js';
+import { formatDate } from '../utils/format.js';
+import { ErrorAlert, Loading, PageHeader, Panel, TablePanel } from '../components/ui.jsx';
+import { StatCard } from './Dashboard.jsx';
+import { BackLink } from './Products.jsx';
+import { AdminEmpty, NoMatches, Pager, TableToolbar, useTable } from './tableTools.jsx';
+import { currentStore, siteUrl, storeLabel, switchAdminStore } from '../site.js';
+import { brand } from '../brand.js';
+
+const initial = (name) => name.trim().charAt(0).toUpperCase();
+const formGrid = { display: 'grid', gap: 2.25, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, '& .wide': { gridColumn: { sm: '1 / -1' } } };
+const EMPTY = { name: '', contact_name: '', email: '', phone: '', address: '', gstin: '', commission_rate: '', password: '', active: true };
+
+// Add a seller, or change one. `seller` is the one being edited, or null for a new one.
+function SellerDialog({ open, seller, usual, onClose }) {
+  return (
+    <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm" scroll="body">
+      {open && <SellerForm seller={seller} usual={usual} onClose={onClose} />}
+    </Dialog>
+  );
+}
+
+function SellerForm({ seller, usual, onClose }) {
+  const dispatch = useDispatch();
+  const [form, setForm] = useState(() => (seller
+    ? { ...EMPTY, ...Object.fromEntries(Object.keys(EMPTY).map((key) => [key, seller[key] ?? EMPTY[key]])), commission_rate: seller.commission_rate === null ? '' : String(seller.commission_rate), password: '', active: !!seller.active }
+    : EMPTY));
+  const [errors, setErrors] = useState({});
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const update = (event) => {
+    const { name, type, checked, value } = event.target;
+    setForm({ ...form, [name]: type === 'checkbox' ? checked : value });
+  };
+
+  async function submit(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    setErrors({});
+    try {
+      await dispatch(saveSeller({ id: seller?.id, ...form })).unwrap();
+      notifySuccess(seller ? 'Seller saved' : 'Seller added');
+      onClose();
+    } catch (err) {
+      setErrors(err.data?.errors || {});
+      setError(err.message);
+      setBusy(false);
+    }
+  }
+
+  const field = (name, label, props) => (
+    <TextField name={name} label={label} size="medium" value={form[name]} onChange={update} error={!!errors[name]} helperText={errors[name]} {...props} />
+  );
+
+  return (
+    <Box component="form" onSubmit={submit} noValidate data-seller-form>
+      <DialogTitle>{seller ? 'Edit seller' : 'Add a seller'}</DialogTitle>
+      <DialogContent>
+        <Box sx={{ ...formGrid, pt: 1 }}>
+          {error && <ErrorAlert sx={{ mb: 0, gridColumn: '1 / -1' }}>{error}</ErrorAlert>}
+          {field('name', 'Business name', { required: true, className: 'wide', helperText: errors.name || 'Shown to shoppers as "Sold by …"' })}
+          {field('contact_name', 'Contact person')}
+          {field('phone', 'Phone', { type: 'tel' })}
+          {field('email', 'Email', { required: true, type: 'email', helperText: errors.email || 'The seller signs in with this' })}
+          {field('password', seller ? 'New password' : 'Password', {
+            required: !seller, type: 'text', autoComplete: 'off',
+            helperText: errors.password || (seller ? 'Leave empty to keep the current password' : 'At least 8 characters. Pass it on to the seller.'),
+          })}
+          {field('address', 'Business address', { className: 'wide', multiline: true, minRows: 2 })}
+          {field('gstin', 'GSTIN')}
+          {field('commission_rate', 'Commission (%)', { placeholder: `Store's usual: ${usual}%`, helperText: errors.commission_rate || `Leave empty to use the store's usual ${usual}%`, slotProps: { htmlInput: { inputMode: 'decimal' } } })}
+          {seller && (
+            <FormControlLabel className="wide" label="May sell: products show in the store and the seller can sign in"
+              control={<Switch name="active" checked={form.active} onChange={update} />} />
+          )}
+        </Box>
+      </DialogContent>
+      <DialogActions sx={{ px: 3, pb: 2.5 }}>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button type="submit" variant="contained" disabled={busy}>{seller ? 'Save seller' : 'Add seller'}</Button>
+      </DialogActions>
+    </Box>
+  );
+}
+
+// Where a seller stands: waiting for the store, turned down, switched off, or selling
+function SellerStatus({ seller }) {
+  if (seller.approval === 'pending') return <Chip size="small" color="warning" label="Waiting for approval" data-seller-status="pending" />;
+  if (seller.approval === 'rejected') return <Chip size="small" color="error" variant="outlined" label="Rejected" data-seller-status="rejected" />;
+  return seller.active
+    ? <Chip size="small" color="success" variant="outlined" label="Selling" data-seller-status="selling" />
+    : <Chip size="small" label="Switched off" data-seller-status="off" />;
+}
+
+// Approve or reject a seller who signed up on the site
+function useSellerApproval() {
+  const dispatch = useDispatch();
+  return async (seller, approval) => {
+    if (approval === 'rejected' && !(await confirmAction({ title: `Reject "${seller.name}"?`, text: 'They will not be able to sign in or sell. You can approve them later if you change your mind.', confirmText: 'Reject seller' }))) return;
+    try {
+      await dispatch(setSellerApproval({ id: seller.id, approval })).unwrap();
+      notifySuccess(approval === 'approved' ? `${seller.name} can now sign in and sell` : 'Seller rejected');
+    } catch (err) {
+      notifyError(err.message);
+    }
+  };
+}
+
+export function SellerList() {
+  const money = useMoney();
+  const { data, error } = useLoad(fetchSellers, (state) => state.adminSellers.list);
+  const [editing, setEditing] = useState(undefined); // undefined = closed, null = a new seller
+  const decide = useSellerApproval();
+  const sellers = data?.sellers;
+  const waiting = (sellers || []).filter((s) => s.approval === 'pending').length;
+  const table = useTable(sellers, { text: (s) => `${s.name} ${s.contact_name} ${s.email} ${s.phone}` });
+
+  return (
+    <>
+      <PageHeader title="Sellers" subtitle="Businesses that sell their own products through the store" action={(
+        <Button variant="contained" startIcon={<AddIcon />} onClick={() => setEditing(null)} data-add-seller>Add seller</Button>
+      )} />
+      <Alert severity="info" sx={{ mb: 2.5 }}>
+        Sellers sign in at <Link href={siteUrl('seller')} target="_blank" rel="noreferrer"><b>{siteUrl('seller').replace(/^https?:\/\//, '')}</b></Link>. A business can also apply there (<Link href={siteUrl('seller', '/register')} target="_blank" rel="noreferrer"><b>Sell with us</b></Link>) and can sign in once you approve it here. A seller chooses the shop each product is sold in, Agro or Hills; it shows there once you approve it under that shop's Products.
+      </Alert>
+      {waiting > 0 && <Alert severity="warning" sx={{ mb: 2.5 }} data-sellers-waiting>{waiting} seller{waiting === 1 ? ' has' : 's have'} applied and {waiting === 1 ? 'is' : 'are'} waiting for your approval.</Alert>}
+      {error && <ErrorAlert>{error.message}</ErrorAlert>}
+      {!sellers && !error && <Loading />}
+      {sellers && sellers.length === 0 && <AdminEmpty title="No sellers yet" text="Add the first one, or wait for a business to apply through Sell with us." />}
+      {sellers && sellers.length > 0 && (
+        <TablePanel>
+          <TableToolbar {...table.search} placeholder="Search by business, contact, email or phone…" />
+          {table.filtered.length === 0 && <NoMatches onClear={() => table.setQuery('')} />}
+          <Table sx={{ display: table.filtered.length === 0 ? 'none' : 'table' }}>
+            <TableHead>
+              <TableRow>
+                <TableCell>Seller</TableCell><TableCell align="right">Products</TableCell><TableCell align="right">Sales</TableCell>
+                <TableCell align="right">Commission</TableCell><TableCell align="right">Owed now</TableCell><TableCell>Status</TableCell><TableCell />
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {table.visible.map((s) => (
+                <TableRow key={s.id} hover data-seller-row={s.id}>
+                  <TableCell>
+                    <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', minWidth: 220 }}>
+                      <Avatar sx={{ bgcolor: 'primary.main', width: 38, height: 38 }}>{initial(s.name)}</Avatar>
+                      <Box sx={{ minWidth: 0 }}>
+                        <Link component={RouterLink} to={`/sellers/${s.id}`} underline="hover" sx={{ fontWeight: 600 }}>{s.name}</Link>
+                        <Typography variant="body2" color="text.secondary" sx={{ wordBreak: 'break-all' }}>{s.email}</Typography>
+                      </Box>
+                    </Stack>
+                  </TableCell>
+                  <TableCell align="right">
+                    {s.products}
+                    {s.pendingProducts > 0 && <Typography variant="body2"><Link component={RouterLink} to="/products?show=pending" underline="hover" color="warning.dark">{s.pendingProducts} to approve</Link></Typography>}
+                  </TableCell>
+                  <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{money(s.money.sales)}</TableCell>
+                  <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                    {money(s.money.commission)}
+                    <Typography variant="body2" color="text.secondary">{s.commission_rate === null ? `${data.commission}% (usual)` : `${s.commission_rate}%`}</Typography>
+                  </TableCell>
+                  <TableCell align="right" sx={{ whiteSpace: 'nowrap', fontWeight: 700, color: s.money.due > 0 ? 'warning.dark' : 'inherit' }}>{money(s.money.due)}</TableCell>
+                  <TableCell><SellerStatus seller={s} /></TableCell>
+                  <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                    {s.approval === 'pending' && (
+                      <>
+                        <Button size="small" variant="contained" onClick={() => decide(s, 'approved')} sx={{ mr: 0.75 }}>Approve</Button>
+                        <Button size="small" color="error" onClick={() => decide(s, 'rejected')} sx={{ mr: 0.75 }}>Reject</Button>
+                      </>
+                    )}
+                    {s.approval === 'rejected' && <Button size="small" onClick={() => decide(s, 'approved')} sx={{ mr: 0.75 }}>Approve after all</Button>}
+                    <Button size="small" startIcon={<EditOutlinedIcon />} onClick={() => setEditing(s)}>Edit</Button>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+          <Pager {...table.pager} />
+        </TablePanel>
+      )}
+      <SellerDialog open={editing !== undefined} seller={editing || null} usual={data?.commission ?? 0} onClose={() => setEditing(undefined)} />
+    </>
+  );
+}
+
+// Records money the store has paid to the seller outside the site (bank transfer, UPI, cash)
+function PayoutForm({ seller }) {
+  const dispatch = useDispatch();
+  const money = useMoney();
+  const [amount, setAmount] = useState((seller.money.due / 100).toFixed(2));
+  const [note, setNote] = useState('');
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  async function submit(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const after = await dispatch(recordPayout({ id: seller.id, amount, note })).unwrap();
+      notifySuccess('Payout recorded');
+      setAmount((after.money.due / 100).toFixed(2));
+      setNote('');
+    } catch (err) {
+      setError(err.message);
+    }
+    setBusy(false);
+  }
+
+  if (seller.money.due <= 0) return <Typography color="text.secondary">Nothing is owed right now. Earnings become due when the seller's items are delivered.</Typography>;
+  return (
+    <Box component="form" onSubmit={submit} noValidate data-payout-form>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+        {money(seller.money.due)} is owed. Pay the seller yourself, then record it here so both of you can see it.
+      </Typography>
+      <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: '180px 1fr auto' }, alignItems: 'start' }}>
+        <TextField name="amount" label="Amount paid" value={amount} onChange={(event) => setAmount(event.target.value)} error={!!error} helperText={error} slotProps={{ htmlInput: { inputMode: 'decimal' } }} />
+        <TextField name="note" label="Note (optional)" value={note} onChange={(event) => setNote(event.target.value)} placeholder="e.g. Bank transfer, ref 4821" />
+        <Button type="submit" variant="contained" disabled={busy} sx={{ height: 40, whiteSpace: 'nowrap' }}>Record payout</Button>
+      </Box>
+    </Box>
+  );
+}
+
+const APPROVAL = { approved: ['In the store', 'success'], pending: ['Waiting for approval', 'warning'], rejected: ['Rejected', 'error'] };
+
+export function SellerDetail() {
+  const { id } = useParams();
+  const money = useMoney();
+  const { data: seller, error, reload } = useLoad(fetchSellerDetail, (state) => state.adminSellers.detail, id);
+  const [editing, setEditing] = useState(false);
+  const decide = useSellerApproval();
+  const productTable = useTable(seller?.products);
+  const payoutTable = useTable(seller?.payouts, { pageSize: 5 });
+  const usual = useSelector((state) => state.store.settings.commission_rate) ?? 0;
+
+  if (error) return <ErrorAlert>{error.message}</ErrorAlert>;
+  if (!seller) return <Loading />;
+
+  return (
+    <Stack spacing={2.5}>
+      <Box><BackLink to="/sellers">Sellers</BackLink></Box>
+
+      <Panel data-seller-header>
+        <Stack direction={{ xs: 'column', md: 'row' }} spacing={2.5} sx={{ alignItems: { md: 'center' }, justifyContent: 'space-between' }}>
+          <Stack direction="row" spacing={2} sx={{ alignItems: 'center', minWidth: 0 }}>
+            <Avatar sx={{ width: 60, height: 60, fontSize: '1.5rem', fontWeight: 700, flexShrink: 0, background: `linear-gradient(135deg, ${brand.primary.main}, ${brand.primary.light})` }}>{initial(seller.name)}</Avatar>
+            <Box sx={{ minWidth: 0 }}>
+              <Stack direction="row" sx={{ alignItems: 'center', flexWrap: 'wrap', columnGap: 1.25, rowGap: 0.5 }}>
+                <Typography variant="h1" sx={{ overflowWrap: 'anywhere' }}>{seller.name}</Typography>
+                <SellerStatus seller={seller} />
+              </Stack>
+              <Typography color="text.secondary">
+                {[seller.contact_name, `Seller since ${formatDate(seller.created_at)}`, seller.gstin && `GSTIN ${seller.gstin}`].filter(Boolean).join(' · ')}
+              </Typography>
+            </Box>
+          </Stack>
+          <Stack direction={{ xs: 'column', sm: 'row' }} sx={{ gap: { xs: 1, sm: 2.5 }, alignItems: { sm: 'center' }, flexWrap: 'wrap', '& svg': { fontSize: 20, color: 'text.secondary' } }}>
+            <Stack direction="row" spacing={1} sx={{ alignItems: 'center', minWidth: 0 }}><EmailOutlinedIcon /> <Link href={`mailto:${seller.email}`} underline="hover" sx={{ overflowWrap: 'anywhere' }}>{seller.email}</Link></Stack>
+            {seller.phone && <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}><PhoneOutlinedIcon /> <Link href={`tel:${seller.phone}`} underline="hover">{seller.phone}</Link></Stack>}
+            {seller.approval !== 'approved' && <Button variant="contained" onClick={() => decide(seller, 'approved')}>Approve</Button>}
+            {seller.approval === 'pending' && <Button color="error" onClick={() => decide(seller, 'rejected')}>Reject</Button>}
+            <Button variant="outlined" startIcon={<EditOutlinedIcon sx={{ color: 'inherit !important' }} />} onClick={() => setEditing(true)}>Edit</Button>
+          </Stack>
+        </Stack>
+      </Panel>
+
+      <Box sx={{ display: 'grid', gap: 2.5, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(4, minmax(0, 1fr))' } }}>
+        <StatCard icon={<ShoppingBagOutlinedIcon />} label="Sales" value={money(seller.money.sales)} color="#2563eb" />
+        <StatCard icon={<PercentOutlinedIcon />} label={`Store commission (${seller.commission}%)`} value={money(seller.money.commission)} color="#7c3aed" />
+        <StatCard icon={<SavingsOutlinedIcon />} label="Owed now" value={money(seller.money.due)} color="#d97706" />
+        <StatCard icon={<PaymentsOutlinedIcon />} label="Paid out so far" value={money(seller.money.paid)} />
+      </Box>
+
+      <Panel>
+        <Typography variant="h2" sx={{ mb: 1 }}>Record a payout</Typography>
+        <PayoutForm key={seller.money.due} seller={seller} />
+        {seller.money.pending > 0 && <Typography variant="body2" color="text.secondary" sx={{ mt: 1.5 }}>A further {money(seller.money.pending)} will be owed once items on the way are delivered.</Typography>}
+      </Panel>
+
+      <Box>
+        <Typography variant="h2" sx={{ mb: 1.5 }}>Payouts {seller.payouts.length > 0 && <Box component="span" sx={{ color: 'text.secondary', fontWeight: 400 }}>({seller.payouts.length})</Box>}</Typography>
+        {seller.payouts.length === 0 ? <Panel><Typography color="text.secondary">No payouts recorded yet.</Typography></Panel> : (
+          <TablePanel>
+            <Table>
+              <TableHead><TableRow><TableCell>Date</TableCell><TableCell>Note</TableCell><TableCell align="right">Amount</TableCell></TableRow></TableHead>
+              <TableBody>
+                {payoutTable.visible.map((p) => (
+                  <TableRow key={p.id} data-payout-row>
+                    <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(p.created_at)}</TableCell>
+                    <TableCell>{p.note || <Typography component="span" color="text.secondary">—</Typography>}</TableCell>
+                    <TableCell align="right" sx={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{money(p.amount)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+            <Pager {...payoutTable.pager} />
+          </TablePanel>
+        )}
+      </Box>
+
+      <Box>
+        <Typography variant="h2" sx={{ mb: 1.5 }}>Products {seller.products.length > 0 && <Box component="span" sx={{ color: 'text.secondary', fontWeight: 400 }}>({seller.products.length})</Box>}</Typography>
+        {seller.products.length === 0 ? <Panel><Typography color="text.secondary">This seller has not added a product yet.</Typography></Panel> : (
+          <TablePanel>
+            <TableToolbar {...productTable.search} placeholder="Search this seller's products…" />
+            {productTable.filtered.length === 0 && <NoMatches onClear={() => productTable.setQuery('')} />}
+            <Table sx={{ display: productTable.filtered.length === 0 ? 'none' : 'table' }}>
+              <TableHead><TableRow><TableCell>Product</TableCell><TableCell>Shop</TableCell><TableCell>Status</TableCell><TableCell align="right">Price</TableCell><TableCell align="right">Stock</TableCell></TableRow></TableHead>
+              <TableBody>
+                {productTable.visible.map((p) => {
+                  const [label, color] = APPROVAL[p.approval] || [p.approval, 'default'];
+                  // A product of the other shop is edited with the panel switched to that shop
+                  const link = p.store && p.store !== currentStore()
+                    ? <Link href={`/products/${p.id}`} onClick={(event) => { event.preventDefault(); switchAdminStore(p.store, `/products/${p.id}`); }} underline="hover" sx={{ fontWeight: 600 }}>{p.name}</Link>
+                    : <Link component={RouterLink} to={`/products/${p.id}`} underline="hover" sx={{ fontWeight: 600 }}>{p.name}</Link>;
+                  return (
+                    <TableRow key={p.id} hover>
+                      <TableCell>{link}</TableCell>
+                      <TableCell>{storeLabel(p.store)}</TableCell>
+                      <TableCell><Chip size="small" color={color} variant={p.approval === 'pending' ? 'filled' : 'outlined'} label={p.approval === 'approved' && !p.active ? 'Hidden by the seller' : label} /></TableCell>
+                      <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{money(p.price)}</TableCell>
+                      <TableCell align="right">{p.stock}</TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+            <Pager {...productTable.pager} />
+          </TablePanel>
+        )}
+      </Box>
+
+      <SellerDialog open={editing} seller={seller} usual={usual} onClose={() => { setEditing(false); reload(); }} />
+    </Stack>
+  );
+}

@@ -1,0 +1,76 @@
+// /api/admin — everything except login and logout requires a signed-in admin
+const express = require('express');
+const { requireAdmin } = require('../middleware/auth');
+const { adminLoginLimiter } = require('../middleware/rateLimit');
+const { uploadImage, uploadImages } = require('../middleware/upload');
+const auth = require('../controllers/admin/authController');
+const dashboard = require('../controllers/admin/dashboardController');
+const products = require('../controllers/admin/productController');
+const categories = require('../controllers/admin/categoryController');
+const orders = require('../controllers/admin/orderController');
+const customers = require('../controllers/admin/customerController');
+const support = require('../controllers/admin/supportController');
+const sellers = require('../controllers/admin/sellerController');
+const banners = require('../controllers/admin/bannerController');
+const settings = require('../controllers/admin/settingsController');
+
+const router = express.Router();
+
+router.post('/login', adminLoginLimiter, auth.login);
+router.post('/logout', auth.logout);
+
+router.use(requireAdmin);
+
+router.get('/me', auth.me);
+router.put('/password', auth.changePassword);
+
+router.get('/dashboard', dashboard.show);
+router.get('/dashboard/period', dashboard.period);
+
+router.get('/products', products.list);
+router.get('/products/:id', products.show);
+router.post('/products', uploadImages, products.create);
+router.put('/products/:id', uploadImages, products.update);
+router.delete('/products/:id', products.remove);
+router.put('/products/:id/approval', products.setApproval);
+
+router.get('/sellers', sellers.list);
+router.post('/sellers', sellers.create);
+router.get('/sellers/:id', sellers.show);
+router.put('/sellers/:id', sellers.update);
+router.post('/sellers/:id/payouts', sellers.payout);
+router.put('/sellers/:id/approval', sellers.setApproval);
+
+router.get('/categories', categories.list);
+router.post('/categories', categories.create);
+router.put('/categories/:id', categories.rename);
+router.delete('/categories/:id', categories.remove);
+
+router.get('/orders', orders.list);
+router.get('/orders/counts', orders.counts);
+router.get('/orders/:id', orders.show);
+router.put('/orders/:id/status', orders.setStatus);
+router.post('/orders/:id/verify', orders.verifyPayment);
+router.post('/orders/:id/shipment', orders.createShipment);
+router.post('/orders/:id/shipment/awb', orders.assignAwb);
+router.get('/orders/:id/shipment/track', orders.trackShipment);
+
+router.get('/customers', customers.list);
+router.get('/customers/:id', customers.show);
+
+router.get('/support', support.list);
+router.get('/support/:id', support.show);
+router.post('/support/:id/messages', support.reply);
+router.put('/support/:id/status', support.setStatus);
+
+router.get('/settings', settings.show);
+router.put('/settings', settings.update);
+router.get('/shipping/status', settings.shippingStatus);
+
+router.get('/banners', banners.list);
+router.post('/banners', uploadImage, banners.create);
+router.put('/banners/order', banners.reorder);
+router.put('/banners/:id', uploadImage, banners.update);
+router.delete('/banners/:id', banners.remove);
+
+module.exports = router;

@@ -1,0 +1,453 @@
+import { useEffect, useState } from 'react';
+import { useDispatch, useSelector } from 'react-redux';
+import { Link as RouterLink, useParams, useSearchParams } from 'react-router';
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import Divider from '@mui/material/Divider';
+import IconButton from '@mui/material/IconButton';
+import Link from '@mui/material/Link';
+import Menu from '@mui/material/Menu';
+import MenuItem from '@mui/material/MenuItem';
+import Stack from '@mui/material/Stack';
+import Step from '@mui/material/Step';
+import StepLabel from '@mui/material/StepLabel';
+import Stepper from '@mui/material/Stepper';
+import Tab from '@mui/material/Tab';
+import Table from '@mui/material/Table';
+import TableBody from '@mui/material/TableBody';
+import TableCell from '@mui/material/TableCell';
+import TableHead from '@mui/material/TableHead';
+import TableRow from '@mui/material/TableRow';
+import Tabs from '@mui/material/Tabs';
+import Tooltip from '@mui/material/Tooltip';
+import Typography from '@mui/material/Typography';
+import PersonOutlinedIcon from '@mui/icons-material/PersonOutlined';
+import HourglassEmptyOutlinedIcon from '@mui/icons-material/HourglassEmptyOutlined';
+import Inventory2OutlinedIcon from '@mui/icons-material/Inventory2Outlined';
+import LocalShippingOutlinedIcon from '@mui/icons-material/LocalShippingOutlined';
+import TaskAltOutlinedIcon from '@mui/icons-material/TaskAltOutlined';
+import ReceiptLongOutlinedIcon from '@mui/icons-material/ReceiptLongOutlined';
+import MoreVertIcon from '@mui/icons-material/MoreVert';
+import { useLoad } from '../hooks.js';
+import { fetchDashboard } from '../slices/adminDashboardSlice.js';
+import { assignAwb, createShipment, fetchAdminOrder, fetchAdminOrders, setOrderStatus, verifyOrderPayment } from '../slices/adminOrderSlice.js';
+import { formatDate, formatMoney, STATUS_LABELS } from '../utils/format.js';
+import { AddressLines, billingOf, deliveryOf } from '../components/Address.jsx';
+import { Tracking } from '../components/Delivery.jsx';
+import * as adminService from '../services/adminService.js';
+import { ErrorAlert, Loading, OrderItems, PageHeader, Panel, PaymentChip, Row, StatusChip, TablePanel } from '../components/ui.jsx';
+import { confirmAction, notifyError, notifySuccess } from '../utils/alerts.js';
+import { BackLink } from './Products.jsx';
+import { AdminEmpty, NoMatches, Pager, TableToolbar, useTable } from './tableTools.jsx';
+import { admin as look, ease, panel } from '../theme.js';
+import { currentStore, siteUrl, storeLabel } from '../site.js';
+
+const FILTERS = [
+  ['paid', 'Paid'],
+  ['processing', 'Waiting to ship'],
+  ['shipped', 'Shipped'],
+  ['delivered', 'Delivered'],
+  ['unpaid', 'Unpaid'],
+  ['cancelled', 'Cancelled'],
+  ['all', 'All'],
+];
+
+// What comes next for a paid order, and what the button that does it is called
+const NEXT_STEP = { processing: ['shipped', 'Mark shipped'], shipped: ['delivered', 'Mark delivered'] };
+// The stages a paid order goes through, in order
+const STAGES = [['processing', 'Paid, to be packed'], ['shipped', 'Shipped'], ['delivered', 'Delivered']];
+
+// Moving an order from one status to another, used by the list and by the order page.
+// Cancelling asks first. Resolves to true when the status was changed.
+function useOrderStatus() {
+  const dispatch = useDispatch();
+  return async (order, status) => {
+    if (status === 'cancelled') {
+      const agreed = await confirmAction({
+        title: `Cancel order ${order.order_no}?`,
+        text: order.payment_status === 'paid'
+          ? 'Its items go back into stock. Refund the customer from your payment provider.'
+          : 'The customer has not paid for it. It will no longer be payable.',
+        confirmText: 'Cancel order',
+        cancelText: 'Keep order',
+      });
+      if (!agreed) return false;
+    }
+    try {
+      await dispatch(setOrderStatus({ id: order.id, status })).unwrap();
+      notifySuccess(`Order ${order.order_no}: ${STATUS_LABELS[status].toLowerCase()}`);
+      // The "waiting to ship" counts in the sidebar and top bar
+      dispatch(fetchDashboard());
+      return true;
+    } catch (err) {
+      notifyError(err.message);
+      return false;
+    }
+  };
+}
+
+// The buttons at the end of an order's row: the next step, plus a menu with everything else
+function OrderActions({ order, onChanged }) {
+  const dispatch = useDispatch();
+  const changeStatus = useOrderStatus();
+  const [anchor, setAnchor] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const paid = order.payment_status === 'paid';
+  const cancelled = order.status === 'cancelled';
+  const next = paid ? NEXT_STEP[order.status] : null;
+
+  async function change(status) {
+    setAnchor(null);
+    setBusy(true);
+    if (await changeStatus(order, status)) onChanged();
+    setBusy(false);
+  }
+
+  async function checkPayment() {
+    setAnchor(null);
+    setBusy(true);
+    try {
+      const updated = await dispatch(verifyOrderPayment(order.id)).unwrap();
+      if (updated.payment_status === 'paid') notifySuccess(`Order ${order.order_no} has been paid`);
+      else notifyError(`Order ${order.order_no} is still not paid`);
+      onChanged();
+    } catch (err) {
+      notifyError(err.message);
+    }
+    setBusy(false);
+  }
+
+  // Every other status a paid order can be put in, e.g. back to processing after a mistake
+  const others = paid ? ['processing', 'shipped', 'delivered'].filter((s) => s !== order.status && s !== next?.[0]) : [];
+
+  return (
+    <Stack direction="row" spacing={0.5} sx={{ justifyContent: 'flex-end', alignItems: 'center' }} data-order-actions={order.id}>
+      {next && <Button size="small" variant="contained" disabled={busy} onClick={() => change(next[0])} sx={{ whiteSpace: 'nowrap' }}>{next[1]}</Button>}
+      {!paid && !cancelled && <Button size="small" variant="outlined" disabled={busy} onClick={checkPayment} sx={{ whiteSpace: 'nowrap' }}>Check payment</Button>}
+      <Tooltip title="More actions">
+        <IconButton size="small" aria-label={`More actions for order ${order.id}`} disabled={busy} onClick={(event) => setAnchor(event.currentTarget)}><MoreVertIcon /></IconButton>
+      </Tooltip>
+      <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }}>
+        <MenuItem component={RouterLink} to={`/orders/${order.id}`}>View order</MenuItem>
+        {others.map((status) => <MenuItem key={status} onClick={() => change(status)}>Mark as {STATUS_LABELS[status].toLowerCase()}</MenuItem>)}
+        {!cancelled && <Divider />}
+        {!cancelled && <MenuItem onClick={() => change('cancelled')} sx={{ color: 'error.main' }}>Cancel order</MenuItem>}
+      </Menu>
+    </Stack>
+  );
+}
+
+// `toolbar`, `footer` and `empty` let the full orders list add its search box, page controls
+// and "nothing matches" note; the dashboard and customer pages show the plain table.
+// With `onChanged`, each row gets its processing buttons; it is called after a change.
+// `compact` is for narrow places: the date goes under the order number and the payment date is left out.
+export function OrderTable({ orders, toolbar, footer, empty, onChanged, compact = false }) {
+  return (
+    <TablePanel>
+      {toolbar}
+      {empty}
+      <Table sx={{ display: empty ? 'none' : 'table' }}>
+        <TableHead>
+          <TableRow>
+            <TableCell>Order</TableCell>{!compact && <TableCell>Date</TableCell>}<TableCell>Customer</TableCell>
+            <TableCell>Status</TableCell><TableCell>Payment</TableCell><TableCell align="right">Total</TableCell>
+            {onChanged && <TableCell align="right">Process</TableCell>}
+          </TableRow>
+        </TableHead>
+        <TableBody>
+          {orders.map((o) => (
+            <TableRow key={o.id} hover>
+              <TableCell><Link component={RouterLink} to={`/orders/${o.id}`} sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{o.order_no}</Link>
+                {/* A customer's history spans both shops; an order from the other one says so */}
+                {o.store && o.store !== currentStore() && <Typography variant="caption" color="secondary.dark" sx={{ display: 'block', fontWeight: 600 }}>{storeLabel(o.store)} shop</Typography>}
+                {compact && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', whiteSpace: 'nowrap' }}>{formatDate(o.created_at)}</Typography>}
+              </TableCell>
+              {!compact && <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(o.created_at)}</TableCell>}
+              <TableCell>
+                {o.customer_name}
+                <Typography variant="body2" color="text.secondary">{o.city}</Typography>
+              </TableCell>
+              <TableCell><StatusChip status={o.status} /></TableCell>
+              <TableCell>
+                <PaymentChip order={o} />
+                {o.paid_at && !compact && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', whiteSpace: 'nowrap', mt: 0.25 }}>{formatDate(o.paid_at)}</Typography>}
+              </TableCell>
+              <TableCell align="right" sx={{ whiteSpace: 'nowrap', fontWeight: 600 }}>{formatMoney(o.total, o.currency)}</TableCell>
+              {onChanged && <TableCell align="right"><OrderActions order={o} onChanged={onChanged} /></TableCell>}
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+      {footer}
+    </TablePanel>
+  );
+}
+
+// What to say when a tab has no orders in it. "good" ones are tabs you want to be empty.
+const EMPTY = {
+  paid: { icon: <ReceiptLongOutlinedIcon />, title: 'No paid orders yet', text: 'Orders show here as soon as a customer pays for one.' },
+  processing: { tone: 'good', icon: <TaskAltOutlinedIcon />, title: 'All caught up', text: 'No paid order is waiting to be shipped. New ones appear here the moment a customer pays.' },
+  shipped: { icon: <LocalShippingOutlinedIcon />, title: 'Nothing on the way', text: 'Orders you have shipped stay here until they are marked delivered.' },
+  delivered: { icon: <Inventory2OutlinedIcon />, title: 'No delivered orders yet', text: 'Orders move here once they are marked delivered.' },
+  unpaid: { tone: 'good', icon: <TaskAltOutlinedIcon />, title: 'No unpaid orders', text: 'Every order that was started has been paid for or cancelled.' },
+  cancelled: { tone: 'good', icon: <TaskAltOutlinedIcon />, title: 'No cancelled orders', text: 'Nothing has been cancelled.' },
+  all: { icon: <ReceiptLongOutlinedIcon />, title: 'No orders yet', text: 'Orders appear here when customers check out in the store.' },
+};
+
+// One of the figures across the top of the orders list. It is also the way to that tab.
+function OrderTile({ to, active, icon, label, count, note, color }) {
+  return (
+    <Box component={RouterLink} to={to} data-order-tile={label} aria-current={active ? 'true' : undefined}
+      sx={{
+        ...panel, display: 'flex', alignItems: 'center', gap: 1.75, p: 2, textDecoration: 'none', color: 'text.primary', position: 'relative', overflow: 'hidden', minWidth: 0,
+        borderColor: active ? color : 'divider', boxShadow: active ? `0 0 0 3px ${color}22` : look.shadow,
+        transition: `transform .25s ${ease}, box-shadow .25s, border-color .2s`, '&:hover': { transform: 'translateY(-3px)', borderColor: color },
+      }}>
+      <Box sx={{ display: 'grid', placeItems: 'center', width: 46, height: 46, borderRadius: 2.5, flexShrink: 0, color, bgcolor: `${color}1a`, '& svg': { fontSize: 24 } }}>{icon}</Box>
+      <Box sx={{ minWidth: 0 }}>
+        <Typography variant="body2" color="text.secondary" noWrap sx={{ fontWeight: 500 }}>{label}</Typography>
+        <Typography sx={{ fontSize: '1.5rem', fontWeight: 700, lineHeight: 1.2, letterSpacing: '-.02em' }}>{count ?? '–'}</Typography>
+        <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>{note}</Typography>
+      </Box>
+    </Box>
+  );
+}
+
+export function OrderList() {
+  const [params] = useSearchParams();
+  const requested = params.get('filter');
+  const filter = FILTERS.some(([value]) => value === requested) ? requested : 'paid';
+  const { data: orders, error, loading, reload } = useLoad(fetchAdminOrders, (state) => state.adminOrders.list, filter);
+  const table = useTable(orders, {
+    text: (o) => `${o.order_no} #${o.id} ${o.customer_name} ${o.email} ${o.phone} ${o.city} ${STATUS_LABELS[o.status]}`,
+    resetOn: filter,
+  });
+
+  // How many orders are under each tab; fetched again whenever an order here is changed
+  const [counts, setCounts] = useState(null);
+  const loadCounts = () => adminService.getOrderCounts().then(setCounts).catch(() => {});
+  useEffect(() => { loadCounts(); }, []);
+  const changed = () => { reload(); loadCounts(); };
+  const countOf = (value) => (counts ? counts[value === 'all' ? 'total' : value] : null);
+  const money = (minor) => formatMoney(minor, counts.currency);
+  const empty = EMPTY[filter];
+
+  return (
+    <>
+      <PageHeader title="Orders & payments" subtitle="Follow every order from payment to the customer's door." />
+
+      <Box data-order-tiles sx={{ display: 'grid', gap: 2, mb: 3, gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(4, minmax(0, 1fr))' } }}>
+        <OrderTile to="/orders?filter=processing" active={filter === 'processing'} icon={<Inventory2OutlinedIcon />} label="Waiting to ship" color="#d97706"
+          count={countOf('processing')} note={counts ? (counts.processing ? `${money(counts.processingValue)} to send out` : 'Nothing to pack') : ' '} />
+        <OrderTile to="/orders?filter=shipped" active={filter === 'shipped'} icon={<LocalShippingOutlinedIcon />} label="On the way" color="#2563eb"
+          count={countOf('shipped')} note="Shipped, not yet delivered" />
+        <OrderTile to="/orders?filter=delivered" active={filter === 'delivered'} icon={<TaskAltOutlinedIcon />} label="Delivered" color="#16a34a"
+          count={countOf('delivered')} note={counts ? `of ${counts.paid} paid order${counts.paid === 1 ? '' : 's'}` : ' '} />
+        <OrderTile to="/orders?filter=unpaid" active={filter === 'unpaid'} icon={<HourglassEmptyOutlinedIcon />} label="Unpaid" color="#64748b"
+          count={countOf('unpaid')} note={counts ? (counts.unpaid ? `${money(counts.unpaidValue)} not paid yet` : 'No payment is pending') : ' '} />
+      </Box>
+
+      <Tabs value={filter} variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile sx={{ mb: 2.5, borderBottom: 1, borderColor: 'divider' }}>
+        {FILTERS.map(([value, label]) => (
+          <Tab key={value} value={value} component={RouterLink} to={`/orders?filter=${value}`} data-order-tab={value}
+            label={(
+              <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+                <span>{label}</span>
+                {countOf(value) !== null && (
+                  <Box component="span" data-tab-count sx={{ minWidth: 22, height: 20, px: 0.75, borderRadius: 99, display: 'inline-grid', placeItems: 'center', fontSize: '.72rem', fontWeight: 700,
+                    color: value === filter ? '#fff' : 'text.secondary', bgcolor: value === filter ? 'primary.main' : '#e8edf3', transition: 'background-color .2s, color .2s' }}>{countOf(value)}</Box>
+                )}
+              </Stack>
+            )} />
+        ))}
+      </Tabs>
+
+      {error && <ErrorAlert>{error.message}</ErrorAlert>}
+      {loading && !orders && <Loading />}
+      {orders && orders.length === 0 && (
+        <AdminEmpty {...empty} action={(
+          <>
+            {filter !== 'all' && <Button component={RouterLink} to="/orders?filter=all" variant="outlined">View all orders</Button>}
+            <Button component="a" href="/" target="_blank" rel="noreferrer">Open the store</Button>
+          </>
+        )} />
+      )}
+      {orders && orders.length > 0 && (
+        <OrderTable orders={table.visible} onChanged={changed}
+          toolbar={<TableToolbar {...table.search} placeholder="Search by order number, customer, phone or city…" />}
+          footer={<Pager {...table.pager} />}
+          empty={table.filtered.length === 0 && <NoMatches onClear={() => table.setQuery('')} />} />
+      )}
+    </>
+  );
+}
+
+const PartLabel = ({ icon, children }) => (
+  <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', mb: 0.75, color: 'primary.dark', fontWeight: 700, fontSize: '.8rem', letterSpacing: '.06em', textTransform: 'uppercase', '& svg': { fontSize: 18 } }}>
+    {icon} <span>{children}</span>
+  </Stack>
+);
+
+export function OrderDetail() {
+  const { id } = useParams();
+  const dispatch = useDispatch();
+  const { data: order, error } = useLoad(fetchAdminOrder, (state) => state.adminOrders.detail, id);
+  const [actionError, setActionError] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const changeStatus = useOrderStatus();
+
+  // The slice replaces the order shown here with the updated one the server sends back
+  async function run(action) {
+    setBusy(true);
+    setActionError(null);
+    try {
+      await dispatch(action).unwrap();
+    } catch (err) {
+      setActionError(err.message);
+    }
+    setBusy(false);
+  }
+
+  // Booking the courier is the step Shiprocket charges for, so it asks first
+  async function bookCourier() {
+    const agreed = await confirmAction({ title: 'Book a courier for this order?', text: 'Shiprocket picks the courier, charges your Shiprocket wallet and arranges the pickup. The order is then marked shipped.', confirmText: 'Book courier', icon: 'question', danger: false });
+    if (agreed) run(assignAwb(id));
+  }
+
+  const setStatus = async (status) => {
+    setBusy(true);
+    await changeStatus(order, status);
+    setBusy(false);
+  };
+
+  if (error) return <ErrorAlert>{error.message}</ErrorAlert>;
+  if (!order) return <Loading />;
+
+  const paid = order.payment_status === 'paid';
+  const cancelled = order.status === 'cancelled';
+
+  return (
+    <>
+      <BackLink to="/orders">Orders</BackLink>
+      <PageHeader title={`Order ${order.order_no}`} subtitle={`Placed ${formatDate(order.created_at)} in the ${storeLabel(order.store)} shop`} action={<StatusChip status={order.status} />} />
+      {actionError && <ErrorAlert>{actionError}</ErrorAlert>}
+
+      {paid && !cancelled && (
+        <Panel sx={{ mb: 2.5 }} data-order-progress>
+          <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} sx={{ alignItems: { md: 'center' } }}>
+            <Stepper activeStep={STAGES.findIndex(([status]) => status === order.status) + 1} alternativeLabel sx={{ flex: 1 }}>
+              {STAGES.map(([status, label]) => <Step key={status}><StepLabel>{label}</StepLabel></Step>)}
+            </Stepper>
+            {NEXT_STEP[order.status]
+              ? <Button variant="contained" size="large" disabled={busy} onClick={() => setStatus(NEXT_STEP[order.status][0])} sx={{ flexShrink: 0 }}>{NEXT_STEP[order.status][1]}</Button>
+              : <Typography color="success.main" sx={{ fontWeight: 600, flexShrink: 0, textAlign: 'center' }}>Order complete</Typography>}
+          </Stack>
+        </Panel>
+      )}
+
+      {/* Every row runs the full width, and panels that share a row are the same height */}
+      <Stack spacing={2.5}>
+        <Box data-order-row sx={{ display: 'grid', gap: 2.5, gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'minmax(0, 1fr) 380px' } }}>
+          <Panel data-order-panel="items">
+            <Typography variant="h2" sx={{ mb: 1 }}>Items</Typography>
+            <OrderItems order={order} />
+          </Panel>
+
+          <Panel data-order-panel="payment">
+            <Typography variant="h2" sx={{ mb: 1 }}>Payment details</Typography>
+            <Row label="Status"><PaymentChip order={order} /></Row>
+            <Row label="Amount">{formatMoney(order.total, order.currency)}</Row>
+            <Row label="Paid on">{paid ? formatDate(order.paid_at) : '—'}</Row>
+            <Row label="Provider">{order.payment_provider || '—'}</Row>
+            <Row label="Reference">{order.payment_ref || '—'}</Row>
+            <Row label="Invoice">{order.invoice ? order.invoice.number : paid && !cancelled ? 'Issued when shipped' : '—'}</Row>
+            {!paid && !cancelled && (
+              <Button variant="outlined" disabled={busy} onClick={() => run(verifyOrderPayment(id))} sx={{ mt: 1.5 }}>Check payment again</Button>
+            )}
+            {order.invoice && (
+              <Button component="a" href={siteUrl(order.store || 'agro', `/order/${order.token}/invoice`)} target="_blank" rel="noreferrer" variant="outlined" startIcon={<ReceiptLongOutlinedIcon />} data-admin-invoice sx={{ mt: 1.5 }}>Open invoice</Button>
+            )}
+          </Panel>
+        </Box>
+
+        {/* Shown on every paid order, so the shipment can be booked from here whichever way delivery is charged */}
+        {paid && !cancelled && (
+          <Panel data-order-panel="shipment">
+            <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} sx={{ alignItems: { md: 'center' }, justifyContent: 'space-between', mb: order.awb ? 2 : 0 }}>
+              <Box>
+                <Typography variant="h2">Shipment with Shiprocket</Typography>
+                <Typography variant="body2" color="text.secondary" data-shipment-state>
+                  {order.awb ? `Booked with ${order.courier || 'a courier'}. Tracking number ${order.awb}.`
+                    : order.shiprocket_shipment_id ? `In Shiprocket as shipment ${order.shiprocket_shipment_id}. Book a courier to get the tracking number.`
+                      : `Not sent to Shiprocket yet. Parcel weight ${((order.weight || 0) / 1000).toFixed(2)} kg.`}
+                </Typography>
+              </Box>
+              {!order.shiprocket_shipment_id && <Button variant="contained" disabled={busy} onClick={() => run(createShipment(id))}>Create shipment</Button>}
+              {order.shiprocket_shipment_id && !order.awb && <Button variant="contained" disabled={busy} onClick={bookCourier}>Book courier</Button>}
+            </Stack>
+            {order.awb && <Tracking order={order} load={() => adminService.trackShipment(order.id)} />}
+            {!order.shiprocket_shipment_id && (
+              <Typography variant="body2" color="text.secondary" data-shipment-hint sx={{ mt: 1.5 }}>
+                "Create shipment" sends this order to your Shiprocket account; "Book courier" then gets the tracking number. Shiprocket needs its API login in backend/.env:
+                {' '}<Link component={RouterLink} to="/settings/delivery">see Delivery config</Link>. Not using Shiprocket for this order? Use "Mark shipped" above instead.
+              </Typography>
+            )}
+          </Panel>
+        )}
+
+        <Panel data-order-panel="customer">
+          <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mb: 2 }}>
+            <Typography variant="h2">Customer and addresses</Typography>
+            {order.customer_id && <Button component={RouterLink} to={`/customers/${order.customer_id}`} variant="outlined" size="small">View customer account</Button>}
+          </Stack>
+          <Box sx={{
+            display: 'grid', gap: { xs: 2.5, md: 0 }, gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'repeat(3, minmax(0, 1fr))' },
+            '& > *': { minWidth: 0, px: { md: 3 } }, '& > :first-of-type': { pl: { md: 0 } }, '& > :last-of-type': { pr: { md: 0 } },
+            '& > * + *': { borderLeft: { md: '1px dashed #d5dbe5' }, borderTop: { xs: '1px dashed #d5dbe5', md: 'none' }, pt: { xs: 2.5, md: 0 } },
+          }}>
+            <Box data-order-part="contact">
+              <PartLabel icon={<PersonOutlinedIcon />}>Contact</PartLabel>
+              <Typography sx={{ fontWeight: 700 }}>{order.customer_name}</Typography>
+              <Typography sx={{ overflowWrap: 'anywhere' }}><Link href={`mailto:${order.email}`} underline="hover">{order.email}</Link></Typography>
+              <Typography><Link href={`tel:${order.phone}`} underline="hover">{order.phone}</Link></Typography>
+              {order.notes && (
+                <Box sx={{ mt: 1.5, p: 1.5, borderRadius: 2, bgcolor: '#fff8e6', border: '1px solid #f2e2b6' }}>
+                  <Typography variant="body2" sx={{ fontWeight: 700 }}>Note from the customer</Typography>
+                  <Typography variant="body2" sx={{ whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}>{order.notes}</Typography>
+                </Box>
+              )}
+            </Box>
+            <Box data-order-part="delivery">
+              <PartLabel icon={<LocalShippingOutlinedIcon />}>Deliver to</PartLabel>
+              <AddressLines address={deliveryOf(order)} />
+            </Box>
+            <Box data-order-part="billing">
+              <PartLabel icon={<ReceiptLongOutlinedIcon />}>Bill to</PartLabel>
+              <AddressLines address={billingOf(order)} />
+            </Box>
+          </Box>
+        </Panel>
+
+        <Panel data-order-panel="status">
+          <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} sx={{ alignItems: { md: 'center' }, justifyContent: 'space-between' }}>
+            <Box>
+              <Typography variant="h2">Update status</Typography>
+              <Typography variant="body2" color="text.secondary">Move the order to another step, or cancel it.</Typography>
+            </Box>
+            {paid ? (
+              <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 1.25 }}>
+                {['processing', 'shipped', 'delivered', 'cancelled'].filter((s) => s !== order.status).map((s) => (
+                  <Button key={s} variant="outlined" color={s === 'cancelled' ? 'error' : 'primary'} disabled={busy} onClick={() => setStatus(s)}>
+                    {s === 'cancelled' ? 'Cancel order' : `Mark as ${STATUS_LABELS[s].toLowerCase()}`}
+                  </Button>
+                ))}
+              </Stack>
+            ) : cancelled ? <Typography color="text.secondary">This order was cancelled before it was paid.</Typography> : (
+              <Button variant="outlined" color="error" disabled={busy} onClick={() => setStatus('cancelled')}>Cancel order</Button>
+            )}
+          </Stack>
+        </Panel>
+      </Stack>
+    </>
+  );
+}

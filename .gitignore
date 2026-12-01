@@ -1,0 +1,36 @@
+# Dependencies
+node_modules/
+/mobile/
+
+# Environment secrets
+.env
+.env.*
+!.env.example
+backend/.env
+frontend/.env
+
+# Database and user data
+backend/data/
+data/
+*.db
+*.sqlite
+*.sqlite3
+
+# Build output
+frontend/dist/
+dist/
+build/
+
+# Expo
+.expo/
+
+# Backups
+backups/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Operating system
+.DS_Store
+Thumbs.db

@@ -1,0 +1,101 @@
+import { lazy, Suspense, useEffect } from 'react';
+import { useDispatch, useSelector } from 'react-redux';
+import { Route, Routes } from 'react-router';
+import Alert from '@mui/material/Alert';
+import Container from '@mui/material/Container';
+import { fetchStore } from './slices/storeSlice.js';
+import { fetchAccount } from './slices/accountSlice.js';
+import { Loading } from './components/ui.jsx';
+import { TopProgress } from './components/Loader.jsx';
+import Layout from './components/Layout.jsx';
+import Home from './pages/Home.jsx';
+import Shop from './pages/Shop.jsx';
+import Categories from './pages/Categories.jsx';
+import Product from './pages/Product.jsx';
+import Cart from './pages/Cart.jsx';
+import Wishlist from './pages/Wishlist.jsx';
+import Checkout from './pages/Checkout.jsx';
+import Login from './pages/Login.jsx';
+import Account from './pages/Account.jsx';
+import Order from './pages/Order.jsx';
+import MockPay from './pages/MockPay.jsx';
+import About from './pages/About.jsx';
+import Terms from './pages/Terms.jsx';
+import Invoice from './pages/Invoice.jsx';
+import NotFound from './pages/NotFound.jsx';
+import { BUSINESS_NAME, isShop, SITE } from './site.js';
+import { brand } from './brand.js';
+import BoutiqueLayout from './components/boutique/BoutiqueLayout.jsx';
+import BoutiqueHome from './pages/BoutiqueHome.jsx';
+
+// Kurinji Roots has its own page frame and home page (the 'boutique' style in brand.js); every
+// other page is shared and takes on the shop's look from the theme
+const boutique = brand.style === 'boutique';
+const ShopFrame = boutique ? BoutiqueLayout : Layout;
+const HomePage = boutique ? BoutiqueHome : Home;
+
+// Each panel is its own site (admin.agrinanban.in, seller.agrinanban.in) and only its own build
+// loads it; the shops never download them.
+const AdminApp = SITE === 'admin' ? lazy(() => import('./admin/AdminApp.jsx')) : null;
+const SellerApp = SITE === 'seller' ? lazy(() => import('./seller/SellerApp.jsx')) : null;
+
+function ShopRoutes() {
+  return (
+    <Routes>
+      <Route path="/order/:token/invoice" element={<Invoice />} />
+      <Route element={<ShopFrame />}>
+        <Route index element={<HomePage />} />
+        <Route path="shop" element={<Shop />} />
+        <Route path="categories" element={<Categories />} />
+        <Route path="product/:slug" element={<Product />} />
+        <Route path="cart" element={<Cart />} />
+        <Route path="wishlist" element={<Wishlist />} />
+        <Route path="checkout" element={<Checkout />} />
+        <Route path="login" element={<Login />} />
+        <Route path="register" element={<Login register />} />
+        <Route path="account" element={<Account />} />
+        <Route path="about" element={<About />} />
+        <Route path="terms" element={<Terms />} />
+        <Route path="order/:token" element={<Order />} />
+        <Route path="pay/mock/:token" element={<MockPay />} />
+        <Route path="*" element={<NotFound />} />
+      </Route>
+    </Routes>
+  );
+}
+
+export default function App() {
+  const dispatch = useDispatch();
+  const { loaded, error, settings } = useSelector((state) => state.store);
+
+  useEffect(() => {
+    // The panels use the shop settings too (currency, tax rates, the shop being managed)
+    dispatch(fetchStore());
+    if (isShop) dispatch(fetchAccount());
+  }, [dispatch]);
+
+  useEffect(() => {
+    if (!settings) return;
+    if (SITE === 'admin') document.title = `Admin · ${settings.store_name}`;
+    else if (SITE === 'seller') document.title = `Seller panel · ${BUSINESS_NAME}`;
+    else document.title = settings.store_name;
+  }, [settings]);
+
+  if (!loaded) {
+    if (!error) return <Loading fullPage label={isShop ? 'Getting the store ready…' : undefined} />;
+    return (
+      <Container maxWidth="sm" sx={{ py: 10 }}>
+        <Alert severity="error">Could not load the {isShop ? 'store' : 'page'}. Please refresh the page.</Alert>
+      </Container>
+    );
+  }
+
+  return (
+    <>
+      <TopProgress />
+      {AdminApp && <Suspense fallback={<Loading fullPage />}><AdminApp /></Suspense>}
+      {SellerApp && <Suspense fallback={<Loading fullPage />}><SellerApp /></Suspense>}
+      {isShop && <ShopRoutes />}
+    </>
+  );
+}
