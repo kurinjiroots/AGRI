@@ -96,17 +96,42 @@ jobs:
             echo "::error::Add the VPS_HOST, VPS_USER and VPS_SSH_KEY secrets (see DEPLOY.md)."
             exit 1
           fi
+          # Secrets pasted on Windows can carry \r line endings or stray spaces, which break the key
+          VPS_HOST=$(printf '%s' "$VPS_HOST" | tr -d '[:space:]')
+          VPS_USER=$(printf '%s' "$VPS_USER" | tr -d '[:space:]')
           install -m 700 -d ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          printf '%s\n' "$SSH_KEY" | tr -d '\r' > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
           if [ -n "$KNOWN_HOSTS" ]; then
-            printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+            printf '%s\n' "$KNOWN_HOSTS" | tr -d '\r' > ~/.ssh/known_hosts
           else
             echo "::warning::VPS_KNOWN_HOSTS is not set, so the server's key is trusted as found now. Add it (see DEPLOY.md)."
             ssh-keyscan -p "$VPS_PORT" "$VPS_HOST" > ~/.ssh/known_hosts
           fi
-          printf 'Host vps\n  HostName %s\n  User %s\n  Port %s\n  IdentityFile ~/.ssh/deploy_key\n  IdentitiesOnly yes\n  ServerAliveInterval 30\n' \
+          printf 'Host vps\n  HostName %s\n  User %s\n  Port %s\n  IdentityFile ~/.ssh/deploy_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n  ServerAliveInterval 30\n' \
             "$VPS_HOST" "$VPS_USER" "$VPS_PORT" > ~/.ssh/config
+
+      # Signs in once before anything is sent, and says in plain words what is wrong if it cannot
+      - name: Check the server connection
+        run: |
+          if out=$(ssh vps 'echo "Signed in as $(whoami) on $(hostname)"' 2>&1); then
+            echo "$out"
+            exit 0
+          fi
+          echo "$out"
+          case "$out" in
+            *"Host key verification failed"*|*"IDENTIFICATION HAS CHANGED"*|*"No ED25519 host key is known"*|*"host key is known"*)
+              echo "::error::The server's key does not match VPS_KNOWN_HOSTS. Set VPS_KNOWN_HOSTS to everything printed by: ssh-keyscan <the same address as VPS_HOST>" ;;
+            *"Load key"*|*"invalid format"*|*"libcrypto"*|*"passphrase"*)
+              echo "::error::VPS_SSH_KEY is not a usable private key. Paste the whole private key file (with its BEGIN and END lines). It must have no passphrase." ;;
+            *"Permission denied"*)
+              echo "::error::The server refused the key for VPS_USER. Put the public half of VPS_SSH_KEY (the .pub file) in that user's ~/.ssh/authorized_keys on the server, and check VPS_USER." ;;
+            *"timed out"*|*"Connection refused"*|*"No route to host"*|*"Could not resolve"*)
+              echo "::error::Could not reach VPS_HOST on the SSH port. Check VPS_HOST, the VPS_PORT variable and the server's firewall (GitHub's servers must be allowed in)." ;;
+            *)
+              echo "::error::Could not sign in to the server: $(printf '%s' "$out" | tail -n 1)" ;;
+          esac
+          exit 1
 
       # The server keeps its own backend/.env and database (outside the app folder, see DEPLOY.md);
       # neither is ever sent from here, nor deleted.
