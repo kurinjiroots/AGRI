@@ -113,6 +113,20 @@ Every push to `main` on GitHub runs `.github/workflows/deploy.yml`:
 Pull requests are tested but not deployed. A deploy can also be started by hand from the
 **Actions** tab (**Test and deploy** › **Run workflow**).
 
+**The live server today** runs the app from `/var/www/kurinjiroots/app` (`backend/` and
+`frontend/dist/` inside it) with **PM2** as the `deploy` user, on port 3000. That is the
+pipeline's default: it restarts the PM2 app started from that folder, without sudo. The steps
+below describe a fresh server with `/srv/kurinjiroots` and a systemd service instead; such a
+server sets the `DEPLOY_PATH` variable (step 5) and the pipeline restarts its service.
+
+**Undoing a deploy:** every file a deploy replaces or removes is kept on the server in
+`/var/www/kurinjiroots/app/.deploy-backups/<date-time>/` (the last 5 deploys). Copy the
+`backend` and `frontend-dist` folders from there back over `backend/` and `frontend/dist/`,
+then run `npm ci --omit=dev` in `backend/` and `pm2 restart all`.
+
+If a deploy fails after signing in, its run page lists what the server has (where the app runs,
+how it is started, its ports), so the cause can be seen without signing in to the server.
+
 The steps below are done **once**.
 
 ### 1. DNS (in the BigRock panel, for kurinjiroots.com)

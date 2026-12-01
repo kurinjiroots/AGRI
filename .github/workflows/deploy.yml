@@ -71,9 +71,11 @@ jobs:
       name: production
       url: https://kurinjiroots.com
     env:
-      # Where the app lives on the server and what its service is called. The defaults match
-      # DEPLOY.md; change them under Settings › Secrets and variables › Actions › Variables.
-      APP_DIR: ${{ vars.DEPLOY_PATH || '/srv/kurinjiroots' }}
+      # Where the app lives on the server (the folder holding backend/ and frontend/). The default
+      # is the live server's: /var/www/kurinjiroots/app, run by PM2 as the deploy user. A server
+      # set up as in DEPLOY.md (/srv/kurinjiroots, a systemd service) sets the DEPLOY_PATH
+      # variable under Settings › Secrets and variables › Actions › Variables.
+      APP_DIR: ${{ vars.DEPLOY_PATH || '/var/www/kurinjiroots/app' }}
       SERVICE: ${{ vars.SERVICE_NAME || 'kurinjiroots' }}
       APP_PORT: ${{ vars.APP_PORT || '3000' }}
     steps:
@@ -138,14 +140,52 @@ jobs:
       # neither is ever sent from here, nor deleted.
       - name: Upload the code and the built sites
         run: |
-          ssh vps "mkdir -p '$APP_DIR/backend' '$APP_DIR/frontend/dist'"
-          rsync -az --delete-after --delay-updates \
-            --exclude '/node_modules/' --exclude '/data/' --exclude '/.env' --exclude '/test/' \
+          ssh vps "mkdir -p '$APP_DIR/backend' '$APP_DIR/frontend/dist' '$APP_DIR/.deploy-backups'"
+          # Every file this deploy replaces or removes is kept in .deploy-backups/<time>, so a deploy
+          # can be undone by copying them back (the last 5 deploys are kept)
+          BACKUP="$APP_DIR/.deploy-backups/$(date -u +%Y%m%d-%H%M%S)"
+          # Kept on the server: its settings (.env files), photos and data, PM2 config and logs
+          rsync -az --delete-after --delay-updates --backup --backup-dir="$BACKUP/backend" \
+            --exclude '/node_modules/' --exclude '/data/' --exclude '/.env' --exclude '/.env.*' --exclude '/test/' \
+            --exclude '/ecosystem.config.*' --exclude '/logs/' --exclude '*.log' \
             backend/ "vps:$APP_DIR/backend/"
-          rsync -az --delete-after --delay-updates frontend/dist/ "vps:$APP_DIR/frontend/dist/"
+          rsync -az --delete-after --delay-updates --backup --backup-dir="$BACKUP/frontend-dist" \
+            frontend/dist/ "vps:$APP_DIR/frontend/dist/"
+          ssh vps "ls -1dt '$APP_DIR/.deploy-backups'/*/ 2>/dev/null | tail -n +6 | xargs -r rm -rf"
+          echo "Replaced and removed files are kept on the server in $BACKUP"
 
+      # Restarts the app however the server runs it: the PM2 app started from this folder (the
+      # live server), or else the systemd service SERVICE (a server set up as in DEPLOY.md)
       - name: Install and restart
-        run: ssh vps "set -e; cd '$APP_DIR/backend'; npm ci --omit=dev --no-audit --no-fund; sudo systemctl restart '$SERVICE'"
+        run: |
+          cat > /tmp/restart.sh <<'REMOTE'
+          set -e
+          cd "$APP_DIR/backend"
+          npm ci --omit=dev --no-audit --no-fund
+          if command -v pm2 >/dev/null 2>&1; then
+            id=$(pm2 jlist 2>/dev/null | node -e '
+              let s = ""; process.stdin.on("data", (d) => { s += d; }).on("end", () => {
+                let list = []; try { list = JSON.parse(s.slice(s.indexOf("["))); } catch {}
+                const dir = process.argv[1];
+                const app = list.find((p) => { const e = p.pm2_env || {}; return [e.pm_cwd, e.pm_exec_path].some((x) => x && x.startsWith(dir)); });
+                if (app) console.log(app.pm_id);
+              });' "$APP_DIR/backend")
+            if [ -n "$id" ]; then
+              pm2 restart "$id" --update-env
+              pm2 save >/dev/null
+              echo "Restarted PM2 app $id"
+              exit 0
+            fi
+          fi
+          if systemctl cat "$SERVICE" >/dev/null 2>&1; then
+            sudo -n systemctl restart "$SERVICE" && echo "Restarted the $SERVICE service" && exit 0
+            echo "::error::The $SERVICE service exists but this user may not restart it without a password. Allow it (DEPLOY.md, the sudoers line)."
+            exit 1
+          fi
+          echo "::error::No app to restart: this user's PM2 runs nothing from $APP_DIR/backend and there is no $SERVICE service. Start it once on the server as this user: cd $APP_DIR/backend && pm2 start server.js --name kurinjiroots && pm2 save"
+          exit 1
+          REMOTE
+          ssh vps "APP_DIR='$APP_DIR' SERVICE='$SERVICE' bash -s" < /tmp/restart.sh
 
       - name: Check every site answers
         run: |
