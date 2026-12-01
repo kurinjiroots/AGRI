@@ -2,23 +2,29 @@
   "name": "agri-store-backend",
   "version": "1.0.0",
   "private": true,
-  "description": "API for the agriculture products store (Express, model / controller / route layers)",
+  "description": "Shared API for the Kurinji Roots and Agro shops and their admin and seller panels (Express, model / controller / route layers)",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "node --watch server.js"
+    "dev": "node --watch server.js",
+    "test": "node test/e2e.js",
+    "migrate:sqlite": "node scripts/sqlite-to-mongo.js"
   },
   "engines": {
     "node": ">=20"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
-    "better-sqlite3": "^13.0.3",
     "cookie-session": "^2.1.1",
     "dotenv": "^18.0.6",
     "express": "^5.2.1",
     "express-rate-limit": "^8.7.1",
     "helmet": "^8.3.0",
+    "mongodb": "^6.22.0",
     "multer": "^2.4.0"
+  },
+  "devDependencies": {
+    "better-sqlite3": "^13.2.0",
+    "mongodb-memory-server": "^11.4.0"
   }
 }

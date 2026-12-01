@@ -8,7 +8,7 @@ const shiprocket = require('../services/shiprocketService');
 const { storeUrl } = require('../config/sites');
 const { text } = require('../utils/helpers');
 
-function publicOrder(order) {
+async function publicOrder(order) {
   const { id, order_no, token, customer_name, email, phone, address, city, state, pincode,
     billing_name, billing_phone, billing_address, billing_city, billing_state, billing_pincode,
     notes, subtotal, shipping, total, tax, tax_inclusive, tax_label, currency, status, payment_status, payment_provider, created_at, paid_at, awb, courier } = order;
@@ -16,7 +16,7 @@ function publicOrder(order) {
     billing_name, billing_phone, billing_address, billing_city, billing_state, billing_pincode,
     notes, subtotal, shipping, total, tax, tax_inclusive, tax_label, currency, status, payment_status, payment_provider, created_at, paid_at, awb, courier,
     // The store's commission on a line is between the store and the seller
-    items: Order.items(order.id).map(({ commission, ...line }) => line), invoice: Order.invoiceOf(order) };
+    items: (await Order.items(order.id)).map(({ commission, ...line }) => line), invoice: Order.invoiceOf(order) };
 }
 
 const PAYMENT_START_FAILED = { error: 'We could not start the card payment. Please try again.' };
@@ -25,7 +25,7 @@ const PAYMENT_START_FAILED = { error: 'We could not start the card payment. Plea
 // address book; it carries both the delivery address and the billing address.
 exports.checkout = async (req, res) => {
   const body = req.body || {};
-  const address = Address.findForCustomer(Number(body.address_id), req.customer.id);
+  const address = await Address.findForCustomer(Number(body.address_id), req.customer.id);
   if (!address) {
     return res.status(422).json({ error: 'Choose an address for this order', errors: { address_id: 'Choose an address for this order' } });
   }
@@ -54,8 +54,8 @@ exports.checkout = async (req, res) => {
     return res.status(503).json({ error: 'Card payment is not available right now. Please try again later.' });
   }
 
-  const order = Order.create({
-    store: req.store, customer: req.customer, delivery, billing, notes: text(body.notes, 500), cart: orderService.addCommission(cart),
+  const order = await Order.create({
+    store: req.store, customer: req.customer, delivery, billing, notes: text(body.notes, 500), cart: await orderService.addCommission(cart),
     currency: Setting.all().currency, provider: payments.PROVIDER,
   });
   try {
@@ -64,14 +64,14 @@ exports.checkout = async (req, res) => {
     res.json({ token: order.token, url });
   } catch (err) {
     console.error('Could not start payment:', err.message);
-    Order.setStatus(order, 'cancelled');
+    await Order.setStatus(order, 'cancelled');
     res.status(502).json(PAYMENT_START_FAILED);
   }
 };
 
 // Anyone with the order link can see the order; loading it re-checks an unpaid payment
 exports.show = async (req, res) => {
-  let order = Order.findByToken(req.params.token);
+  let order = await Order.findByToken(req.params.token);
   if (!order) return res.status(404).json({ error: 'Order not found' });
   if (order.payment_status === 'unpaid' && order.status !== 'cancelled') {
     try {
@@ -80,12 +80,12 @@ exports.show = async (req, res) => {
       console.error('Could not check payment:', err.message);
     }
   }
-  res.json(publicOrder(order));
+  res.json(await publicOrder(order));
 };
 
 // Where the parcel is, for anyone with the order link
 exports.track = async (req, res) => {
-  const order = Order.findByToken(req.params.token);
+  const order = await Order.findByToken(req.params.token);
   if (!order || !order.awb) return res.status(404).json({ error: 'No tracking for this order yet' });
   try {
     res.json(await shiprocket.track(order.awb));
@@ -96,7 +96,7 @@ exports.track = async (req, res) => {
 
 // Retry payment for an order that was not paid. Only the customer who placed it may pay.
 exports.pay = async (req, res) => {
-  const order = Order.findByToken(req.params.token);
+  const order = await Order.findByToken(req.params.token);
   if (!order) return res.status(404).json({ error: 'Order not found' });
   if (order.customer_id !== req.customer.id) {
     return res.status(403).json({ error: 'This order belongs to a different account' });
@@ -114,16 +114,16 @@ exports.pay = async (req, res) => {
 
 // Test-mode payment page backend. Only routed when PAYMENT_PROVIDER=mock.
 exports.mockPay = async (req, res) => {
-  const order = Order.findByToken(req.params.token);
+  const order = await Order.findByToken(req.params.token);
   if (!order || order.status === 'cancelled') return res.status(404).json({ error: 'Order not found' });
-  Order.setMockPaid(order.id);
-  res.json(publicOrder(await orderService.refreshPayment(Order.findById(order.id))));
+  await Order.setMockPaid(order.id);
+  res.json(await publicOrder(await orderService.refreshPayment(await Order.findById(order.id))));
 };
 
 // Payment provider notifications. The body is only used to find the order; the payment
 // itself is confirmed with the provider before anything is marked paid.
 exports.webhook = async (req, res) => {
-  const order = Order.findByToken(payments.tokenFromWebhook(req.body));
+  const order = await Order.findByToken(payments.tokenFromWebhook(req.body));
   if (order) await orderService.refreshPayment(order);
   res.json({ received: true });
 };

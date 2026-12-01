@@ -1,15 +1,20 @@
-const { db } = require('../config/db');
+// Admin accounts (the admin panel)
+const { col, nextId, now, PUBLIC } = require('../config/db');
 
-const count = () => db.prepare('SELECT COUNT(*) AS n FROM admins').get().n;
-const findById = (id) => db.prepare('SELECT * FROM admins WHERE id = ?').get(id);
-const findByEmail = (email) => db.prepare('SELECT * FROM admins WHERE email = ?').get(email);
+const A = () => col('admins');
 
-function create(email, passwordHash) {
-  return db.prepare('INSERT INTO admins (email, password_hash) VALUES (?, ?)').run(email, passwordHash).lastInsertRowid;
+const count = () => A().countDocuments();
+const findById = (id) => A().findOne({ id }, PUBLIC);
+const findByEmail = (email) => A().findOne({ email }, PUBLIC);
+
+async function create(email, passwordHash) {
+  const id = await nextId('admins');
+  await A().insertOne({ id, email, password_hash: passwordHash, created_at: now() });
+  return id;
 }
 
-function setPassword(id, passwordHash) {
-  db.prepare('UPDATE admins SET password_hash = ? WHERE id = ?').run(passwordHash, id);
+async function setPassword(id, passwordHash) {
+  await A().updateOne({ id }, { $set: { password_hash: passwordHash } });
 }
 
 module.exports = { count, findById, findByEmail, create, setPassword };

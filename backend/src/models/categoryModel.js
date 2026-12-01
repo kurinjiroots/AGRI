@@ -1,33 +1,49 @@
 // Categories are up to three levels deep: a category, the groups inside it, and the kinds
 // inside a group (Crop Protection › Chemical Pesticides › Insecticides). parent_id links them.
 // Each shop (`store`: agro or hills) has its own categories.
-const { db } = require('../config/db');
+const { col, nextId, PUBLIC } = require('../config/db');
 const { uniqueSlug } = require('../utils/helpers');
 
-const all = (store) => db.prepare('SELECT * FROM categories WHERE store = ? ORDER BY sort, name').all(store);
+const C = () => col('categories');
+const ORDER = { sort: 1, name: 1 };
 
-const allWithProductCounts = (store) => db.prepare(`
-  SELECT c.*, (SELECT COUNT(*) FROM products p WHERE p.category_id = c.id) AS product_count
-  FROM categories c WHERE c.store = ? ORDER BY c.sort, c.name`).all(store);
+const all = (store) => C().find({ store }, PUBLIC).sort(ORDER).toArray();
 
-const findById = (id) => db.prepare('SELECT * FROM categories WHERE id = ?').get(id);
+async function allWithProductCounts(store) {
+  const categories = await all(store);
+  const counts = await col('products').aggregate([
+    { $match: { category_id: { $in: categories.map((c) => c.id) } } },
+    { $group: { _id: '$category_id', n: { $sum: 1 } } },
+  ]).toArray();
+  const byCategory = new Map(counts.map((row) => [row._id, row.n]));
+  return categories.map((c) => ({ ...c, product_count: byCategory.get(c.id) || 0 }));
+}
+
+const findById = (id) => C().findOne({ id }, PUBLIC);
 
 // Only finds a category of that shop
-const findInStore = (id, store) => db.prepare('SELECT * FROM categories WHERE id = ? AND store = ?').get(id, store);
+const findInStore = (id, store) => C().findOne({ id, store }, PUBLIC);
 
 // `parentId` makes it a subcategory of that category. Web addresses (slugs) are unique across
 // both shops, so a second "Honey" becomes honey-2.
-function create(name, parentId = null, store = 'agro') {
-  const slugTaken = db.prepare('SELECT 1 FROM categories WHERE slug = ?');
-  const sort = db.prepare('SELECT COALESCE(MAX(sort), -1) + 1 AS n FROM categories WHERE store = ?').get(store).n;
-  db.prepare('INSERT INTO categories (name, slug, sort, parent_id, store) VALUES (?, ?, ?, ?, ?)')
-    .run(name, uniqueSlug(name, (slug) => slugTaken.get(slug)), sort, parentId, store);
+async function create(name, parentId = null, store = 'agro') {
+  const [last] = await C().find({ store }).sort({ sort: -1 }).limit(1).toArray();
+  const slug = await uniqueSlug(name, async (s) => !!(await C().findOne({ slug: s })));
+  await C().insertOne({ id: await nextId('categories'), name, slug, sort: last ? last.sort + 1 : 0, parent_id: parentId, store });
 }
 
 // Returns false when the category does not exist
-const rename = (id, name) => db.prepare('UPDATE categories SET name = ? WHERE id = ?').run(name, id).changes > 0;
+const rename = async (id, name) => (await C().updateOne({ id }, { $set: { name } })).matchedCount > 0;
 
 // Its subcategories are deleted with it. Products are kept and become uncategorised.
-const remove = (id) => db.prepare('DELETE FROM categories WHERE id = ?').run(id);
+async function remove(id) {
+  const ids = [id];
+  for (let level = [id]; level.length;) {
+    level = (await C().find({ parent_id: { $in: level } }, { projection: { id: 1 } }).toArray()).map((c) => c.id);
+    ids.push(...level);
+  }
+  await C().deleteMany({ id: { $in: ids } });
+  await col('products').updateMany({ category_id: { $in: ids } }, { $set: { category_id: null } });
+}
 
 module.exports = { all, allWithProductCounts, findById, findInStore, create, rename, remove };

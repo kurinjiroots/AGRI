@@ -1,34 +1,38 @@
 // Slides of the home page banner carousel. Each shop (`store`: agro or hills) has its own.
-const { db } = require('../config/db');
+const { col, nextId, PUBLIC } = require('../config/db');
 
 const FIELDS = ['image', 'badge', 'title', 'text', 'points', 'button_text', 'button_link', 'button2_text', 'button2_link', 'active'];
 
-const listAll = (store) => db.prepare('SELECT * FROM banners WHERE store = ? ORDER BY sort, id').all(store);
-const listActive = (store) => db.prepare('SELECT * FROM banners WHERE store = ? AND active = 1 ORDER BY sort, id').all(store);
-const findById = (id) => db.prepare('SELECT * FROM banners WHERE id = ?').get(id);
+const B = () => col('banners');
+const ORDER = { sort: 1, id: 1 };
+const pick = (values) => Object.fromEntries(FIELDS.map((field) => [field, values[field] ?? (field === 'active' ? 1 : '')]));
+
+const listAll = (store) => B().find({ store }, PUBLIC).sort(ORDER).toArray();
+const listActive = (store) => B().find({ store, active: 1 }, PUBLIC).sort(ORDER).toArray();
+const findById = (id) => B().findOne({ id }, PUBLIC);
 // Only finds a slide of that shop
-const findInStore = (id, store) => db.prepare('SELECT * FROM banners WHERE id = ? AND store = ?').get(id, store);
-const count = (store) => db.prepare('SELECT COUNT(*) AS n FROM banners WHERE store = ?').get(store).n;
+const findInStore = (id, store) => B().findOne({ id, store }, PUBLIC);
+const count = (store) => B().countDocuments({ store });
 
 // New slides go to the end of their shop's carousel
-function create(values, store = 'agro') {
-  const sort = db.prepare('SELECT COALESCE(MAX(sort), -1) + 1 AS n FROM banners WHERE store = ?').get(store).n;
-  const info = db.prepare(`INSERT INTO banners (${FIELDS.join(', ')}, sort, store) VALUES (${FIELDS.map(() => '?').join(', ')}, ?, ?)`)
-    .run(...FIELDS.map((field) => values[field]), sort, store);
-  return findById(info.lastInsertRowid);
-}
-
-function update(id, values) {
-  db.prepare(`UPDATE banners SET ${FIELDS.map((field) => `${field} = ?`).join(', ')} WHERE id = ?`).run(...FIELDS.map((field) => values[field]), id);
+async function create(values, store = 'agro') {
+  const [last] = await B().find({ store }).sort({ sort: -1 }).limit(1).toArray();
+  const id = await nextId('banners');
+  await B().insertOne({ id, store, sort: last ? last.sort + 1 : 0, ...pick(values) });
   return findById(id);
 }
 
-const remove = (id) => db.prepare('DELETE FROM banners WHERE id = ?').run(id);
+async function update(id, values) {
+  await B().updateOne({ id }, { $set: pick(values) });
+  return findById(id);
+}
+
+const remove = (id) => B().deleteOne({ id });
 
 // `ids` is every slide in the order they should be shown
-const reorder = db.transaction((ids) => {
-  const setSort = db.prepare('UPDATE banners SET sort = ? WHERE id = ?');
-  ids.forEach((id, position) => setSort.run(position, id));
-});
+async function reorder(ids) {
+  if (!ids.length) return;
+  await B().bulkWrite(ids.map((id, position) => ({ updateOne: { filter: { id }, update: { $set: { sort: position } } } })));
+}
 
 module.exports = { listAll, listActive, findById, findInStore, count, create, update, remove, reorder };

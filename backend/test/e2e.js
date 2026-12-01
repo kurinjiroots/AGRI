@@ -1,0 +1,315 @@
+// End-to-end check of the two shops, the admin and seller panels and the domains.
+//
+//   npm test          (from backend/; the GitHub pipeline runs it before every deploy)
+//
+// It starts its own MongoDB (a throwaway one, from mongodb-memory-server) and its own server on
+// that fresh, empty database, so your real data is never touched. It works through the API
+// exactly as the sites do, telling them apart by domain name, then stops both and cleans up.
+// Exits with 1 if any check fails.
+// If the frontend has been built (npm run build), it also checks each domain gets its own app.
+const { spawn } = require('child_process');
+const fs = require('fs');
+const http = require('http');
+const os = require('os');
+const path = require('path');
+const { MongoMemoryServer } = require('mongodb-memory-server');
+
+// The test server always uses the standard addresses, whatever a local .env says
+for (const name of ['AGRO_URL', 'HILLS_URL', 'ADMIN_URL', 'SELLER_URL', 'API_URL', 'BASE_URL', 'DEFAULT_SITE']) process.env[name] = '';
+const { URLS } = require('../src/config/sites');
+
+const BACKEND = path.join(__dirname, '..');
+const DIST = path.join(BACKEND, '..', 'frontend', 'dist');
+const PORT = 39000 + Math.floor(Math.random() * 900);
+const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'kurinji-test-'));
+const ADMIN = { email: 'test-admin@example.test', password: 'test-admin-password' };
+const SELLER = { email: 'test-seller@example.test', password: 'test-seller-password' };
+const HOSTS = Object.fromEntries(Object.entries(URLS).map(([site, url]) => [site, new URL(url).hostname]));
+const local = (host) => host.replace(/\.[^.]+$/, '.localhost');
+
+let mongo = null;
+let server = null;
+let serverLog = '';
+
+// A throwaway MongoDB, then the server on it
+async function startServer() {
+  mongo = await MongoMemoryServer.create();
+  process.env.MONGODB_URI = mongo.getUri();
+  server = spawn(process.execPath, ['server.js'], {
+    cwd: BACKEND,
+    env: {
+      ...process.env, PORT: String(PORT), DATA_DIR, NODE_ENV: 'test', SESSION_SECRET: 'test-only-secret', MONGODB_URI: mongo.getUri(), MONGODB_DB: '',
+      ADMIN_EMAIL: ADMIN.email, ADMIN_PASSWORD: ADMIN.password, PAYMENT_PROVIDER: 'mock', SHIPROCKET_MODE: 'test',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  server.stdout.on('data', (chunk) => { serverLog += chunk; });
+  server.stderr.on('data', (chunk) => { serverLog += chunk; });
+}
+
+// ---- Talking to the server as a given domain, with a cookie jar per site ----
+
+const jars = {};
+function call(site, method, url, body, headers = {}) {
+  return new Promise((resolve, reject) => {
+    const host = HOSTS[site] || site;
+    const sent = { Host: host, 'X-Requested-With': 'fetch', ...headers };
+    if (jars[host]) sent.Cookie = jars[host];
+    let data;
+    if (body !== undefined) { data = JSON.stringify(body); sent['Content-Type'] = 'application/json'; }
+    const req = http.request({ host: '127.0.0.1', port: PORT, method, path: url, headers: sent }, (res) => {
+      const set = res.headers['set-cookie'];
+      if (set) jars[host] = set.map((c) => c.split(';')[0]).join('; ');
+      let text = '';
+      res.on('data', (c) => { text += c; });
+      res.on('end', () => {
+        let json;
+        try { json = JSON.parse(text); } catch { json = text; }
+        resolve({ status: res.statusCode, json, text });
+      });
+    });
+    req.on('error', reject);
+    if (data) req.write(data);
+    req.end();
+  });
+}
+
+let failures = 0;
+const check = (label, ok, detail = '') => {
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${detail !== '' ? `  (${detail})` : ''}`);
+  if (!ok) failures++;
+};
+
+async function waitForServer() {
+  for (let i = 0; i < 100; i++) {
+    if (server.exitCode !== null) throw new Error(`The server stopped while starting:\n${serverLog}`);
+    try {
+      if ((await call('hills', 'GET', '/api/store')).status === 200) return;
+    } catch { /* not listening yet */ }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error(`The server did not start:\n${serverLog}`);
+}
+
+// A seller that the store has already approved, written straight into the test database
+async function addApprovedSeller() {
+  const bcrypt = require('bcryptjs');
+  const Seller = require('../src/models/sellerModel');
+  const { connect, close } = require('../src/config/db');
+  await connect(mongo.getUri());
+  await Seller.create({ name: 'Test Seller', email: SELLER.email, approval: 'approved' }, bcrypt.hashSync(SELLER.password, 4));
+  await close();
+}
+
+async function run() {
+  await startServer();
+  await waitForServer();
+  await addApprovedSeller();
+  const HILLS = { 'X-Store': 'hills' };
+  const AGRO = { 'X-Store': 'agro' };
+
+  // ---- Admin, on the admin domain ----
+  let r = await call('admin', 'POST', '/api/admin/login', ADMIN);
+  check('admin signs in on the admin domain', r.status === 200, r.status);
+
+  const agroCatsBefore = (await call('admin', 'GET', '/api/admin/categories', undefined, AGRO)).json;
+  const agroProductsBefore = (await call('admin', 'GET', '/api/admin/products', undefined, AGRO)).json;
+  const agroName = (await call('agro', 'GET', '/api/store')).json.settings.store_name;
+
+  r = await call('admin', 'POST', '/api/admin/categories', { name: 'Hill Honey' }, HILLS);
+  check('admin adds a Kurinji Roots category', r.status === 201, JSON.stringify(r.json));
+  const hillsCats = (await call('admin', 'GET', '/api/admin/categories', undefined, HILLS)).json;
+  const honey = hillsCats.find((c) => c.name === 'Hill Honey');
+  check('Kurinji Roots has only its own category', hillsCats.length === 1 && !!honey, `${hillsCats.length}`);
+  const agroCatsAfter = (await call('admin', 'GET', '/api/admin/categories', undefined, AGRO)).json;
+  check('Agro categories are untouched', agroCatsAfter.length === agroCatsBefore.length, `${agroCatsBefore.length} -> ${agroCatsAfter.length}`);
+
+  r = await call('admin', 'POST', '/api/admin/products', { name: 'Wild Hill Honey', category_id: honey.id, unit: '500 g', price: '450', stock: '20', active: '1' }, HILLS);
+  check('admin adds a Kurinji Roots product', r.status === 201 && r.json.store === 'hills', `${r.status} ${r.json.store}`);
+  const honeyProduct = r.json;
+  if (agroCatsBefore.length) {
+    r = await call('admin', 'POST', '/api/admin/products', { name: 'Wrong shop', category_id: agroCatsBefore[0].id, price: '10', stock: '1' }, HILLS);
+    check('an Agro category is refused for a Kurinji Roots product', r.status === 422 && !!(r.json.errors && r.json.errors.category_id), r.status);
+  }
+  const hillsList = (await call('admin', 'GET', '/api/admin/products', undefined, HILLS)).json;
+  const agroList = (await call('admin', 'GET', '/api/admin/products', undefined, AGRO)).json;
+  check('admin product lists are per shop', hillsList.length === 1 && agroList.length === agroProductsBefore.length, `hills ${hillsList.length}, agro ${agroList.length}`);
+
+  const hillsSettings = (await call('admin', 'GET', '/api/admin/settings', undefined, HILLS)).json;
+  r = await call('admin', 'PUT', '/api/admin/settings', { ...hillsSettings, store_name: 'Kurinji Roots Test', shipping_fee: '60', free_shipping_over: '0' }, HILLS);
+  check('admin saves Kurinji Roots settings', r.status === 200, JSON.stringify(r.json));
+  const hillsStore = (await call('hills', 'GET', '/api/store')).json;
+  check('Kurinji Roots shows its own name and delivery fee', hillsStore.settings.store_name === 'Kurinji Roots Test' && hillsStore.settings.shipping_fee === 6000);
+  check('Agro keeps its own name', (await call('agro', 'GET', '/api/store')).json.settings.store_name === agroName);
+
+  // ---- A shopper on Kurinji Roots ----
+  const shopList = (await call('hills', 'GET', '/api/products')).json;
+  check('Kurinji Roots lists only its own products', shopList.length === 1 && shopList[0].id === honeyProduct.id, `${shopList.length}`);
+  check('the product page opens on Kurinji Roots', (await call('hills', 'GET', `/api/products/${honeyProduct.slug}`)).status === 200);
+  check('the product is not found on Agro', (await call('agro', 'GET', `/api/products/${honeyProduct.slug}`)).status === 404);
+  const agroProduct = agroList.find((p) => p.active && p.stock > 0 && p.approval === 'approved');
+  if (agroProduct) {
+    r = await call('hills', 'POST', '/api/cart', { items: [{ id: honeyProduct.id, qty: 2 }, { id: agroProduct.id, qty: 1 }] });
+    check('the Kurinji Roots cart drops an Agro product', r.json.lines.length === 1 && r.json.adjusted === true);
+  }
+
+  const email = `shopper-${Date.now()}@example.test`;
+  r = await call('hills', 'POST', '/api/account/register', { name: 'Test Shopper', email, password: 'shopper-password', phone: '9876543210' });
+  check('a shopper registers', r.status === 201 || r.status === 200, r.status);
+  r = await call('hills', 'POST', '/api/account/addresses', { label: 'Home', name: 'Test Shopper', phone: '9876543210', address: '12 Hill Road', address2: 'Charring Cross', city: 'Ooty', state: 'Tamil Nadu', pincode: '643001', billing_same: true, is_default_delivery: true });
+  check('the shopper adds an address', r.status === 201 || r.status === 200, r.status);
+  const addresses = (await call('hills', 'GET', '/api/account/addresses')).json;
+  const addressId = (Array.isArray(addresses) ? addresses : addresses.addresses || [])[0]?.id;
+
+  r = await call('hills', 'POST', '/api/checkout', { address_id: addressId, items: [{ id: honeyProduct.id, qty: 2 }] }, { Origin: URLS.hills });
+  check('checkout sends the shopper back to Kurinji Roots after paying', r.status === 200 && String(r.json.url).startsWith(`${URLS.hills}/pay/mock/`), `${r.status} ${r.json.url || JSON.stringify(r.json)}`);
+  const token = r.json.token;
+  r = await call('hills', 'POST', `/api/pay/mock/${token}`);
+  check('the test payment completes', r.json.payment_status === 'paid', r.json.payment_status);
+  check('the order uses the Kurinji Roots delivery fee', r.json.shipping === 6000, r.json.shipping);
+
+  const hillsOrders = (await call('hills', 'GET', '/api/account/orders')).json;
+  await call('agro', 'POST', '/api/account/login', { email, password: 'shopper-password' });
+  const agroOrders = (await call('agro', 'GET', '/api/account/orders')).json;
+  check('one account works on both shops and sees each shop\'s own orders', Array.isArray(agroOrders) && agroOrders.length === 0 && hillsOrders.length === 1);
+
+  const adminHills = (await call('admin', 'GET', '/api/admin/orders?filter=all', undefined, HILLS)).json;
+  const adminAgro = (await call('admin', 'GET', '/api/admin/orders?filter=all', undefined, AGRO)).json;
+  check('the order shows in admin under Kurinji Roots only', adminHills.length === 1 && !adminAgro.some((o) => o.token === token));
+  const dash = (await call('admin', 'GET', '/api/admin/dashboard', undefined, HILLS)).json;
+  check('the Kurinji Roots dashboard counts its sale', dash.paidOrders === 1 && dash.toFulfil === 1 && dash.products === 1, `paid ${dash.paidOrders}, to ship ${dash.toFulfil}, products ${dash.products}`);
+
+  r = await call('hills', 'POST', '/api/account/support', { topic: 'Order', subject: 'Where is it?', body: 'Checking on my honey order' });
+  check('a support request is raised on Kurinji Roots', r.status === 201 && r.json.store === 'hills', r.status);
+  const supportHills = (await call('admin', 'GET', '/api/admin/support?status=open', undefined, HILLS)).json;
+  const supportAgro = (await call('admin', 'GET', '/api/admin/support?status=open', undefined, AGRO)).json;
+  check('the support request shows under Kurinji Roots only', supportHills.some((t) => t.subject === 'Where is it?') && !supportAgro.some((t) => t.subject === 'Where is it?'));
+
+  // ---- A seller, on the seller domain ----
+  r = await call('seller', 'POST', '/api/seller/login', SELLER);
+  check('a seller signs in on the seller domain', r.status === 200, r.status);
+  r = await call('seller', 'POST', '/api/seller/products', { store: 'hills', name: 'Hill Tea', category_id: honey.id, price: '200', stock: '5' });
+  check('the seller adds a Kurinji Roots product, waiting for approval', r.status === 201 && r.json.store === 'hills' && r.json.approval === 'pending', `${r.status}`);
+  const sellerProduct = r.json;
+  r = await call('seller', 'POST', '/api/seller/products', { store: 'agro', name: 'Mismatch', category_id: honey.id, price: '1', stock: '1' });
+  check('the seller cannot use a Kurinji Roots category for Agro', r.status === 422, r.status);
+  check('the waiting product is counted under Kurinji Roots', (await call('admin', 'GET', '/api/admin/dashboard', undefined, HILLS)).json.pendingProducts === 1);
+  r = await call('seller', 'PUT', `/api/seller/products/${sellerProduct.id}`, { store: 'agro', name: 'Hill Tea', category_id: '', price: '200', stock: '5' });
+  check('the seller can move a product to Agro', r.status === 200 && r.json.store === 'agro', r.status);
+
+  // ---- The rest of the API, each endpoint once ----
+  const order = adminHills[0];
+  r = await call('admin', 'GET', '/api/admin/dashboard/period?days=30', undefined, HILLS);
+  check('dashboard period figures', r.status === 200 && r.json.orders === 1 && r.json.revenue === order.total && r.json.series.length >= 7, `${r.status} orders ${r.json.orders}`);
+  r = await call('admin', 'GET', '/api/admin/orders/counts', undefined, HILLS);
+  check('order counts per filter', r.status === 200 && r.json.total === 1 && r.json.processing === 1 && r.json.paid === 1, JSON.stringify(r.json));
+  r = await call('admin', 'GET', `/api/admin/orders/${order.id}`, undefined, HILLS);
+  check('one order with its lines', r.status === 200 && r.json.items.length === 1 && r.json.items[0].quantity === 2 && r.json.invoice === null);
+  const stockAfterSale = (await call('admin', 'GET', `/api/admin/products/${honeyProduct.id}`, undefined, HILLS)).json.stock;
+  check('paying takes the stock out', stockAfterSale === 18, stockAfterSale);
+  r = await call('admin', 'POST', `/api/admin/orders/${order.id}/shipment`, undefined, HILLS);
+  check('a shipment is entered (Shiprocket test mode)', r.status === 200 && !!r.json.shiprocket_shipment_id, `${r.status} ${JSON.stringify(r.json).slice(0, 120)}`);
+  r = await call('admin', 'POST', `/api/admin/orders/${order.id}/shipment/awb`, undefined, HILLS);
+  check('a courier is booked and the order is shipped, with an invoice', r.status === 200 && r.json.status === 'shipped' && !!r.json.awb && !!r.json.invoice, `${r.status} ${r.json.status}`);
+  r = await call('hills', 'GET', `/api/orders/${token}`);
+  check('the shopper sees the order shipped, with its invoice', r.status === 200 && r.json.status === 'shipped' && !!r.json.invoice && r.json.items.every((l) => l.commission === undefined));
+  r = await call('admin', 'PUT', `/api/admin/orders/${order.id}/status`, { status: 'cancelled' }, HILLS);
+  const stockAfterCancel = (await call('admin', 'GET', `/api/admin/products/${honeyProduct.id}`, undefined, HILLS)).json.stock;
+  check('cancelling a paid order puts the stock back', r.status === 200 && r.json.status === 'cancelled' && stockAfterCancel === 20, `${r.json.status} stock ${stockAfterCancel}`);
+
+  r = await call('admin', 'GET', '/api/admin/customers');
+  const shopper = Array.isArray(r.json) && r.json.find((c) => c.email === email);
+  check('customers list with their figures', r.status === 200 && !!shopper && shopper.order_count === 1 && shopper.city === 'Ooty', JSON.stringify(shopper));
+  r = await call('admin', 'GET', `/api/admin/customers/${shopper.id}`);
+  check('one customer with their orders', r.status === 200 && JSON.stringify(r.json).includes(token));
+
+  r = await call('admin', 'POST', '/api/admin/banners', { title: 'Second slide', text: 'More from the hills', button_text: 'Shop', button_link: '/shop' }, HILLS);
+  const banner = r.json;
+  check('a banner is added', r.status === 201 && banner.store === 'hills', r.status);
+  const slides = (await call('admin', 'GET', '/api/admin/banners', undefined, HILLS)).json;
+  r = await call('admin', 'PUT', '/api/admin/banners/order', { ids: slides.map((b) => b.id).reverse() }, HILLS);
+  check('banners are reordered', r.status === 200 && r.json[0].id === banner.id, r.status);
+  check('the shop shows both slides', (await call('hills', 'GET', '/api/store')).json.banners.length === slides.length);
+  r = await call('admin', 'DELETE', `/api/admin/banners/${banner.id}`, undefined, HILLS);
+  check('a banner is deleted', r.status === 200 && (await call('admin', 'GET', '/api/admin/banners', undefined, HILLS)).json.length === slides.length - 1);
+  check('an Agro banner cannot be changed from Kurinji Roots', (await call('admin', 'DELETE', `/api/admin/banners/${(await call('admin', 'GET', '/api/admin/banners', undefined, AGRO)).json[0].id}`, undefined, HILLS)).status === 404);
+
+  r = await call('admin', 'PUT', `/api/admin/categories/${honey.id}`, { name: 'Hill Honey & Jams' }, HILLS);
+  check('a category is renamed', r.status === 200);
+  await call('admin', 'POST', '/api/admin/categories', { name: 'Raw Honey', parent_id: honey.id }, HILLS);
+  const withSub = (await call('admin', 'GET', '/api/admin/categories', undefined, HILLS)).json;
+  check('a subcategory is added', withSub.length === 2 && withSub.some((c) => c.parent_id === honey.id));
+
+  for (const [query, label] of [['q=honey', 'search'], [`category=${honey.slug}`, 'a category'], ['sort=price_asc', 'sorted by price'], ['sort=name', 'sorted by name'], ['featured=1', 'featured'], [`ids=${honeyProduct.id}`, 'by id']]) {
+    r = await call('hills', 'GET', `/api/products?${query}`);
+    check(`the shop lists products: ${label}`, r.status === 200 && Array.isArray(r.json), r.status);
+  }
+  r = await call('agro', 'GET', '/api/products?sort=price_desc');
+  check('Agro lists its products most expensive first', r.json.length > 1 && r.json[0].price >= r.json[r.json.length - 1].price);
+  r = await call('hills', 'GET', `/api/shipping/check?pincode=643001&product=${honeyProduct.id}&qty=1`);
+  check('the delivery check answers for a pincode', r.status === 200 && r.json.pincode === '643001', r.status);
+
+  r = await call('hills', 'PUT', '/api/account', { name: 'Test Shopper Two', phone: '9876543211' });
+  check('the shopper changes their name', r.status === 200, r.status);
+  const address = (await call('hills', 'GET', '/api/account/addresses')).json;
+  const firstAddress = (Array.isArray(address) ? address : address.addresses)[0];
+  r = await call('hills', 'POST', '/api/account/addresses', { label: 'Work', name: 'Test Shopper', phone: '9876543210', address: '4 Tea Estate Road', address2: 'Coonoor', city: 'Coonoor', state: 'Tamil Nadu', pincode: '643101', billing_same: true, is_default: true });
+  const book = (await call('hills', 'GET', '/api/account/addresses')).json;
+  const entries = Array.isArray(book) ? book : book.addresses;
+  check('a second address becomes the default', r.status === 201 && entries.length === 2 && entries.filter((a) => a.is_default).length === 1 && entries[0].city === 'Coonoor', JSON.stringify(entries.map((a) => [a.city, a.is_default])));
+  r = await call('hills', 'DELETE', `/api/account/addresses/${entries[0].id}`);
+  const after = (await call('hills', 'GET', '/api/account/addresses')).json;
+  const left = Array.isArray(after) ? after : after.addresses;
+  check('deleting the default makes the other one the default', r.status === 200 && left.length === 1 && left[0].id === firstAddress.id && !!left[0].is_default);
+
+  const ticket = supportHills.find((t) => t.subject === 'Where is it?');
+  r = await call('admin', 'POST', `/api/admin/support/${ticket.id}/messages`, { body: 'It is on its way.' }, HILLS);
+  check('admin replies to a support request', r.status === 200 && r.json.status === 'answered' && r.json.messages.length === 2, r.status);
+  r = await call('hills', 'GET', `/api/account/support/${ticket.id}`);
+  check('the shopper sees the reply', r.status === 200 && r.json.messages[1].author === 'admin');
+  r = await call('hills', 'POST', `/api/account/support/${ticket.id}/close`);
+  check('the shopper closes the request', r.status === 200 && r.json.status === 'closed');
+
+  for (const page of ['dashboard', 'orders', 'earnings', 'products']) {
+    r = await call('seller', 'GET', `/api/seller/${page}`);
+    check(`the seller panel: ${page}`, r.status === 200, r.status);
+  }
+  const sellers = (await call('admin', 'GET', '/api/admin/sellers')).json;
+  const seller = sellers.sellers.find((s) => s.email === SELLER.email);
+  check('admin lists sellers with their figures', !!seller && seller.products === 1 && seller.money && seller.money.due === 0);
+  r = await call('admin', 'POST', `/api/admin/sellers/${seller.id}/payouts`, { amount: '100', note: 'Test payout' });
+  check('admin cannot pay a seller more than they are owed', r.status === 422, r.status);
+  r = await call('admin', 'GET', `/api/admin/sellers/${seller.id}`);
+  check('one seller with their products and payouts', r.status === 200 && r.json.products.length === 1 && Array.isArray(r.json.payouts), r.status);
+
+  // ---- Each part of the API only on its own domain ----
+  check('admin sign-in is refused on a shop domain', (await call('hills', 'POST', '/api/admin/login', ADMIN)).status === 404);
+  check('the seller API is refused on the admin domain', (await call('admin', 'GET', '/api/seller/me')).status === 404);
+  r = await call('api', 'GET', '/');
+  check('the API domain answers', r.status === 200 && r.json.ok === true, r.status);
+
+  // ---- Each domain gets its own app (once the frontend is built) ----
+  if (fs.existsSync(path.join(DIST, 'hills', 'index.html'))) {
+    const entry = (site) => (/assets\/index-[\w-]+\.js/.exec(fs.readFileSync(path.join(DIST, site, 'index.html'), 'utf8')) || [])[0];
+    for (const site of ['hills', 'agro', 'admin', 'seller']) {
+      for (const host of [HOSTS[site], local(HOSTS[site])]) {
+        r = await call(host, 'GET', '/some/page');
+        check(`${host} serves the ${site} app`, r.status === 200 && r.text.includes(entry(site)), r.status);
+      }
+    }
+  } else {
+    console.log('(frontend not built: skipped the checks that each domain gets its own app)');
+  }
+}
+
+run()
+  .catch((err) => { console.error(err); failures++; })
+  .finally(async () => {
+    if (server && server.exitCode === null) {
+      await new Promise((resolve) => { server.on('exit', resolve); server.kill(); });
+    }
+    if (mongo) await mongo.stop();
+    fs.rmSync(DATA_DIR, { recursive: true, force: true });
+    console.log(failures ? `\n${failures} check(s) failed` : '\nAll checks passed');
+    process.exit(failures ? 1 : 0);
+  });

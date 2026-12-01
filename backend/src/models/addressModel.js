@@ -1,46 +1,50 @@
 // A customer's address book. Each entry holds a delivery address and its billing address.
-const { db } = require('../config/db');
+const { col, nextId, now } = require('../config/db');
 
 // The fields of one postal address. The billing copy uses the same names with "billing_" in front.
 const PARTS = ['name', 'phone', 'address', 'address2', 'landmark', 'city', 'state', 'pincode'];
 const COLUMNS = ['label', ...PARTS, 'billing_same', ...PARTS.map((part) => `billing_${part}`)];
 
+const A = () => col('addresses');
 // `is_default` is the customer's default entry
-const SELECT = 'SELECT *, is_default_delivery AS is_default FROM addresses';
+const shown = (entry) => {
+  if (!entry) return entry;
+  const { _id, ...rest } = entry; // eslint-disable-line no-unused-vars
+  return { ...rest, is_default: rest.is_default_delivery };
+};
 
-const listByCustomer = (customerId) => db.prepare(`${SELECT} WHERE customer_id = ? ORDER BY is_default_delivery DESC, id DESC`).all(customerId);
+const listByCustomer = async (customerId) => (await A().find({ customer_id: customerId }).sort({ is_default_delivery: -1, id: -1 }).toArray()).map(shown);
 
 // Only ever finds an entry that belongs to that customer
-const findForCustomer = (id, customerId) => db.prepare(`${SELECT} WHERE id = ? AND customer_id = ?`).get(id, customerId);
+const findForCustomer = async (id, customerId) => shown(await A().findOne({ id, customer_id: customerId }));
 
 // Makes sure exactly one entry is the default (when the customer has any at all)
-function settleDefault(customerId) {
-  const defaults = db.prepare('SELECT COUNT(*) AS n FROM addresses WHERE customer_id = ? AND is_default_delivery = 1').get(customerId).n;
-  if (defaults === 0) {
-    db.prepare('UPDATE addresses SET is_default_delivery = 1 WHERE id = (SELECT MAX(id) FROM addresses WHERE customer_id = ?)').run(customerId);
-  }
+async function settleDefault(customerId) {
+  if (await A().countDocuments({ customer_id: customerId, is_default_delivery: 1 })) return;
+  const [newest] = await A().find({ customer_id: customerId }).sort({ id: -1 }).limit(1).toArray();
+  if (newest) await A().updateOne({ id: newest.id }, { $set: { is_default_delivery: 1 } });
 }
 
 // Saves a new entry, or changes the one with `id`. Marking it as the default takes that
 // role away from the entry that had it.
-const save = db.transaction((customerId, id, v) => {
-  if (v.is_default) db.prepare('UPDATE addresses SET is_default_delivery = 0 WHERE customer_id = ?').run(customerId);
-  const values = [...COLUMNS.map((column) => (column === 'billing_same' ? (v.billing_same ? 1 : 0) : v[column])), v.is_default ? 1 : 0];
+async function save(customerId, id, v) {
+  if (v.is_default) await A().updateMany({ customer_id: customerId }, { $set: { is_default_delivery: 0 } });
+  const values = Object.fromEntries(COLUMNS.map((column) => [column, column === 'billing_same' ? (v.billing_same ? 1 : 0) : (v[column] ?? '')]));
+  values.is_default_delivery = v.is_default ? 1 : 0;
   if (id) {
-    db.prepare(`UPDATE addresses SET ${COLUMNS.map((c) => `${c} = ?`).join(', ')}, is_default_delivery = ? WHERE id = ? AND customer_id = ?`)
-      .run(...values, id, customerId);
+    await A().updateOne({ id, customer_id: customerId }, { $set: values });
   } else {
-    id = db.prepare(`INSERT INTO addresses (${COLUMNS.join(', ')}, is_default_delivery, customer_id) VALUES (${COLUMNS.map(() => '?').join(', ')}, ?, ?)`)
-      .run(...values, customerId).lastInsertRowid;
+    id = await nextId('addresses');
+    await A().insertOne({ id, customer_id: customerId, ...values, is_default_billing: 0, created_at: now() });
   }
-  settleDefault(customerId);
+  await settleDefault(customerId);
   return findForCustomer(id, customerId);
-});
+}
 
-const remove = db.transaction((id, customerId) => {
-  db.prepare('DELETE FROM addresses WHERE id = ? AND customer_id = ?').run(id, customerId);
-  settleDefault(customerId);
-});
+async function remove(id, customerId) {
+  await A().deleteOne({ id, customer_id: customerId });
+  await settleDefault(customerId);
+}
 
 // One postal address as an order keeps it: flat, area and landmark become the lines of one field
 const forOrder = (a, prefix = '') => ({

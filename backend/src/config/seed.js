@@ -1,3 +1,4 @@
+const { col, nextId, now } = require('./db');
 const { slugify } = require('../utils/helpers');
 
 const CATEGORIES = ['Seeds', 'Fertilizers', 'Crop Protection', 'Irrigation', 'Tools & Equipment', 'Animal Feed'];
@@ -18,19 +19,21 @@ const PRODUCTS = [
   ['Animal Feed', 'Poultry Layer Feed', '50 kg bag', 13500, 40, 1, 'Complete balanced feed for laying hens with added calcium for strong shells.'],
 ];
 
-module.exports = function seed(db) {
-  if (db.prepare('SELECT COUNT(*) AS n FROM products').get().n > 0) return;
+// A sample Agro catalogue for an empty database (Kurinji Roots starts empty)
+module.exports = async function seed() {
+  if (await col('products').countDocuments()) return;
 
-  const insertCategory = db.prepare('INSERT OR IGNORE INTO categories (name, slug, sort) VALUES (?, ?, ?)');
-  const insertProduct = db.prepare(`
-    INSERT INTO products (category_id, name, slug, unit, price, stock, featured, description)
-    VALUES ((SELECT id FROM categories WHERE name = ?), ?, ?, ?, ?, ?, ?, ?)
-  `);
-
-  db.transaction(() => {
-    CATEGORIES.forEach((name, i) => insertCategory.run(name, slugify(name), i));
-    for (const [category, name, unit, price, stock, featured, description] of PRODUCTS) {
-      insertProduct.run(category, name, slugify(name), unit, price, stock, featured, description);
-    }
-  })();
+  const categoryIds = new Map();
+  for (const [sort, name] of CATEGORIES.entries()) {
+    const id = await nextId('categories');
+    await col('categories').insertOne({ id, name, slug: slugify(name), sort, parent_id: null, store: 'agro' });
+    categoryIds.set(name, id);
+  }
+  for (const [category, name, unit, price, stock, featured, description] of PRODUCTS) {
+    await col('products').insertOne({
+      id: await nextId('products'), category_id: categoryIds.get(category), name, slug: slugify(name), description, unit, price, stock,
+      featured, active: 1, tax_rate: null, hsn: '', brand: '', mrp: null, seller_id: null, approval: 'approved', approval_note: '',
+      weight: null, store: 'agro', images: [], image: null, created_at: now(),
+    });
+  }
 };

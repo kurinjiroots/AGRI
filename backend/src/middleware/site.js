@@ -2,7 +2,7 @@ const { siteForHost, isStore } = require('../config/sites');
 
 // Works out which site a request came to (req.site, see config/sites.js) and which shop's
 // catalogue it is about (req.store). On a shop's own domain that is always that shop. The admin
-// panel says which shop it is working on with an X-Store header, and so can the mobile app;
+// panel says which shop it is working on with an X-Store header;
 // without one it is Agro.
 function site(req, res, next) {
   req.site = siteForHost(req.hostname);

@@ -1,304 +1,83 @@
-// Database connection and schema. All queries live in src/models.
+// The MongoDB connection, and the folder for uploaded photos. All queries live in src/models.
+//
+// MONGODB_URI in .env says where the database is, e.g.
+//   mongodb://kurinji:password@127.0.0.1:27017/kurinjiroots?authSource=admin
+// The database is the one named in the address (kurinjiroots when it names none). Collections
+// and their indexes are set up when the server starts.
+//
+// Every record keeps a numeric `id` (as the site's addresses and the API use), handed out in
+// order by nextId(), next to MongoDB's own _id, which is never sent anywhere. Dates are kept as
+// text in UTC, "YYYY-MM-DD HH:MM:SS", so they sort and compare as they read.
 const fs = require('fs');
 const path = require('path');
-const Database = require('better-sqlite3');
+const { MongoClient } = require('mongodb');
 
-// DATA_DIR in .env moves the database and uploads elsewhere, e.g. to try things on a copy
+// DATA_DIR in .env moves the uploaded photos elsewhere (on the server: outside the app folder)
 const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(__dirname, '..', '..', 'data');
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
-const db = new Database(path.join(DATA_DIR, 'store.db'));
-db.pragma('journal_mode = WAL');
-db.pragma('foreign_keys = ON');
+let client = null;
+let database = null;
 
-db.exec(`
-  CREATE TABLE IF NOT EXISTS categories (
-    id INTEGER PRIMARY KEY,
-    name TEXT NOT NULL,
-    slug TEXT NOT NULL UNIQUE,
-    sort INTEGER NOT NULL DEFAULT 0
-  );
-  CREATE TABLE IF NOT EXISTS products (
-    id INTEGER PRIMARY KEY,
-    category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
-    name TEXT NOT NULL,
-    slug TEXT NOT NULL UNIQUE,
-    description TEXT NOT NULL DEFAULT '',
-    unit TEXT NOT NULL DEFAULT '',
-    price INTEGER NOT NULL,
-    stock INTEGER NOT NULL DEFAULT 0,
-    image TEXT,
-    featured INTEGER NOT NULL DEFAULT 0,
-    active INTEGER NOT NULL DEFAULT 1,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-  CREATE TABLE IF NOT EXISTS orders (
-    id INTEGER PRIMARY KEY,
-    token TEXT NOT NULL UNIQUE,
-    customer_name TEXT NOT NULL,
-    email TEXT NOT NULL,
-    phone TEXT NOT NULL,
-    address TEXT NOT NULL,
-    city TEXT NOT NULL,
-    notes TEXT NOT NULL DEFAULT '',
-    subtotal INTEGER NOT NULL,
-    shipping INTEGER NOT NULL,
-    total INTEGER NOT NULL,
-    currency TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'awaiting_payment',
-    payment_status TEXT NOT NULL DEFAULT 'unpaid',
-    payment_provider TEXT,
-    payment_ref TEXT,
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    paid_at TEXT
-  );
-  CREATE TABLE IF NOT EXISTS order_items (
-    id INTEGER PRIMARY KEY,
-    order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
-    product_id INTEGER,
-    name TEXT NOT NULL,
-    unit TEXT NOT NULL DEFAULT '',
-    price INTEGER NOT NULL,
-    quantity INTEGER NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS admins (
-    id INTEGER PRIMARY KEY,
-    email TEXT NOT NULL UNIQUE,
-    password_hash TEXT NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS settings (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS customers (
-    id INTEGER PRIMARY KEY,
-    name TEXT NOT NULL,
-    email TEXT NOT NULL UNIQUE,
-    password_hash TEXT NOT NULL,
-    phone TEXT NOT NULL DEFAULT '',
-    address TEXT NOT NULL DEFAULT '',
-    city TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-`);
-
-// Orders belong to the customer account that placed them
-if (!db.prepare("SELECT 1 FROM pragma_table_info('orders') WHERE name = 'customer_id'").get()) {
-  db.exec('ALTER TABLE orders ADD COLUMN customer_id INTEGER REFERENCES customers(id) ON DELETE SET NULL');
-}
-
-// A category with a parent is a subcategory. Deleting a category deletes its subcategories.
-if (!db.prepare("SELECT 1 FROM pragma_table_info('categories') WHERE name = 'parent_id'").get()) {
-  db.exec('ALTER TABLE categories ADD COLUMN parent_id INTEGER REFERENCES categories(id) ON DELETE CASCADE');
-}
-
-// A customer's address book. One address is the default for delivery and one for billing
-// (it can be the same one).
-db.exec(`
-  CREATE TABLE IF NOT EXISTS addresses (
-    id INTEGER PRIMARY KEY,
-    customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
-    label TEXT NOT NULL DEFAULT '',
-    name TEXT NOT NULL,
-    phone TEXT NOT NULL,
-    address TEXT NOT NULL,
-    city TEXT NOT NULL,
-    state TEXT NOT NULL DEFAULT '',
-    pincode TEXT NOT NULL DEFAULT '',
-    is_default_delivery INTEGER NOT NULL DEFAULT 0,
-    is_default_billing INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-`);
-
-// `address` is the flat / house / building line; these two complete it
-for (const column of ['address2', 'landmark']) {
-  if (!db.prepare("SELECT 1 FROM pragma_table_info('addresses') WHERE name = ?").get(column)) {
-    db.exec(`ALTER TABLE addresses ADD COLUMN ${column} TEXT NOT NULL DEFAULT ''`);
-  }
-}
-
-// Every entry in the address book holds a delivery address and the billing address that goes
-// with it. While billing_same is 1 the billing address is the delivery address.
-// (is_default_delivery marks the customer's default entry; is_default_billing is no longer used.)
-if (!db.prepare("SELECT 1 FROM pragma_table_info('addresses') WHERE name = 'billing_same'").get()) {
-  db.exec('ALTER TABLE addresses ADD COLUMN billing_same INTEGER NOT NULL DEFAULT 1');
-}
-for (const column of ['billing_name', 'billing_phone', 'billing_address', 'billing_address2', 'billing_landmark', 'billing_city', 'billing_state', 'billing_pincode']) {
-  if (!db.prepare("SELECT 1 FROM pragma_table_info('addresses') WHERE name = ?").get(column)) {
-    db.exec(`ALTER TABLE addresses ADD COLUMN ${column} TEXT NOT NULL DEFAULT ''`);
-  }
-}
-
-// Orders keep their own copy of the delivery and billing address they were placed with.
-// (customer_name, phone, address and city are the delivery address.)
-for (const column of ['state', 'pincode', 'billing_name', 'billing_phone', 'billing_address', 'billing_city', 'billing_state', 'billing_pincode']) {
-  if (!db.prepare("SELECT 1 FROM pragma_table_info('orders') WHERE name = ?").get(column)) {
-    db.exec(`ALTER TABLE orders ADD COLUMN ${column} TEXT NOT NULL DEFAULT ''`);
-  }
-}
-
-// Customers used to have a single address on their account. It becomes the first entry
-// in their address book, and the old fields are emptied so this happens only once.
-db.transaction(() => {
-  db.exec(`
-    INSERT INTO addresses (customer_id, label, name, phone, address, city, is_default_delivery, is_default_billing)
-    SELECT id, 'Home', name, phone, address, city, 1, 1 FROM customers c
-    WHERE c.address != '' AND NOT EXISTS (SELECT 1 FROM addresses a WHERE a.customer_id = c.id);
-    UPDATE customers SET address = '', city = '' WHERE address != '' OR city != '';
-  `);
-})();
-
-// Slides of the home page banner carousel, shown in `sort` order
-db.exec(`
-  CREATE TABLE IF NOT EXISTS banners (
-    id INTEGER PRIMARY KEY,
-    sort INTEGER NOT NULL DEFAULT 0,
-    active INTEGER NOT NULL DEFAULT 1,
-    image TEXT NOT NULL DEFAULT '',
-    badge TEXT NOT NULL DEFAULT '',
-    title TEXT NOT NULL DEFAULT '',
-    text TEXT NOT NULL DEFAULT '',
-    points TEXT NOT NULL DEFAULT '',
-    button_text TEXT NOT NULL DEFAULT '',
-    button_link TEXT NOT NULL DEFAULT '',
-    button2_text TEXT NOT NULL DEFAULT '',
-    button2_link TEXT NOT NULL DEFAULT ''
-  );
-`);
-
-// Tax. A product can have its own rate (empty = the store's usual rate) and an HSN code.
-// An order keeps the tax it was placed with: per line, and the total, so later changes
-// to rates or settings never alter past orders or their invoices.
-const addColumn = (table, column, type) => {
-  if (!db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = ?`).get(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+// What each collection is looked up by. Unique ones keep two records from sharing a value.
+const INDEXES = {
+  categories: [[{ id: 1 }, { unique: true }], [{ slug: 1 }, { unique: true }], [{ store: 1, sort: 1 }]],
+  products: [[{ id: 1 }, { unique: true }], [{ slug: 1 }, { unique: true }], [{ store: 1 }], [{ category_id: 1 }], [{ seller_id: 1 }]],
+  orders: [[{ id: 1 }, { unique: true }], [{ token: 1 }, { unique: true }], [{ store: 1, payment_status: 1 }], [{ customer_id: 1 }], [{ 'items.seller_id': 1 }]],
+  customers: [[{ id: 1 }, { unique: true }], [{ email: 1 }, { unique: true }]],
+  addresses: [[{ id: 1 }, { unique: true }], [{ customer_id: 1 }]],
+  admins: [[{ id: 1 }, { unique: true }], [{ email: 1 }, { unique: true }]],
+  sellers: [[{ id: 1 }, { unique: true }], [{ email: 1 }, { unique: true }]],
+  seller_payouts: [[{ id: 1 }, { unique: true }], [{ seller_id: 1 }]],
+  banners: [[{ id: 1 }, { unique: true }], [{ store: 1, sort: 1 }]],
+  support_tickets: [[{ id: 1 }, { unique: true }], [{ customer_id: 1 }], [{ store: 1, status: 1 }]],
 };
-// The maker of a product, and the price it is marked down from (MRP). A product is "on offer"
-// while its MRP is above its price.
-addColumn('products', 'brand', "TEXT NOT NULL DEFAULT ''");
-addColumn('products', 'mrp', 'INTEGER');
-addColumn('products', 'tax_rate', 'REAL');
-addColumn('products', 'hsn', "TEXT NOT NULL DEFAULT ''");
-addColumn('order_items', 'tax_rate', 'REAL NOT NULL DEFAULT 0');
-addColumn('order_items', 'tax', 'INTEGER NOT NULL DEFAULT 0');
-addColumn('order_items', 'hsn', "TEXT NOT NULL DEFAULT ''");
-addColumn('orders', 'tax', 'INTEGER NOT NULL DEFAULT 0');
-addColumn('orders', 'tax_inclusive', 'INTEGER NOT NULL DEFAULT 1');
-addColumn('orders', 'tax_label', "TEXT NOT NULL DEFAULT ''");
 
-// Shipping. A product's weight in grams decides the courier's rate. An order remembers the
-// shipment booked for it with Shiprocket: its ids there, the courier, and the tracking (AWB) number.
-addColumn('products', 'weight', 'INTEGER');
-addColumn('orders', 'shiprocket_order_id', "TEXT NOT NULL DEFAULT ''");
-addColumn('orders', 'shiprocket_shipment_id', "TEXT NOT NULL DEFAULT ''");
-addColumn('orders', 'awb', "TEXT NOT NULL DEFAULT ''");
-addColumn('orders', 'courier', "TEXT NOT NULL DEFAULT ''");
-addColumn('orders', 'weight', 'INTEGER NOT NULL DEFAULT 0');
-
-// Sellers: other businesses selling through the store. A product with a seller_id is theirs
-// (without one it is the store's own) and shows in the store only once the store has approved it.
-// Each line of an order remembers whose it is, how far that seller has got with it, and the
-// store's commission on it. Payouts are what the store has paid a seller.
-db.exec(`
-  CREATE TABLE IF NOT EXISTS sellers (
-    id INTEGER PRIMARY KEY,
-    name TEXT NOT NULL,
-    contact_name TEXT NOT NULL DEFAULT '',
-    email TEXT NOT NULL UNIQUE,
-    phone TEXT NOT NULL DEFAULT '',
-    address TEXT NOT NULL DEFAULT '',
-    gstin TEXT NOT NULL DEFAULT '',
-    commission_rate REAL,
-    password_hash TEXT NOT NULL,
-    active INTEGER NOT NULL DEFAULT 1,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-  CREATE TABLE IF NOT EXISTS seller_payouts (
-    id INTEGER PRIMARY KEY,
-    seller_id INTEGER NOT NULL REFERENCES sellers(id) ON DELETE CASCADE,
-    amount INTEGER NOT NULL,
-    note TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-`);
-// A seller who signed up on the site is 'pending' until the store approves (or rejects) them.
-// Sellers the store adds itself are approved from the start.
-addColumn('sellers', 'approval', "TEXT NOT NULL DEFAULT 'approved'");
-addColumn('products', 'seller_id', 'INTEGER REFERENCES sellers(id) ON DELETE SET NULL');
-addColumn('products', 'approval', "TEXT NOT NULL DEFAULT 'approved'");
-addColumn('products', 'approval_note', "TEXT NOT NULL DEFAULT ''");
-addColumn('order_items', 'seller_id', 'INTEGER');
-addColumn('order_items', 'commission', 'INTEGER NOT NULL DEFAULT 0');
-if (!db.prepare("SELECT 1 FROM pragma_table_info('order_items') WHERE name = 'status'").get()) {
-  db.exec("ALTER TABLE order_items ADD COLUMN status TEXT NOT NULL DEFAULT 'processing'");
-  // Lines of orders placed before this follow their order
-  db.exec("UPDATE order_items SET status = (SELECT o.status FROM orders o WHERE o.id = order_items.order_id) WHERE order_id IN (SELECT id FROM orders WHERE status IN ('shipped', 'delivered', 'cancelled'))");
-}
-
-// The order number customers and staff see: "AR", five random digits, "PM", then the order's
-// running number in at least three digits (AR48213PM006). Orders placed before this get one now.
-addColumn('orders', 'order_no', 'TEXT');
-{
-  const crypto = require('crypto');
-  const give = db.prepare('UPDATE orders SET order_no = ? WHERE id = ?');
-  for (const { id } of db.prepare("SELECT id FROM orders WHERE order_no IS NULL OR order_no = ''").all()) {
-    give.run(`AR${crypto.randomInt(10000, 100000)}PM${String(id).padStart(3, '0')}`, id);
+// Connects once, at start-up (server.js), and prepares the collections
+async function connect(uri = process.env.MONGODB_URI) {
+  if (database) return database;
+  if (!uri) throw new Error('MONGODB_URI is not set. Add it to backend/.env (see .env.example).');
+  client = new MongoClient(uri);
+  await client.connect();
+  const named = client.options.dbName;
+  database = client.db(process.env.MONGODB_DB || (named && named !== 'test' ? named : 'kurinjiroots'));
+  for (const [name, indexes] of Object.entries(INDEXES)) {
+    for (const [keys, options] of indexes) await database.collection(name).createIndex(keys, options || {});
   }
-  // Numbers first given the other way round (PM…AR…) are turned to AR…PM…, keeping their digits
-  db.exec("UPDATE orders SET order_no = 'AR' || substr(order_no, 3, 5) || 'PM' || substr(order_no, 10) WHERE order_no GLOB 'PM[0-9][0-9][0-9][0-9][0-9]AR[0-9]*'");
+  return database;
 }
 
-// When the order was handed to the courier. The invoice is issued then and carries this date.
-if (!db.prepare("SELECT 1 FROM pragma_table_info('orders') WHERE name = 'shipped_at'").get()) {
-  db.exec('ALTER TABLE orders ADD COLUMN shipped_at TEXT');
-  // Orders shipped before this was recorded: the nearest date known
-  db.exec("UPDATE orders SET shipped_at = COALESCE(paid_at, created_at) WHERE status IN ('shipped', 'delivered')");
+async function close() {
+  if (client) await client.close();
+  client = null;
+  database = null;
 }
 
-// A product's photos, shown in `sort` order. The first one is the main photo and is also
-// kept in products.image, which is what lists and cards show.
-db.exec(`
-  CREATE TABLE IF NOT EXISTS product_images (
-    id INTEGER PRIMARY KEY,
-    product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
-    filename TEXT NOT NULL,
-    sort INTEGER NOT NULL DEFAULT 0
-  );
-  INSERT INTO product_images (product_id, filename)
-  SELECT id, image FROM products p
-  WHERE image IS NOT NULL AND image != '' AND NOT EXISTS (SELECT 1 FROM product_images i WHERE i.product_id = p.id);
-`);
-
-// Customer support: a request is a conversation between one customer and the store.
-// status: open (waiting for the store), answered (the store replied), closed.
-db.exec(`
-  CREATE TABLE IF NOT EXISTS support_tickets (
-    id INTEGER PRIMARY KEY,
-    customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
-    order_id INTEGER REFERENCES orders(id) ON DELETE SET NULL,
-    topic TEXT NOT NULL DEFAULT '',
-    subject TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'open',
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-  CREATE TABLE IF NOT EXISTS support_messages (
-    id INTEGER PRIMARY KEY,
-    ticket_id INTEGER NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
-    author TEXT NOT NULL,
-    body TEXT NOT NULL,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-`);
-
-// Two shops share this database: Agro (agrinanbanagro.in) and Kurinji Roots, the hill products
-// shop (kurinjiroots.com), known in the code as 'hills'.
-// Products, categories, home banners, orders and support requests each belong to one of them;
-// everything from before there were two belongs to Agro. Customers, sellers and admins are shared.
-for (const table of ['products', 'categories', 'banners', 'orders', 'support_tickets']) {
-  addColumn(table, 'store', "TEXT NOT NULL DEFAULT 'agro'");
-  db.exec(`CREATE INDEX IF NOT EXISTS ${table}_store ON ${table} (store)`);
+// A collection, e.g. col('products')
+function col(name) {
+  if (!database) throw new Error('The database is not connected yet');
+  return database.collection(name);
 }
 
-module.exports = { db, UPLOAD_DIR };
+// The next number in a sequence (one per collection): 1, 2, 3, ...
+async function nextId(name) {
+  const counter = await col('counters').findOneAndUpdate({ _id: name }, { $inc: { seq: 1 } }, { upsert: true, returnDocument: 'after' });
+  return counter.seq;
+}
+
+// Makes sure the next number handed out is above `id` (used when records are copied in)
+async function bumpId(name, id) {
+  await col('counters').updateOne({ _id: name }, { $max: { seq: id } }, { upsert: true });
+}
+
+// The time now, as dates are kept: "2026-12-01 18:44:05" (UTC)
+const now = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
+
+// The day `back` days before today (UTC): "2026-11-01"
+const dayBefore = (back) => new Date(Date.now() - back * 86400000).toISOString().slice(0, 10);
+
+// Leaves out MongoDB's own _id from what is read
+const PUBLIC = { projection: { _id: 0 } };
+
+module.exports = { connect, close, col, nextId, bumpId, now, dayBefore, PUBLIC, UPLOAD_DIR, DATA_DIR };

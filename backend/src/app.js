@@ -16,7 +16,7 @@ const DIST_DIR = path.join(__dirname, '..', '..', 'frontend', 'dist');
 const APPS = ['agro', 'hills', 'admin', 'seller'];
 // The app shown at an address that is none of the sites' (the server's IP address, plain
 // localhost). DEFAULT_SITE in .env changes it.
-const DEFAULT_APP = APPS.includes(process.env.DEFAULT_SITE) ? process.env.DEFAULT_SITE : 'agro';
+const DEFAULT_APP = APPS.includes(process.env.DEFAULT_SITE) ? process.env.DEFAULT_SITE : 'hills';
 
 const app = express();
 
@@ -49,7 +49,7 @@ app.post('/webhooks/payment', orders.webhook);
 app.use('/api', require('./routes'));
 
 // The API's own domain has no pages, only this sign of life
-app.get('/', (req, res, next) => (req.site === 'api' ? res.json({ ok: true, service: 'Agrinanban API' }) : next()));
+app.get('/', (req, res, next) => (req.site === 'api' ? res.json({ ok: true, service: 'Kurinji Roots API' }) : next()));
 
 // Every other address on a site is handled by that site's React app and its own router
 const serve = Object.fromEntries(APPS.map((name) => {

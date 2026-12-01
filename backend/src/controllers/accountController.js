@@ -5,7 +5,7 @@ const Customer = require('../models/customerModel');
 const Order = require('../models/orderModel');
 const { text, EMAIL } = require('../utils/helpers');
 
-exports.me = (req, res) => {
+exports.me = async (req, res) => {
   res.json({ customer: req.customer ? Customer.toPublic(req.customer) : null });
 };
 
@@ -20,19 +20,19 @@ exports.register = async (req, res) => {
   if (!EMAIL.test(email)) errors.email = 'Enter a valid email address';
   if (password.length < 8) errors.password = 'Password must be at least 8 characters';
   else if (password.length > 200) errors.password = 'Password is too long';
-  if (!errors.email && Customer.findByEmail(email)) {
+  if (!errors.email && await Customer.findByEmail(email)) {
     errors.email = 'An account with this email already exists. Sign in instead.';
   }
   if (Object.keys(errors).length) return res.status(422).json({ error: 'Please check the form', errors });
 
-  const customer = Customer.create({ name, email, passwordHash: await bcrypt.hash(password, 12) });
+  const customer = await Customer.create({ name, email, passwordHash: await bcrypt.hash(password, 12) });
   req.session.customerId = customer.id;
   res.status(201).json({ customer: Customer.toPublic(customer) });
 };
 
 exports.login = async (req, res) => {
   const body = req.body || {};
-  const customer = Customer.findByEmail(text(body.email, 160).toLowerCase());
+  const customer = await Customer.findByEmail(text(body.email, 160).toLowerCase());
   if (!customer || !(await bcrypt.compare(String(body.password || ''), customer.password_hash))) {
     return res.status(401).json({ error: 'Incorrect email or password' });
   }
@@ -40,7 +40,7 @@ exports.login = async (req, res) => {
   res.json({ customer: Customer.toPublic(customer) });
 };
 
-exports.logout = (req, res) => {
+exports.logout = async (req, res) => {
   delete req.session.customerId;
   res.json({ ok: true });
 };
@@ -48,7 +48,7 @@ exports.logout = (req, res) => {
 const SIGN_IN = { error: 'Please sign in' };
 
 // Name and phone. The email identifies the account and cannot be changed here.
-exports.updateProfile = (req, res) => {
+exports.updateProfile = async (req, res) => {
   if (!req.customer) return res.status(401).json(SIGN_IN);
   const body = req.body || {};
   const values = { name: text(body.name, 120), phone: text(body.phone, 40) };
@@ -58,7 +58,7 @@ exports.updateProfile = (req, res) => {
   if (values.phone && values.phone.replace(/\D/g, '').length < 7) errors.phone = 'Enter a valid phone number';
   if (Object.keys(errors).length) return res.status(422).json({ error: 'Please check the form', errors });
 
-  res.json({ customer: Customer.toPublic(Customer.updateProfile(req.customer.id, values)) });
+  res.json({ customer: Customer.toPublic(await Customer.updateProfile(req.customer.id, values)) });
 };
 
 // ---- Address book ----
@@ -104,35 +104,35 @@ function readAddress(body) {
   };
 }
 
-exports.addresses = (req, res) => {
+exports.addresses = async (req, res) => {
   if (!req.customer) return res.status(401).json(SIGN_IN);
-  res.json(Address.listByCustomer(req.customer.id));
+  res.json(await Address.listByCustomer(req.customer.id));
 };
 
-exports.createAddress = (req, res) => {
+exports.createAddress = async (req, res) => {
   if (!req.customer) return res.status(401).json(SIGN_IN);
   const { values, errors } = readAddress(req.body || {});
   if (Object.keys(errors).length) return res.status(422).json({ error: 'Please check the form', errors });
-  if (Address.listByCustomer(req.customer.id).length >= MAX_ADDRESSES) {
+  if ((await Address.listByCustomer(req.customer.id)).length >= MAX_ADDRESSES) {
     return res.status(422).json({ error: `You can save up to ${MAX_ADDRESSES} addresses. Delete one to add another.` });
   }
-  res.status(201).json(Address.save(req.customer.id, null, values));
+  res.status(201).json(await Address.save(req.customer.id, null, values));
 };
 
-exports.updateAddress = (req, res) => {
+exports.updateAddress = async (req, res) => {
   if (!req.customer) return res.status(401).json(SIGN_IN);
-  const existing = Address.findForCustomer(Number(req.params.id), req.customer.id);
+  const existing = await Address.findForCustomer(Number(req.params.id), req.customer.id);
   if (!existing) return res.status(404).json({ error: 'Address not found' });
   const { values, errors } = readAddress(req.body || {});
   if (Object.keys(errors).length) return res.status(422).json({ error: 'Please check the form', errors });
-  res.json(Address.save(req.customer.id, existing.id, values));
+  res.json(await Address.save(req.customer.id, existing.id, values));
 };
 
-exports.deleteAddress = (req, res) => {
+exports.deleteAddress = async (req, res) => {
   if (!req.customer) return res.status(401).json(SIGN_IN);
-  const existing = Address.findForCustomer(Number(req.params.id), req.customer.id);
+  const existing = await Address.findForCustomer(Number(req.params.id), req.customer.id);
   if (!existing) return res.status(404).json({ error: 'Address not found' });
-  Address.remove(existing.id, req.customer.id);
+  await Address.remove(existing.id, req.customer.id);
   res.json({ ok: true });
 };
 
@@ -147,11 +147,11 @@ exports.changePassword = async (req, res) => {
   else if (next.length > 200) errors.next = 'Password is too long';
   if (Object.keys(errors).length) return res.status(422).json({ error: 'Please check the form', errors });
 
-  Customer.setPassword(req.customer.id, await bcrypt.hash(next, 12));
+  await Customer.setPassword(req.customer.id, await bcrypt.hash(next, 12));
   res.json({ ok: true });
 };
 
-exports.orders = (req, res) => {
+exports.orders = async (req, res) => {
   if (!req.customer) return res.status(401).json(SIGN_IN);
-  res.json(Order.listByCustomer(req.customer.id, req.store));
+  res.json(await Order.listByCustomer(req.customer.id, req.store));
 };

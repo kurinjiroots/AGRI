@@ -6,7 +6,7 @@ const Setting = require('../../models/settingModel');
 const { text, toMinor, EMAIL } = require('../../utils/helpers');
 
 // Reads the seller form. `existing` is the seller being edited, if any.
-function readSeller(body, existing) {
+async function readSeller(body, existing) {
   const errors = {};
   const typedRate = String(body.commission_rate ?? '').trim();
   const values = {
@@ -23,7 +23,7 @@ function readSeller(body, existing) {
   if (values.name.length < 2) errors.name = 'Enter the business name';
   if (!EMAIL.test(values.email)) errors.email = 'Enter a valid email address';
   else {
-    const taken = Seller.findByEmail(values.email);
+    const taken = await Seller.findByEmail(values.email);
     if (taken && (!existing || taken.id !== existing.id)) errors.email = 'Another seller already uses this email';
   }
   if (values.commission_rate !== null && !(values.commission_rate >= 0 && values.commission_rate <= 100)) errors.commission_rate = 'Enter a rate between 0 and 100, or leave it empty';
@@ -36,54 +36,54 @@ function readSeller(body, existing) {
   return { values, errors, password };
 }
 
-const detail = (seller) => ({
-  ...Seller.toPublic(seller), ...Seller.counts(seller.id), money: Seller.money(seller.id), payouts: Seller.payouts(seller.id),
-  commission: seller.commission_rate === null ? Setting.all().commission_rate : seller.commission_rate,
-  products: Product.listAll().filter((p) => p.seller_id === seller.id),
+const detail = async (seller) => ({
+  ...Seller.toPublic(seller), ...await Seller.counts(seller.id), money: await Seller.money(seller.id), payouts: await Seller.payouts(seller.id),
+  commission: seller.commission_rate === null ? (await Setting.all()).commission_rate : seller.commission_rate,
+  products: (await Product.listAll()).filter((p) => p.seller_id === seller.id),
 });
 
-exports.list = (req, res) => res.json({ sellers: Seller.list(), commission: Setting.all().commission_rate });
+exports.list = async (req, res) => res.json({ sellers: await Seller.list(), commission: (await Setting.all()).commission_rate });
 
-exports.show = (req, res) => {
-  const seller = Seller.findById(Number(req.params.id));
+exports.show = async (req, res) => {
+  const seller = await Seller.findById(Number(req.params.id));
   if (!seller) return res.status(404).json({ error: 'Seller not found' });
-  res.json(detail(seller));
+  res.json(await detail(seller));
 };
 
-exports.create = (req, res) => {
-  const { values, errors, password } = readSeller(req.body || {}, null);
+exports.create = async (req, res) => {
+  const { values, errors, password } = await readSeller(req.body || {}, null);
   if (Object.keys(errors).length) return res.status(422).json({ error: 'Please check the form', errors });
-  res.status(201).json(Seller.toPublic(Seller.create(values, bcrypt.hashSync(password, 12))));
+  res.status(201).json(Seller.toPublic(await Seller.create(values, bcrypt.hashSync(password, 12))));
 };
 
-exports.update = (req, res) => {
-  const seller = Seller.findById(Number(req.params.id));
+exports.update = async (req, res) => {
+  const seller = await Seller.findById(Number(req.params.id));
   if (!seller) return res.status(404).json({ error: 'Seller not found' });
-  const { values, errors, password } = readSeller(req.body || {}, seller);
+  const { values, errors, password } = await readSeller(req.body || {}, seller);
   if (Object.keys(errors).length) return res.status(422).json({ error: 'Please check the form', errors });
-  Seller.update(seller.id, values);
-  if (password) Seller.setPassword(seller.id, bcrypt.hashSync(password, 12));
-  res.json(detail(Seller.findById(seller.id)));
+  await Seller.update(seller.id, values);
+  if (password) await Seller.setPassword(seller.id, bcrypt.hashSync(password, 12));
+  res.json(await detail(await Seller.findById(seller.id)));
 };
 
 // Records money the store has paid to the seller (by bank transfer or otherwise, outside the site)
-exports.payout = (req, res) => {
-  const seller = Seller.findById(Number(req.params.id));
+exports.payout = async (req, res) => {
+  const seller = await Seller.findById(Number(req.params.id));
   if (!seller) return res.status(404).json({ error: 'Seller not found' });
   const amount = toMinor((req.body || {}).amount);
-  const due = Seller.money(seller.id).due;
+  const due = (await Seller.money(seller.id)).due;
   if (!amount) return res.status(422).json({ error: 'Enter the amount paid', errors: { amount: 'Enter the amount paid' } });
   if (amount > due) return res.status(422).json({ error: 'That is more than the seller is owed', errors: { amount: 'That is more than the seller is owed' } });
-  Seller.addPayout(seller.id, amount, text((req.body || {}).note, 200));
-  res.status(201).json(detail(seller));
+  await Seller.addPayout(seller.id, amount, text((req.body || {}).note, 200));
+  res.status(201).json(await detail(seller));
 };
 
 // Approve or reject a seller who signed up on the site
-exports.setApproval = (req, res) => {
-  const seller = Seller.findById(Number(req.params.id));
+exports.setApproval = async (req, res) => {
+  const seller = await Seller.findById(Number(req.params.id));
   if (!seller) return res.status(404).json({ error: 'Seller not found' });
   const approval = (req.body || {}).approval;
   if (!['approved', 'rejected'].includes(approval)) return res.status(422).json({ error: 'Choose approve or reject' });
-  Seller.setApproval(seller.id, approval);
-  res.json(detail(Seller.findById(seller.id)));
+  await Seller.setApproval(seller.id, approval);
+  res.json(await detail(await Seller.findById(seller.id)));
 };

@@ -1,4 +1,5 @@
-const { db } = require('../config/db');
+// Store settings, one record per setting: { _id: key, value } (values are text, as entered)
+const { col } = require('../config/db');
 
 // Money settings (shipping_fee, free_shipping_over) are stored in minor units, like prices.
 const DEFAULTS = {
@@ -49,26 +50,29 @@ const STORE_DEFAULTS = {
 
 const keyFor = (key, store) => (store && store !== 'agro' && PER_STORE.includes(key) ? `${store}:${key}` : key);
 
-function ensureDefaults() {
-  const insert = db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
-  for (const [key, value] of Object.entries(DEFAULTS)) insert.run(key, value);
+async function ensureDefaults() {
+  const S = col('settings');
+  for (const [key, value] of Object.entries(DEFAULTS)) await S.updateOne({ _id: key }, { $setOnInsert: { value } }, { upsert: true });
   // A shop without a value of its own yet starts from its default, or else from Agro's
   for (const [store, defaults] of Object.entries(STORE_DEFAULTS)) {
-    for (const key of PER_STORE) insert.run(keyFor(key, store), defaults[key] ?? get(key) ?? DEFAULTS[key]);
+    for (const key of PER_STORE) {
+      const value = defaults[key] ?? (await get(key)) ?? DEFAULTS[key];
+      await S.updateOne({ _id: keyFor(key, store) }, { $setOnInsert: { value } }, { upsert: true });
+    }
   }
 }
 
 // `store` picks that shop's own value of a setting each shop has its own of
-function get(key, store) {
-  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(keyFor(key, store));
-  return row && row.value;
+async function get(key, store) {
+  const row = await col('settings').findOne({ _id: keyFor(key, store) });
+  return row ? row.value : undefined;
 }
 
 // The settings of one shop (Agro unless another is named): its own values where it has them,
 // and the shared ones. Shown to its shoppers and edited by the admin.
-function all(store = 'agro') {
+async function all(store = 'agro') {
   const out = {};
-  const saved = new Map(db.prepare('SELECT key, value FROM settings').all().map((row) => [row.key, row.value]));
+  const saved = new Map((await col('settings').find().toArray()).map((row) => [row._id, row.value]));
   for (const key of Object.keys(DEFAULTS)) {
     const value = saved.get(keyFor(key, store)) ?? saved.get(key);
     if (value !== undefined) out[key] = value;
@@ -88,14 +92,17 @@ function all(store = 'agro') {
   return out;
 }
 
-function set(key, value, store) {
-  db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
-    .run(keyFor(key, store), String(value));
+async function set(key, value, store) {
+  await col('settings').updateOne({ _id: keyFor(key, store) }, { $set: { value: String(value) } }, { upsert: true });
 }
 
 // Saves `values`. Those each shop has its own of are saved for `store` (Agro if none is named).
-const setMany = db.transaction((values, store) => {
-  for (const [key, value] of Object.entries(values)) set(key, value, store);
-});
+async function setMany(values, store) {
+  const entries = Object.entries(values);
+  if (!entries.length) return;
+  await col('settings').bulkWrite(entries.map(([key, value]) => ({
+    updateOne: { filter: { _id: keyFor(key, store) }, update: { $set: { value: String(value) } }, upsert: true },
+  })));
+}
 
 module.exports = { PER_STORE, ensureDefaults, get, all, set, setMany };

@@ -1,15 +1,17 @@
 // Sellers: other businesses that list their own products in the store, ship their own
 // items and are paid what they sold less the store's commission.
-const { db } = require('../config/db');
+const { col, nextId, now, PUBLIC } = require('../config/db');
 
-const findById = (id) => db.prepare('SELECT * FROM sellers WHERE id = ?').get(id);
-const findByEmail = (email) => db.prepare('SELECT * FROM sellers WHERE email = ?').get(email);
+const S = () => col('sellers');
+
+const findById = (id) => S().findOne({ id }, PUBLIC);
+const findByEmail = (email) => S().findOne({ email }, PUBLIC);
 
 // What a seller, or the admin, may see of a seller: everything but the password
 const toPublic = ({ password_hash, ...seller }) => seller; // eslint-disable-line no-unused-vars
 
 // An item counts as sold once its order is paid, unless the order or the item was cancelled
-const SOLD = "o.payment_status = 'paid' AND o.status != 'cancelled' AND i.status != 'cancelled'";
+const SOLD_ORDER = { payment_status: 'paid', status: { $ne: 'cancelled' } };
 
 // A seller's money, in minor units:
 //   sales      what their items sold for
@@ -18,53 +20,70 @@ const SOLD = "o.payment_status = 'paid' AND o.status != 'cancelled' AND i.status
 //   pending    what will be theirs once items on the way are delivered
 //   paid       what the store has paid out to them so far
 //   due        earned and not yet paid out
-function money(sellerId) {
-  const row = db.prepare(`
-    SELECT COALESCE(SUM(i.price * i.quantity), 0) AS sales,
-           COALESCE(SUM(i.commission), 0) AS commission,
-           COALESCE(SUM(CASE WHEN i.status = 'delivered' THEN i.price * i.quantity - i.commission ELSE 0 END), 0) AS earned,
-           COALESCE(SUM(CASE WHEN i.status != 'delivered' THEN i.price * i.quantity - i.commission ELSE 0 END), 0) AS pending,
-           COALESCE(SUM(i.quantity), 0) AS items
-    FROM order_items i JOIN orders o ON o.id = i.order_id
-    WHERE i.seller_id = ? AND ${SOLD}`).get(sellerId);
-  const paid = db.prepare('SELECT COALESCE(SUM(amount), 0) AS n FROM seller_payouts WHERE seller_id = ?').get(sellerId).n;
-  return { ...row, paid, due: row.earned - paid };
+async function money(sellerId) {
+  const amount = { $multiply: ['$items.price', '$items.quantity'] };
+  const own = { $subtract: [amount, '$items.commission'] };
+  const [row] = await col('orders').aggregate([
+    { $match: { ...SOLD_ORDER, 'items.seller_id': sellerId } },
+    { $unwind: '$items' },
+    { $match: { 'items.seller_id': sellerId, 'items.status': { $ne: 'cancelled' } } },
+    { $group: {
+      _id: null,
+      sales: { $sum: amount },
+      commission: { $sum: '$items.commission' },
+      earned: { $sum: { $cond: [{ $eq: ['$items.status', 'delivered'] }, own, 0] } },
+      pending: { $sum: { $cond: [{ $ne: ['$items.status', 'delivered'] }, own, 0] } },
+      items: { $sum: '$items.quantity' },
+    } },
+  ]).toArray();
+  const [payouts] = await col('seller_payouts').aggregate([{ $match: { seller_id: sellerId } }, { $group: { _id: null, n: { $sum: '$amount' } } }]).toArray();
+  const figures = { sales: row?.sales || 0, commission: row?.commission || 0, earned: row?.earned || 0, pending: row?.pending || 0, items: row?.items || 0 };
+  const paid = payouts?.n || 0;
+  return { ...figures, paid, due: figures.earned - paid };
 }
 
-const counts = (sellerId) => ({
-  products: db.prepare('SELECT COUNT(*) AS n FROM products WHERE seller_id = ?').get(sellerId).n,
-  pendingProducts: db.prepare("SELECT COUNT(*) AS n FROM products WHERE seller_id = ? AND approval = 'pending'").get(sellerId).n,
-  // Orders with something of theirs still to send
-  toShip: db.prepare(`
-    SELECT COUNT(DISTINCT o.id) AS n FROM order_items i JOIN orders o ON o.id = i.order_id
-    WHERE i.seller_id = ? AND i.status = 'processing' AND o.payment_status = 'paid' AND o.status != 'cancelled'`).get(sellerId).n,
-});
+async function counts(sellerId) {
+  const [products, pendingProducts, toShip] = await Promise.all([
+    col('products').countDocuments({ seller_id: sellerId }),
+    col('products').countDocuments({ seller_id: sellerId, approval: 'pending' }),
+    // Orders with something of theirs still to send
+    col('orders').countDocuments({ ...SOLD_ORDER, items: { $elemMatch: { seller_id: sellerId, status: 'processing' } } }),
+  ]);
+  return { products, pendingProducts, toShip };
+}
 
-// Every seller with their figures, newest first
-const list = () => db.prepare("SELECT * FROM sellers ORDER BY CASE approval WHEN 'pending' THEN 0 ELSE 1 END, id DESC").all()
-  .map((seller) => ({ ...toPublic(seller), ...counts(seller.id), money: money(seller.id) }));
+// Every seller with their figures: those waiting for approval first, then newest first
+async function list() {
+  const sellers = await S().find({}, PUBLIC).sort({ id: -1 }).toArray();
+  sellers.sort((a, b) => (a.approval === 'pending' ? 0 : 1) - (b.approval === 'pending' ? 0 : 1));
+  return Promise.all(sellers.map(async (seller) => ({ ...toPublic(seller), ...(await counts(seller.id)), money: await money(seller.id) })));
+}
 
-function create(v, passwordHash) {
-  const id = db.prepare(`
-    INSERT INTO sellers (name, contact_name, email, phone, address, gstin, commission_rate, password_hash, approval)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(v.name, v.contact_name, v.email, v.phone, v.address, v.gstin, v.commission_rate ?? null, passwordHash, v.approval || 'approved').lastInsertRowid;
+async function create(v, passwordHash) {
+  const id = await nextId('sellers');
+  await S().insertOne({
+    id, name: v.name, contact_name: v.contact_name || '', email: v.email, phone: v.phone || '', address: v.address || '', gstin: v.gstin || '',
+    commission_rate: v.commission_rate ?? null, password_hash: passwordHash, active: 1, approval: v.approval || 'approved', created_at: now(),
+  });
   return findById(id);
 }
 
-function update(id, v) {
-  db.prepare(`
-    UPDATE sellers SET name = ?, contact_name = ?, email = ?, phone = ?, address = ?, gstin = ?, commission_rate = ?, active = ?
-    WHERE id = ?`).run(v.name, v.contact_name, v.email, v.phone, v.address, v.gstin, v.commission_rate, v.active, id);
+async function update(id, v) {
+  await S().updateOne({ id }, { $set: {
+    name: v.name, contact_name: v.contact_name, email: v.email, phone: v.phone, address: v.address, gstin: v.gstin, commission_rate: v.commission_rate, active: v.active,
+  } });
   return findById(id);
 }
 
 // The store's answer to a seller who signed up: approved or rejected
-const setApproval = (id, approval) => db.prepare('UPDATE sellers SET approval = ? WHERE id = ?').run(approval, id);
-const countPending = () => db.prepare("SELECT COUNT(*) AS n FROM sellers WHERE approval = 'pending'").get().n;
+const setApproval = (id, approval) => S().updateOne({ id }, { $set: { approval } });
+const countPending = () => S().countDocuments({ approval: 'pending' });
 
-const setPassword = (id, passwordHash) => db.prepare('UPDATE sellers SET password_hash = ? WHERE id = ?').run(passwordHash, id);
+const setPassword = (id, passwordHash) => S().updateOne({ id }, { $set: { password_hash: passwordHash } });
 
-const payouts = (sellerId) => db.prepare('SELECT * FROM seller_payouts WHERE seller_id = ? ORDER BY id DESC').all(sellerId);
-const addPayout = (sellerId, amount, note) => db.prepare('INSERT INTO seller_payouts (seller_id, amount, note) VALUES (?, ?, ?)').run(sellerId, amount, note);
+const payouts = (sellerId) => col('seller_payouts').find({ seller_id: sellerId }, PUBLIC).sort({ id: -1 }).toArray();
+async function addPayout(sellerId, amount, note) {
+  await col('seller_payouts').insertOne({ id: await nextId('seller_payouts'), seller_id: sellerId, amount, note, created_at: now() });
+}
 
 module.exports = { findById, findByEmail, toPublic, money, counts, list, create, update, setPassword, setApproval, countPending, payouts, addPayout };

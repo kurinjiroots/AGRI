@@ -41,9 +41,9 @@ const hasContent = (values, image) => !!(image || values.badge || values.title |
 const EMPTY = { error: 'Add a photo or some text', errors: { title: 'Add a photo or some text' } };
 
 // The slides of the shop being managed (req.store)
-exports.list = (req, res) => res.json(Banner.listAll(req.store));
+exports.list = async (req, res) => res.json(await Banner.listAll(req.store));
 
-exports.create = (req, res) => {
+exports.create = async (req, res) => {
   const { values, errors } = readBanner(req.body || {});
   const fail = (status, body) => {
     removeImage(uploaded(req));
@@ -51,12 +51,12 @@ exports.create = (req, res) => {
   };
   if (Object.keys(errors).length) return fail(422, { error: 'Please check the form', errors });
   if (!hasContent(values, uploaded(req))) return fail(422, EMPTY);
-  if (Banner.count(req.store) >= MAX_BANNERS) return fail(422, { error: `You can have up to ${MAX_BANNERS} banners. Delete one to add another.` });
-  res.status(201).json(Banner.create({ ...values, image: uploaded(req) }, req.store));
+  if (await Banner.count(req.store) >= MAX_BANNERS) return fail(422, { error: `You can have up to ${MAX_BANNERS} banners. Delete one to add another.` });
+  res.status(201).json(await Banner.create({ ...values, image: uploaded(req) }, req.store));
 };
 
-exports.update = (req, res) => {
-  const banner = Banner.findInStore(Number(req.params.id), req.store);
+exports.update = async (req, res) => {
+  const banner = await Banner.findInStore(Number(req.params.id), req.store);
   const body = req.body || {};
   const { values, errors } = readBanner(body);
   const fail = (status, answer) => {
@@ -72,23 +72,23 @@ exports.update = (req, res) => {
   if (!hasContent(values, image)) return fail(422, EMPTY);
 
   if (image !== banner.image) removeImage(banner.image);
-  res.json(Banner.update(banner.id, { ...values, image }));
+  res.json(await Banner.update(banner.id, { ...values, image }));
 };
 
-exports.remove = (req, res) => {
-  const banner = Banner.findInStore(Number(req.params.id), req.store);
+exports.remove = async (req, res) => {
+  const banner = await Banner.findInStore(Number(req.params.id), req.store);
   if (!banner) return res.status(404).json({ error: 'Banner not found' });
-  Banner.remove(banner.id);
+  await Banner.remove(banner.id);
   removeImage(banner.image);
   res.json({ ok: true });
 };
 
 // Body: { ids: [...] } with every banner once, in the order they should be shown
-exports.reorder = (req, res) => {
+exports.reorder = async (req, res) => {
   const ids = Array.isArray((req.body || {}).ids) ? req.body.ids.map(Number) : [];
-  const existing = Banner.listAll(req.store).map((banner) => banner.id);
+  const existing = (await Banner.listAll(req.store)).map((banner) => banner.id);
   const same = ids.length === existing.length && new Set(ids).size === ids.length && ids.every((id) => existing.includes(id));
   if (!same) return res.status(422).json({ error: 'The banner list changed. Reload the page and try again.' });
-  Banner.reorder(ids);
-  res.json(Banner.listAll(req.store));
+  await Banner.reorder(ids);
+  res.json(await Banner.listAll(req.store));
 };

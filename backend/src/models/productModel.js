@@ -1,138 +1,169 @@
-const { db } = require('../config/db');
-const { uniqueSlug } = require('../utils/helpers');
+// Products. Each belongs to one shop (`store`: agro or hills). Its photos are kept with it in
+// `images` (the main one first, and also in `image`, which is what lists and cards show).
+const { col, nextId, now, PUBLIC } = require('../config/db');
+const { uniqueSlug, exactly, containing } = require('../utils/helpers');
+
+const P = () => col('products');
+
+// ---- What a product is shown with: its category, the ones above it, and its seller ----
+
+// Every category by id, and every seller's name, to add to the products being shown
+async function lookups() {
+  const [categories, sellers] = await Promise.all([
+    col('categories').find({}, { projection: { _id: 0, id: 1, name: 1, slug: 1, parent_id: 1 } }).toArray(),
+    col('sellers').find({}, { projection: { _id: 0, id: 1, name: 1 } }).toArray(),
+  ]);
+  return { categories: new Map(categories.map((c) => [c.id, c])), sellers: new Map(sellers.map((s) => [s.id, s.name])) };
+}
+
+// The product's own category, the one above it (`parent_category_*`) and the one above that
+// (`top_category_*`), as far as they exist, and its seller's name
+function decorate(product, { categories, sellers }) {
+  const c = categories.get(product.category_id);
+  const pc = c && categories.get(c.parent_id);
+  const gc = pc && categories.get(pc.parent_id);
+  return {
+    ...product,
+    category_name: c ? c.name : null, category_slug: c ? c.slug : null,
+    parent_category_name: pc ? pc.name : null, parent_category_slug: pc ? pc.slug : null,
+    top_category_name: gc ? gc.name : null, top_category_slug: gc ? gc.slug : null,
+    seller_name: product.seller_id ? sellers.get(product.seller_id) ?? null : null,
+  };
+}
+const decorateAll = async (products) => {
+  const found = await lookups();
+  return products.map((p) => decorate(p, found));
+};
 
 // ---- Storefront: only products that are on sale ----
 
-// The product's own category, the one above it (`parent_category_*`) and the one above
-// that (`top_category_*`), as far as they exist
-const JOINS = `
-  FROM products p
-  LEFT JOIN categories c ON c.id = p.category_id
-  LEFT JOIN categories pc ON pc.id = c.parent_id
-  LEFT JOIN categories gc ON gc.id = pc.parent_id
-  LEFT JOIN sellers s ON s.id = p.seller_id`;
 // On sale: switched on, approved by the store, and its seller (if it has one) still selling
-const ON_SALE = "p.active = 1 AND p.approval = 'approved' AND (p.seller_id IS NULL OR (s.active = 1 AND s.approval = 'approved'))";
-const PUBLIC_SELECT = `
-  SELECT p.*, c.name AS category_name, c.slug AS category_slug,
-         pc.name AS parent_category_name, pc.slug AS parent_category_slug,
-         gc.name AS top_category_name, gc.slug AS top_category_slug, s.name AS seller_name
-  ${JOINS}
-  WHERE ${ON_SALE}`;
+async function onSale() {
+  const selling = await col('sellers').find({ active: 1, approval: 'approved' }, { projection: { id: 1 } }).toArray();
+  return { active: 1, approval: 'approved', $or: [{ seller_id: null }, { seller_id: { $in: selling.map((s) => s.id) } }] };
+}
+
+// A category and everything inside it (by id)
+async function withInside(slug) {
+  const top = await col('categories').findOne({ slug });
+  if (!top) return [];
+  const ids = [top.id];
+  for (let level = [top.id]; level.length;) {
+    level = (await col('categories').find({ parent_id: { $in: level } }, { projection: { id: 1 } }).toArray()).map((c) => c.id);
+    ids.push(...level);
+  }
+  return ids;
+}
 
 const SORTS = {
-  newest: 'p.created_at DESC, p.id DESC',
-  price_asc: 'p.price ASC',
-  price_desc: 'p.price DESC',
-  name: 'p.name COLLATE NOCASE ASC',
+  newest: { created_at: -1, id: -1 },
+  price_asc: { price: 1, id: -1 },
+  price_desc: { price: -1, id: -1 },
+  name: { name: 1 },
 };
 
 // The products on sale in one shop (`store`: agro or hills).
 // `ids` limits the list to those products, e.g. the ones in a wishlist
-function listPublic({ store = 'agro', category, q, featured, sort, ids, brand } = {}) {
-  let sql = `${PUBLIC_SELECT} AND p.store = ?`;
-  const params = [store];
-  if (ids) {
-    if (!ids.length) return [];
-    sql += ` AND p.id IN (${ids.map(() => '?').join(', ')})`;
-    params.push(...ids);
-  }
+async function listPublic({ store = 'agro', category, q, featured, sort, ids, brand } = {}) {
+  if (ids && !ids.length) return [];
+  const and = [{ store }, await onSale()];
+  if (ids) and.push({ id: { $in: ids } });
   // A category also lists the products of everything inside it
-  if (category) {
-    sql += ' AND (c.slug = ? OR pc.slug = ? OR gc.slug = ?)';
-    params.push(category, category, category);
-  }
-  if (brand) {
-    sql += ' AND p.brand = ? COLLATE NOCASE';
-    params.push(brand);
-  }
-  if (q) {
-    sql += ' AND (p.name LIKE ? OR p.description LIKE ? OR p.brand LIKE ?)';
-    params.push(`%${q}%`, `%${q}%`, `%${q}%`);
-  }
-  if (featured) sql += ' AND p.featured = 1';
-  sql += ` ORDER BY ${SORTS[sort] || SORTS.newest} LIMIT 200`;
-  return db.prepare(sql).all(...params);
+  if (category) and.push({ category_id: { $in: await withInside(category) } });
+  if (brand) and.push({ brand: exactly(brand) });
+  if (q) and.push({ $or: [{ name: containing(q) }, { description: containing(q) }, { brand: containing(q) }] });
+  if (featured) and.push({ featured: 1 });
+  let cursor = P().find({ $and: and }, PUBLIC).sort(SORTS[sort] || SORTS.newest).limit(200);
+  // By name ignores capitals, as shoppers expect
+  if (sort === 'name') cursor = cursor.collation({ locale: 'en', strength: 2 });
+  return decorateAll(await cursor.toArray());
 }
 
-// Every photo of a product, the main one first
-const images = (id) => db.prepare('SELECT filename FROM product_images WHERE product_id = ? ORDER BY sort, id').all(id).map((row) => row.filename);
-const withImages = (product) => product && { ...product, images: images(product.id) };
-
-const findPublicBySlug = (slug, store = 'agro') => withImages(db.prepare(`${PUBLIC_SELECT} AND p.slug = ? AND p.store = ?`).get(slug, store));
+const findPublicBySlug = async (slug, store = 'agro') => {
+  const product = await P().findOne({ $and: [{ slug, store }, await onSale()] }, PUBLIC);
+  return product ? (await decorateAll([product]))[0] : null;
+};
 // A product on sale in that shop
-const findActiveById = (id, store = 'agro') => db.prepare(`SELECT p.* ${JOINS} WHERE p.id = ? AND p.store = ? AND ${ON_SALE}`).get(id, store);
+const findActiveById = async (id, store = 'agro') => P().findOne({ $and: [{ id, store }, await onSale()] }, PUBLIC);
 
 // ---- Admin: every product ----
 
 // Every product of one shop, or of both when no shop is named (a seller's own list)
-const listAll = (store) => db.prepare(`
-  SELECT p.*, c.name AS category_name, pc.name AS parent_category_name, gc.name AS top_category_name, s.name AS seller_name
-  ${JOINS}
-  ${store ? 'WHERE p.store = ?' : ''}
-  ORDER BY p.id DESC`).all(...(store ? [store] : []));
+const listAll = async (store) => decorateAll(await P().find(store ? { store } : {}, PUBLIC).sort({ id: -1 }).toArray());
 
 // The brands on sale in a shop, with the main category each sells in: [{ name, category_id, products }].
 // A brand that sells in several main categories has a row for each.
-const brands = (store = 'agro') => db.prepare(`
-  SELECT MIN(p.brand) AS name, COALESCE(gc.id, pc.id, c.id) AS category_id, COUNT(*) AS products
-  ${JOINS}
-  WHERE ${ON_SALE} AND p.store = ? AND p.brand != ''
-  GROUP BY p.brand COLLATE NOCASE, COALESCE(gc.id, pc.id, c.id)
-  ORDER BY products DESC, name COLLATE NOCASE`).all(store);
-
-const findById = (id) => withImages(db.prepare('SELECT * FROM products WHERE id = ?').get(id));
-
-// Replaces the product's photos with `filenames`, in that order. The first becomes the main photo.
-function setImages(id, filenames) {
-  db.prepare('DELETE FROM product_images WHERE product_id = ?').run(id);
-  const add = db.prepare('INSERT INTO product_images (product_id, filename, sort) VALUES (?, ?, ?)');
-  filenames.forEach((filename, sort) => add.run(id, filename, sort));
-  db.prepare('UPDATE products SET image = ? WHERE id = ?').run(filenames[0] || null, id);
+async function brands(store = 'agro') {
+  const found = await lookups();
+  const products = await P().find({ $and: [{ store, brand: { $nin: ['', null] } }, await onSale()] }, { projection: { _id: 0, brand: 1, category_id: 1 } }).toArray();
+  const rows = new Map();
+  for (const p of products) {
+    const c = found.categories.get(p.category_id);
+    const pc = c && found.categories.get(c.parent_id);
+    const gc = pc && found.categories.get(pc.parent_id);
+    const top = (gc || pc || c || {}).id ?? null;
+    const key = `${p.brand.toLowerCase()}|${top}`;
+    const row = rows.get(key) || { name: p.brand, category_id: top, products: 0 };
+    if (p.brand < row.name) row.name = p.brand;
+    row.products += 1;
+    rows.set(key, row);
+  }
+  return [...rows.values()].sort((a, b) => b.products - a.products || a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }));
 }
 
+const findById = (id) => P().findOne({ id }, PUBLIC);
+
+// Replaces the product's photos with `filenames`, in that order. The first becomes the main photo.
+const setImages = (id, filenames) => P().updateOne({ id }, { $set: { images: filenames, image: filenames[0] || null } });
+
+const FIELDS = ['category_id', 'name', 'description', 'unit', 'price', 'stock', 'featured', 'active', 'tax_rate', 'hsn', 'brand', 'mrp'];
+
 // `photos` is the product's photo filenames, the main one first. `v.store` is the shop it is sold in.
-const create = db.transaction((v, photos) => {
-  const slugTaken = db.prepare('SELECT 1 FROM products WHERE slug = ?');
-  const info = db.prepare(`
-    INSERT INTO products (category_id, name, slug, description, unit, price, stock, featured, active, tax_rate, hsn, brand, mrp, seller_id, approval, weight, store)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(v.category_id, v.name, uniqueSlug(v.name, (slug) => slugTaken.get(slug)), v.description, v.unit, v.price, v.stock,
-    v.featured, v.active, v.tax_rate, v.hsn, v.brand, v.mrp, v.seller_id || null, v.approval || 'approved', v.weight ?? null, v.store || 'agro');
-  setImages(info.lastInsertRowid, photos);
-  return findById(info.lastInsertRowid);
-});
+async function create(v, photos) {
+  const id = await nextId('products');
+  const slug = await uniqueSlug(v.name, async (s) => !!(await P().findOne({ slug: s })));
+  await P().insertOne({
+    id, slug, ...Object.fromEntries(FIELDS.map((field) => [field, v[field] ?? null])),
+    description: v.description || '', unit: v.unit || '', hsn: v.hsn || '', brand: v.brand || '',
+    seller_id: v.seller_id || null, approval: v.approval || 'approved', approval_note: '', weight: v.weight ?? null,
+    store: v.store || 'agro', images: photos, image: photos[0] || null, created_at: now(),
+  });
+  return findById(id);
+}
 
 // Without `v.store` the product stays in the shop it is in
-const update = db.transaction((id, v, photos) => {
-  db.prepare(`
-    UPDATE products SET category_id = ?, name = ?, description = ?, unit = ?, price = ?, stock = ?, featured = ?, active = ?,
-                        tax_rate = ?, hsn = ?, brand = ?, mrp = ?, weight = ?, store = COALESCE(?, store)
-    WHERE id = ?
-  `).run(v.category_id, v.name, v.description, v.unit, v.price, v.stock, v.featured, v.active, v.tax_rate, v.hsn, v.brand, v.mrp, v.weight ?? null, v.store || null, id);
-  setImages(id, photos);
+async function update(id, v, photos) {
+  const set = { ...Object.fromEntries(FIELDS.map((field) => [field, v[field] ?? null])), weight: v.weight ?? null, images: photos, image: photos[0] || null };
+  for (const field of ['description', 'unit', 'hsn', 'brand']) set[field] = v[field] || '';
+  if (v.store) set.store = v.store;
+  await P().updateOne({ id }, { $set: set });
   return findById(id);
-});
+}
 
-const remove = (id) => db.prepare('DELETE FROM products WHERE id = ?').run(id);
+const remove = (id) => P().deleteOne({ id });
 
 // The store's verdict on a seller's product: approved, rejected (with the reason), or pending again
-const setApproval = (id, approval, note) => db.prepare('UPDATE products SET approval = ?, approval_note = ? WHERE id = ?').run(approval, note, id);
+const setApproval = (id, approval, note) => P().updateOne({ id }, { $set: { approval, approval_note: note } });
 // Seller products waiting for approval, in one shop
-const countPending = (store) => db.prepare("SELECT COUNT(*) AS n FROM products WHERE approval = 'pending' AND store = ?").get(store).n;
+const countPending = (store) => P().countDocuments({ approval: 'pending', store });
 
 // Adds `delta` to the stock (negative to take stock out), never going below zero
-const adjustStock = (id, delta) => db.prepare('UPDATE products SET stock = MAX(stock + ?, 0) WHERE id = ?').run(delta, id);
+const adjustStock = (id, delta) => P().updateOne({ id }, [{ $set: { stock: { $max: [{ $add: ['$stock', delta] }, 0] } } }]);
 
-const countActive = (store) => db.prepare('SELECT COUNT(*) AS n FROM products WHERE active = 1 AND store = ?').get(store).n;
+const countActive = (store) => P().countDocuments({ active: 1, store });
 
 // How many products on sale in a shop are running low (1 to 5 left) and how many have none
-const stockCounts = (store) => db.prepare(`
-  SELECT COALESCE(SUM(CASE WHEN stock BETWEEN 1 AND 5 THEN 1 ELSE 0 END), 0) AS low, COALESCE(SUM(CASE WHEN stock < 1 THEN 1 ELSE 0 END), 0) AS out
-  FROM products WHERE active = 1 AND approval = 'approved' AND store = ?`).get(store);
+async function stockCounts(store) {
+  const base = { active: 1, approval: 'approved', store };
+  const [low, out] = await Promise.all([
+    P().countDocuments({ ...base, stock: { $gte: 1, $lte: 5 } }),
+    P().countDocuments({ ...base, stock: { $lt: 1 } }),
+  ]);
+  return { low, out };
+}
 
-const lowStock = (store) => db.prepare(
-  'SELECT id, name, unit, stock FROM products WHERE active = 1 AND stock <= 5 AND store = ? ORDER BY stock, name LIMIT 10').all(store);
+const lowStock = (store) => P().find({ active: 1, stock: { $lte: 5 }, store }, { projection: { _id: 0, id: 1, name: 1, unit: 1, stock: 1 } })
+  .sort({ stock: 1, name: 1 }).limit(10).toArray();
 
 module.exports = {
   listPublic, findPublicBySlug, findActiveById, listAll, brands, setApproval, countPending, stockCounts, findById, create, update, remove, adjustStock, countActive, lowStock,

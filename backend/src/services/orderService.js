@@ -15,7 +15,7 @@ const shipping = require('./shippingService');
 // pincode yet, `shipping` is null and the total is without delivery; `delivery` says where
 // things stand (see shippingService.quote). Only products of `store`, the shop being bought from, count.
 async function priceCart(items, pincode, store = 'agro') {
-  const settings = Setting.all(store);
+  const settings = await Setting.all(store);
   const wanted = new Map();
   let adjusted = false;
 
@@ -28,7 +28,7 @@ async function priceCart(items, pincode, store = 'agro') {
 
   const lines = [];
   for (const [id, quantity] of wanted) {
-    const product = Product.findActiveById(id, store);
+    const product = await Product.findActiveById(id, store);
     if (!product || product.stock < 1) {
       adjusted = true;
       continue;
@@ -54,10 +54,10 @@ async function priceCart(items, pincode, store = 'agro') {
 // Works out the store's commission on every line that belongs to a seller, at the seller's own
 // rate or the store's usual one. Done when the order is placed, not while the cart is priced,
 // so shoppers are never sent it.
-function addCommission(cart) {
-  const usual = Setting.all().commission_rate;
+async function addCommission(cart) {
+  const usual = (await Setting.all()).commission_rate;
   for (const line of cart.lines) {
-    const seller = line.product.seller_id && Seller.findById(line.product.seller_id);
+    const seller = line.product.seller_id && await Seller.findById(line.product.seller_id);
     const rate = seller ? (seller.commission_rate === null ? usual : seller.commission_rate) : 0;
     line.commission = Math.round((line.total * rate) / 100);
   }
@@ -67,15 +67,15 @@ function addCommission(cart) {
 // Asks the payment provider about an unpaid order and records the payment if it went through.
 async function refreshPayment(order) {
   if (order.payment_status === 'paid') return order;
-  if (await payments.verify(order)) Order.markPaid(order.id);
-  return Order.findById(order.id);
+  if (await payments.verify(order)) await Order.markPaid(order.id);
+  return await Order.findById(order.id);
 }
 
 // Starts a new hosted payment for an order and returns the URL to send the customer to.
 async function startPayment(order, baseUrl) {
-  const payment = await payments.create(order, Order.items(order.id), baseUrl);
+  const payment = await payments.create(order, await Order.items(order.id), baseUrl);
   if (!payment.url) throw new Error('Payment provider did not return a payment page');
-  Order.setPaymentRef(order.id, payment.ref, payments.PROVIDER);
+  await Order.setPaymentRef(order.id, payment.ref, payments.PROVIDER);
   return payment.url;
 }
 

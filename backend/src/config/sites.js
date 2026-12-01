@@ -1,24 +1,30 @@
 // The sites this one server answers for, told apart by the domain a request comes to.
 //
-//   agro    agrinanbanagro.in      the Agro shop
-//   hills   kurinjiroots.com       the Kurinji Roots shop (hill products)
-//   admin   admin.agrinanban.in    the admin panel (manages both shops)
-//   seller  seller.agrinanban.in   the seller panel
-//   api     api.agrinanban.in      the shared API on its own (mobile app, payment webhooks)
+//   hills   kurinjiroots.com          the Kurinji Roots shop (hill products), the main site
+//   agro    agro.kurinjiroots.com     the Agro shop (agricultural products)
+//   admin   admin.kurinjiroots.com    the admin panel (manages both shops)
+//   seller  seller.kurinjiroots.com   the seller panel
+//   api     api.kurinjiroots.com      the shared API on its own (payment webhooks)
 //
 // Each shop has its own catalogue, banners, orders and support requests in the one database.
-// The addresses can be changed in .env (AGRO_URL, HILLS_URL, ...). While developing, every
-// site is also reachable as <site>.localhost, e.g. http://hills.localhost:3000.
+// The addresses can be changed in .env (AGRO_URL, HILLS_URL, ...).
+//
+// On your own computer each site has the same address with .localhost in place of .com, which
+// browsers send to this computer without any setup:
+//   http://kurinjiroots.localhost:3000         http://agro.kurinjiroots.localhost:3000
+//   http://admin.kurinjiroots.localhost:3000   http://seller.kurinjiroots.localhost:3000
+//   http://api.kurinjiroots.localhost:3000
+// (The older short forms, e.g. http://hills.localhost:3000, still work.)
 
 const STORES = ['agro', 'hills'];
 const SITES = [...STORES, 'admin', 'seller', 'api'];
 
 const DEFAULT_URLS = {
-  agro: 'https://agrinanbanagro.in',
+  agro: 'https://agro.kurinjiroots.com',
   hills: 'https://kurinjiroots.com',
-  admin: 'https://admin.agrinanban.in',
-  seller: 'https://seller.agrinanban.in',
-  api: 'https://api.agrinanban.in',
+  admin: 'https://admin.kurinjiroots.com',
+  seller: 'https://seller.kurinjiroots.com',
+  api: 'https://api.kurinjiroots.com',
 };
 
 const trim = (url) => String(url || '').trim().replace(/\/+$/, '');
@@ -35,13 +41,21 @@ function hostOf(url) {
   }
 }
 
+// A site's address on your own computer: kurinjiroots.com -> kurinjiroots.localhost,
+// agro.kurinjiroots.com -> agro.kurinjiroots.localhost
+const localHost = (host) => host.replace(/\.[^.]+$/, '.localhost');
+
 const BY_HOST = new Map();
 for (const site of SITES) {
   const host = hostOf(URLS[site]);
   if (!host) continue;
   BY_HOST.set(host, site);
   if (!host.startsWith('www.')) BY_HOST.set(`www.${host}`, site);
+  BY_HOST.set(localHost(host), site);
 }
+
+// Each site's address on your own computer, for the start-up message
+const localUrls = (port) => Object.fromEntries(SITES.map((site) => [site, `http://${localHost(hostOf(URLS[site]))}:${port}`]));
 
 // 'agro', 'hills', 'admin', 'seller' or 'api' for a known domain; null for anything else
 // (an IP address, plain localhost, ...)
@@ -62,4 +76,4 @@ function storeUrl(store, req) {
   return trim(req.get('origin')) || `${req.protocol}://${req.get('host')}`;
 }
 
-module.exports = { STORES, SITES, URLS, siteForHost, isStore, storeUrl };
+module.exports = { STORES, SITES, URLS, localUrls, siteForHost, isStore, storeUrl };

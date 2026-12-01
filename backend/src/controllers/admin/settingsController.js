@@ -25,9 +25,9 @@ function readRates(list, label) {
 
 // The settings of the shop being managed (req.store): its own name, contacts and delivery
 // charges, and the settings both shops share
-exports.show = (req, res) => res.json({ ...Setting.all(req.store), store: req.store, perStore: Setting.PER_STORE });
+exports.show = async (req, res) => res.json({ ...await Setting.all(req.store), store: req.store, perStore: Setting.PER_STORE });
 
-exports.update = (req, res) => {
+exports.update = async (req, res) => {
   const body = req.body || {};
   const errors = {};
   const values = {
@@ -81,7 +81,7 @@ exports.update = (req, res) => {
   }
   if (Object.keys(errors).length) return res.status(422).json({ error: 'Please check the form', errors });
 
-  Setting.setMany(values, req.store);
+  await Setting.setMany(values, req.store);
   res.json({ ok: true });
 };
 

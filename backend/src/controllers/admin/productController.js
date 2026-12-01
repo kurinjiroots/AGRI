@@ -4,7 +4,7 @@ const { removeImage, MAX_PHOTOS } = require('../../middleware/upload');
 const { toMinor, text } = require('../../utils/helpers');
 
 // Reads and validates the product form, for a product sold in `store` (its category must be one of that shop's)
-function readProduct(body, store) {
+async function readProduct(body, store) {
   const errors = {};
   const values = {
     name: text(body.name, 150),
@@ -31,7 +31,7 @@ function readProduct(body, store) {
   if (String(body.mrp ?? '').trim() !== '' && values.mrp === null) errors.mrp = 'Enter a valid amount, or leave it empty';
   else if (values.mrp !== null && values.price !== null && values.mrp < values.price) errors.mrp = 'The MRP cannot be lower than the price';
   if (values.tax_rate !== null && !(values.tax_rate >= 0 && values.tax_rate <= 100)) errors.tax_rate = 'Enter a rate between 0 and 100, or leave it empty';
-  if (values.category_id && !Category.findInStore(values.category_id, store)) errors.category_id = 'Choose one of this shop\'s categories';
+  if (values.category_id && !await Category.findInStore(values.category_id, store)) errors.category_id = 'Choose one of this shop\'s categories';
   return { values, errors };
 }
 
@@ -61,18 +61,18 @@ exports.readProduct = readProduct;
 exports.readPhotos = readPhotos;
 
 // The products of the shop being managed (req.store)
-exports.list = (req, res) => res.json(Product.listAll(req.store));
+exports.list = async (req, res) => res.json(await Product.listAll(req.store));
 
-exports.show = (req, res) => {
-  const product = Product.findById(Number(req.params.id));
+exports.show = async (req, res) => {
+  const product = await Product.findById(Number(req.params.id));
   if (!product) return res.status(404).json({ error: 'Product not found' });
   res.json(product);
 };
 
-exports.create = (req, res) => {
+exports.create = async (req, res) => {
   const body = req.body || {};
   const added = uploaded(req);
-  const { values, errors } = readProduct(body, req.store);
+  const { values, errors } = await readProduct(body, req.store);
   if (Object.keys(errors).length) {
     discard(added);
     return res.status(422).json({ error: 'Please check the form', errors });
@@ -80,14 +80,14 @@ exports.create = (req, res) => {
   const photos = readPhotos(body, [], added);
   discard(added.filter((name) => !photos.includes(name)));
   // Added to the shop being managed
-  res.status(201).json(Product.create({ ...values, store: req.store }, photos));
+  res.status(201).json(await Product.create({ ...values, store: req.store }, photos));
 };
 
-exports.update = (req, res) => {
-  const product = Product.findById(Number(req.params.id));
+exports.update = async (req, res) => {
+  const product = await Product.findById(Number(req.params.id));
   const body = req.body || {};
   const added = uploaded(req);
-  const { values, errors } = readProduct(body, product ? product.store : req.store);
+  const { values, errors } = await readProduct(body, product ? product.store : req.store);
   const photos = product ? readPhotos(body, product.images, added) : [];
   if (photos.length > MAX_PHOTOS) errors.images = `A product can have up to ${MAX_PHOTOS} photos`;
   if (!product || Object.keys(errors).length) {
@@ -96,28 +96,28 @@ exports.update = (req, res) => {
     return res.status(422).json({ error: 'Please check the form', errors });
   }
 
-  const saved = Product.update(product.id, values, photos);
+  const saved = await Product.update(product.id, values, photos);
   // Files that are no longer one of the product's photos
   discard([...product.images, ...added].filter((name) => !photos.includes(name)));
   res.json(saved);
 };
 
-exports.remove = (req, res) => {
-  const product = Product.findById(Number(req.params.id));
+exports.remove = async (req, res) => {
+  const product = await Product.findById(Number(req.params.id));
   if (!product) return res.status(404).json({ error: 'Product not found' });
-  Product.remove(product.id);
+  await Product.remove(product.id);
   discard(product.images);
   res.json({ ok: true });
 };
 
 // Approve or reject a seller's product. Only approved products show in the store.
-exports.setApproval = (req, res) => {
-  const product = Product.findById(Number(req.params.id));
+exports.setApproval = async (req, res) => {
+  const product = await Product.findById(Number(req.params.id));
   if (!product) return res.status(404).json({ error: 'Product not found' });
   const approval = (req.body || {}).approval;
   if (!['approved', 'rejected', 'pending'].includes(approval)) return res.status(422).json({ error: 'Choose approve or reject' });
   const note = approval === 'rejected' ? text((req.body || {}).note, 300) : '';
   if (approval === 'rejected' && note.length < 3) return res.status(422).json({ error: 'Tell the seller why, so they can fix it' });
-  Product.setApproval(product.id, approval, note);
-  res.json(Product.findById(product.id));
+  await Product.setApproval(product.id, approval, note);
+  res.json(await Product.findById(product.id));
 };
