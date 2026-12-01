@@ -19,12 +19,11 @@ import VerifiedOutlinedIcon from '@mui/icons-material/VerifiedOutlined';
 import { useCategoryTree, useLoad, useMoney } from '../hooks.js';
 import { fetchFeatured, fetchLatest } from '../slices/productSlice.js';
 import { fallbackBanner } from '../components/HomeBanner.jsx';
-import { categoryIcon } from '../components/CategoryGrid.jsx';
 import { ProductGrid, ProductGridSkeleton } from '../components/ProductCard.jsx';
 import BrandIcon from '../components/BrandIcon.jsx';
 import { Reveal } from '../components/motion.jsx';
 import { ErrorAlert } from '../components/ui.jsx';
-import { Bloom, HillRanges, SectionHeading, Seal } from '../components/boutique/parts.jsx';
+import { Bloom, CollectionBadges, HillRanges, SectionHeading, Seal } from '../components/boutique/parts.jsx';
 import { displayFont, ease } from '../theme.js';
 import { shopCopy } from '../site.js';
 import { brand } from '../brand.js';
@@ -143,32 +142,10 @@ function Promises({ settings, money }) {
 
 // The collections (main categories) as round badges
 function Collections({ categories }) {
-  const tones = brand.categoryTones;
   return (
     <Container component="section" maxWidth="lg">
       <Reveal><SectionHeading eyebrow="Collections" title="Shop by collection" text={shopCopy.browse} /></Reveal>
-      <Stack direction="row" useFlexGap sx={{ flexWrap: 'wrap', justifyContent: 'center', gap: { xs: 2.5, md: 5 } }}>
-        {categories.map((c, i) => {
-          const [bg, , accent] = tones[i % tones.length];
-          const Icon = categoryIcon(c.slug);
-          return (
-            <Reveal key={c.id} delay={i * 60}>
-              <Link component={RouterLink} to={`/shop?category=${c.slug}`} underline="none" data-collection={c.name}
-                sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1.75, width: { xs: 132, md: 160 }, color: 'text.primary',
-                  '&:hover .collection-ring': { transform: 'rotate(90deg)', borderColor: accent }, '&:hover .collection-disc': { transform: 'scale(1.05)' }, '&:hover .collection-name': { color: 'primary.main' } }}>
-                <Box sx={{ position: 'relative', width: { xs: 108, md: 136 }, aspectRatio: '1' }}>
-                  <Box className="collection-ring" aria-hidden sx={{ position: 'absolute', inset: -7, borderRadius: '50%', border: `1.5px dashed ${accent}66`, transition: `transform .8s ${ease}, border-color .3s` }} />
-                  <Box className="collection-disc" sx={{ width: '100%', height: '100%', borderRadius: '50%', display: 'grid', placeItems: 'center', color: accent,
-                    background: `radial-gradient(circle at 35% 30%, #fff, ${bg} 70%)`, transition: `transform .4s ${ease}`, '& svg': { fontSize: { xs: 40, md: 50 } } }}>
-                    <Icon />
-                  </Box>
-                </Box>
-                <Typography className="collection-name" sx={{ fontFamily: displayFont, fontWeight: 600, fontSize: '1.08rem', textAlign: 'center', lineHeight: 1.25, transition: 'color .2s' }}>{c.name}</Typography>
-              </Link>
-            </Reveal>
-          );
-        })}
-      </Stack>
+      <CollectionBadges categories={categories} />
     </Container>
   );
 }

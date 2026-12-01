@@ -27,14 +27,18 @@ import { BUSINESS_NAME, isShop, SITE } from './site.js';
 import { brand } from './brand.js';
 import BoutiqueLayout from './components/boutique/BoutiqueLayout.jsx';
 import BoutiqueHome from './pages/BoutiqueHome.jsx';
+import BoutiqueCategories from './pages/boutique/Categories.jsx';
+import BoutiqueAbout from './pages/boutique/About.jsx';
 
 // Kurinji Roots has its own page frame and home page (the 'boutique' style in brand.js); every
 // other page is shared and takes on the shop's look from the theme
 const boutique = brand.style === 'boutique';
 const ShopFrame = boutique ? BoutiqueLayout : Layout;
 const HomePage = boutique ? BoutiqueHome : Home;
+const CategoriesPage = boutique ? BoutiqueCategories : Categories;
+const AboutPage = boutique ? BoutiqueAbout : About;
 
-// Each panel is its own site (admin.agrinanban.in, seller.agrinanban.in) and only its own build
+// Each panel is its own site (admin.kurinjiroots.com, seller.kurinjiroots.com) and only its own build
 // loads it; the shops never download them.
 const AdminApp = SITE === 'admin' ? lazy(() => import('./admin/AdminApp.jsx')) : null;
 const SellerApp = SITE === 'seller' ? lazy(() => import('./seller/SellerApp.jsx')) : null;
@@ -46,7 +50,7 @@ function ShopRoutes() {
       <Route element={<ShopFrame />}>
         <Route index element={<HomePage />} />
         <Route path="shop" element={<Shop />} />
-        <Route path="categories" element={<Categories />} />
+        <Route path="categories" element={<CategoriesPage />} />
         <Route path="product/:slug" element={<Product />} />
         <Route path="cart" element={<Cart />} />
         <Route path="wishlist" element={<Wishlist />} />
@@ -54,7 +58,7 @@ function ShopRoutes() {
         <Route path="login" element={<Login />} />
         <Route path="register" element={<Login register />} />
         <Route path="account" element={<Account />} />
-        <Route path="about" element={<About />} />
+        <Route path="about" element={<AboutPage />} />
         <Route path="terms" element={<Terms />} />
         <Route path="order/:token" element={<Order />} />
         <Route path="pay/mock/:token" element={<MockPay />} />

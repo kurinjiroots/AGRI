@@ -15,6 +15,11 @@ import { ProductImage } from '../components/ProductCard.jsx';
 import QuantityInput from '../components/QuantityInput.jsx';
 import { CartPincode } from '../components/Delivery.jsx';
 import { EmptyState, ErrorAlert, Loading, PageHeader, Panel, Totals } from '../components/ui.jsx';
+import { displayFont, panel } from '../theme.js';
+import { brand } from '../brand.js';
+
+// Kurinji Roots' boutique look (brand.js): open rows divided by hairlines, tall thumbnails
+const boutique = brand.style === 'boutique';
 
 // Two columns on desktop (content + summary that stays in view), stacked on phones
 export const splitLayout = { display: 'grid', gap: 2.5, gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 1fr) 360px' }, alignItems: 'start' };
@@ -44,17 +49,21 @@ export default function Cart() {
     <>
       <PageHeader title="Your cart" />
       {changed && <Alert severity="warning" sx={{ mb: 2 }}>Your cart was updated because some items are no longer available in the quantity you chose.</Alert>}
-      <Box sx={splitLayout}>
-        <Panel sx={{ p: 0 }}>
+      <Box sx={{ ...splitLayout, ...(boutique && { gap: { xs: 4, md: 6 } }) }}>
+        <Box sx={boutique ? { borderTop: 1, borderColor: 'divider' } : { ...panel, p: 0 }}>
           {priced.lines.map(({ product, qty, total }) => (
             <Stack key={product.id} data-cart-line direction="row" spacing={2}
-              sx={{ alignItems: 'center', p: 2, flexWrap: { xs: 'wrap', sm: 'nowrap' }, rowGap: 1.5, '& + &': { borderTop: 1, borderColor: 'divider' } }}>
-              <Box component={RouterLink} to={`/product/${product.slug}`} sx={{ width: 76, aspectRatio: '4 / 3', borderRadius: 2, overflow: 'hidden', flexShrink: 0 }}>
+              sx={{ alignItems: 'center', flexWrap: { xs: 'wrap', sm: 'nowrap' }, rowGap: 1.5,
+                ...(boutique ? { py: 2.5, borderBottom: 1, borderColor: 'divider' } : { p: 2, '& + &': { borderTop: 1, borderColor: 'divider' } }) }}>
+              <Box component={RouterLink} to={`/product/${product.slug}`}
+                sx={{ width: boutique ? 88 : 76, aspectRatio: boutique ? '4 / 5' : '4 / 3', borderRadius: boutique ? 3 : 2, overflow: 'hidden', flexShrink: 0 }}>
                 <ProductImage product={product} />
               </Box>
               {/* On phones the name takes the rest of the first row; quantity, total and remove go below */}
-              <Box sx={{ flex: 1, minWidth: 0, flexBasis: { xs: 'calc(100% - 100px)', sm: 0 } }}>
-                <Link component={RouterLink} to={`/product/${product.slug}`} underline="hover" color="text.primary" sx={{ fontWeight: 600 }}>{product.name}</Link>
+              <Box sx={{ flex: 1, minWidth: 0, flexBasis: { xs: 'calc(100% - 110px)', sm: 0 } }}>
+                {boutique && product.category_name && <Typography sx={{ color: 'text.secondary', fontSize: '.7rem', fontWeight: 600, letterSpacing: '.16em', textTransform: 'uppercase', mb: 0.25 }}>{product.category_name}</Typography>}
+                <Link component={RouterLink} to={`/product/${product.slug}`} underline="hover" color="text.primary"
+                  sx={boutique ? { fontFamily: displayFont, fontWeight: 600, fontSize: '1.15rem' } : { fontWeight: 600 }}>{product.name}</Link>
                 <Typography variant="body2" color="text.secondary">{money(product.price)}{product.unit && ` / ${product.unit}`}</Typography>
               </Box>
               <QuantityInput value={items[product.id] ?? qty} max={product.stock} label={`Quantity of ${product.name}`}
@@ -63,9 +72,9 @@ export default function Cart() {
               <IconButton aria-label={`Remove ${product.name}`} onClick={() => dispatch(setQty({ id: product.id, qty: 0 }))}><DeleteOutlinedIcon /></IconButton>
             </Stack>
           ))}
-        </Panel>
+        </Box>
 
-        <Panel component="aside" sx={stickySummary}>
+        <Panel component="aside" sx={{ ...stickySummary, ...(boutique && { bgcolor: brand.canvas, borderColor: 'transparent', borderRadius: 4 }) }}>
           <Typography variant="h2" sx={{ mb: 1.5 }}>Order summary</Typography>
           <Totals of={priced} currency={currency} />
           {/* With live courier rates, the charge depends on where it is going */}

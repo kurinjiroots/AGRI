@@ -13,8 +13,12 @@ import Typography from '@mui/material/Typography';
 import { panel } from '../theme.js';
 import { formatMoney, STATUS_LABELS } from '../utils/format.js';
 import { brand } from '../brand.js';
+import { Ornament } from './boutique/parts.jsx';
 
 export { Loading } from './Loader.jsx';
+
+// Kurinji Roots' boutique look (brand.js) centres page titles under an ornament
+const boutique = brand.style === 'boutique';
 
 export const ErrorAlert = ({ children, sx }) => <Alert severity="error" sx={{ mb: 2, ...sx }}>{children}</Alert>;
 
@@ -30,6 +34,16 @@ export function TablePanel({ children }) {
 
 // Page title with an optional action on the right
 export function PageHeader({ title, action, subtitle }) {
+  if (boutique) {
+    return (
+      <Box data-page-header sx={{ textAlign: 'center', mb: { xs: 3.5, md: 5 } }}>
+        <Typography variant="h1" sx={{ fontSize: { xs: '2rem', md: '2.7rem' }, fontWeight: 600, overflowWrap: 'anywhere' }}>{title}</Typography>
+        <Ornament sx={{ my: 1.5 }} />
+        {subtitle && <Typography color="text.secondary">{subtitle}</Typography>}
+        {action && <Box sx={{ mt: 2, display: 'flex', justifyContent: 'center' }}>{action}</Box>}
+      </Box>
+    );
+  }
   return (
     <Stack direction="row" spacing={2} sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', rowGap: 1, mb: 2.5 }}>
       <Box>

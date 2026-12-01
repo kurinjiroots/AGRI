@@ -2,16 +2,16 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
 // One codebase, four sites. The mode picks which one is built or run:
-//   vite --mode hills        runs the Hills shop on http://localhost:5174
+//   vite --mode hills        runs the Kurinji Roots shop on http://localhost:5174
 //   vite build --mode admin  builds the admin panel into dist/admin
 // The backend serves each dist/<site> folder on that site's domain (see backend/src/app.js).
 const SITES = ['agro', 'hills', 'admin', 'seller'];
 const PORTS = { agro: 5173, hills: 5174, admin: 5175, seller: 5176 };
 const DOMAINS = {
-  agro: 'https://agrinanbanagro.in',
+  agro: 'https://agro.kurinjiroots.com',
   hills: 'https://kurinjiroots.com',
-  admin: 'https://admin.agrinanban.in',
-  seller: 'https://seller.agrinanban.in',
+  admin: 'https://admin.kurinjiroots.com',
+  seller: 'https://seller.kurinjiroots.com',
 };
 
 // The backend (see ../backend), which serves the API, uploaded images and payment webhooks
@@ -24,8 +24,8 @@ const HILLS = 'M14 6l-3.75 5 2.85 3.8-1.6 1.2C9.81 13.75 7 10 7 10l-6 8h22L14 6z
 const PAGE = {
   agro: { title: 'Agrinanban', colour: '#0f766e', track: '#d3ebe7', bg: '#f3f7f6', text: '#566a69', mark: LEAF },
   hills: { title: 'Kurinji Roots', colour: '#5b3d8f', track: '#e6dcf2', bg: '#f8f4ec', text: '#6b6275', mark: HILLS },
-  admin: { title: 'Admin · Agrinanban', colour: '#0f766e', track: '#d3ebe7', bg: '#f3f5f9', text: '#566a69', mark: LEAF },
-  seller: { title: 'Seller panel · Agrinanban', colour: '#0f766e', track: '#d3ebe7', bg: '#f3f5f9', text: '#566a69', mark: LEAF },
+  admin: { title: 'Admin · Kurinji Roots', colour: '#5b3d8f', track: '#e6dcf2', bg: '#f3f5f9', text: '#64748b', mark: HILLS },
+  seller: { title: 'Seller panel · Kurinji Roots', colour: '#5b3d8f', track: '#e6dcf2', bg: '#f3f5f9', text: '#64748b', mark: HILLS },
 };
 const sitePage = (site) => ({
   name: 'site-page',

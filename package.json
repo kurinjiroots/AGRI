@@ -2,17 +2,15 @@
   "name": "agri-store",
   "version": "1.0.0",
   "private": true,
-  "description": "Agrinanban: the Agro and Hills shops, admin and seller panels (frontend/) on one shared API (backend/)",
+  "description": "Agrinanban: the Agro and Kurinji Roots shops, admin and seller panels (frontend/) on one shared API (backend/)",
   "scripts": {
     "install:all": "npm install && npm install --prefix backend && npm install --prefix frontend",
     "dev": "concurrently -n api,agro,hills,admin,seller \"npm run dev --prefix backend\" \"npm run dev:agro --prefix frontend\" \"npm run dev:hills --prefix frontend\" \"npm run dev:admin --prefix frontend\" \"npm run dev:seller --prefix frontend\"",
     "build": "npm run build --prefix frontend",
-    "start": "npm start --prefix backend"
+    "start": "npm start --prefix backend",
+    "db:tunnel": "ssh -N -o ServerAliveInterval=30 -o ExitOnForwardFailure=yes -L 27018:127.0.0.1:27017 root@64.247.186.38"
   },
   "devDependencies": {
     "concurrently": "^10.0.6"
-  },
-  "dependencies": {
-    "expo": "^57.0.27"
   }
 }

@@ -1,4 +1,4 @@
-// The seller panel (seller.agrinanban.in): a seller's own products, the orders that contain them
+// The seller panel (seller.kurinjiroots.com): a seller's own products, the orders that contain them
 // and their earnings. A seller sells in either shop, Agro or Kurinji Roots, choosing the shop per product.
 // Sellers apply here or are added by the store in the admin panel.
 import { useEffect, useState } from 'react';
@@ -32,7 +32,7 @@ import PaymentsOutlinedIcon from '@mui/icons-material/PaymentsOutlined';
 import ReceiptLongOutlinedIcon from '@mui/icons-material/ReceiptLongOutlined';
 import SavingsOutlinedIcon from '@mui/icons-material/SavingsOutlined';
 import ScheduleOutlinedIcon from '@mui/icons-material/ScheduleOutlined';
-import SpaIcon from '@mui/icons-material/Spa';
+import BrandIcon from '../components/BrandIcon.jsx';
 import SpaceDashboardOutlinedIcon from '@mui/icons-material/SpaceDashboardOutlined';
 import { useLoad } from '../hooks.js';
 import {
@@ -49,6 +49,7 @@ import { StatCard } from '../admin/Dashboard.jsx';
 import { NoMatches, Pager, TableToolbar, useTable } from '../admin/tableTools.jsx';
 import { EMPTY, formValues, ProductForm } from '../admin/Products.jsx';
 import { BUSINESS_NAME, siteUrl, storeLabel, STORES } from '../site.js';
+import { brand } from '../brand.js';
 
 // Links to the two shops, opened in a new tab
 function ShopLinks({ label = 'Visit the shops:' }) {
@@ -93,10 +94,10 @@ function Login() {
 
   return (
     <Box sx={{ minHeight: '100vh', display: 'grid', placeItems: 'center', p: 2.5, bgcolor: look.canvas,
-      background: `radial-gradient(circle at 85% 10%, rgba(20,184,166,.18), transparent 40%), radial-gradient(circle at 8% 92%, rgba(132,204,22,.14), transparent 38%), ${look.canvas}` }}>
+      background: `radial-gradient(circle at 85% 10%, rgba(${brand.rgb.primaryLight},.18), transparent 40%), radial-gradient(circle at 8% 92%, rgba(${brand.rgb.secondary},.14), transparent 38%), ${look.canvas}` }}>
       <Panel component="form" onSubmit={submit} data-seller-login sx={{ width: '100%', maxWidth: 420, p: { xs: 3, sm: 4.5 }, borderRadius: 4, animation: `fadeUp .6s ${ease} both` }}>
         <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', mb: 3 }}>
-          <Box sx={{ display: 'grid', placeItems: 'center', width: 44, height: 44, borderRadius: 2.5, color: '#fff', background: 'linear-gradient(135deg, #0f766e, #14b8a6)' }}><SpaIcon /></Box>
+          <Box sx={{ display: 'grid', placeItems: 'center', width: 44, height: 44, borderRadius: 2.5, color: '#fff', background: `linear-gradient(135deg, ${brand.primary.main}, ${brand.primary.light})` }}><BrandIcon /></Box>
           <Box>
             <Typography sx={{ fontWeight: 700, lineHeight: 1.2 }}>{storeName}</Typography>
             <Typography variant="caption" sx={{ color: 'text.secondary', letterSpacing: '.12em' }}>SELLER PANEL</Typography>
@@ -155,13 +156,13 @@ function Register() {
   const field = (name, label, props) => (
     <TextField name={name} label={label} size="medium" value={form[name]} onChange={update} error={!!errors[name]} helperText={errors[name]} {...props} />
   );
-  const frame = { minHeight: '100vh', display: 'grid', placeItems: 'center', p: 2.5, background: `radial-gradient(circle at 85% 10%, rgba(20,184,166,.18), transparent 40%), radial-gradient(circle at 8% 92%, rgba(132,204,22,.14), transparent 38%), ${look.canvas}` };
+  const frame = { minHeight: '100vh', display: 'grid', placeItems: 'center', p: 2.5, background: `radial-gradient(circle at 85% 10%, rgba(${brand.rgb.primaryLight},.18), transparent 40%), radial-gradient(circle at 8% 92%, rgba(${brand.rgb.secondary},.14), transparent 38%), ${look.canvas}` };
 
   if (sent) {
     return (
       <Box sx={frame}>
         <Panel data-seller-applied sx={{ width: '100%', maxWidth: 480, p: { xs: 3, sm: 4.5 }, borderRadius: 4, textAlign: 'center', animation: `fadeUp .6s ${ease} both` }}>
-          <Box sx={{ display: 'grid', placeItems: 'center', width: 72, height: 72, mx: 'auto', mb: 2, borderRadius: '50%', bgcolor: '#dff3f0', color: 'primary.main' }}><CheckCircleOutlinedIcon sx={{ fontSize: 40 }} /></Box>
+          <Box sx={{ display: 'grid', placeItems: 'center', width: 72, height: 72, mx: 'auto', mb: 2, borderRadius: '50%', bgcolor: brand.tint, color: 'primary.main' }}><CheckCircleOutlinedIcon sx={{ fontSize: 40 }} /></Box>
           <Typography variant="h1" sx={{ fontSize: '1.6rem', mb: 1 }}>Application sent</Typography>
           <Typography color="text.secondary" sx={{ mb: 3 }}>
             Thank you, {form.contact_name}. {storeName} will review <b>{form.name}</b>. Once it is approved you can sign in with <b>{form.email}</b> and the password you chose, and start adding products.
@@ -178,7 +179,7 @@ function Register() {
     <Box sx={frame}>
       <Panel component="form" onSubmit={submit} noValidate data-seller-register sx={{ width: '100%', maxWidth: 640, p: { xs: 3, sm: 4.5 }, borderRadius: 4, animation: `fadeUp .6s ${ease} both` }}>
         <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', mb: 3 }}>
-          <Box sx={{ display: 'grid', placeItems: 'center', width: 44, height: 44, borderRadius: 2.5, color: '#fff', background: 'linear-gradient(135deg, #0f766e, #14b8a6)' }}><SpaIcon /></Box>
+          <Box sx={{ display: 'grid', placeItems: 'center', width: 44, height: 44, borderRadius: 2.5, color: '#fff', background: `linear-gradient(135deg, ${brand.primary.main}, ${brand.primary.light})` }}><BrandIcon /></Box>
           <Box>
             <Typography sx={{ fontWeight: 700, lineHeight: 1.2 }}>{storeName}</Typography>
             <Typography variant="caption" sx={{ color: 'text.secondary', letterSpacing: '.12em' }}>SELL WITH US</Typography>
@@ -504,7 +505,7 @@ function Shell() {
         sx={{
           display: 'flex', alignItems: 'center', gap: 1.25, height: 44, px: 1.5, borderRadius: 2.5, textDecoration: 'none', whiteSpace: 'nowrap', flexShrink: 0,
           fontWeight: active ? 600 : 500, fontSize: '.95rem', color: active ? '#fff' : compact ? look.ink : '#cbd5e1', transition: 'background-color .2s, color .2s',
-          ...(active ? { background: 'linear-gradient(135deg, #0f766e, #0d9488)', boxShadow: '0 8px 20px rgba(15,118,110,.35)' } : { '&:hover': { bgcolor: compact ? 'rgba(15,23,42,.06)' : 'rgba(148,163,184,.12)', color: compact ? look.ink : '#fff' } }),
+          ...(active ? { background: `linear-gradient(135deg, ${brand.primary.main}, ${brand.primary.mid})`, boxShadow: `0 8px 20px rgba(${brand.rgb.primary},.35)` } : { '&:hover': { bgcolor: compact ? 'rgba(15,23,42,.06)' : 'rgba(148,163,184,.12)', color: compact ? look.ink : '#fff' } }),
           '& svg': { fontSize: 22 },
         }}>
         {item.icon}
@@ -520,7 +521,7 @@ function Shell() {
       <Box sx={{ display: { xs: 'none', md: 'block' }, width: 250, flexShrink: 0 }}>
         <Stack data-seller-sidebar sx={{ position: 'fixed', top: 0, bottom: 0, left: 0, width: 250, p: 1.5, color: '#cbd5e1', background: `linear-gradient(180deg, ${look.ink} 0%, #111c30 100%)` }}>
           <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', px: 1, height: 56, mb: 1.5 }}>
-            <Box sx={{ display: 'grid', placeItems: 'center', width: 40, height: 40, borderRadius: 2.5, color: '#fff', background: 'linear-gradient(135deg, #0f766e, #14b8a6)' }}><SpaIcon /></Box>
+            <Box sx={{ display: 'grid', placeItems: 'center', width: 40, height: 40, borderRadius: 2.5, color: '#fff', background: `linear-gradient(135deg, ${brand.primary.main}, ${brand.primary.light})` }}><BrandIcon /></Box>
             <Box sx={{ minWidth: 0 }}>
               <Typography noWrap sx={{ fontWeight: 700, lineHeight: 1.2, color: '#fff' }}>{storeName}</Typography>
               <Typography variant="caption" sx={{ color: '#94a3b8', letterSpacing: '.12em' }}>SELLER PANEL</Typography>

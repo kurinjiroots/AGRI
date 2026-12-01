@@ -1,4 +1,4 @@
-// First-run setup: default settings, the first admin account and a sample catalogue.
+// First-run setup: default settings, the first admin account and the sample catalogues.
 // Runs at every start (server.js) once the database is connected; each part only acts once.
 const bcrypt = require('bcryptjs');
 const { col } = require('./db');
@@ -64,10 +64,27 @@ module.exports = async function bootstrap() {
     await Setting.set('hills_named_kurinji', '1');
   }
 
-  // Sample catalogue so a fresh install is not empty while developing. Runs once, and never on
-  // the live server (NODE_ENV=production), whose shops start with only what the admin adds.
+  const { seedAgro, seedHills, addHillsPhotos } = require('./seed');
+
+  // Kurinji Roots starts with its range of hill spices, tea, coffee and honey (seed.js), on the
+  // live server too. Runs once, and only into an empty shop, so products the admin deletes stay deleted.
+  if (!(await Setting.get('hills_seeded'))) {
+    if (await seedHills()) console.log('Kurinji Roots: sample products added');
+    await Setting.set('hills_seeded', '1');
+  }
+
+  // ...with a photo each (backend/sample-photos). Runs once; a shop seeded before the photos
+  // existed gets them here too. Photos the admin removes or replaces later stay as the admin left them.
+  if (!(await Setting.get('hills_photos_added'))) {
+    const added = await addHillsPhotos();
+    if (added) console.log(`Kurinji Roots: ${added} sample photos added`);
+    await Setting.set('hills_photos_added', '1');
+  }
+
+  // Agro's sample catalogue, so a fresh install is not empty while developing. Runs once, and
+  // never on the live server (NODE_ENV=production), whose Agro shop starts with what the admin adds.
   if (process.env.NODE_ENV !== 'production' && !(await Setting.get('seeded'))) {
-    await require('./seed')();
+    await seedAgro();
     await Setting.set('seeded', '1');
   }
 };

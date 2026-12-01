@@ -158,7 +158,7 @@ function Login() {
   return (
     <Box sx={{ minHeight: '100vh', display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 1.05fr) minmax(0, 1fr)' }, bgcolor: look.canvas }}>
       <Box sx={{ display: { xs: 'none', md: 'flex' }, flexDirection: 'column', justifyContent: 'space-between', p: 6, color: '#fff', position: 'relative', overflow: 'hidden',
-        background: `radial-gradient(circle at 85% 12%, rgba(20,184,166,.45), transparent 42%), radial-gradient(circle at 10% 95%, rgba(226,173,79,.22), transparent 40%), linear-gradient(160deg, ${look.ink}, #132238)` }}>
+        background: `radial-gradient(circle at 85% 12%, rgba(${brand.rgb.primaryLight},.45), transparent 42%), radial-gradient(circle at 10% 95%, rgba(${brand.rgb.glow},.22), transparent 40%), linear-gradient(160deg, ${look.ink}, #132238)` }}>
         <Brand name={storeName} />
         <Box sx={{ maxWidth: 460 }}>
           <Typography sx={{ fontSize: '2.5rem', fontWeight: 700, lineHeight: 1.12, letterSpacing: '-.02em', mb: 4, animation: `fadeUp .7s ${ease} both` }}>Run your store from one place.</Typography>

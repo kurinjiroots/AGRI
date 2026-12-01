@@ -1,10 +1,68 @@
-// Small pieces of Kurinji Roots' boutique look, shared by its header, home page and footer
+// Small pieces of Kurinji Roots' boutique look, shared by its pages, header and footer
+import { Link as RouterLink } from 'react-router';
 import Box from '@mui/material/Box';
+import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import BrandIcon from '../BrandIcon.jsx';
+import { categoryIcon } from '../CategoryGrid.jsx';
+import { Reveal } from '../motion.jsx';
 import { brand } from '../../brand.js';
-import { displayFont } from '../../theme.js';
+import { displayFont, ease } from '../../theme.js';
+
+// The small spaced-out capitals above a heading
+export const eyebrowSx = { color: 'secondary.dark', fontWeight: 600, fontSize: '.74rem', letterSpacing: '.24em', textTransform: 'uppercase' };
+
+// The arched picture: a violet sky with a honey sun over the hills, or a photo when `image` is
+// given, with a thin arch drawn just behind it. `children` are laid over the picture.
+export function ArchArt({ image, children, sx }) {
+  const arch = '999px 999px 28px 28px';
+  return (
+    <Box sx={{ position: 'relative', isolation: 'isolate', width: '100%', ...sx }}>
+      <Box aria-hidden sx={{ position: 'absolute', inset: 0, transform: 'translate(16px, -16px)', border: `1px solid ${brand.lineStrong}`, borderRadius: arch, zIndex: -1 }} />
+      <Box sx={{ position: 'relative', aspectRatio: '4 / 5', borderRadius: arch, overflow: 'hidden', boxShadow: `0 30px 60px rgba(${brand.rgb.shadow},.18)`,
+        ...(image ? { bgcolor: brand.photoBg } : { background: brand.banner, backgroundSize: '300% 300%', animation: 'gradientShift 16s ease infinite' }) }}>
+        {image ? <Box component="img" src={image} alt="" sx={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} /> : (
+          <>
+            <Box aria-hidden sx={{ position: 'absolute', width: '70%', aspectRatio: '1', left: '15%', top: '12%', borderRadius: '50%', background: `radial-gradient(circle, rgba(${brand.rgb.glow},.55), transparent 65%)` }} />
+            <HillRanges colour="#fff" strength={1.3} sx={{ height: '62%' }} />
+            <BrandIcon aria-hidden sx={{ position: 'absolute', left: '50%', top: '27%', ml: '-30px', fontSize: 60, color: '#fff', opacity: 0.85, animation: 'float 8s ease-in-out infinite' }} />
+          </>
+        )}
+        {children}
+      </Box>
+    </Box>
+  );
+}
+
+// The collections (main categories) as round badges, each opening its products
+export function CollectionBadges({ categories }) {
+  const tones = brand.categoryTones;
+  return (
+    <Stack direction="row" useFlexGap sx={{ flexWrap: 'wrap', justifyContent: 'center', gap: { xs: 2.5, md: 5 } }}>
+      {categories.map((c, i) => {
+        const [bg, , accent] = tones[i % tones.length];
+        const Icon = categoryIcon(c.slug);
+        return (
+          <Reveal key={c.id} delay={i * 60}>
+            <Link component={RouterLink} to={`/shop?category=${c.slug}`} underline="none" data-collection={c.name}
+              sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1.75, width: { xs: 132, md: 160 }, color: 'text.primary',
+                '&:hover .collection-ring': { transform: 'rotate(90deg)', borderColor: accent }, '&:hover .collection-disc': { transform: 'scale(1.05)' }, '&:hover .collection-name': { color: 'primary.main' } }}>
+              <Box sx={{ position: 'relative', width: { xs: 108, md: 136 }, aspectRatio: '1' }}>
+                <Box className="collection-ring" aria-hidden sx={{ position: 'absolute', inset: -7, borderRadius: '50%', border: `1.5px dashed ${accent}66`, transition: `transform .8s ${ease}, border-color .3s` }} />
+                <Box className="collection-disc" sx={{ width: '100%', height: '100%', borderRadius: '50%', display: 'grid', placeItems: 'center', color: accent,
+                  background: `radial-gradient(circle at 35% 30%, #fff, ${bg} 70%)`, transition: `transform .4s ${ease}`, '& svg': { fontSize: { xs: 40, md: 50 } } }}>
+                  <Icon />
+                </Box>
+              </Box>
+              <Typography className="collection-name" sx={{ fontFamily: displayFont, fontWeight: 600, fontSize: '1.08rem', textAlign: 'center', lineHeight: 1.25, transition: 'color .2s' }}>{c.name}</Typography>
+            </Link>
+          </Reveal>
+        );
+      })}
+    </Stack>
+  );
+}
 
 // A Kurinji bloom: five round petals around a honey centre
 export function Bloom({ size = 14, colour = brand.primary.light }) {
@@ -27,13 +85,14 @@ export function Ornament({ sx }) {
 }
 
 // A section's title, centred: a small label above, the title, the ornament and a line of text
-export function SectionHeading({ eyebrow, title, text, light = false, sx }) {
+// `as` makes the title another heading level, e.g. h1 when it is the page's title
+export function SectionHeading({ eyebrow, title, text, light = false, as = 'h2', sx }) {
   return (
     <Box sx={{ textAlign: 'center', mb: { xs: 3.5, md: 5 }, ...sx }}>
       {eyebrow && (
         <Typography sx={{ color: light ? brand.secondary.light : 'secondary.dark', fontWeight: 600, fontSize: '.74rem', letterSpacing: '.24em', textTransform: 'uppercase', mb: 1 }}>{eyebrow}</Typography>
       )}
-      <Typography variant="h2" sx={{ fontSize: { xs: '1.75rem', md: '2.4rem' }, fontWeight: 600, letterSpacing: '-.01em', color: light ? '#fff' : 'text.primary' }}>{title}</Typography>
+      <Typography variant="h2" component={as} sx={{ fontSize: { xs: '1.75rem', md: '2.4rem' }, fontWeight: 600, letterSpacing: '-.01em', color: light ? '#fff' : 'text.primary' }}>{title}</Typography>
       <Ornament sx={{ my: 1.75 }} />
       {text && <Typography sx={{ color: light ? 'rgba(255,255,255,.78)' : 'text.secondary', maxWidth: 560, mx: 'auto' }}>{text}</Typography>}
     </Box>

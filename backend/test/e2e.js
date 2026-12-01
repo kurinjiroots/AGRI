@@ -22,6 +22,8 @@ const BACKEND = path.join(__dirname, '..');
 const DIST = path.join(BACKEND, '..', 'frontend', 'dist');
 const PORT = 39000 + Math.floor(Math.random() * 900);
 const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'kurinji-test-'));
+// Photos written by this process (the live-start check) go to the throwaway folder too
+process.env.DATA_DIR = DATA_DIR;
 const ADMIN = { email: 'test-admin@example.test', password: 'test-admin-password' };
 const SELLER = { email: 'test-seller@example.test', password: 'test-seller-password' };
 const HOSTS = Object.fromEntries(Object.entries(URLS).map(([site, url]) => [site, new URL(url).hostname]));
@@ -116,11 +118,27 @@ async function run() {
   const agroProductsBefore = (await call('admin', 'GET', '/api/admin/products', undefined, AGRO)).json;
   const agroName = (await call('agro', 'GET', '/api/store')).json.settings.store_name;
 
+  // Kurinji Roots starts with its sample range (src/config/seed.js), Agro's sample apart
+  const hillsCatsBefore = (await call('admin', 'GET', '/api/admin/categories', undefined, HILLS)).json;
+  const hillsProductsBefore = (await call('admin', 'GET', '/api/admin/products', undefined, HILLS)).json;
+  const { HILLS_PRODUCTS } = require('../src/config/seed');
+  check('Kurinji Roots starts with its sample spices, tea and coffee',
+    hillsProductsBefore.length === HILLS_PRODUCTS.length && hillsProductsBefore.every((p) => p.store === 'hills')
+      && ['Nutmeg Flower (Mace)', 'Nilgiri Tea Powder', 'Clove'].every((name) => hillsProductsBefore.some((p) => p.name === name))
+      && !agroProductsBefore.some((p) => p.store === 'hills'),
+    `${hillsProductsBefore.length} products`);
+  const withoutPhoto = hillsProductsBefore.filter((p) => !p.image || p.images.length !== 1).map((p) => p.name);
+  check('every Kurinji Roots sample product has its photo', withoutPhoto.length === 0, withoutPhoto.join(', '));
+  if (hillsProductsBefore[0] && hillsProductsBefore[0].image) {
+    r = await call('hills', 'GET', `/uploads/${hillsProductsBefore[0].image}`);
+    check('a sample photo opens on the shop', r.status === 200, r.status);
+  }
+
   r = await call('admin', 'POST', '/api/admin/categories', { name: 'Hill Honey' }, HILLS);
   check('admin adds a Kurinji Roots category', r.status === 201, JSON.stringify(r.json));
   const hillsCats = (await call('admin', 'GET', '/api/admin/categories', undefined, HILLS)).json;
   const honey = hillsCats.find((c) => c.name === 'Hill Honey');
-  check('Kurinji Roots has only its own category', hillsCats.length === 1 && !!honey, `${hillsCats.length}`);
+  check('Kurinji Roots has only its own categories', hillsCats.length === hillsCatsBefore.length + 1 && !!honey && hillsCats.every((c) => c.store === 'hills'), `${hillsCats.length}`);
   const agroCatsAfter = (await call('admin', 'GET', '/api/admin/categories', undefined, AGRO)).json;
   check('Agro categories are untouched', agroCatsAfter.length === agroCatsBefore.length, `${agroCatsBefore.length} -> ${agroCatsAfter.length}`);
 
@@ -133,7 +151,7 @@ async function run() {
   }
   const hillsList = (await call('admin', 'GET', '/api/admin/products', undefined, HILLS)).json;
   const agroList = (await call('admin', 'GET', '/api/admin/products', undefined, AGRO)).json;
-  check('admin product lists are per shop', hillsList.length === 1 && agroList.length === agroProductsBefore.length, `hills ${hillsList.length}, agro ${agroList.length}`);
+  check('admin product lists are per shop', hillsList.length === hillsProductsBefore.length + 1 && agroList.length === agroProductsBefore.length, `hills ${hillsList.length}, agro ${agroList.length}`);
 
   const hillsSettings = (await call('admin', 'GET', '/api/admin/settings', undefined, HILLS)).json;
   r = await call('admin', 'PUT', '/api/admin/settings', { ...hillsSettings, store_name: 'Kurinji Roots Test', shipping_fee: '60', free_shipping_over: '0' }, HILLS);
@@ -144,7 +162,7 @@ async function run() {
 
   // ---- A shopper on Kurinji Roots ----
   const shopList = (await call('hills', 'GET', '/api/products')).json;
-  check('Kurinji Roots lists only its own products', shopList.length === 1 && shopList[0].id === honeyProduct.id, `${shopList.length}`);
+  check('Kurinji Roots lists only its own products', shopList.length === hillsProductsBefore.length + 1 && shopList.some((p) => p.id === honeyProduct.id) && shopList.every((p) => p.store === 'hills'), `${shopList.length}`);
   check('the product page opens on Kurinji Roots', (await call('hills', 'GET', `/api/products/${honeyProduct.slug}`)).status === 200);
   check('the product is not found on Agro', (await call('agro', 'GET', `/api/products/${honeyProduct.slug}`)).status === 404);
   const agroProduct = agroList.find((p) => p.active && p.stock > 0 && p.approval === 'approved');
@@ -177,7 +195,7 @@ async function run() {
   const adminAgro = (await call('admin', 'GET', '/api/admin/orders?filter=all', undefined, AGRO)).json;
   check('the order shows in admin under Kurinji Roots only', adminHills.length === 1 && !adminAgro.some((o) => o.token === token));
   const dash = (await call('admin', 'GET', '/api/admin/dashboard', undefined, HILLS)).json;
-  check('the Kurinji Roots dashboard counts its sale', dash.paidOrders === 1 && dash.toFulfil === 1 && dash.products === 1, `paid ${dash.paidOrders}, to ship ${dash.toFulfil}, products ${dash.products}`);
+  check('the Kurinji Roots dashboard counts its sale', dash.paidOrders === 1 && dash.toFulfil === 1 && dash.products === hillsProductsBefore.length + 1, `paid ${dash.paidOrders}, to ship ${dash.toFulfil}, products ${dash.products}`);
 
   r = await call('hills', 'POST', '/api/account/support', { topic: 'Order', subject: 'Where is it?', body: 'Checking on my honey order' });
   check('a support request is raised on Kurinji Roots', r.status === 201 && r.json.store === 'hills', r.status);
@@ -238,7 +256,7 @@ async function run() {
   check('a category is renamed', r.status === 200);
   await call('admin', 'POST', '/api/admin/categories', { name: 'Raw Honey', parent_id: honey.id }, HILLS);
   const withSub = (await call('admin', 'GET', '/api/admin/categories', undefined, HILLS)).json;
-  check('a subcategory is added', withSub.length === 2 && withSub.some((c) => c.parent_id === honey.id));
+  check('a subcategory is added', withSub.length === hillsCatsBefore.length + 2 && withSub.some((c) => c.parent_id === honey.id));
 
   for (const [query, label] of [['q=honey', 'search'], [`category=${honey.slug}`, 'a category'], ['sort=price_asc', 'sorted by price'], ['sort=name', 'sorted by name'], ['featured=1', 'featured'], [`ids=${honeyProduct.id}`, 'by id']]) {
     r = await call('hills', 'GET', `/api/products?${query}`);
@@ -299,6 +317,39 @@ async function run() {
     }
   } else {
     console.log('(frontend not built: skipped the checks that each domain gets its own app)');
+  }
+
+  await checkLiveStart();
+}
+
+// A first start on the live server (NODE_ENV=production), on a second empty database: Kurinji
+// Roots gets its sample range, Agro stays empty, and starting again adds nothing twice.
+async function checkLiveStart() {
+  const { connect, close, col } = require('../src/config/db');
+  const saved = { NODE_ENV: process.env.NODE_ENV, ADMIN_EMAIL: process.env.ADMIN_EMAIL, ADMIN_PASSWORD: process.env.ADMIN_PASSWORD };
+  Object.assign(process.env, { NODE_ENV: 'production', ADMIN_EMAIL: 'live-admin@example.test', ADMIN_PASSWORD: 'live-admin-password' });
+  try {
+    await connect(mongo.getUri('live-start'));
+    const bootstrap = require('../src/config/bootstrap');
+    const counts = async () => Promise.all(['hills', 'agro'].map((store) => col('products').countDocuments({ store })));
+    await bootstrap();
+    const [hills, agro] = await counts();
+    const { HILLS_PRODUCTS } = require('../src/config/seed');
+    const photos = await col('products').countDocuments({ store: 'hills', image: { $ne: null } });
+    check('the live server starts Kurinji Roots with its sample range and Agro empty', hills === HILLS_PRODUCTS.length && photos === hills && agro === 0, `hills ${hills} (${photos} with photos), agro ${agro}`);
+    // A photo the admin removed stays removed after a restart
+    const [first] = await col('products').find({ store: 'hills' }).limit(1).toArray();
+    await col('products').updateOne({ id: first.id }, { $set: { images: [], image: null } });
+    await bootstrap();
+    const again = await counts();
+    const cleared = await col('products').findOne({ id: first.id });
+    check('starting again adds no sample products or photos twice', again[0] === hills && again[1] === 0 && cleared.image === null, `hills ${again[0]}, agro ${again[1]}`);
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await close();
   }
 }
 

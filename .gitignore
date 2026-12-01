@@ -1,5 +1,6 @@
 # Dependencies
 node_modules/
+# The removed mobile app (only a leftover Claude settings folder is still there)
 /mobile/
 
 # Environment secrets
@@ -20,9 +21,6 @@ data/
 frontend/dist/
 dist/
 build/
-
-# Expo
-.expo/
 
 # Backups
 backups/

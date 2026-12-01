@@ -3,6 +3,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import { Link as RouterLink, Navigate, useSearchParams } from 'react-router';
 import Alert from '@mui/material/Alert';
 import Avatar from '@mui/material/Avatar';
+import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
@@ -11,6 +12,12 @@ import Typography from '@mui/material/Typography';
 import PersonOutlinedIcon from '@mui/icons-material/PersonOutlined';
 import { login, register as registerAccount } from '../slices/accountSlice.js';
 import { ErrorAlert, Loading, Panel } from '../components/ui.jsx';
+import { ArchArt, eyebrowSx } from '../components/boutique/parts.jsx';
+import { displayFont } from '../theme.js';
+import { brand } from '../brand.js';
+
+// Kurinji Roots' boutique look (brand.js) sets the form beside a picture instead of in a box
+const boutique = brand.style === 'boutique';
 
 // Sign in, or create an account when `register` is set. Returns to ?next= afterwards.
 export default function Login({ register = false }) {
@@ -47,13 +54,8 @@ export default function Login({ register = false }) {
   if (!checked) return <Loading />;
   if (customer) return <Navigate to={next} replace />;
 
-  return (
-    <Panel component="form" onSubmit={submit} noValidate sx={{ maxWidth: 440, mx: 'auto', mt: { xs: 1, md: 4 }, p: { xs: 2.5, sm: 4 } }}>
-      <Stack spacing={2}>
-        <Stack spacing={1} sx={{ alignItems: 'center', textAlign: 'center' }}>
-          <Avatar sx={{ bgcolor: 'primary.main', width: 52, height: 52 }}><PersonOutlinedIcon /></Avatar>
-          <Typography variant="h1" sx={{ fontSize: '1.6rem' }}>{register ? 'Create your account' : 'Sign in'}</Typography>
-        </Stack>
+  const fields = (
+    <>
         {next === '/checkout' && <Alert severity="info">You need an account to pay for your order. Your cart is kept.</Alert>}
         {error && <ErrorAlert sx={{ mb: 0 }}>{error}</ErrorAlert>}
         {register && (
@@ -70,6 +72,42 @@ export default function Login({ register = false }) {
             ? <>Already have an account? <Link component={RouterLink} to={`/login${query}`}>Sign in</Link></>
             : <>New here? <Link component={RouterLink} to={`/register${query}`}>Create an account</Link></>}
         </Typography>
+    </>
+  );
+
+  // Kurinji Roots: the form beside the arched picture of the hills
+  if (boutique) {
+    return (
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: { xs: 4, md: 10 }, alignItems: 'center', maxWidth: 1000, mx: 'auto' }}>
+        <Box sx={{ display: { xs: 'none', md: 'block' }, justifySelf: 'center', width: '100%', maxWidth: 400 }}>
+          <ArchArt>
+            <Box sx={{ position: 'absolute', left: 0, right: 0, bottom: 0, px: 4, pb: 4, color: '#fff', textAlign: 'center' }}>
+              <Typography sx={{ fontFamily: displayFont, fontStyle: 'italic', fontSize: '1.35rem', lineHeight: 1.35 }}>
+                {register ? 'Join us for the best of the hills.' : 'Welcome back to the hills.'}
+              </Typography>
+            </Box>
+          </ArchArt>
+        </Box>
+        <Box component="form" onSubmit={submit} noValidate sx={{ width: '100%', maxWidth: 420, mx: 'auto' }}>
+          <Typography sx={{ ...eyebrowSx, mb: 1 }}>{register ? 'Join us' : 'Welcome back'}</Typography>
+          <Typography variant="h1" sx={{ fontSize: { xs: '2.1rem', md: '2.6rem' }, fontWeight: 600, mb: 1 }}>{register ? 'Create your account' : 'Sign in'}</Typography>
+          <Typography color="text.secondary" sx={{ mb: 3.5 }}>
+            {register ? 'Save your addresses, follow your orders and check out faster.' : 'Sign in to follow your orders and check out faster.'}
+          </Typography>
+          <Stack spacing={2}>{fields}</Stack>
+        </Box>
+      </Box>
+    );
+  }
+
+  return (
+    <Panel component="form" onSubmit={submit} noValidate sx={{ maxWidth: 440, mx: 'auto', mt: { xs: 1, md: 4 }, p: { xs: 2.5, sm: 4 } }}>
+      <Stack spacing={2}>
+        <Stack spacing={1} sx={{ alignItems: 'center', textAlign: 'center' }}>
+          <Avatar sx={{ bgcolor: 'primary.main', width: 52, height: 52 }}><PersonOutlinedIcon /></Avatar>
+          <Typography variant="h1" sx={{ fontSize: '1.6rem' }}>{register ? 'Create your account' : 'Sign in'}</Typography>
+        </Stack>
+        {fields}
       </Stack>
     </Panel>
   );

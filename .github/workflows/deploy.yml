@@ -1,0 +1,138 @@
+# Tests, builds and deploys the Kurinji Roots sites (both shops, admin, seller and the API) to
+# the VPS. Every push to main goes live once the checks pass; pull requests are only checked.
+# It can also be run by hand from the Actions tab ("Run workflow").
+#
+# One-time setup of the server and of the repository secrets: DEPLOY.md, "Going live".
+name: Test and deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# One deploy at a time. A newer push waits for the running one rather than cutting it off.
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test and build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+
+      - name: Install
+        run: |
+          npm ci --prefix backend
+          npm ci --prefix frontend
+
+      # The tests run their own throwaway MongoDB (mongodb-memory-server); keep its download
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/mongodb-binaries
+          key: mongodb-binaries-${{ runner.os }}-${{ hashFiles('backend/package-lock.json') }}
+
+      - name: Build the four sites
+        run: npm run build --prefix frontend
+
+      # Starts a throwaway MongoDB and the server on it, and checks both shops, the panels and
+      # the domains (backend/test/e2e.js). Nothing is deployed if any check fails.
+      - name: End-to-end checks
+        run: npm test --prefix backend
+
+      - name: Keep the built sites for the deploy
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist
+          retention-days: 7
+
+  deploy:
+    name: Deploy to the VPS
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://kurinjiroots.com
+    env:
+      # Where the app lives on the server and what its service is called. The defaults match
+      # DEPLOY.md; change them under Settings › Secrets and variables › Actions › Variables.
+      APP_DIR: ${{ vars.DEPLOY_PATH || '/srv/kurinjiroots' }}
+      SERVICE: ${{ vars.SERVICE_NAME || 'kurinjiroots' }}
+      APP_PORT: ${{ vars.APP_PORT || '3000' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist
+
+      - name: Set up SSH
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_PORT: ${{ vars.VPS_PORT || '22' }}
+        run: |
+          if [ -z "$SSH_KEY" ] || [ -z "$VPS_HOST" ] || [ -z "$VPS_USER" ]; then
+            echo "::error::Add the VPS_HOST, VPS_USER and VPS_SSH_KEY secrets (see DEPLOY.md)."
+            exit 1
+          fi
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          if [ -n "$KNOWN_HOSTS" ]; then
+            printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          else
+            echo "::warning::VPS_KNOWN_HOSTS is not set, so the server's key is trusted as found now. Add it (see DEPLOY.md)."
+            ssh-keyscan -p "$VPS_PORT" "$VPS_HOST" > ~/.ssh/known_hosts
+          fi
+          printf 'Host vps\n  HostName %s\n  User %s\n  Port %s\n  IdentityFile ~/.ssh/deploy_key\n  IdentitiesOnly yes\n  ServerAliveInterval 30\n' \
+            "$VPS_HOST" "$VPS_USER" "$VPS_PORT" > ~/.ssh/config
+
+      # The server keeps its own backend/.env and database (outside the app folder, see DEPLOY.md);
+      # neither is ever sent from here, nor deleted.
+      - name: Upload the code and the built sites
+        run: |
+          ssh vps "mkdir -p '$APP_DIR/backend' '$APP_DIR/frontend/dist'"
+          rsync -az --delete-after --delay-updates \
+            --exclude '/node_modules/' --exclude '/data/' --exclude '/.env' --exclude '/test/' \
+            backend/ "vps:$APP_DIR/backend/"
+          rsync -az --delete-after --delay-updates frontend/dist/ "vps:$APP_DIR/frontend/dist/"
+
+      - name: Install and restart
+        run: ssh vps "set -e; cd '$APP_DIR/backend'; npm ci --omit=dev --no-audit --no-fund; sudo systemctl restart '$SERVICE'"
+
+      - name: Check every site answers
+        run: |
+          ok=0
+          for i in $(seq 1 20); do
+            if ssh vps "curl -fsS -o /dev/null -H 'Host: kurinjiroots.com' http://127.0.0.1:$APP_PORT/api/store"; then ok=1; break; fi
+            sleep 3
+          done
+          if [ "$ok" != 1 ]; then
+            echo "::error::The server did not answer after the restart. Its latest log lines:"
+            ssh vps "journalctl -u '$SERVICE' -n 60 --no-pager" || true
+            exit 1
+          fi
+          for host in kurinjiroots.com agro.kurinjiroots.com admin.kurinjiroots.com seller.kurinjiroots.com api.kurinjiroots.com; do
+            ssh vps "curl -fsS -o /dev/null -w '$host %{http_code}\n' -H 'Host: $host' http://127.0.0.1:$APP_PORT/"
+          done

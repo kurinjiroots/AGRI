@@ -1,121 +1,325 @@
-# Agrinanban: sites and deployment
+# Kurinji Roots: sites and deployment
 
-| Site          | Address              | What it is                                  | Built from              |
-|---------------|----------------------|---------------------------------------------|-------------------------|
-| Agro          | agrinanbanagro.in    | Agricultural shopping                       | `frontend/` mode `agro`   |
-| Kurinji Roots | kurinjiroots.com     | Hill products shopping (`hills` in the code) | `frontend/` mode `hills`  |
-| Admin  | admin.agrinanban.in  | Business management, both shops             | `frontend/` mode `admin`  |
-| Seller | seller.agrinanban.in | Seller panel                                | `frontend/` mode `seller` |
-| API    | api.agrinanban.in    | Shared backend (mobile app, payment webhooks) | `backend/`              |
+| Site          | Address                 | What it is                                    | Built from                |
+|---------------|-------------------------|-----------------------------------------------|---------------------------|
+| Kurinji Roots | kurinjiroots.com        | Main site: hill products (`hills` in the code) | `frontend/` mode `hills`  |
+| Agro          | agro.kurinjiroots.com   | Agricultural products                         | `frontend/` mode `agro`   |
+| Admin         | admin.kurinjiroots.com  | Manages both shops                            | `frontend/` mode `admin`  |
+| Seller        | seller.kurinjiroots.com | Seller panel                                  | `frontend/` mode `seller` |
+| API           | api.kurinjiroots.com    | Shared backend (payment webhooks)             | `backend/`                |
 
-All five run from **one Node server** (`backend/`). It looks at the domain of each request
-to decide which site to serve (`backend/src/config/sites.js`). Every site calls the API at
-its own address (`/api/...`), so sign-ins are ordinary first-party cookies that work in
-every browser, Safari included.
+All five run from **one Node server** (`backend/`) on the BigRock VPS (64.247.186.38). It looks
+at the domain of each request to decide which site to serve (`backend/src/config/sites.js`).
+Every site calls the API at its own address (`/api/...`), so each site has its own sign-in.
 
 ## What belongs to which shop
 
 - **Each shop has its own:** products, categories, home banners, orders, support requests,
   and its own name, tagline, contact details, delivery charges and pickup address.
 - **Shared by both:** customer accounts (one account works on both shops, but signing in is
-  separate on each domain), sellers, admins, currency, tax, invoice details, seller commission.
-- **Admin panel:** the **Agro | Kurinji Roots** switch at the top picks the shop you are working on.
+  separate on each site), sellers, admins, currency, tax, invoice details, seller commission.
+- **Admin panel:** the **Kurinji Roots | Agro** switch at the top picks the shop you are working on.
 - **Seller panel:** sellers choose the shop for each product. The admin approves it under
   that shop's Products.
-- Everything that existed before the split belongs to **Agro**. Kurinji Roots starts empty,
-  with one starter banner. Change it in the admin panel with Kurinji Roots selected.
-- **Look:** each shop has its own colours, fonts and logo mark, set in
-  `frontend/src/brand.js`. Kurinji Roots also has its own layout (header, home page, product
-  cards, footer) in `frontend/src/components/boutique/` and `frontend/src/pages/BoutiqueHome.jsx`.
-  Every other page (product, cart, checkout, account) is shared and takes each shop's look.
+- **Look:** each shop has its own colours, fonts and logo mark, set in `frontend/src/brand.js`.
+  Kurinji Roots also has its own layout in `frontend/src/components/boutique/`,
+  `frontend/src/pages/BoutiqueHome.jsx` and `frontend/src/pages/boutique/`.
 
-## Developing
+## On your own computer
+
+The same five sites, with `.localhost` in place of `.com`. Chrome and Edge send these to your
+own computer without any setup.
+
+The first time, connect the server to your MongoDB (see "The database" below), then:
 
 ```sh
-npm run install:all
-npm run dev
+npm run install:all     # first time only
+npm run build           # builds the four sites
+npm start               # starts the server on port 3000
 ```
 
-This starts the API on port 3000 and the four sites:
+| Site          | Address on your computer                     |
+|---------------|----------------------------------------------|
+| Kurinji Roots | http://kurinjiroots.localhost:3000           |
+| Agro          | http://agro.kurinjiroots.localhost:3000      |
+| Admin         | http://admin.kurinjiroots.localhost:3000     |
+| Seller        | http://seller.kurinjiroots.localhost:3000    |
+| API           | http://api.kurinjiroots.localhost:3000       |
 
-| Site   | Dev address           |
-|--------|-----------------------|
-| Agro   | http://localhost:5173 |
-| Kurinji Roots | http://localhost:5174 |
-| Admin  | http://localhost:5175 |
-| Seller | http://localhost:5176 |
+Links from one site to another (for example "Visit our Agro shop") stay on your computer too.
+After changing code, run `npm run build` again (restart the server if you changed `backend/`).
 
-To try a production build locally, run `npm run build`, then `npm start`. Open
-`http://agro.localhost:3000`, `http://hills.localhost:3000`, `http://admin.localhost:3000` or
-`http://seller.localhost:3000`. Chrome and Edge resolve `*.localhost` by themselves.
+For live reloading while you change the frontend, `npm run dev` runs the API and the four
+sites on http://localhost:5174 (Kurinji Roots), 5173 (Agro), 5175 (Admin) and 5176 (Seller).
+
+
+To run the checks the deploy pipeline runs: `npm test --prefix backend`. It starts its own
+throwaway MongoDB and server, so your data is never touched.
+
+## The database
+
+The shops use **MongoDB** (the official `mongodb` driver). Everything (both shops, customers,
+orders, sellers, settings) is in one MongoDB database, `kurinjiroots`; product and banner
+photos are files in an `uploads` folder. The collections and their indexes are set up by
+`backend/src/config/db.js` whenever the server starts. Every record keeps a numeric `id`
+(the API and the sites' addresses use it), next to MongoDB's own `_id`.
+
+There are **two separate databases**, so nothing tried on your computer touches the real shop:
+
+| | Development | Live |
+|---|---|---|
+| Where | MongoDB on your computer | MongoDB on the VPS (64.247.186.38) |
+| Database | `kurinjiroots` | `kurinjiroots` |
+| Users | `kurinjiAdmin` (admin), `kurinjiApp` (the shop) | the same names, with their own passwords |
+| `MONGODB_URI` in | your `backend/.env` | the VPS's `/srv/kurinjiroots/backend/.env` |
+| Address | `mongodb://kurinjiApp:PASSWORD@127.0.0.1:27017/kurinjiroots` | `mongodb://kurinjiApp:PASSWORD@127.0.0.1:27017/kurinjiroots` |
+
+Both addresses say 127.0.0.1 because each server talks to the MongoDB on its own machine; the
+VPS's MongoDB is never open to the internet. Sign-in is switched on for both. In an address,
+write an `@` in the password as `%40`. The first time the server starts on a database, Kurinji
+Roots gets its starting range of hill spices, tea, coffee and honey (on both databases). A
+development database also gets a sample Agro catalogue; the live Agro shop starts empty.
+
+To look into the live database from your computer (with MongoDB Compass, `mongosh` or
+`mongodump`), `npm run db:tunnel` brings it to port 27018 here while it runs:
+`mongodb://kurinjiAdmin:PASSWORD@127.0.0.1:27018/admin`.
+
+### Moving the old data in (once)
+
+The shop used to keep its data in SQLite (`backend/data/store.db`). To copy all of it into
+MongoDB (every id is kept, so orders, customers and sellers stay linked), stop the server and run:
+
+```sh
+npm run migrate:sqlite --prefix backend
+```
+
+It refuses to run if the MongoDB database already has products or orders, so nothing is ever
+copied twice. Photos stay where they are, in `backend/data/uploads`.
+
+- On the server, photos are in `/var/lib/kurinjiroots/uploads` (`DATA_DIR` in `backend/.env`),
+  outside the app folder, so deploys never touch them.
+- Back up the MongoDB database and the photos folder; together they are the whole shop
+  (see "Backups" below).
 
 ## Going live
 
-### 1. DNS
+Every push to `main` on GitHub runs `.github/workflows/deploy.yml`:
 
-Point all of these at the server's IP address (A records, plus AAAA records if it has IPv6):
+1. **Test and build:** installs, builds the four sites and runs the end-to-end checks.
+   If anything fails, nothing is deployed.
+2. **Deploy:** copies the backend code and the built sites to the VPS over SSH, installs the
+   backend's packages there, restarts the service and checks that every site answers.
 
-| Domain              | Records                   |
-|---------------------|---------------------------|
-| agrinanbanagro.in   | `@` and `www`             |
-| kurinjiroots.com  | `@` and `www`             |
-| agrinanban.in       | `admin`, `seller`, `api`  |
+Pull requests are tested but not deployed. A deploy can also be started by hand from the
+**Actions** tab (**Test and deploy** › **Run workflow**).
 
-### 2. Build and configure
+The steps below are done **once**.
+
+### 1. DNS (in the BigRock panel, for kurinjiroots.com)
+
+Add these A records, all pointing at the VPS:
+
+| Type | Host     | Points to      |
+|------|----------|----------------|
+| A    | `@`      | 64.247.186.38  |
+| A    | `www`    | 64.247.186.38  |
+| A    | `agro`   | 64.247.186.38  |
+| A    | `admin`  | 64.247.186.38  |
+| A    | `seller` | 64.247.186.38  |
+| A    | `api`    | 64.247.186.38  |
+
+Changes can take from a few minutes to a few hours to reach everyone. Check with
+`nslookup agro.kurinjiroots.com`: it should answer 64.247.186.38.
+
+### 2. Prepare the server
+
+Sign in to the VPS as root (`ssh root@64.247.186.38`). These commands are for Ubuntu or Debian;
+on AlmaLinux or CentOS use `dnf` instead of `apt` and the NodeSource `rpm` setup script.
 
 ```sh
-npm run install:all
-npm run build                       # frontend/dist/agro, hills, admin, seller
-cp backend/.env.example backend/.env   # first time only
+# Node.js 22, nginx, certbot and rsync
+curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
+apt install -y nodejs nginx certbot rsync
+
+# A user for the app, which GitHub also signs in as to deploy
+adduser --disabled-password --gecos "" deploy
+usermod -aG systemd-journal deploy          # lets it read the app's log
+
+# The app folder (replaced by every deploy) and the data folder (never touched by one)
+mkdir -p /srv/kurinjiroots/backend /var/lib/kurinjiroots
+chown -R deploy:deploy /srv/kurinjiroots /var/lib/kurinjiroots
+
+# Lets the deploy user restart the app, and nothing else, without a password
+echo 'deploy ALL=(root) NOPASSWD: /usr/bin/systemctl restart kurinjiroots' > /etc/sudoers.d/kurinjiroots
+chmod 440 /etc/sudoers.d/kurinjiroots
 ```
 
-In `backend/.env` set `NODE_ENV=production`, a long random `SESSION_SECRET`, and the payment
-and Shiprocket keys. You only need `AGRO_URL`, `HILLS_URL` and the other address settings if
-a site moves to another domain. If you change them, build with the same values, for example
-`AGRO_URL=https://... npm run build`.
+**MongoDB on the VPS** (MongoDB 8.0 from MongoDB's own packages, for Ubuntu 22.04 or 24.04; on
+Debian follow mongodb.com's Debian guide instead). It only listens on the server itself.
 
-### 3. Keep the server running
+```sh
+curl -fsSL https://www.mongodb.org/static/pgp/server-8.0.asc | gpg --dearmor -o /usr/share/keyrings/mongodb-server-8.0.gpg
+echo "deb [ arch=amd64,arm64 signed-by=/usr/share/keyrings/mongodb-server-8.0.gpg ] https://repo.mongodb.org/apt/ubuntu $(. /etc/os-release; echo $VERSION_CODENAME)/mongodb-org/8.0 multiverse" > /etc/apt/sources.list.d/mongodb-org-8.0.list
+apt update && apt install -y mongodb-org
+systemctl enable --now mongod
+```
 
-Example systemd unit (`/etc/systemd/system/agrinanban.service`):
+Make an admin user and the shop's user (each asks for a password), in `mongosh`:
+
+```js
+use admin
+db.createUser({ user: "kurinjiAdmin", pwd: passwordPrompt(), roles: ["root"] })
+use kurinjiroots
+db.createUser({ user: "kurinjiApp", pwd: passwordPrompt(), roles: [{ role: "readWrite", db: "kurinjiroots" }] })
+```
+
+Then switch passwords on: in `/etc/mongod.conf` add
+
+```yaml
+security:
+  authorization: enabled
+```
+
+and run `systemctl restart mongod`.
+
+(Or use **MongoDB Atlas** instead: create a cluster and a database user, allow the VPS address
+64.247.186.38 under Network Access, and use the `mongodb+srv://` address it gives you as
+`MONGODB_URI` below.)
+
+Create `/srv/kurinjiroots/backend/.env` (start from `backend/.env.example`; this file stays on
+the server and is never in GitHub):
+
+```ini
+PORT=3000
+NODE_ENV=production
+MONGODB_URI=mongodb://kurinjiApp:THE-PASSWORD@127.0.0.1:27017/kurinjiroots
+DATA_DIR=/var/lib/kurinjiroots
+SESSION_SECRET=           # a long random string: openssl rand -hex 32
+ADMIN_EMAIL=you@example.com
+ADMIN_PASSWORD=           # used only if that admin does not exist yet
+PAYMENT_PROVIDER=razorpay
+RAZORPAY_KEY_ID=
+RAZORPAY_KEY_SECRET=
+SHIPROCKET_EMAIL=
+SHIPROCKET_PASSWORD=
+```
+
+Then `chown deploy:deploy /srv/kurinjiroots/backend/.env && chmod 600 /srv/kurinjiroots/backend/.env`.
+
+The service, in `/etc/systemd/system/kurinjiroots.service`:
 
 ```ini
 [Unit]
-Description=Agrinanban shops, panels and API
-After=network.target
+Description=Kurinji Roots shops, panels and API
+After=network.target mongod.service
+Wants=mongod.service
 
 [Service]
-WorkingDirectory=/srv/agrinanban/backend
+User=deploy
+WorkingDirectory=/srv/kurinjiroots/backend
 ExecStart=/usr/bin/node server.js
 Restart=always
-User=www-data
 
 [Install]
 WantedBy=multi-user.target
 ```
 
-Then run `sudo systemctl enable --now agrinanban`.
+Then `systemctl daemon-reload && systemctl enable kurinjiroots`. It starts with the first deploy.
+
+### 3. The live shop's starting data (optional)
+
+On its first start the live server gives Kurinji Roots its starting range: 14 products (tea,
+coffee, pepper, cardamom, clove, nutmeg, mace, cinnamon, spice powders and honey) in four
+categories, each with prices and a photo (from `backend/sample-photos`). Edit, price, replace
+the photos of or delete them in the live admin panel; deleted ones are not added again. The live Agro shop starts with no products. The
+first admin account comes from `ADMIN_EMAIL` and `ADMIN_PASSWORD` in the VPS's `.env`.
+
+To start the live shop with what you have on your computer instead (note: that includes your
+test products, orders and customers), copy the development database across once, **before the
+first deploy**. You need the MongoDB Database Tools (`mongodump` and `mongorestore`, a free
+download from mongodb.com) on your computer.
+
+```sh
+# Window 1: bring the VPS's MongoDB to port 27018 here, and leave it open
+npm run db:tunnel
+
+# Window 2: copy your computer's database into the live one
+mongodump --uri="mongodb://kurinjiAdmin:LOCAL-PASSWORD@127.0.0.1:27017/kurinjiroots?authSource=admin" --gzip --archive=shop.gz
+mongorestore --uri="mongodb://kurinjiAdmin:LIVE-PASSWORD@127.0.0.1:27018/?authSource=admin" --gzip --archive=shop.gz --nsInclude="kurinjiroots.*"
+
+# Then the photos
+scp -r backend/data/uploads root@64.247.186.38:/var/lib/kurinjiroots/
+ssh root@64.247.186.38 "chown -R deploy:deploy /var/lib/kurinjiroots"
+```
 
 ### 4. HTTPS certificate and nginx
 
-Get one certificate for all seven names. Run this before nginx uses port 80:
+Once DNS answers with the VPS address, get one certificate for all six names (as root, before
+nginx uses port 80):
 
 ```sh
-sudo certbot certonly --standalone --cert-name agrinanban \
-  -d agrinanbanagro.in -d www.agrinanbanagro.in \
-  -d kurinjiroots.com -d www.kurinjiroots.com \
-  -d admin.agrinanban.in -d seller.agrinanban.in -d api.agrinanban.in \
+certbot certonly --standalone --cert-name kurinjiroots \
+  -d kurinjiroots.com -d www.kurinjiroots.com -d agro.kurinjiroots.com \
+  -d admin.kurinjiroots.com -d seller.kurinjiroots.com -d api.kurinjiroots.com \
   --pre-hook "systemctl stop nginx" --post-hook "systemctl start nginx"
 ```
 
 Then install `deploy/nginx.conf` (instructions at the top of the file).
 
-### 5. After it is live
+### 5. Connect GitHub
 
-- **Razorpay:** set the webhook URL to `https://api.agrinanban.in/webhooks/payment`.
+On your computer, make a key pair used only for deploying:
+
+```sh
+ssh-keygen -t ed25519 -N "" -C "github-deploy" -f kurinjiroots_deploy
+```
+
+Put the public half on the server, as root:
+
+```sh
+mkdir -p /home/deploy/.ssh
+cat >> /home/deploy/.ssh/authorized_keys      # paste kurinjiroots_deploy.pub, then Ctrl+D
+chown -R deploy:deploy /home/deploy/.ssh && chmod 700 /home/deploy/.ssh && chmod 600 /home/deploy/.ssh/authorized_keys
+```
+
+In GitHub, open the repository's **Settings › Secrets and variables › Actions** and add these
+**repository secrets**:
+
+| Secret            | Value                                                        |
+|-------------------|--------------------------------------------------------------|
+| `VPS_HOST`        | `64.247.186.38`                                              |
+| `VPS_USER`        | `deploy`                                                     |
+| `VPS_SSH_KEY`     | the whole private key file `kurinjiroots_deploy`, including the `BEGIN` and `END` lines |
+| `VPS_KNOWN_HOSTS` | the output of `ssh-keyscan 64.247.186.38`, so GitHub can tell it is your server |
+
+Then delete `kurinjiroots_deploy` from your computer (or keep it somewhere safe); it is not
+needed anywhere else. If your server uses another SSH port, folder or service name, add the
+**variables** `VPS_PORT`, `DEPLOY_PATH`, `SERVICE_NAME` or `APP_PORT` on the same page.
+
+### 6. Deploy
+
+Push to `main`. Follow it in the **Actions** tab. When it is green, the sites are live at
+https://kurinjiroots.com, https://agro.kurinjiroots.com and so on.
+
+### 7. After it is live
+
+- **Razorpay:** set the webhook URL to `https://api.kurinjiroots.com/webhooks/payment`.
   Customers are sent back to the shop they ordered from.
-- **Kurinji Roots:** in the admin panel, switch to **Kurinji Roots**. Set Store config (contacts)
+- **Kurinji Roots:** in the admin panel (Kurinji Roots selected), set Store config (contacts)
   and Delivery config (fees, pickup PIN code and Shiprocket pickup location), then add
   categories, products and banners.
-- **Agro shop:** its name is still "Agrinanban". Rename it under Store config with Agro
+- **Agro:** its shop name is still "Agrinanban". Rename it under Store config with Agro
   selected if you like.
-- **Mobile app:** set `EXPO_PUBLIC_API_URL=https://api.agrinanban.in`. It shows the Agro shop.
+
+### Backups
+
+The whole shop is the MongoDB database plus the photos in `/var/lib/kurinjiroots/uploads`.
+A nightly copy of the database, kept for two weeks in `/var/lib/kurinjiroots/backups` (add with
+`crontab -e` as the deploy user; `mongodump` comes with MongoDB):
+
+```cron
+30 2 * * * mkdir -p /var/lib/kurinjiroots/backups && mongodump --quiet --uri="mongodb://kurinjiApp:THE-PASSWORD@127.0.0.1:27017/kurinjiroots" --gzip --archive=/var/lib/kurinjiroots/backups/kurinjiroots-$(date +\%F).gz && find /var/lib/kurinjiroots/backups -name '*.gz' -mtime +14 -delete
+```
+
+To bring one back: `mongorestore --uri="..." --gzip --archive=<file> --drop`.
+Copy the backups and `uploads/` off the server now and then too (BigRock backups, or `scp`).

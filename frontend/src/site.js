@@ -1,15 +1,15 @@
 /* global __SITE__, __SITE_URLS__ */
 // Which site this build is, set by vite.config.mjs from the mode it was built or run in:
-//   'agro'   the Agro shop       (agrinanbanagro.in)
-//   'hills'  the Kurinji Roots shop (kurinjiroots.com), hill products
-//   'admin'  the admin panel     (admin.agrinanban.in), manages both shops
-//   'seller' the seller panel    (seller.agrinanban.in)
+//   'hills'  the Kurinji Roots shop (kurinjiroots.com), hill products: the main site
+//   'agro'   the Agro shop       (agro.kurinjiroots.com)
+//   'admin'  the admin panel     (admin.kurinjiroots.com), manages both shops
+//   'seller' the seller panel    (seller.kurinjiroots.com)
 export const SITE = __SITE__;
 
 // The shops, each with its own catalogue, banners, orders and settings
 export const STORES = [
-  { id: 'agro', name: 'Agro', description: 'Agricultural shopping' },
   { id: 'hills', name: 'Kurinji Roots', description: 'Hill products shopping' },
+  { id: 'agro', name: 'Agro', description: 'Agricultural shopping' },
 ];
 export const storeLabel = (id) => (STORES.find((store) => store.id === id) || STORES[0]).name;
 
@@ -38,11 +38,21 @@ const COPY = {
 };
 export const shopCopy = COPY[isShop ? SITE : 'agro'];
 
-// The business behind both shops, for the panels that are not one shop's
-export const BUSINESS_NAME = 'Agrinanban';
+// The business behind both shops (its main shop's name), for the panels that are not one shop's
+export const BUSINESS_NAME = 'Kurinji Roots';
+
+// Opened on this computer as <name>.localhost (see backend/src/config/sites.js)? Then links to the
+// other sites stay on this computer too: agro.kurinjiroots.com -> agro.kurinjiroots.localhost:3000
+const onThisComputer = typeof window !== 'undefined' && window.location.hostname.endsWith('.localhost');
 
 // The address of a site, with `path` added: siteUrl('seller', '/register')
-export const siteUrl = (site, path = '') => `${__SITE_URLS__[site]}${path}`;
+export function siteUrl(site, path = '') {
+  const url = __SITE_URLS__[site];
+  if (!onThisComputer) return `${url}${path}`;
+  const { protocol, port } = window.location;
+  const host = new URL(url).hostname.replace(/\.[^.]+$/, '.localhost');
+  return `${protocol}//${host}${port ? `:${port}` : ''}${path}`;
+}
 
 // ---- The shop the admin panel is working on, chosen at the top of the panel ----
 
@@ -51,9 +61,9 @@ const ADMIN_STORE_KEY = 'adminStore';
 function savedAdminStore() {
   try {
     const saved = localStorage.getItem(ADMIN_STORE_KEY);
-    return STORES.some((store) => store.id === saved) ? saved : 'agro';
+    return STORES.some((store) => store.id === saved) ? saved : 'hills';
   } catch {
-    return 'agro';
+    return 'hills';
   }
 }
 
