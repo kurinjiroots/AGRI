@@ -24,7 +24,7 @@ const API = 'http://localhost:3000';
 const LEAF = 'M4 20C4 10 10 4 21 3c-1 11-7 17-17 17z';
 const HILLS = 'M14 6l-3.75 5 2.85 3.8-1.6 1.2C9.81 13.75 7 10 7 10l-6 8h22L14 6z';
 const PAGE = {
-  agro: { title: 'Agrinanban', colour: '#0f766e', track: '#d3ebe7', bg: '#f3f7f6', text: '#566a69', mark: LEAF },
+  agro: { title: 'Kurinji Roots Agro', colour: '#0f766e', track: '#d3ebe7', bg: '#f3f7f6', text: '#566a69', mark: LEAF },
   hills: { title: 'Kurinji Roots', colour: '#5b3d8f', track: '#e6dcf2', bg: '#f8f4ec', text: '#6b6275', mark: HILLS },
   admin: { title: 'Admin · Kurinji Roots', colour: '#5b3d8f', track: '#e6dcf2', bg: '#f3f5f9', text: '#64748b', mark: HILLS },
   seller: { title: 'Seller panel · Kurinji Roots', colour: '#5b3d8f', track: '#e6dcf2', bg: '#f3f5f9', text: '#64748b', mark: HILLS },
@@ -70,6 +70,8 @@ export default defineConfig(({ command, mode }) => {
     },
     // Files copied into the site as they are (the shops' icons); each site has its own folder
     publicDir: fs.existsSync(here(`public/${site}`)) ? here(`public/${site}`) : false,
+    // The logo drawn in the site's header and footer: only this site's shop's (the panels use Kurinji Roots')
+    resolve: { alias: { '@logo-art': here(`src/components/logoArt.${site === 'agro' ? 'agro' : 'hills'}.js`) } },
     build: { outDir: `dist/${site}`, emptyOutDir: true },
   };
 });

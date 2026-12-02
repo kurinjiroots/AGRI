@@ -100,7 +100,7 @@ function Header({ settings, categories, money, openPath, pathname, onMenu }) {
             </Stack>
 
             <Link component={RouterLink} to="/" underline="none" aria-label={`${settings.store_name}, home`} sx={{ px: { xs: 1, md: 3 }, minWidth: 0 }}>
-              <Wordmark name={settings.store_name} />
+              <Wordmark />
             </Link>
 
             <Stack direction="row" spacing={{ xs: 0, sm: 0.5 }} sx={{ alignItems: 'center', justifyContent: 'flex-end' }}>
@@ -162,7 +162,7 @@ function Footer({ settings, categories }) {
         <Container maxWidth="lg" sx={{ pt: { xs: 3, md: 4 }, pb: { xs: 4, md: 6 } }}>
           <Box sx={{ display: 'grid', gap: { xs: 4, md: 6 }, gridTemplateColumns: { xs: '1fr 1fr', md: '1.5fr 1fr 1fr 1fr' } }}>
             <Box sx={{ gridColumn: { xs: '1 / -1', md: 'auto' } }}>
-              <Wordmark name={settings.store_name} light size="lg" />
+              <Wordmark light size="lg" />
               <Typography sx={{ mt: 2, mb: 2.5, maxWidth: 340, fontSize: '.95rem', lineHeight: 1.7 }}>{settings.tagline}</Typography>
               <Stack spacing={1} sx={{ '& svg': { fontSize: 18, color: brand.secondary.light } }}>
                 {settings.contact_phone && <Stack direction="row" spacing={1.25} sx={{ alignItems: 'center' }}><PhoneOutlinedIcon /><FooterLink href={`tel:${settings.contact_phone}`}>{settings.contact_phone}</FooterLink></Stack>}
@@ -200,7 +200,7 @@ function MobileMenu({ open, onClose, settings, categories, openPath }) {
   return (
     <Drawer open={open} onClose={onClose} sx={{ '& .MuiDrawer-paper': { width: 300, maxWidth: '86vw', bgcolor: brand.bg } }}>
       <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', p: 2 }}>
-        <Wordmark name={settings.store_name} />
+        <Wordmark />
         <IconButton aria-label="Close menu" onClick={onClose}><CloseIcon /></IconButton>
       </Stack>
       <Divider />

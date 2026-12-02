@@ -5,6 +5,7 @@ import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import BrandIcon from '../BrandIcon.jsx';
+import Logo from '../Logo.jsx';
 import { categoryIcon } from '../CategoryGrid.jsx';
 import { Reveal } from '../motion.jsx';
 import { brand } from '../../brand.js';
@@ -131,20 +132,7 @@ export function Seal({ text = 'Grown in the hills • Picked by hand • ', size
   );
 }
 
-// The shop's name as a wordmark: the mark, the name in the display face, and a line beneath
-export function Wordmark({ name, light = false, size = 'md' }) {
-  const big = size === 'lg';
-  return (
-    <Stack direction="row" spacing={1.25} sx={{ alignItems: 'center', minWidth: 0 }}>
-      <Box sx={{ display: 'grid', placeItems: 'center', width: big ? 52 : { xs: 36, md: 44 }, height: big ? 52 : { xs: 36, md: 44 }, borderRadius: '50%', flexShrink: 0, color: '#fff',
-        background: `linear-gradient(140deg, ${brand.primary.main}, ${brand.primary.light})`, boxShadow: light ? 'none' : `0 6px 16px rgba(${brand.rgb.primary},.3)`,
-        '& svg': { fontSize: big ? 28 : { xs: 20, md: 24 } } }}>
-        <BrandIcon />
-      </Box>
-      <Box sx={{ minWidth: 0, textAlign: 'left' }}>
-        <Typography noWrap sx={{ fontFamily: displayFont, fontWeight: 600, fontSize: big ? '1.9rem' : { xs: '1.3rem', md: '1.65rem' }, lineHeight: 1.05, letterSpacing: '-.01em', color: light ? '#fff' : brand.primary.dark }}>{name}</Typography>
-        <Typography noWrap sx={{ fontSize: { xs: '.56rem', md: '.62rem' }, fontWeight: 600, letterSpacing: '.3em', textTransform: 'uppercase', color: light ? brand.secondary.light : brand.secondary.dark, mt: 0.35 }}>From the hills</Typography>
-      </Box>
-    </Stack>
-  );
+// The shop's logo in the header and footer (components/Logo.jsx)
+export function Wordmark({ light = false, size = 'md' }) {
+  return <Logo light={light} size={size} />;
 }

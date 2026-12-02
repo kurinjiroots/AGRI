@@ -48,6 +48,8 @@ const BRANDS = {
     buttonRadius: 10, // px; 999 makes pills
     markRadius: 2.5, // the logo mark's corner (theme spacing units); '50%' is round
     mark: 'leaf',
+    // The logo (brand/kurinji-roots-agro): the KR monogram with a sprig, the name and the line beneath
+    logo: { name: 'Kurinji Roots', tag: 'Agro · Farm supplies' },
     // 'app': cards, gradients and a dark menu bar. 'boutique': Kurinji Roots' own layout (see components/boutique)
     style: 'app',
     topStrip: 'linear-gradient(90deg, #042f2e 0%, #0f766e 55%, #0d9488 100%)',
@@ -113,6 +115,8 @@ const BRANDS = {
     buttonRadius: 999,
     markRadius: '50%',
     mark: 'hills',
+    // The logo (brand/kurinji-roots): the KR monogram with a bloom, the name and the line beneath
+    logo: { name: 'Kurinji Roots', tag: 'From the hills' },
     style: 'boutique',
     topStrip: 'linear-gradient(90deg, #1c1230 0%, #2b1d47 60%, #3e2866 100%)',
     nav: { bg: '#f3ecdf', text: '#4a4155', active: '#5b3d8f', hoverBg: 'rgba(91,61,143,.06)', openBg: 'rgba(91,61,143,.08)', underline: '#d9a441', border: '#e9e1d6' },

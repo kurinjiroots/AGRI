@@ -164,8 +164,10 @@ async function describe(req, store, url) {
   }
   return finish(page);
 
-  // Pages without a picture of their own use the shop's: its first banner, or else a product's
+  // Pages without a picture of their own use the shop's: its share picture with the logo
+  // (frontend/public/<shop>/og-image.png), its first banner, or else a product's
   async function finish(done) {
+    if (!done.image && hasFile(store, 'og-image.png')) Object.assign(done, { image: `${base}/og-image.png`, imageAlt: `${name} logo` });
     if (!done.image) {
       const banner = (await Banner.listActive(store)).find((b) => b.image);
       const product = banner ? null : await Product.anyWithPhoto(store);

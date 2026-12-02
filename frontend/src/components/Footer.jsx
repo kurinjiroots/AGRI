@@ -8,11 +8,10 @@ import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import EmailOutlinedIcon from '@mui/icons-material/EmailOutlined';
 import PhoneOutlinedIcon from '@mui/icons-material/PhoneOutlined';
-import BrandIcon from './BrandIcon.jsx';
+import Logo from './Logo.jsx';
 import { useCategoryTree } from '../hooks.js';
 import { SITE, siteUrl, STORES } from '../site.js';
 import { brand } from '../brand.js';
-import { displayFont } from '../theme.js';
 
 const muted = 'rgba(255,255,255,.72)';
 // The other shop of the two, for a link to it
@@ -57,9 +56,9 @@ export default function Footer() {
       <Container maxWidth="lg" sx={{ py: { xs: 4, md: 6 } }}>
         <Box sx={{ display: 'grid', gap: { xs: 4, md: 5 }, gridTemplateColumns: { xs: '1fr 1fr', sm: 'repeat(3, 1fr)', md: '1.6fr 1fr 1fr 1fr' } }}>
           <Box sx={{ gridColumn: { xs: '1 / -1', md: 'auto' } }}>
-            <Stack direction="row" spacing={1} sx={{ alignItems: 'center', color: '#fff', fontFamily: displayFont, fontWeight: 700, fontSize: '1.25rem', mb: 1.25 }}>
-              <BrandIcon /> <span>{settings.store_name}</span>
-            </Stack>
+            <Box sx={{ mb: 1.5 }}>
+              <Logo light />
+            </Box>
             <Typography variant="body2" sx={{ maxWidth: 340, mb: 2 }}>{settings.tagline}</Typography>
             <Stack spacing={1}>
               {settings.contact_phone && <Info icon={<PhoneOutlinedIcon />} href={`tel:${settings.contact_phone}`}>{settings.contact_phone}</Info>}

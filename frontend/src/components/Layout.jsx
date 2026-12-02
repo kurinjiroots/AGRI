@@ -27,7 +27,7 @@ import MenuIcon from '@mui/icons-material/Menu';
 import PhoneOutlinedIcon from '@mui/icons-material/PhoneOutlined';
 import SearchIcon from '@mui/icons-material/Search';
 import ShoppingCartOutlinedIcon from '@mui/icons-material/ShoppingCartOutlined';
-import BrandIcon from './BrandIcon.jsx';
+import Logo from './Logo.jsx';
 import { shopCopy } from '../site.js';
 import { useCategoryTree, useMoney } from '../hooks.js';
 import { selectCartCount } from '../slices/cartSlice.js';
@@ -157,15 +157,8 @@ export default function Layout() {
             <IconButton edge="start" aria-label="Open menu" onClick={() => setMenuOpen(true)} sx={{ display: { md: 'none' } }}>
               <MenuIcon />
             </IconButton>
-            <Link component={RouterLink} to="/" underline="none" color="primary.dark"
-              sx={{
-                display: 'flex', alignItems: 'center', gap: 1.25, fontFamily: displayFont, fontWeight: brand.fonts.headingWeight, letterSpacing: brand.fonts.headingSpacing, fontSize: { xs: '1.15rem', sm: '1.4rem' }, whiteSpace: 'nowrap',
-                '& .brand-mark': { transition: `transform .4s ${ease}` }, '&:hover .brand-mark': { transform: 'rotate(-10deg) scale(1.08)' },
-              }}>
-              <Box className="brand-mark" sx={{ display: 'grid', placeItems: 'center', width: { xs: 34, sm: 40 }, height: { xs: 34, sm: 40 }, borderRadius: brand.markRadius, color: '#fff', background: `linear-gradient(135deg, ${brand.primary.main}, ${brand.primary.light})`, boxShadow: `0 6px 14px rgba(${brand.rgb.primary},.32)`, '& svg': { fontSize: { xs: 20, sm: 24 } } }}>
-                <BrandIcon />
-              </Box>
-              {settings.store_name}
+            <Link component={RouterLink} to="/" underline="none" aria-label={`${settings.store_name}, home`} sx={{ minWidth: 0, flexShrink: 1 }}>
+              <Logo />
             </Link>
             <SearchBox sx={{ display: { xs: 'none', md: 'flex' }, flex: 1, maxWidth: 520, mx: 'auto' }} />
             <Box sx={{ flex: 1, display: { md: 'none' } }} />
@@ -253,9 +246,9 @@ export default function Layout() {
       </AppBar>
 
       <Drawer open={menuOpen} onClose={() => setMenuOpen(false)} sx={{ '& .MuiDrawer-paper': { width: 290 } }}>
-        <Stack direction="row" spacing={1} sx={{ alignItems: 'center', p: 2, color: 'primary.dark', fontWeight: 700, fontSize: '1.15rem' }}>
-          <BrandIcon /> <span>{settings.store_name}</span>
-        </Stack>
+        <Box sx={{ p: 2 }}>
+          <Logo />
+        </Box>
         <Divider />
         <List component="nav" aria-label="Categories">
           {navLinks.map((link) => [
