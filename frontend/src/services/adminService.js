@@ -69,3 +69,13 @@ export const updateBanner = (id, form) => put(`/admin/banners/${id}`, form);
 export const deleteBanner = (id) => del(`/admin/banners/${id}`);
 // ids: every banner, in the order they should be shown
 export const reorderBanners = (ids) => put('/admin/banners/order', { ids });
+
+// Discount codes of the shop being managed (and those for both shops)
+export const listCoupons = () => get('/admin/coupons');
+export const createCoupon = (values) => post('/admin/coupons', values);
+export const updateCoupon = (id, values) => put(`/admin/coupons/${id}`, values);
+export const deleteCoupon = (id) => del(`/admin/coupons/${id}`);
+
+// Product reviews of the shop being managed; `status`: published, hidden or '' for all
+export const listReviews = (status = '') => get(`/admin/reviews?status=${encodeURIComponent(status)}`);
+export const setReviewStatus = (id, status) => put(`/admin/reviews/${id}`, { status });

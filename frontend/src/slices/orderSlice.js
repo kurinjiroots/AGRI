@@ -5,9 +5,9 @@ import { selectCartList } from './cartSlice.js';
 import { addLoad, idle, keyOf, thunk } from './helpers.js';
 
 // Places the order for the current cart. Resolves to { token, url } for the payment page.
-// details: { address_id, notes }
+// details: { address_id, notes }; the cart's discount code goes with it
 export const checkout = thunk('orders/checkout', (details, { getState }) =>
-  orderService.checkout(details, selectCartList(getState())));
+  orderService.checkout({ ...details, coupon: getState().cart.coupon }, selectCartList(getState())));
 // Loading an order makes the server re-check an unpaid one with the payment provider
 export const fetchOrder = thunk('orders/fetchOne', (token) => orderService.getOrder(token));
 // Resolves to { url } for the payment page

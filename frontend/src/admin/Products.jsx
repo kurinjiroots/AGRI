@@ -188,8 +188,43 @@ export function ProductList() {
 
 // `store` is the shop it is sold in. The seller form lets the seller choose it; in the admin
 // panel a new product goes to the shop being managed.
-export const EMPTY = { store: 'agro', name: '', category_id: '', unit: '', price: '', stock: '0', description: '', featured: false, active: true, images: [], tax_rate: '', hsn: '', brand: '', mrp: '', weight: '' };
+export const EMPTY = { store: 'agro', name: '', category_id: '', unit: '', price: '', stock: '0', description: '', featured: false, active: true, images: [], tax_rate: '', hsn: '', brand: '', mrp: '', weight: '', variants: [] };
 const MAX_PHOTOS = 8;
+const MAX_SIZES = 10;
+const money2 = (minor) => (minor === null || minor === undefined ? '' : (minor / 100).toFixed(2));
+const EMPTY_SIZE = { label: '', price: '', mrp: '', stock: '0', weight: '' };
+
+// The pack sizes of a product (50 g / 100 g / 250 g), each with its own price, MRP, stock and
+// weight. Shoppers choose one on the product's page; lists show "From" the lowest price.
+function SizesEditor({ sizes, onChange, currency, error }) {
+  const set = (index, key, value) => onChange(sizes.map((size, i) => (i === index ? { ...size, [key]: value } : size)));
+  const cell = (index, key, label, props = {}) => (
+    <TextField size="small" label={label} value={sizes[index][key]} onChange={(e) => set(index, key, e.target.value)} {...props} />
+  );
+  return (
+    <Box data-sizes-editor>
+      <Stack spacing={1.25}>
+        {sizes.map((size, index) => (
+          <Box key={size.key} data-size-row sx={{ display: 'grid', gap: 1, alignItems: 'center', gridTemplateColumns: { xs: '1fr 1fr', sm: '1.2fr 1fr 1fr .8fr .9fr auto' } }}>
+            {cell(index, 'label', 'Size', { placeholder: 'e.g. 100 g', required: true })}
+            {cell(index, 'price', `Price (${currency})`, { required: true, slotProps: { htmlInput: { inputMode: 'decimal' } } })}
+            {cell(index, 'mrp', `MRP (${currency})`, { placeholder: 'Optional', slotProps: { htmlInput: { inputMode: 'decimal' } } })}
+            {cell(index, 'stock', 'Stock', { slotProps: { htmlInput: { inputMode: 'numeric' } } })}
+            {cell(index, 'weight', 'Weight (g)', { placeholder: 'Optional', slotProps: { htmlInput: { inputMode: 'numeric' } } })}
+            <IconButton aria-label={`Remove size ${size.label || index + 1}`} onClick={() => onChange(sizes.filter((_, i) => i !== index))} disabled={sizes.length === 1}><CloseIcon /></IconButton>
+          </Box>
+        ))}
+      </Stack>
+      {error && <Typography variant="body2" color="error" sx={{ mt: 1 }} data-sizes-error>{error}</Typography>}
+      {sizes.length < MAX_SIZES && (
+        <Button startIcon={<AddIcon />} onClick={() => onChange([...sizes, { ...EMPTY_SIZE, key: Math.random() }])} sx={{ mt: 1, ml: -0.75 }}>Add a size</Button>
+      )}
+      <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+        Shoppers pick a size on the product's page. Lists show the lowest price as "From". The weight is used for the courier charge.
+      </Typography>
+    </Box>
+  );
+}
 
 // What the product form starts from when a saved product is opened
 export const formValues = (product) => ({
@@ -202,6 +237,9 @@ export const formValues = (product) => ({
   brand: product.brand || '',
   weight: product.weight ? String(product.weight) : '',
   mrp: product.mrp ? (product.mrp / 100).toFixed(2) : '',
+  variants: (product.variants || []).map((size) => ({
+    key: size.id, id: size.id, label: size.label, price: money2(size.price), mrp: money2(size.mrp), stock: String(size.stock), weight: size.weight ? String(size.weight) : '',
+  })),
   featured: !!product.featured,
   active: !!product.active,
 });
@@ -291,6 +329,8 @@ export function ProductForm({ id, initial, save, listPath = '/products', seller 
     const body = new FormData();
     for (const key of ['name', 'category_id', 'unit', 'price', 'stock', 'description', 'tax_rate', 'hsn', 'brand', 'mrp', 'weight']) body.append(key, form[key]);
     if (seller) body.append('store', shopStore);
+    // Pack sizes, when the product is sold in them (an empty list sells it as one)
+    body.append('variants', JSON.stringify(sized ? form.variants.map(({ key, ...size }) => size) : []));
     body.append('featured', form.featured ? '1' : '0');
     body.append('active', form.active ? '1' : '0');
     // The order to keep: saved photos by name, new ones by their place among the files sent
@@ -312,6 +352,9 @@ export function ProductForm({ id, initial, save, listPath = '/products', seller 
   const field = (name, label, props) => (
     <TextField name={name} label={label} size="medium" value={form[name]} onChange={update} error={!!errors[name]} helperText={errors[name]} {...props} />
   );
+  // Sold in pack sizes: the sizes take over the price, MRP, stock, unit and weight
+  const sized = form.variants.length > 0;
+  const setSized = (on) => setForm({ ...form, variants: on ? [{ ...EMPTY_SIZE, key: Math.random(), label: form.unit, price: form.price, mrp: form.mrp, stock: form.stock, weight: form.weight }] : [] });
   // The offer as it will be shown, worked out from what is typed
   const offer = discountOf({ price: Number(form.price) || 0, mrp: Number(form.mrp) || 0 });
 
@@ -353,13 +396,18 @@ export function ProductForm({ id, initial, save, listPath = '/products', seller 
           })}
           {/* Brands already in use, offered while typing so the same brand is always spelt the same */}
           <datalist id="known-brands">{knownBrands.map((name) => <option key={name} value={name} />)}</datalist>
-          {field('unit', 'Sold as', { placeholder: 'e.g. 25 kg bag' })}
-          {field('price', `Selling price (${currency})`, { required: true, slotProps: { htmlInput: { inputMode: 'decimal' } } })}
-          {field('mrp', `MRP (${currency})`, {
+          <Box className="wide" sx={{ p: 2, borderRadius: 2.5, bgcolor: 'action.hover' }}>
+            <FormControlLabel label={<><b>Sold in pack sizes</b> <Typography component="span" variant="body2" color="text.secondary">(e.g. 50 g, 100 g, 250 g at different prices)</Typography></>}
+              control={<Switch checked={sized} onChange={(e) => setSized(e.target.checked)} data-sized-switch />} />
+            {sized && <Box sx={{ mt: 1.5 }}><SizesEditor sizes={form.variants} onChange={(variants) => { setForm({ ...form, variants }); if (errors.variants) setErrors({ ...errors, variants: undefined }); }} currency={currency} error={errors.variants} /></Box>}
+          </Box>
+          {!sized && field('unit', 'Sold as', { placeholder: 'e.g. 25 kg bag' })}
+          {!sized && field('price', `Selling price (${currency})`, { required: true, slotProps: { htmlInput: { inputMode: 'decimal' } } })}
+          {!sized && field('mrp', `MRP (${currency})`, {
             placeholder: 'Leave empty if not on offer', slotProps: { htmlInput: { inputMode: 'decimal' } },
             helperText: errors.mrp || (offer > 0 ? `Shown struck through, with "${offer}% OFF"` : 'The price before discount. Above the selling price, it shows as an offer.'),
           })}
-          {field('stock', 'Stock', { required: true, slotProps: { htmlInput: { inputMode: 'numeric' } } })}
+          {!sized && field('stock', 'Stock', { required: true, slotProps: { htmlInput: { inputMode: 'numeric' } } })}
           {field('tax_rate', `${taxLabel} rate`, {
             select: true,
             helperText: errors.tax_rate || (taxOn ? 'The rates are set up in Tax config' : 'Tax is switched off in Tax config, so this is not charged yet'),
@@ -370,7 +418,7 @@ export function ProductForm({ id, initial, save, listPath = '/products', seller 
             ],
           })}
           {field('hsn', 'HSN code', { helperText: errors.hsn || 'Optional. Printed on the invoice.' })}
-          {field('weight', 'Weight packed (grams)', { placeholder: 'e.g. 1200', helperText: errors.weight || 'Used to work out the courier charge. Leave empty to use the store\'s usual parcel weight.', slotProps: { htmlInput: { inputMode: 'numeric' } } })}
+          {!sized && field('weight', 'Weight packed (grams)', { placeholder: 'e.g. 1200', helperText: errors.weight || 'Used to work out the courier charge. Leave empty to use the store\'s usual parcel weight.', slotProps: { htmlInput: { inputMode: 'numeric' } } })}
           {field('description', 'Description', { multiline: true, rows: 5, className: 'wide' })}
 
           <Box className="wide" data-photos={photos.length}>

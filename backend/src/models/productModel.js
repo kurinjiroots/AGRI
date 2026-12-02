@@ -123,22 +123,54 @@ const setImages = (id, filenames) => P().updateOne({ id }, { $set: { images: fil
 
 const FIELDS = ['category_id', 'name', 'description', 'unit', 'price', 'stock', 'featured', 'active', 'tax_rate', 'hsn', 'brand', 'mrp'];
 
+// ---- Pack sizes ----
+// A product can come in sizes (`variants`: [{ id, label, price, mrp, stock, weight }], e.g.
+// 50 g / 100 g / 250 g). Its own price, MRP, stock, unit and weight then follow from them: the
+// lowest price ("from ₹…") with that size's MRP, unit and weight, and the stock of every size
+// together. So lists, filters, search engines and the stock warnings need not know about sizes.
+function withSizeTotals(v) {
+  const sizes = Array.isArray(v.variants) ? v.variants : [];
+  if (!sizes.length) return { ...v, variants: [] };
+  const cheapest = sizes.reduce((a, b) => (b.price < a.price ? b : a));
+  return {
+    ...v, variants: sizes, price: cheapest.price, mrp: cheapest.mrp ?? null, unit: cheapest.label,
+    weight: cheapest.weight ?? v.weight ?? null, stock: sizes.reduce((sum, s) => sum + s.stock, 0),
+  };
+}
+
+// The product as bought in one of its sizes: that size's price, MRP, stock, unit and weight, with
+// `variant_id` and `variant_label`. A product without sizes is returned as it is. Null when the
+// product has sizes and `variantId` is none of them.
+function inSize(product, variantId) {
+  const sizes = product.variants || [];
+  if (!sizes.length) return product;
+  const size = sizes.find((s) => s.id === Number(variantId));
+  if (!size) return null;
+  return {
+    ...product, price: size.price, mrp: size.mrp ?? null, stock: size.stock, unit: size.label,
+    weight: size.weight ?? product.weight ?? null, variant_id: size.id, variant_label: size.label,
+  };
+}
+
 // `photos` is the product's photo filenames, the main one first. `v.store` is the shop it is sold in.
-async function create(v, photos) {
+async function create(values, photos) {
+  const v = withSizeTotals(values);
   const id = await nextId('products');
   const slug = await uniqueSlug(v.name, async (s) => !!(await P().findOne({ slug: s })));
   await P().insertOne({
     id, slug, ...Object.fromEntries(FIELDS.map((field) => [field, v[field] ?? null])),
     description: v.description || '', unit: v.unit || '', hsn: v.hsn || '', brand: v.brand || '',
     seller_id: v.seller_id || null, approval: v.approval || 'approved', approval_note: '', weight: v.weight ?? null,
+    variants: v.variants, rating: null, rating_count: 0,
     store: v.store || 'agro', images: photos, image: photos[0] || null, created_at: now(),
   });
   return findById(id);
 }
 
 // Without `v.store` the product stays in the shop it is in
-async function update(id, v, photos) {
-  const set = { ...Object.fromEntries(FIELDS.map((field) => [field, v[field] ?? null])), weight: v.weight ?? null, images: photos, image: photos[0] || null, updated_at: now() };
+async function update(id, values, photos) {
+  const v = withSizeTotals(values);
+  const set = { ...Object.fromEntries(FIELDS.map((field) => [field, v[field] ?? null])), weight: v.weight ?? null, variants: v.variants, images: photos, image: photos[0] || null, updated_at: now() };
   for (const field of ['description', 'unit', 'hsn', 'brand']) set[field] = v[field] || '';
   if (v.store) set.store = v.store;
   await P().updateOne({ id }, { $set: set });
@@ -152,8 +184,22 @@ const setApproval = (id, approval, note) => P().updateOne({ id }, { $set: { appr
 // Seller products waiting for approval, in one shop
 const countPending = (store) => P().countDocuments({ approval: 'pending', store });
 
-// Adds `delta` to the stock (negative to take stock out), never going below zero
-const adjustStock = (id, delta) => P().updateOne({ id }, [{ $set: { stock: { $max: [{ $add: ['$stock', delta] }, 0] } } }]);
+// Adds `delta` to the stock (negative to take stock out), never going below zero. For a product
+// with sizes, to the stock of size `variantId`, and the product's total follows.
+async function adjustStock(id, delta, variantId = null) {
+  const product = await P().findOne({ id }, { projection: { variants: 1 } });
+  if (!product) return;
+  const sizes = product.variants || [];
+  if (!sizes.length || variantId === null || variantId === undefined) {
+    await P().updateOne({ id }, [{ $set: { stock: { $max: [{ $add: ['$stock', delta] }, 0] } } }]);
+    return;
+  }
+  const next = sizes.map((s) => (s.id === Number(variantId) ? { ...s, stock: Math.max(0, s.stock + delta) } : s));
+  await P().updateOne({ id }, { $set: { variants: next, stock: next.reduce((sum, s) => sum + s.stock, 0) } });
+}
+
+// Stars from shoppers' reviews (reviewModel keeps these up to date)
+const setRating = (id, rating, count) => P().updateOne({ id }, { $set: { rating, rating_count: count } });
 
 const countActive = (store) => P().countDocuments({ active: 1, store });
 
@@ -172,4 +218,5 @@ const lowStock = (store) => P().find({ active: 1, stock: { $lte: 5 }, store }, {
 
 module.exports = {
   listPublic, findPublicBySlug, findActiveById, forSitemap, anyWithPhoto, listAll, brands, setApproval, countPending, stockCounts, findById, create, update, remove, adjustStock, countActive, lowStock,
+  inSize, withSizeTotals, setRating,
 };

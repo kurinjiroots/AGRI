@@ -136,6 +136,7 @@ function StoreSettingsForm({ initial, section }) {
         {field('tagline', 'Tagline', 'Shown on the home page', 'wide')}
         {field('contact_email', 'Contact email')}
         {field('contact_phone', 'Contact phone')}
+        {field('whatsapp', 'WhatsApp number', 'Shoppers chat with you from the green button on every page. Empty uses the contact phone.')}
         {field('currency', 'Currency', '3-letter code, e.g. INR')}
         {field('commission_rate', 'Seller commission (%)', "The store's share of what a seller sells, unless the seller has their own rate")}
       </Box>

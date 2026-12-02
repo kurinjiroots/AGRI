@@ -6,15 +6,19 @@ const payments = require('./paymentService');
 const tax = require('./taxService');
 const Seller = require('../models/sellerModel');
 const shipping = require('./shippingService');
+const coupons = require('./couponService');
 
-// Prices a cart sent by the browser ([{ id, qty }]) from the database, dropping items that
-// are no longer for sale and capping quantities at the available stock. `adjusted` tells
-// the caller the result differs from what was sent.
+// Prices a cart sent by the browser ([{ id, variant, qty }]: `variant` is the pack size, for a
+// product that has sizes) from the database, dropping items that are no longer for sale and
+// capping quantities at the available stock. `adjusted` tells the caller the result differs from
+// what was sent. Each size of a product is a line of its own.
 // Every line carries its tax; when listed prices do not include tax, it is added to the total.
 // `pincode` is where it is going, for the delivery charge. With live courier rates and no
 // pincode yet, `shipping` is null and the total is without delivery; `delivery` says where
 // things stand (see shippingService.quote). Only products of `store`, the shop being bought from, count.
-async function priceCart(items, pincode, store = 'agro') {
+// `coupon` is a discount code (couponService): `coupon` in the answer says whether it applies and
+// why not; `discount` is what it takes off the goods. `customerId` is the signed-in shopper.
+async function priceCart(items, pincode, store = 'agro', { coupon = '', customerId = null } = {}) {
   const settings = await Setting.all(store);
   const wanted = new Map();
   let adjusted = false;
@@ -22,32 +26,55 @@ async function priceCart(items, pincode, store = 'agro') {
   for (const item of Array.isArray(items) ? items.slice(0, 100) : []) {
     const id = Number(item && item.id);
     const qty = parseInt(item && item.qty, 10);
-    if (Number.isInteger(id) && qty > 0) wanted.set(id, (wanted.get(id) || 0) + qty);
-    else adjusted = true;
+    const typed = item && item.variant !== undefined && item.variant !== null && item.variant !== '';
+    const variant = typed ? Number(item.variant) : null;
+    if (Number.isInteger(id) && qty > 0 && (variant === null || Number.isInteger(variant))) {
+      const key = `${id}:${variant ?? ''}`;
+      wanted.set(key, { id, variant, qty: ((wanted.get(key) || {}).qty || 0) + qty });
+    } else adjusted = true;
   }
 
   const lines = [];
-  for (const [id, quantity] of wanted) {
-    const product = await Product.findActiveById(id, store);
+  for (const { id, variant, qty: quantity } of wanted.values()) {
+    const found = await Product.findActiveById(id, store);
+    // A product with sizes is bought in one of them (a size no longer sold drops out)
+    const product = found && Product.inSize(found, variant);
     if (!product || product.stock < 1) {
       adjusted = true;
       continue;
     }
     const qty = Math.min(quantity, product.stock);
     if (qty !== quantity) adjusted = true;
-    const total = product.price * qty;
-    const rate = tax.rateFor(product, settings);
-    lines.push({ product, qty, total, tax_rate: rate, tax: tax.taxOn(total, rate, settings.tax_inclusive) });
+    lines.push({ product, qty, total: product.price * qty, tax_rate: tax.rateFor(product, settings), discount: 0, tax: 0 });
   }
 
   const subtotal = lines.reduce((sum, l) => sum + l.total, 0);
-  const delivery = await shipping.quote({ subtotal, lines, pincode }, settings);
+
+  // The discount code, spread over the lines in proportion to what they cost, so each line's tax
+  // is on what is actually paid for it
+  let discount = 0;
+  let couponResult = null;
+  if (String(coupon || '').trim()) {
+    const result = await coupons.evaluate(coupon, { store, subtotal, customerId, currency: settings.currency });
+    couponResult = { code: result.code, valid: result.ok && subtotal > 0, message: subtotal > 0 ? result.message : 'Your cart is empty', discount: result.ok ? result.discount : 0 };
+    if (couponResult.valid) discount = result.discount;
+  }
+  let left = discount;
+  lines.forEach((line, i) => {
+    const share = !discount ? 0 : i === lines.length - 1 ? left : Math.min(left, Math.round((discount * line.total) / subtotal));
+    line.discount = share;
+    left -= share;
+    line.tax = tax.taxOn(line.total - line.discount, line.tax_rate, settings.tax_inclusive);
+  });
+
+  const goods = subtotal - discount;
+  const delivery = await shipping.quote({ subtotal: goods, lines, pincode }, settings);
   const taxTotal = lines.reduce((sum, l) => sum + l.tax, 0);
   return {
-    lines, subtotal, adjusted, delivery,
+    lines, subtotal, discount, coupon: couponResult, adjusted, delivery,
     shipping: delivery.charge, weight: shipping.weightOf(lines, settings),
     tax: taxTotal, tax_inclusive: settings.tax_inclusive, tax_label: settings.tax_label,
-    total: subtotal + (delivery.charge || 0) + (settings.tax_inclusive ? 0 : taxTotal),
+    total: goods + (delivery.charge || 0) + (settings.tax_inclusive ? 0 : taxTotal),
   };
 }
 

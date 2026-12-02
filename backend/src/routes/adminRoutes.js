@@ -13,6 +13,8 @@ const support = require('../controllers/admin/supportController');
 const sellers = require('../controllers/admin/sellerController');
 const banners = require('../controllers/admin/bannerController');
 const settings = require('../controllers/admin/settingsController');
+const coupons = require('../controllers/admin/couponController');
+const reviews = require('../controllers/reviewController');
 
 const router = express.Router();
 
@@ -66,6 +68,14 @@ router.put('/support/:id/status', support.setStatus);
 router.get('/settings', settings.show);
 router.put('/settings', settings.update);
 router.get('/shipping/status', settings.shippingStatus);
+
+router.get('/coupons', coupons.list);
+router.post('/coupons', coupons.create);
+router.put('/coupons/:id', coupons.update);
+router.delete('/coupons/:id', coupons.remove);
+
+router.get('/reviews', reviews.adminList);
+router.put('/reviews/:id', reviews.adminSetStatus);
 
 router.get('/banners', banners.list);
 router.post('/banners', uploadImage, banners.create);

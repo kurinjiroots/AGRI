@@ -1,7 +1,47 @@
+const crypto = require('crypto');
 const Product = require('../../models/productModel');
 const Category = require('../../models/categoryModel');
 const { removeImage, MAX_PHOTOS } = require('../../middleware/upload');
 const { toMinor, text } = require('../../utils/helpers');
+
+const MAX_SIZES = 10;
+
+// The pack sizes from the form (`variants`: a list, or that list as JSON when the form sends
+// photos too): [{ id?, label, price, mrp, stock, weight }]. Returns { sizes, error }. A size keeps
+// its id, so orders placed for it still find it; a new one gets an id of its own.
+function readSizes(raw) {
+  let list = raw;
+  if (typeof list === 'string') {
+    try { list = list.trim() ? JSON.parse(list) : []; } catch { return { sizes: [], error: 'The pack sizes could not be read' }; }
+  }
+  if (!Array.isArray(list)) return { sizes: [] };
+  const rows = list.filter((row) => row && (text(row.label, 40) || String(row.price ?? '').trim()));
+  if (rows.length > MAX_SIZES) return { sizes: [], error: `A product can have up to ${MAX_SIZES} sizes` };
+  const sizes = [];
+  const used = new Set();
+  for (const [i, row] of rows.entries()) {
+    const n = i + 1;
+    const label = text(row.label, 40);
+    const price = toMinor(row.price);
+    const mrpTyped = String(row.mrp ?? '').trim();
+    const mrp = mrpTyped === '' ? null : toMinor(row.mrp);
+    const stockTyped = String(row.stock ?? '').trim();
+    const weightTyped = String(row.weight ?? '').trim();
+    const weight = weightTyped === '' ? null : Math.round(Number(weightTyped));
+    if (!label) return { sizes: [], error: `Size ${n}: enter its name, e.g. 100 g` };
+    if (sizes.some((s) => s.label.toLowerCase() === label.toLowerCase())) return { sizes: [], error: `Size ${n}: "${label}" is listed twice` };
+    if (price === null || price <= 0) return { sizes: [], error: `Size ${n} (${label}): enter a valid price` };
+    if (mrpTyped !== '' && mrp === null) return { sizes: [], error: `Size ${n} (${label}): enter a valid MRP, or leave it empty` };
+    if (mrp !== null && mrp < price) return { sizes: [], error: `Size ${n} (${label}): the MRP cannot be lower than the price` };
+    if (!/^\d+$/.test(stockTyped)) return { sizes: [], error: `Size ${n} (${label}): enter stock as a whole number` };
+    if (weight !== null && !(weight >= 1 && weight <= 100000)) return { sizes: [], error: `Size ${n} (${label}): enter the weight in grams, or leave it empty` };
+    let id = Number(row.id);
+    if (!Number.isInteger(id) || id < 1 || used.has(id)) id = crypto.randomInt(100000, 2 ** 31);
+    used.add(id);
+    sizes.push({ id, label, price, mrp, stock: Number(stockTyped), weight });
+  }
+  return { sizes };
+}
 
 // Reads and validates the product form, for a product sold in `store` (its category must be one of that shop's)
 async function readProduct(body, store) {
@@ -24,11 +64,16 @@ async function readProduct(body, store) {
     // The price it is marked down from. Empty means the product is not on offer.
     mrp: String(body.mrp ?? '').trim() === '' ? null : toMinor(body.mrp),
   };
+  // With pack sizes, the price, MRP, stock and unit come from the sizes (productModel)
+  const { sizes, error: sizeError } = readSizes(body.variants);
+  values.variants = sizes;
+  if (sizeError) errors.variants = sizeError;
   if (values.name.length < 2) errors.name = 'Enter a product name';
-  if (values.price === null) errors.price = 'Enter a valid price';
-  if (values.stock === null) errors.stock = 'Enter stock as a whole number';
+  if (!sizes.length && values.price === null) errors.price = 'Enter a valid price';
+  if (!sizes.length && values.stock === null) errors.stock = 'Enter stock as a whole number';
+  if (sizes.length) Object.assign(values, { price: 0, stock: 0, mrp: null });
   if (values.weight !== null && !(values.weight >= 1 && values.weight <= 100000)) errors.weight = 'Enter the weight in grams, or leave it empty';
-  if (String(body.mrp ?? '').trim() !== '' && values.mrp === null) errors.mrp = 'Enter a valid amount, or leave it empty';
+  if (!sizes.length && String(body.mrp ?? '').trim() !== '' && values.mrp === null) errors.mrp = 'Enter a valid amount, or leave it empty';
   else if (values.mrp !== null && values.price !== null && values.mrp < values.price) errors.mrp = 'The MRP cannot be lower than the price';
   if (values.tax_rate !== null && !(values.tax_rate >= 0 && values.tax_rate <= 100)) errors.tax_rate = 'Enter a rate between 0 and 100, or leave it empty';
   if (values.category_id && !await Category.findInStore(values.category_id, store)) errors.category_id = 'Choose one of this shop\'s categories';

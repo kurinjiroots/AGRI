@@ -71,7 +71,7 @@ export function PincodeCheck({ product, qty = 1 }) {
   async function check(pincode) {
     setBusy(true);
     try {
-      setResult(await storeService.checkPincode(pincode, product.id, qty));
+      setResult(await storeService.checkPincode(pincode, product.id, qty, product.variant_id));
       dispatch(setPincode(pincode));
     } catch (err) {
       setResult({ serviceable: false, message: err.message });
@@ -84,7 +84,7 @@ export function PincodeCheck({ product, qty = 1 }) {
     setResult(null);
     if (SIX_DIGITS.test(saved)) check(saved);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [product.id]);
+  }, [product.id, product.variant_id]);
 
   return (
     <Box data-pincode-check sx={{ my: 2.5 }}>

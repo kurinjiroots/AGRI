@@ -13,7 +13,8 @@ import AddIcon from '@mui/icons-material/Add';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import { useLoad, useMoney, usePricedCart } from '../hooks.js';
 import { fetchAddresses, sessionExpired } from '../slices/accountSlice.js';
-import { cartAdjusted, setPincode } from '../slices/cartSlice.js';
+import { cartAdjusted, lineKey, priceCart, setPincode } from '../slices/cartSlice.js';
+import CouponBox from '../components/CouponBox.jsx';
 import { checkout } from '../slices/orderSlice.js';
 import { signInPath } from '../utils/format.js';
 import { AddressDialog, AddressEntry, AddressHeading } from '../components/Address.jsx';
@@ -90,6 +91,12 @@ function CheckoutForm({ account }) {
     } catch (err) {
       setBusy(false);
       if (err.status === 401) return dispatch(sessionExpired());
+      // The discount code stopped applying (expired, used up): say why here, with the total without it
+      if (err.status === 409 && err.data?.errors?.coupon) {
+        setError(err.message);
+        dispatch(priceCart());
+        return;
+      }
       if (err.status === 409 && err.data?.cart) {
         dispatch(cartAdjusted(err.data.cart.lines));
         navigate('/cart');
@@ -148,11 +155,12 @@ function CheckoutForm({ account }) {
         <Panel component="aside" sx={stickySummary}>
           <Typography variant="h2" sx={{ mb: 1 }}>Your order</Typography>
           {priced.lines.map(({ product, qty, total }) => (
-            <Stack key={product.id} direction="row" spacing={2} sx={{ justifyContent: 'space-between', py: 1, borderBottom: 1, borderColor: 'divider' }}>
-              <span>{qty} × {product.name}</span>
+            <Stack key={lineKey({ product })} direction="row" spacing={2} sx={{ justifyContent: 'space-between', py: 1, borderBottom: 1, borderColor: 'divider' }}>
+              <span>{qty} × {product.name}{product.variant_label && <Typography component="span" color="text.secondary"> ({product.variant_label})</Typography>}</span>
               <Box component="span" sx={{ whiteSpace: 'nowrap' }}>{money(total)}</Box>
             </Stack>
           ))}
+          <Box sx={{ mt: 2 }}><CouponBox result={priced.coupon} /></Box>
           <Box sx={{ mt: 1.5 }}><Totals of={priced} currency={settings.currency} /></Box>
           {undeliverable && <Alert severity="error" data-undeliverable sx={{ mt: 1.5 }}>{delivery.message}. Choose another address to continue.</Alert>}
           {delivery.serviceable && (delivery.etd || delivery.days) && (

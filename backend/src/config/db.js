@@ -32,6 +32,9 @@ const INDEXES = {
   seller_payouts: [[{ id: 1 }, { unique: true }], [{ seller_id: 1 }]],
   banners: [[{ id: 1 }, { unique: true }], [{ store: 1, sort: 1 }]],
   support_tickets: [[{ id: 1 }, { unique: true }], [{ customer_id: 1 }], [{ store: 1, status: 1 }]],
+  coupons: [[{ id: 1 }, { unique: true }], [{ code: 1 }, { unique: true }]],
+  // One review per customer per product
+  reviews: [[{ id: 1 }, { unique: true }], [{ product_id: 1, customer_id: 1 }, { unique: true }], [{ product_id: 1, status: 1, created_at: -1 }], [{ store: 1, created_at: -1 }]],
 };
 
 // Connects once, at start-up (server.js), and prepares the collections

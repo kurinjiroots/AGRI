@@ -23,6 +23,8 @@ import { ProductGrid, ProductGridSkeleton } from '../components/ProductCard.jsx'
 import BrandIcon from '../components/BrandIcon.jsx';
 import { Reveal } from '../components/motion.jsx';
 import { ErrorAlert } from '../components/ui.jsx';
+import LovedBy from '../components/LovedBy.jsx';
+import { listProducts } from '../services/productService.js';
 import { Bloom, CollectionBadges, HillRanges, SectionHeading, Seal } from '../components/boutique/parts.jsx';
 import { displayFont, ease } from '../theme.js';
 import { shopCopy } from '../site.js';
@@ -33,7 +35,7 @@ const linkProps = (link) => (link.startsWith('/') ? { component: RouterLink, to:
 const pointsOf = (banner) => String(banner.points || '').split('\n').map((line) => line.trim()).filter(Boolean);
 
 // The banner slides (Admin › Home banners): the words on the left, the picture in an arch on the right
-function Hero({ banners, settings }) {
+function Hero({ banners, settings, fallbackImage }) {
   const slides = banners.length ? banners : [fallbackBanner(settings)];
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
@@ -45,7 +47,8 @@ function Hero({ banners, settings }) {
 
   const slide = slides[index % slides.length];
   const points = pointsOf(slide);
-  const image = slide.image ? `/uploads/${slide.image}` : null;
+  // The banner's own photo, or else one of the shop's product photos (never an empty arch)
+  const image = slide.image ? `/uploads/${slide.image}` : fallbackImage ? `/uploads/${fallbackImage}` : null;
 
   return (
     <Box component="section" aria-roledescription="carousel" aria-label="Highlights" onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}
@@ -141,11 +144,11 @@ function Promises({ settings, money }) {
 }
 
 // The collections (main categories) as round badges
-function Collections({ categories }) {
+function Collections({ categories, photos }) {
   return (
     <Container component="section" maxWidth="lg">
       <Reveal><SectionHeading eyebrow="Collections" title="Shop by collection" text={shopCopy.browse} /></Reveal>
-      <CollectionBadges categories={categories} />
+      <CollectionBadges categories={categories} photos={photos} />
     </Container>
   );
 }
@@ -173,11 +176,21 @@ const PILLARS = [
   ['Picked by hand', 'Gathered in season, a little at a time.'],
   ['Packed fresh', 'Sent out in small batches, so it reaches you at its best.'],
 ];
-function Story({ settings }) {
+function Story({ settings, photos = [] }) {
   return (
     <Box component="section" sx={{ bgcolor: brand.deep, color: '#fff', position: 'relative', overflow: 'hidden' }}>
       <Box aria-hidden sx={{ position: 'absolute', right: -120, top: -120, width: 420, height: 420, borderRadius: '50%', background: `radial-gradient(circle, rgba(${brand.rgb.primaryLight},.28), transparent 65%)` }} />
       <Container maxWidth="lg" sx={{ position: 'relative', display: 'grid', gridTemplateColumns: { xs: '1fr', md: '.9fr 1.1fr' }, gap: { xs: 5, md: 9 }, alignItems: 'center', py: { xs: 7, md: 11 } }}>
+        {photos.length >= 3 ? (
+          <Reveal sx={{ justifySelf: 'center', width: '100%', maxWidth: { xs: 340, md: 460 } }}>
+            <Box data-story-photos sx={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gridTemplateRows: '1fr 1fr', gap: 1.5, aspectRatio: '1' }}>
+              {photos.slice(0, 3).map((photo, i) => (
+                <Box key={photo} component="img" src={`/uploads/${photo}`} alt="" loading="lazy"
+                  sx={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block', borderRadius: i === 0 ? '999px 999px 24px 24px' : 4, gridRow: i === 0 ? 'span 2' : 'auto', boxShadow: '0 20px 40px rgba(0,0,0,.25)' }} />
+              ))}
+            </Box>
+          </Reveal>
+        ) : (
         <Reveal sx={{ justifySelf: 'center', width: '100%', maxWidth: { xs: 300, md: 420 } }}>
           <Box sx={{ position: 'relative', aspectRatio: '1', borderRadius: '50%', overflow: 'hidden', background: `radial-gradient(circle at 50% 30%, ${brand.primary.light}, ${brand.primary.dark} 72%)`, boxShadow: `0 0 0 10px rgba(255,255,255,.04), 0 0 0 22px rgba(255,255,255,.03)` }}>
             <Box aria-hidden sx={{ position: 'absolute', width: '46%', aspectRatio: '1', left: '27%', top: '12%', borderRadius: '50%', background: `radial-gradient(circle, rgba(${brand.rgb.glow},.75), rgba(${brand.rgb.glow},0) 68%)` }} />
@@ -187,6 +200,7 @@ function Story({ settings }) {
             ))}
           </Box>
         </Reveal>
+        )}
         <Box>
           <Typography sx={{ color: brand.secondary.light, fontWeight: 600, fontSize: '.74rem', letterSpacing: '.24em', textTransform: 'uppercase', mb: 1.5 }}>Our roots</Typography>
           <Typography component="h2" sx={{ fontFamily: displayFont, fontWeight: 600, fontSize: { xs: '2rem', md: '2.9rem' }, lineHeight: 1.1, letterSpacing: '-.015em', mb: 2.5 }}>Grown slowly, on the hills</Typography>
@@ -220,8 +234,21 @@ function Closing({ settings }) {
   );
 }
 
+// The shop's products with photos, newest first: the pictures for the hero, the collections and
+// the story come from them
+function useProductPhotos() {
+  const [products, setProducts] = useState([]);
+  useEffect(() => {
+    let live = true;
+    listProducts({ sort: 'newest' }).then((list) => { if (live) setProducts(list.filter((p) => p.image)); }).catch(() => {});
+    return () => { live = false; };
+  }, []);
+  return products;
+}
+
 export default function BoutiqueHome() {
   const { settings, banners } = useSelector((state) => state.store);
+  const withPhotos = useProductPhotos();
   const categories = useCategoryTree();
   const money = useMoney();
   const featured = useLoad(fetchFeatured, (state) => state.products.featured);
@@ -232,17 +259,26 @@ export default function BoutiqueHome() {
   const failed = !picked && !!(featured.error || latest.error);
   // New arrivals get their own row only when they are not already the row above
   const newest = hasFeatured && latest.data ? latest.data.filter((p) => !featured.data.some((f) => f.id === p.id)) : [];
+  // A collection's picture: a photo of one of its products (featured ones first)
+  const ordered = [...withPhotos].sort((a, b) => (b.featured || 0) - (a.featured || 0));
+  const photos = Object.fromEntries(categories.map((c) => {
+    const p = ordered.find((x) => [x.top_category_slug, x.parent_category_slug, x.category_slug].includes(c.slug));
+    return [c.slug, p ? p.image : null];
+  }).filter(([, image]) => image));
+  const heroPhoto = (ordered[0] || {}).image || null;
+  const storyPhotos = [...new Set(Object.values(photos).concat(ordered.map((p) => p.image)))].slice(0, 3);
 
   return (
     // useFlexGap: plain spacing would reset the side margins that centre each Container
     <Stack spacing={{ xs: 7, md: 11 }} useFlexGap>
       <Box>
-        <Hero banners={banners} settings={settings} />
+        <Hero banners={banners} settings={settings} fallbackImage={heroPhoto} />
         <Promises settings={settings} money={money} />
       </Box>
-      {categories.length > 0 && <Collections categories={categories} />}
+      {categories.length > 0 && <Collections categories={categories} photos={photos} />}
       <ProductsSection eyebrow={hasFeatured ? 'Hand-picked' : 'Just in'} title={hasFeatured ? 'From the hills' : 'New from the hills'} text={shopCopy.featured} products={picked} failed={failed} />
-      <Story settings={settings} />
+      <LovedBy />
+      <Story settings={settings} photos={storyPhotos} />
       {newest.length > 0 && <ProductsSection eyebrow="Just in" title="New arrivals" text="The latest from our growers and makers" products={newest} />}
       <Closing settings={settings} />
     </Stack>

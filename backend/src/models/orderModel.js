@@ -32,9 +32,11 @@ async function create({ store = 'agro', customer, delivery, billing, notes, cart
   const id = await nextId('orders');
   const lines = [];
   for (const line of cart.lines) {
+    // `unit` is the pack size for a product with sizes ("100 g"); `discount` is this line's share
+    // of the discount code (the line costs price × quantity − discount)
     lines.push({
-      id: await nextId('order_items'), product_id: line.product.id, name: line.product.name, unit: line.product.unit || '',
-      price: line.product.price, quantity: line.qty, tax_rate: line.tax_rate || 0, tax: line.tax || 0, hsn: line.product.hsn || '',
+      id: await nextId('order_items'), product_id: line.product.id, variant_id: line.product.variant_id ?? null, name: line.product.name, unit: line.product.unit || '',
+      price: line.product.price, quantity: line.qty, discount: line.discount || 0, tax_rate: line.tax_rate || 0, tax: line.tax || 0, hsn: line.product.hsn || '',
       seller_id: line.product.seller_id || null, commission: line.commission || 0, status: 'processing',
     });
   }
@@ -48,6 +50,7 @@ async function create({ store = 'agro', customer, delivery, billing, notes, cart
     customer_name: delivery.name, phone: delivery.phone, address: delivery.address, city: delivery.city, state: delivery.state || '', pincode: delivery.pincode || '',
     billing_name: billing.name, billing_phone: billing.phone, billing_address: billing.address, billing_city: billing.city, billing_state: billing.state || '', billing_pincode: billing.pincode || '',
     subtotal: cart.subtotal, shipping: cart.shipping, total: cart.total, currency,
+    discount: cart.discount || 0, coupon_code: cart.coupon && cart.coupon.valid ? cart.coupon.code : '',
     tax: cart.tax || 0, tax_inclusive: cart.tax_inclusive === false ? 0 : 1, tax_label: cart.tax ? cart.tax_label : '',
     weight: cart.weight || 0, courier: (cart.delivery && cart.delivery.courier) || '',
     status: 'awaiting_payment', payment_status: 'unpaid', payment_provider: provider, payment_ref: null,
@@ -60,15 +63,18 @@ async function create({ store = 'agro', customer, delivery, billing, notes, cart
 
 async function adjustStock(orderId, direction) {
   for (const item of await items(orderId)) {
-    if (item.product_id) await Product.adjustStock(item.product_id, direction * item.quantity);
+    if (item.product_id) await Product.adjustStock(item.product_id, direction * item.quantity, item.variant_id ?? null);
   }
 }
 
 // Safe to call more than once for the same order (browser return + webhook): only the call
-// that actually marks it paid takes the stock out.
+// that actually marks it paid takes the stock out and counts the use of its discount code.
 async function markPaid(orderId) {
   const changed = await O().updateOne({ id: orderId, payment_status: 'unpaid' }, { $set: { payment_status: 'paid', status: 'processing', paid_at: now() } });
-  if (changed.modifiedCount) await adjustStock(orderId, -1);
+  if (!changed.modifiedCount) return;
+  await adjustStock(orderId, -1);
+  const order = await O().findOne({ id: orderId }, { projection: { coupon_code: 1 } });
+  if (order && order.coupon_code) await col('coupons').updateOne({ code: order.coupon_code }, { $inc: { used: 1 } });
 }
 
 // The first time it is shipped (or marked delivered straight away) fixes the invoice date

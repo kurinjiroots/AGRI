@@ -134,7 +134,9 @@ async function createOrder(order, items, parcel) {
         name: item.name, sku: `P${item.product_id || item.id}`, units: item.quantity, selling_price: (item.price / 100).toFixed(2), hsn: item.hsn || '',
       })),
       payment_method: 'Prepaid',
-      sub_total: (order.subtotal / 100).toFixed(2),
+      // What the goods cost after any discount code
+      sub_total: ((order.subtotal - (order.discount || 0)) / 100).toFixed(2),
+      total_discount: ((order.discount || 0) / 100).toFixed(2),
       // Shiprocket wants a box size; a small carton stands in until real sizes are kept per product
       length: 20, breadth: 15, height: 10,
       weight: (Math.max(parcel.weightGrams, 50) / 1000).toFixed(2),

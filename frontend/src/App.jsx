@@ -24,6 +24,7 @@ import Terms from './pages/Terms.jsx';
 import Invoice from './pages/Invoice.jsx';
 import NotFound from './pages/NotFound.jsx';
 import PageMeta from './components/PageMeta.jsx';
+import WhatsAppButton from './components/WhatsAppButton.jsx';
 import { BUSINESS_NAME, isShop, SITE } from './site.js';
 import { brand } from './brand.js';
 import BoutiqueLayout from './components/boutique/BoutiqueLayout.jsx';
@@ -49,6 +50,7 @@ function ShopRoutes() {
   return (
     <>
       <PageMeta />
+      <WhatsAppButton />
       <Routes>
         <Route path="/order/:token/invoice" element={<Invoice />} />
         <Route element={<ShopFrame />}>

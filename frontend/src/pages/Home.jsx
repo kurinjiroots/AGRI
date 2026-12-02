@@ -11,6 +11,7 @@ import SupportAgentOutlinedIcon from '@mui/icons-material/SupportAgentOutlined';
 import VerifiedOutlinedIcon from '@mui/icons-material/VerifiedOutlined';
 import { useCategoryTree, useLoad, useMoney } from '../hooks.js';
 import { fetchFeatured, fetchLatest } from '../slices/productSlice.js';
+import LovedBy from '../components/LovedBy.jsx';
 import CategoryGrid from '../components/CategoryGrid.jsx';
 import BannerCarousel, { fallbackBanner } from '../components/HomeBanner.jsx';
 import { ProductGrid, ProductGridSkeleton } from '../components/ProductCard.jsx';
@@ -97,6 +98,8 @@ export default function Home() {
         {products && products.length === 0 && <Typography color="text.secondary">No products yet. Check back soon.</Typography>}
         {products && <ProductGrid products={products.slice(0, 8)} />}
       </Box>
+
+      <LovedBy />
     </Stack>
   );
 }

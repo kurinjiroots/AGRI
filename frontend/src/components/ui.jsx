@@ -115,6 +115,12 @@ export function Totals({ of, currency }) {
   return (
     <Box>
       <Row label="Subtotal">{money(of.subtotal)}</Row>
+      {/* A discount code: in a priced cart `coupon.code`, on an order `coupon_code` */}
+      {of.discount > 0 && (
+        <Row label={`Discount${(of.coupon_code || (of.coupon && of.coupon.code)) ? ` (${of.coupon_code || of.coupon.code})` : ''}`}>
+          <Box component="span" data-discount-line sx={{ color: '#2f8f4e', fontWeight: 700 }}>−{money(of.discount)}</Box>
+        </Row>
+      )}
       {/* Tax charged on top of the listed prices is a line of its own… */}
       {of.tax > 0 && !of.tax_inclusive && <Row label={of.tax_label || 'Tax'}><span data-tax="added">{money(of.tax)}</span></Row>}
       <Row label="Delivery">

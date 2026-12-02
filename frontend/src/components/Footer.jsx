@@ -9,6 +9,7 @@ import Typography from '@mui/material/Typography';
 import EmailOutlinedIcon from '@mui/icons-material/EmailOutlined';
 import PhoneOutlinedIcon from '@mui/icons-material/PhoneOutlined';
 import Logo from './Logo.jsx';
+import PaymentMethods from './PaymentMethods.jsx';
 import { useCategoryTree } from '../hooks.js';
 import { SITE, siteUrl, STORES } from '../site.js';
 import { brand } from '../brand.js';
@@ -96,8 +97,9 @@ export default function Footer() {
       </Container>
 
       <Divider sx={{ borderColor: 'rgba(255,255,255,.14)' }} />
-      <Container maxWidth="lg" sx={{ py: 2 }}>
+      <Container maxWidth="lg" sx={{ py: 2, display: 'flex', flexWrap: 'wrap', gap: 1.5, alignItems: 'center', justifyContent: 'space-between' }}>
         <Typography variant="body2">© {new Date().getFullYear()} {settings.store_name}. All rights reserved.</Typography>
+        <PaymentMethods />
       </Container>
     </Box>
   );

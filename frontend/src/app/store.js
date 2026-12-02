@@ -1,7 +1,7 @@
 import { configureStore } from '@reduxjs/toolkit';
 import store from '../slices/storeSlice.js';
 import products from '../slices/productSlice.js';
-import cart, { CART_KEY, PINCODE_KEY } from '../slices/cartSlice.js';
+import cart, { CART_KEY, COUPON_KEY, PINCODE_KEY } from '../slices/cartSlice.js';
 import wishlist, { WISHLIST_KEY } from '../slices/wishlistSlice.js';
 import account from '../slices/accountSlice.js';
 import orders from '../slices/orderSlice.js';
@@ -39,5 +39,6 @@ function persist(key, select, write = JSON.stringify) {
   });
 }
 persist(CART_KEY, (state) => state.cart.items);
+persist(COUPON_KEY, (state) => state.cart.coupon);
 persist(WISHLIST_KEY, (state) => state.wishlist.ids);
 persist(PINCODE_KEY, (state) => state.cart.pincode, (value) => value);

@@ -11,10 +11,10 @@ const { text } = require('../utils/helpers');
 async function publicOrder(order) {
   const { id, order_no, token, customer_name, email, phone, address, city, state, pincode,
     billing_name, billing_phone, billing_address, billing_city, billing_state, billing_pincode,
-    notes, subtotal, shipping, total, tax, tax_inclusive, tax_label, currency, status, payment_status, payment_provider, created_at, paid_at, awb, courier } = order;
+    notes, subtotal, shipping, total, tax, tax_inclusive, tax_label, currency, status, payment_status, payment_provider, created_at, paid_at, awb, courier, discount = 0, coupon_code = '' } = order;
   return { id, order_no, token, customer_name, email, phone, address, city, state, pincode,
     billing_name, billing_phone, billing_address, billing_city, billing_state, billing_pincode,
-    notes, subtotal, shipping, total, tax, tax_inclusive, tax_label, currency, status, payment_status, payment_provider, created_at, paid_at, awb, courier,
+    notes, subtotal, shipping, total, tax, tax_inclusive, tax_label, currency, status, payment_status, payment_provider, created_at, paid_at, awb, courier, discount, coupon_code,
     // The store's commission on a line is between the store and the seller
     items: (await Order.items(order.id)).map(({ commission, ...line }) => line), invoice: Order.invoiceOf(order) };
 }
@@ -33,8 +33,11 @@ exports.checkout = async (req, res) => {
   const billing = Address.billingForOrder(address);
 
   // Delivery is priced to the address the order is going to, whatever the browser showed
-  const cart = await orderService.priceCart(body.items, delivery.pincode, req.store);
+  const cart = await orderService.priceCart(body.items, delivery.pincode, req.store, { coupon: text(body.coupon, 40), customerId: req.customer.id });
   if (!cart.lines.length) return res.status(409).json({ error: 'Your cart is empty', cart });
+  // A code that no longer applies (expired, used up, already used by this shopper) is not dropped
+  // silently: the shopper sees why, and the total without it
+  if (cart.coupon && !cart.coupon.valid) return res.status(409).json({ error: cart.coupon.message, errors: { coupon: cart.coupon.message }, cart });
   if (cart.adjusted) {
     return res.status(409).json({ error: 'Some items in your cart are no longer available in the quantity you chose. Please review your cart.', cart });
   }
@@ -56,7 +59,7 @@ exports.checkout = async (req, res) => {
 
   const order = await Order.create({
     store: req.store, customer: req.customer, delivery, billing, notes: text(body.notes, 500), cart: await orderService.addCommission(cart),
-    currency: Setting.all().currency, provider: payments.PROVIDER,
+    currency: (await Setting.all(req.store)).currency, provider: payments.PROVIDER,
   });
   try {
     // The customer comes back to the shop the order was placed in

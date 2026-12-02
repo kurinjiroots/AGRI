@@ -10,6 +10,8 @@ const DEFAULTS = {
   free_shipping_over: '50000',
   contact_email: '',
   contact_phone: '',
+  // The number shoppers chat with on WhatsApp (the chat button); empty uses contact_phone
+  whatsapp: '',
   // Printed on invoices
   store_address: '',
   gstin: '',
@@ -39,7 +41,7 @@ const DEFAULTS = {
 // The rest (currency, tax, invoice details, delivery mode, commission) is shared by both.
 // Agro's own values stay under the plain key, as before there were two shops; another shop's
 // are kept under "<shop>:<key>", e.g. "hills:store_name".
-const PER_STORE = ['store_name', 'tagline', 'contact_email', 'contact_phone', 'shipping_fee', 'free_shipping_over', 'pickup_pincode', 'pickup_location'];
+const PER_STORE = ['store_name', 'tagline', 'contact_email', 'contact_phone', 'whatsapp', 'shipping_fee', 'free_shipping_over', 'pickup_pincode', 'pickup_location'];
 // What a shop other than Agro starts with, where it should not simply copy Agro
 const STORE_DEFAULTS = {
   hills: {

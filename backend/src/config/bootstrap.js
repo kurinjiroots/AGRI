@@ -64,6 +64,12 @@ module.exports = async function bootstrap() {
     await Setting.set('hills_named_kurinji', '1');
   }
 
+  // Orders placed while checkout saved no currency (a bug, fixed 2 Dec 2026) get the store's. Their
+  // payment can then be confirmed: the check compares the paid currency with the order's.
+  const { currency } = await Setting.all();
+  const fixed = await col('orders').updateMany({ $or: [{ currency: null }, { currency: { $exists: false } }] }, { $set: { currency } });
+  if (fixed.modifiedCount) console.log(`Orders: currency (${currency}) added to ${fixed.modifiedCount} order(s) that had none`);
+
   const { seedAgro, seedHills, addHillsPhotos } = require('./seed');
 
   // Kurinji Roots starts with its range of hill spices, tea, coffee and honey (seed.js), on the

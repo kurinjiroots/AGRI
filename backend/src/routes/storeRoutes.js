@@ -3,6 +3,7 @@ const express = require('express');
 const { requireCustomer } = require('../middleware/auth');
 const store = require('../controllers/storeController');
 const orders = require('../controllers/orderController');
+const reviews = require('../controllers/reviewController');
 const payments = require('../services/paymentService');
 
 const router = express.Router();
@@ -10,6 +11,10 @@ const router = express.Router();
 router.get('/store', store.store);
 router.get('/products', store.products);
 router.get('/products/:slug', store.product);
+// Reviews: anyone can read them; only someone who bought the product can write one
+router.get('/products/:slug/reviews', reviews.list);
+router.post('/products/:slug/reviews', requireCustomer, reviews.save);
+router.get('/reviews', reviews.latest);
 router.post('/cart', store.priceCart);
 router.get('/shipping/check', store.checkPincode);
 

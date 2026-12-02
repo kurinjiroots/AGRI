@@ -185,6 +185,8 @@ async function run() {
   r = await call('hills', 'POST', `/api/pay/mock/${token}`);
   check('the test payment completes', r.json.payment_status === 'paid', r.json.payment_status);
   check('the order uses the Kurinji Roots delivery fee', r.json.shipping === 6000, r.json.shipping);
+  // Razorpay and Stripe confirm a payment only when its currency is the order's
+  check('the order is saved in the store\'s currency', r.json.currency === 'INR', String(r.json.currency));
 
   const hillsOrders = (await call('hills', 'GET', '/api/account/orders')).json;
   await call('agro', 'POST', '/api/account/login', { email, password: 'shopper-password' });
@@ -299,6 +301,101 @@ async function run() {
   check('admin cannot pay a seller more than they are owed', r.status === 422, r.status);
   r = await call('admin', 'GET', `/api/admin/sellers/${seller.id}`);
   check('one seller with their products and payouts', r.status === 200 && r.json.products.length === 1 && Array.isArray(r.json.payouts), r.status);
+
+  // ---- Pack sizes ----
+  r = await call('admin', 'POST', '/api/admin/products', {
+    name: 'Hill Pepper in Sizes', category_id: honey.id, active: '1', description: 'Pepper in two pack sizes.',
+    variants: [{ label: '50 g', price: '60', mrp: '70', stock: '5' }, { label: '100 g', price: '110', stock: '3', weight: '120' }],
+  }, HILLS);
+  const sized = r.json;
+  const [small, large] = sized.variants || [];
+  check('a product is added in pack sizes; it lists from the lowest price, with all the stock',
+    r.status === 201 && sized.variants.length === 2 && sized.price === 6000 && sized.mrp === 7000 && sized.unit === '50 g' && sized.stock === 8 && !!small.id && !!large.id,
+    `${r.status} ${JSON.stringify(r.json).slice(0, 160)}`);
+  r = await call('admin', 'POST', '/api/admin/products', { name: 'Bad Sizes', category_id: honey.id, variants: [{ label: '1 kg', price: '100', mrp: '50', stock: '1' }] }, HILLS);
+  check('a size whose MRP is below its price is refused', r.status === 422 && /MRP/.test(r.json.errors && r.json.errors.variants), JSON.stringify(r.json.errors));
+  r = await call('hills', 'POST', '/api/cart', { items: [{ id: sized.id, variant: large.id, qty: 2 }, { id: sized.id, variant: small.id, qty: 1 }] });
+  check('each size is its own cart line at its own price', r.json.lines.length === 2 && r.json.subtotal === 28000
+    && r.json.lines.some((l) => l.product.variant_id === large.id && l.product.unit === '100 g' && l.total === 22000), `${r.json.subtotal}`);
+  r = await call('hills', 'POST', '/api/cart', { items: [{ id: sized.id, qty: 1 }] });
+  check('a product with sizes cannot be bought without choosing one', r.json.lines.length === 0 && r.json.adjusted === true);
+  r = await call('hills', 'GET', `/api/shipping/check?pincode=643001&product=${sized.id}&variant=${large.id}&qty=1`);
+  check('the delivery check works for a pack size', r.status === 200, r.status);
+
+  // ---- Discount codes ----
+  r = await call('admin', 'POST', '/api/admin/coupons', { code: 'hills10', type: 'percent', value: '10', min_order: '100', store: 'hills' }, HILLS);
+  check('admin adds a discount code', r.status === 201 && r.json.code === 'HILLS10' && r.json.min_order === 10000, `${r.status} ${JSON.stringify(r.json)}`);
+  r = await call('admin', 'POST', '/api/admin/coupons', { code: 'HILLS10', type: 'amount', value: '5' }, HILLS);
+  check('a code cannot be added twice', r.status === 422 && !!r.json.errors.code);
+  await call('admin', 'POST', '/api/admin/coupons', { code: 'BIGORDER', type: 'amount', value: '50', min_order: '1000', store: 'hills' }, HILLS);
+  await call('admin', 'POST', '/api/admin/coupons', { code: 'AGROONLY', type: 'percent', value: '5', store: 'agro' }, HILLS);
+  const sizedCart = [{ id: sized.id, variant: large.id, qty: 2 }, { id: sized.id, variant: small.id, qty: 1 }];
+  r = await call('hills', 'POST', '/api/cart', { items: sizedCart, coupon: 'hills10' });
+  check('a code takes its discount off the cart', r.json.coupon && r.json.coupon.valid && r.json.discount === 2800 && r.json.total === 28000 - 2800 + 6000,
+    `${JSON.stringify(r.json.coupon)} total ${r.json.total}`);
+  check('the discount is spread over the lines', r.json.lines.reduce((sum, l) => sum + l.discount, 0) === 2800);
+  r = await call('hills', 'POST', '/api/cart', { items: sizedCart, coupon: 'BIGORDER' });
+  check('a code below its minimum order says how much more to add', r.json.coupon && !r.json.coupon.valid && /more/.test(r.json.coupon.message) && r.json.discount === 0, JSON.stringify(r.json.coupon));
+  r = await call('hills', 'POST', '/api/cart', { items: sizedCart, coupon: 'AGROONLY' });
+  check('another shop\'s code does not work', r.json.coupon && !r.json.coupon.valid);
+  r = await call('hills', 'POST', '/api/cart', { items: sizedCart, coupon: 'NOSUCHCODE' });
+  check('an unknown code is refused', r.json.coupon && !r.json.coupon.valid && r.json.discount === 0);
+
+  // ---- Reviews: only after buying ----
+  r = await call('hills', 'POST', `/api/products/${sized.slug}/reviews`, { rating: 5, body: 'I have not bought this yet' });
+  check('a shopper cannot review what they have not bought', r.status === 403, r.status);
+
+  const shopperAddress = (await call('hills', 'GET', '/api/account/addresses')).json[0].id;
+  r = await call('hills', 'POST', '/api/checkout', { address_id: shopperAddress, items: sizedCart, coupon: 'HILLS10' }, { Origin: URLS.hills });
+  check('checkout takes the discount code', r.status === 200, `${r.status} ${JSON.stringify(r.json).slice(0, 160)}`);
+  const sizedToken = r.json.token;
+  r = await call('hills', 'POST', `/api/pay/mock/${sizedToken}`);
+  check('the order is paid with its discount and sizes', r.json.payment_status === 'paid' && r.json.discount === 2800 && r.json.coupon_code === 'HILLS10'
+    && r.json.total === 31200 && r.json.items.some((l) => l.variant_id === large.id && l.unit === '100 g' && l.quantity === 2), `${r.json.total} ${r.json.discount}`);
+  r = await call('admin', 'GET', `/api/admin/products/${sized.id}`, undefined, HILLS);
+  const sizesAfter = Object.fromEntries((r.json.variants || []).map((s) => [s.label, s.stock]));
+  check('paying takes each size\'s stock', sizesAfter['100 g'] === 1 && sizesAfter['50 g'] === 4 && r.json.stock === 5, JSON.stringify(sizesAfter));
+  r = await call('admin', 'GET', '/api/admin/coupons', undefined, HILLS);
+  check('the code counts its use once the order is paid', (r.json.find((c) => c.code === 'HILLS10') || {}).used === 1);
+
+  await call('admin', 'POST', '/api/admin/coupons', { code: 'ONCEONLY', type: 'amount', value: '5', once_per_customer: '1', store: 'both' }, HILLS);
+  r = await call('hills', 'POST', '/api/checkout', { address_id: shopperAddress, items: [{ id: sized.id, variant: small.id, qty: 1 }], coupon: 'ONCEONLY' }, { Origin: URLS.hills });
+  await call('hills', 'POST', `/api/pay/mock/${r.json.token}`);
+  r = await call('hills', 'POST', '/api/cart', { items: [{ id: sized.id, variant: small.id, qty: 1 }], coupon: 'ONCEONLY' });
+  check('a once-per-customer code cannot be used twice', r.json.coupon && !r.json.coupon.valid && /already/.test(r.json.coupon.message), JSON.stringify(r.json.coupon));
+
+  r = await call('hills', 'GET', `/api/products/${sized.slug}/reviews`);
+  check('a buyer may review the product', r.json.can_review === true && r.json.summary.count === 0);
+  r = await call('hills', 'POST', `/api/products/${sized.slug}/reviews`, { rating: 7 });
+  check('a review needs 1 to 5 stars', r.status === 422 && !!r.json.errors.rating);
+  r = await call('hills', 'POST', `/api/products/${sized.slug}/reviews`, { rating: 4, title: 'Fresh', body: 'Fresh and aromatic, well packed.' });
+  // Shown with their first name and initial only ("Test Shopper Two" -> "Test T.")
+  check('a buyer reviews the product', r.status === 201 && r.json.rating === 4 && r.json.name === 'Test T.', `${r.status} ${JSON.stringify(r.json)}`);
+  r = await call('hills', 'POST', `/api/products/${sized.slug}/reviews`, { rating: 5, title: 'Even better', body: 'Ordered again, still excellent.' });
+  r = await call('hills', 'GET', `/api/products/${sized.slug}/reviews`);
+  check('changing the review keeps one review per buyer', r.json.summary.count === 1 && r.json.summary.rating === 5 && r.json.reviews[0].title === 'Even better' && r.json.reviews[0].customer_id === undefined);
+  r = await call('hills', 'GET', `/api/products/${sized.slug}`);
+  check('the product shows its stars', r.json.rating === 5 && r.json.rating_count === 1, `${r.json.rating} ${r.json.rating_count}`);
+  r = await call('hills', 'GET', `/api/meta?path=${encodeURIComponent(`/product/${sized.slug}`)}`);
+  const sizedData = (r.json.tags || []).filter(([name]) => name === 'script').map(([, , t]) => JSON.parse(t)).find((d) => d['@type'] === 'Product');
+  check('Google gets the stars and the price range of the sizes', !!sizedData && sizedData.aggregateRating.ratingValue === 5 && sizedData.offers['@type'] === 'AggregateOffer'
+    && sizedData.offers.lowPrice === '60.00' && sizedData.offers.highPrice === '110.00');
+  r = await call('hills', 'GET', '/api/reviews');
+  check('the shop\'s latest reviews come with their product, for the home page', r.json.length === 1 && r.json[0].product.slug === sized.slug && r.json[0].customer_id === undefined, JSON.stringify(r.json).slice(0, 120));
+  check('another shop does not show them', (await call('agro', 'GET', '/api/reviews')).json.length === 0);
+  r = await call('admin', 'GET', '/api/admin/reviews', undefined, HILLS);
+  const review = (r.json || []).find((x) => x.product_id === sized.id);
+  check('admin sees the review with its product', !!review && review.product_name === 'Hill Pepper in Sizes');
+  r = await call('admin', 'PUT', `/api/admin/reviews/${review.id}`, { status: 'hidden' }, HILLS);
+  check('admin hides a review and the stars follow', r.status === 200 && (await call('hills', 'GET', `/api/products/${sized.slug}`)).json.rating_count === 0);
+
+  // ---- WhatsApp chat number ----
+  const hillsSettingsNow = (await call('admin', 'GET', '/api/admin/settings', undefined, HILLS)).json;
+  r = await call('admin', 'PUT', '/api/admin/settings', { ...hillsSettingsNow, whatsapp: '98765 43210' }, HILLS);
+  check('each shop has its WhatsApp chat number', r.status === 200 && (await call('hills', 'GET', '/api/store')).json.settings.whatsapp === '9876543210'
+    && (await call('agro', 'GET', '/api/store')).json.settings.whatsapp !== '9876543210', JSON.stringify(r.json).slice(0, 120));
+  r = await call('admin', 'PUT', '/api/admin/settings', { ...hillsSettingsNow, whatsapp: '12345' }, HILLS);
+  check('a WhatsApp number must be a mobile number', r.status === 422 && !!r.json.errors.whatsapp);
 
   // ---- Each part of the API only on its own domain ----
   check('admin sign-in is refused on a shop domain', (await call('hills', 'POST', '/api/admin/login', ADMIN)).status === 404);

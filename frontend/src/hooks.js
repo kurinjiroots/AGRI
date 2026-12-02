@@ -35,9 +35,9 @@ export function useCategoryTree() {
 // change the cart, the slice updates the saved cart to match and sets `changed`.
 export function usePricedCart() {
   const dispatch = useDispatch();
-  const { items, pincode, priced, error, changed } = useSelector((state) => state.cart);
-  // Priced again whenever the cart or the delivery pincode changes
-  const key = `${JSON.stringify(items)}|${pincode}`;
+  const { items, pincode, coupon, priced, error, changed } = useSelector((state) => state.cart);
+  // Priced again whenever the cart, the delivery pincode or the discount code changes
+  const key = `${JSON.stringify(items)}|${pincode}|${coupon}`;
   useEffect(() => { dispatch(priceCart()); }, [dispatch, key]);
   return { priced, error, changed };
 }

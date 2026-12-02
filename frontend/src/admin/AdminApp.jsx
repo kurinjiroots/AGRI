@@ -39,6 +39,8 @@ import SettingsOutlinedIcon from '@mui/icons-material/SettingsOutlined';
 import BrandIcon from '../components/BrandIcon.jsx';
 import SpaceDashboardOutlinedIcon from '@mui/icons-material/SpaceDashboardOutlined';
 import SupportAgentOutlinedIcon from '@mui/icons-material/SupportAgentOutlined';
+import LocalOfferOutlinedIcon from '@mui/icons-material/LocalOfferOutlined';
+import RateReviewOutlinedIcon from '@mui/icons-material/RateReviewOutlined';
 import { adminLogin, adminLogout, fetchAdmin } from '../slices/adminAuthSlice.js';
 import { fetchDashboard } from '../slices/adminDashboardSlice.js';
 import { Enter } from '../components/motion.jsx';
@@ -53,6 +55,8 @@ import { CustomerDetail, CustomerList } from './Customers.jsx';
 import { SupportDetail, SupportList } from './Support.jsx';
 import { SellerDetail, SellerList } from './Sellers.jsx';
 import Banner from './Banner.jsx';
+import Coupons from './Coupons.jsx';
+import Reviews from './Reviews.jsx';
 import Settings, { ChangePassword } from './Settings.jsx';
 import { brand } from '../brand.js';
 
@@ -70,6 +74,7 @@ const NAV = [
     { to: '/products', label: 'Products', icon: <Inventory2OutlinedIcon />, badge: 'pendingProducts' },
     { to: '/categories', label: 'Categories', icon: <CategoryOutlinedIcon /> },
     { to: '/banner', label: 'Home banners', icon: <ImageOutlinedIcon /> },
+    { to: '/reviews', label: 'Reviews', icon: <RateReviewOutlinedIcon /> },
   ] },
   { group: 'Settings', items: [
     { to: '/settings/store', label: 'Store config', icon: <StorefrontOutlinedIcon /> },
@@ -78,6 +83,7 @@ const NAV = [
   ] },
   { group: 'Sales', items: [
     { to: '/orders', label: 'Orders & payments', icon: <ReceiptLongOutlinedIcon />, badge: 'toFulfil' },
+    { to: '/coupons', label: 'Discount codes', icon: <LocalOfferOutlinedIcon /> },
     { to: '/customers', label: 'Customers', icon: <PeopleAltOutlinedIcon /> },
     { to: '/sellers', label: 'Sellers', icon: <StoreMallDirectoryOutlinedIcon />, badge: 'pendingSellers' },
     { to: '/support', label: 'Customer support', icon: <SupportAgentOutlinedIcon />, badge: 'supportOpen' },
@@ -370,6 +376,8 @@ function Shell() {
               <Route path="support" element={<SupportList />} />
               <Route path="support/:id" element={<SupportDetail />} />
               <Route path="banner" element={<Banner />} />
+              <Route path="coupons" element={<Coupons />} />
+              <Route path="reviews" element={<Reviews />} />
               <Route path="settings" element={<Navigate to="/settings/store" replace />} />
               <Route path="settings/store" element={<Settings section="store" />} />
               <Route path="settings/tax" element={<Settings section="tax" />} />

@@ -1,12 +1,14 @@
 // Amounts are stored in minor units (paise). formatMoney(123456, 'INR') -> "₹1,234.56",
-// with Indian digit grouping for larger amounts ("₹1,23,456.00").
+// with Indian digit grouping for larger amounts ("₹1,23,456.00"). Without a currency (it should
+// always have one) it is shown in rupees, the store's default, never as "null".
 export function formatMoney(minor, currency) {
   const amount = minor / 100;
+  const code = currency || 'INR';
   try {
-    return new Intl.NumberFormat('en-IN', { style: 'currency', currency }).format(amount);
+    return new Intl.NumberFormat('en-IN', { style: 'currency', currency: code }).format(amount);
   } catch {
     // Not a currency code the browser knows
-    return `${currency} ${amount.toFixed(2)}`;
+    return `${code} ${amount.toFixed(2)}`;
   }
 }
 

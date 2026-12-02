@@ -137,15 +137,22 @@ async function describe(req, store, url) {
       canonical: `${base}/product/${encodeURIComponent(p.slug)}`,
     });
     page.extra.push(['product:price:amount', price], ['product:price:currency', currency]);
+    const availability = p.stock > 0 ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock';
+    const sizes = p.variants || [];
+    // Several pack sizes: the range of their prices; otherwise the one price
+    const offers = sizes.length > 1
+      ? {
+        '@type': 'AggregateOffer', url: page.canonical, priceCurrency: currency, offerCount: sizes.length, availability,
+        lowPrice: (Math.min(...sizes.map((s) => s.price)) / 100).toFixed(2), highPrice: (Math.max(...sizes.map((s) => s.price)) / 100).toFixed(2),
+      }
+      : { '@type': 'Offer', url: page.canonical, priceCurrency: currency, price, availability, itemCondition: 'https://schema.org/NewCondition', seller: { '@type': 'Organization', name } };
     page.jsonld.push({
       '@context': 'https://schema.org', '@type': 'Product', name: p.name, description: clean(p.description) || page.description,
       ...(images.length ? { image: images } : {}), sku: String(p.id), brand: { '@type': 'Brand', name: p.brand || name },
       ...(p.category_name ? { category: p.category_name } : {}),
-      offers: {
-        '@type': 'Offer', url: page.canonical, priceCurrency: currency, price,
-        availability: p.stock > 0 ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
-        itemCondition: 'https://schema.org/NewCondition', seller: { '@type': 'Organization', name },
-      },
+      // Stars from verified buyers' reviews
+      ...(p.rating_count > 0 && p.rating ? { aggregateRating: { '@type': 'AggregateRating', ratingValue: p.rating, reviewCount: p.rating_count, bestRating: 5, worstRating: 1 } } : {}),
+      offers,
     });
     page.jsonld.push(crumbs([
       [name, `${base}/`],

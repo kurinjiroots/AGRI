@@ -36,17 +36,21 @@ exports.product = async (req, res) => {
   res.json(product);
 };
 
+// `coupon` is a discount code typed in the cart; whether it applies comes back with the prices
 exports.priceCart = async (req, res) => {
   const body = req.body || {};
-  res.json(await orderService.priceCart(body.items, text(body.pincode, 10), req.store));
+  res.json(await orderService.priceCart(body.items, text(body.pincode, 10), req.store, { coupon: text(body.coupon, 40), customerId: req.customer ? req.customer.id : null }));
 };
 
 // "Can you deliver to my pincode?" for one product, from its page: ?pincode=643212&product=12&qty=1
+// (&variant=3 for one of its pack sizes)
 exports.checkPincode = async (req, res) => {
   const pincode = text(req.query.pincode, 10).replace(/\s+/g, '');
   if (!shipping.PINCODE.test(pincode)) return res.status(422).json({ error: 'Enter a valid 6-digit PIN code' });
   const settings = await Setting.all(req.store);
-  const product = await Product.findActiveById(Number(req.query.product), req.store);
+  const found = await Product.findActiveById(Number(req.query.product), req.store);
+  const sizes = found && found.variants && found.variants.length;
+  const product = found && (sizes ? Product.inSize(found, req.query.variant ?? found.variants[0].id) : found);
   if (!product) return res.status(404).json({ error: 'Product not found' });
   const qty = Math.max(1, Math.min(parseInt(req.query.qty, 10) || 1, 100));
   const lines = [{ product, qty }];

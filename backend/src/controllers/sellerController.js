@@ -134,7 +134,11 @@ exports.updateProduct = async (req, res) => {
     return res.status(422).json({ error: 'Please check the form', errors });
   }
 
-  const changed = DESCRIBED.some((field) => values[field] !== product[field]) || photos.join('|') !== product.images.join('|');
+  // A size's name, price or MRP is described too; its stock is not
+  const sizesOf = (list) => JSON.stringify((list || []).map(({ label, price, mrp, weight }) => [label, price, mrp, weight]));
+  const next = Product.withSizeTotals(values);
+  const changed = DESCRIBED.some((field) => (next[field] ?? null) !== (product[field] ?? null)) || sizesOf(next.variants) !== sizesOf(product.variants)
+    || photos.join('|') !== product.images.join('|');
   await Product.update(product.id, { ...values, featured: product.featured }, photos);
   if (changed && product.approval !== 'pending') await Product.setApproval(product.id, 'pending', '');
   discard([...product.images, ...added].filter((name) => !photos.includes(name)));

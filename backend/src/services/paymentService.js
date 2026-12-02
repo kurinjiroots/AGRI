@@ -39,13 +39,15 @@ const providers = {
     configError: () => (process.env.STRIPE_SECRET_KEY ? null : 'STRIPE_SECRET_KEY is not set in .env'),
     headers: () => ({ Authorization: `Bearer ${process.env.STRIPE_SECRET_KEY}` }),
     async create(order, items, baseUrl) {
-      const lines = items.map((i) => ({
+      let lines = items.map((i) => ({
         name: i.unit ? `${i.name} (${i.unit})` : i.name,
         amount: i.price,
         quantity: i.quantity,
       }));
       if (order.tax > 0 && !order.tax_inclusive) lines.push({ name: order.tax_label || 'Tax', amount: order.tax, quantity: 1 });
       if (order.shipping > 0) lines.push({ name: 'Delivery', amount: order.shipping, quantity: 1 });
+      // Stripe lines cannot be negative: with a discount code the order is one line of its total
+      if (order.discount > 0) lines = [{ name: `Order ${order.order_no} (with ${order.coupon_code || 'discount'})`, amount: order.total, quantity: 1 }];
 
       const params = new URLSearchParams({
         mode: 'payment',

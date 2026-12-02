@@ -36,8 +36,9 @@ export function ArchArt({ image, children, sx }) {
   );
 }
 
-// The collections (main categories) as round badges, each opening its products
-export function CollectionBadges({ categories }) {
+// The collections (main categories) as round badges, each opening its products. `photos` gives a
+// collection's picture by its slug (a photo of one of its products); without one it shows its icon.
+export function CollectionBadges({ categories, photos = {} }) {
   const tones = brand.categoryTones;
   return (
     <Stack direction="row" useFlexGap sx={{ flexWrap: 'wrap', justifyContent: 'center', gap: { xs: 2.5, md: 5 } }}>
@@ -51,9 +52,12 @@ export function CollectionBadges({ categories }) {
                 '&:hover .collection-ring': { transform: 'rotate(90deg)', borderColor: accent }, '&:hover .collection-disc': { transform: 'scale(1.05)' }, '&:hover .collection-name': { color: 'primary.main' } }}>
               <Box sx={{ position: 'relative', width: { xs: 108, md: 136 }, aspectRatio: '1' }}>
                 <Box className="collection-ring" aria-hidden sx={{ position: 'absolute', inset: -7, borderRadius: '50%', border: `1.5px dashed ${accent}66`, transition: `transform .8s ${ease}, border-color .3s` }} />
-                <Box className="collection-disc" sx={{ width: '100%', height: '100%', borderRadius: '50%', display: 'grid', placeItems: 'center', color: accent,
-                  background: `radial-gradient(circle at 35% 30%, #fff, ${bg} 70%)`, transition: `transform .4s ${ease}`, '& svg': { fontSize: { xs: 40, md: 50 } } }}>
-                  <Icon />
+                <Box className="collection-disc" sx={{ width: '100%', height: '100%', borderRadius: '50%', display: 'grid', placeItems: 'center', color: accent, overflow: 'hidden',
+                  background: `radial-gradient(circle at 35% 30%, #fff, ${bg} 70%)`, transition: `transform .4s ${ease}`, '& svg': { fontSize: { xs: 40, md: 50 } },
+                  boxShadow: photos[c.slug] ? `0 14px 30px rgba(${brand.rgb.shadow},.18)` : 'none' }}>
+                  {photos[c.slug]
+                    ? <Box component="img" src={`/uploads/${photos[c.slug]}`} alt="" loading="lazy" sx={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+                    : <Icon />}
                 </Box>
               </Box>
               <Typography className="collection-name" sx={{ fontFamily: displayFont, fontWeight: 600, fontSize: '1.08rem', textAlign: 'center', lineHeight: 1.25, transition: 'color .2s' }}>{c.name}</Typography>

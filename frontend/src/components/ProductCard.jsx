@@ -15,9 +15,11 @@ import AddShoppingCartIcon from '@mui/icons-material/AddShoppingCart';
 import CheckIcon from '@mui/icons-material/Check';
 import FavoriteIcon from '@mui/icons-material/Favorite';
 import FavoriteBorderIcon from '@mui/icons-material/FavoriteBorder';
+import TuneIcon from '@mui/icons-material/Tune';
 import BrandIcon from './BrandIcon.jsx';
 import { useMoney } from '../hooks.js';
-import { addItem } from '../slices/cartSlice.js';
+import { addItem, selectInCart } from '../slices/cartSlice.js';
+import Stars from './Stars.jsx';
 import { removeWish, selectIsWished, toggleWish } from '../slices/wishlistSlice.js';
 import { displayFont, ease, shadows } from '../theme.js';
 import { discountOf } from '../utils/format.js';
@@ -69,7 +71,8 @@ export function WishButton({ product, sx, size = 'small' }) {
 // With `move`, it is the wishlist's "Move to cart": the product also leaves the wishlist.
 export function AddToCartButton({ product, move = false, ...props }) {
   const dispatch = useDispatch();
-  const inCart = useSelector((state) => state.cart.items[product.id] || 0);
+  const inCart = useSelector(selectInCart(product.id));
+  const hasSizes = (product.variants || []).length > 0;
   const [added, setAdded] = useState(false);
 
   // "Added" shows for a moment, then the button is ready again
@@ -88,6 +91,16 @@ export function AddToCartButton({ product, move = false, ...props }) {
     else setAdded(true);
   }
 
+  // A product in pack sizes: the size is chosen on its page
+  if (hasSizes) {
+    return (
+      <Button component={RouterLink} to={`/product/${product.slug}`} variant="contained" size="small" fullWidth disabled={soldOut}
+        startIcon={<TuneIcon />} aria-label={`Choose a size: ${product.name}`} {...props}>
+        {soldOut ? 'Out of stock' : 'Choose size'}
+      </Button>
+    );
+  }
+
   let label = move ? 'Move to cart' : 'Add to cart';
   if (soldOut) label = 'Out of stock';
   else if (added) label = 'Added';
@@ -100,6 +113,12 @@ export function AddToCartButton({ product, move = false, ...props }) {
     </Button>
   );
 }
+
+// "From ₹60" for a product in several sizes at different prices
+const fromPrice = (product) => {
+  const sizes = product.variants || [];
+  return sizes.length > 1 && new Set(sizes.map((s) => s.price)).size > 1;
+};
 
 // Kurinji Roots' boutique look (brand.js) has its own card; Agro has the card further down
 const boutique = brand.style === 'boutique';
@@ -155,10 +174,11 @@ export function BoutiqueCard({ product, moveToCart = false }) {
         )}
         <Typography className="product-name" sx={{ fontFamily: displayFont, fontWeight: 600, fontSize: { xs: '1rem', sm: '1.12rem' }, lineHeight: 1.3, mb: 0.75, transition: 'color .2s',
           display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{product.name}</Typography>
+        <Stars rating={product.rating} count={product.rating_count} sx={{ mb: 0.5 }} />
         <Box sx={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 0.75 }}>
-          <Typography component="span" sx={{ fontWeight: 700, fontSize: '1.05rem', color: 'text.primary' }}>{money(product.price)}</Typography>
+          <Typography component="span" sx={{ fontWeight: 700, fontSize: '1.05rem', color: 'text.primary' }}>{fromPrice(product) ? 'From ' : ''}{money(product.price)}</Typography>
           {off > 0 && <Typography component="span" variant="body2" color="text.secondary" data-mrp sx={{ textDecoration: 'line-through' }}>{money(product.mrp)}</Typography>}
-          {product.unit && <Typography component="span" variant="body2" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>· {product.unit}</Typography>}
+          {product.unit && <Typography component="span" variant="body2" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>· {(product.variants || []).length > 1 ? `${product.variants.length} sizes` : product.unit}</Typography>}
         </Box>
       </Box>
     </Box>
@@ -232,10 +252,11 @@ export default function ProductCard({ product, moveToCart = false }) {
           {/* Two lines at most, so every card in a row lines up */}
           <Typography variant="h3" sx={{ mb: 0.75, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{product.name}</Typography>
           {product.brand && <Typography variant="body2" color="text.secondary" data-brand sx={{ mt: -0.25, mb: 0.5 }}>{product.brand}</Typography>}
-          <Typography component="span" color="primary.dark" sx={{ fontFamily: displayFont, fontWeight: 800, fontSize: '1.2rem' }}>{money(product.price)}</Typography>
+          <Stars rating={product.rating} count={product.rating_count} sx={{ display: 'flex', mb: 0.5 }} />
+          <Typography component="span" color="primary.dark" sx={{ fontFamily: displayFont, fontWeight: 800, fontSize: '1.2rem' }}>{fromPrice(product) ? 'From ' : ''}{money(product.price)}</Typography>
           {off > 0 && <Typography component="span" variant="body2" color="text.secondary" data-mrp sx={{ ml: 0.75, textDecoration: 'line-through' }}>{money(product.mrp)}</Typography>}
           {/* The unit never breaks in the middle: if it does not fit beside the price it moves down whole */}
-          {product.unit && <Typography component="span" variant="body2" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}> / {product.unit}</Typography>}
+          {product.unit && <Typography component="span" variant="body2" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}> / {(product.variants || []).length > 1 ? `${product.variants.length} sizes` : product.unit}</Typography>}
         </CardContent>
       </CardActionArea>
 

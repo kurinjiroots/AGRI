@@ -33,6 +33,7 @@ import { brand } from '../../brand.js';
 import { displayFont, ease } from '../../theme.js';
 import { shopCopy, siteUrl, STORES, SITE } from '../../site.js';
 import { Bloom, HillRanges, Wordmark } from './parts.jsx';
+import PaymentMethods from '../PaymentMethods.jsx';
 
 const otherShop = STORES.find((store) => store.id !== SITE);
 
@@ -189,7 +190,7 @@ function Footer({ settings, categories }) {
         <Divider sx={{ borderColor: 'rgba(255,255,255,.12)' }} />
         <Container maxWidth="lg" sx={{ py: 2.5, display: 'flex', flexWrap: 'wrap', gap: 1, justifyContent: 'space-between', fontSize: '.84rem' }}>
           <span>© {new Date().getFullYear()} {settings.store_name}. All rights reserved.</span>
-          <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}><Bloom size={12} colour={brand.secondary.light} /><span>Grown with care in the hills</span></Stack>
+          <PaymentMethods />
         </Container>
       </Box>
     </Box>

@@ -56,6 +56,11 @@ exports.update = async (req, res) => {
     else values.default_weight = Math.round(weight);
     if (values.delivery_mode === 'shiprocket' && !/^\d{6}$/.test(values.pickup_pincode)) errors.pickup_pincode = 'Enter the 6-digit PIN code your parcels are picked up from';
   }
+  // The WhatsApp chat number, when the form sends it: digits only, with the country code or without
+  if (body.whatsapp !== undefined) {
+    values.whatsapp = String(body.whatsapp || '').replace(/\D/g, '').slice(0, 15);
+    if (values.whatsapp && !/^(91)?\d{10}$/.test(values.whatsapp)) errors.whatsapp = 'Enter a 10-digit mobile number';
+  }
   // Left out of the request (an older form): the saved commission stays
   if (body.commission_rate !== undefined) {
     values.commission_rate = readRate(body.commission_rate);

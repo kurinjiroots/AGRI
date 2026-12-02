@@ -1,0 +1,95 @@
+// Shoppers' reviews of products: { id, product_id, store, customer_id, name, rating (1-5), title,
+// body, status: 'published' | 'hidden', created_at, updated_at }.
+// Only a customer who bought the product (a paid order that was not cancelled) can review it, once;
+// they can change their review later. Every review is therefore from a verified buyer. The store
+// can hide a review. The product keeps its average and count (rating, rating_count) for lists.
+const { col, nextId, now, PUBLIC } = require('../config/db');
+const Product = require('./productModel');
+
+const R = () => col('reviews');
+
+// "Yogenthiran Velu" -> "Yogenthiran V.": enough to be a real person, not their full name
+function shownName(full) {
+  const parts = String(full || '').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return 'Customer';
+  return parts.length === 1 ? parts[0] : `${parts[0]} ${parts[parts.length - 1][0].toUpperCase()}.`;
+}
+
+const hasBought = async (productId, customerId) => !!(await col('orders').findOne({
+  customer_id: customerId, payment_status: 'paid', status: { $ne: 'cancelled' }, 'items.product_id': productId,
+}, { projection: { _id: 1 } }));
+
+// The published reviews of a product, newest first, without who wrote them beyond their shown name
+const forProduct = (productId, limit = 50) => R().find({ product_id: productId, status: 'published' }, { projection: { _id: 0, customer_id: 0, store: 0 } })
+  .sort({ created_at: -1, id: -1 }).limit(limit).toArray();
+
+// { rating, count, stars: { 5: n, 4: n, ... } } of the published reviews
+async function summary(productId) {
+  const rows = await R().aggregate([
+    { $match: { product_id: productId, status: 'published' } },
+    { $group: { _id: '$rating', n: { $sum: 1 } } },
+  ]).toArray();
+  const stars = { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 };
+  for (const row of rows) stars[row._id] = row.n;
+  const count = rows.reduce((sum, r) => sum + r.n, 0);
+  const rating = count ? Math.round((rows.reduce((sum, r) => sum + r._id * r.n, 0) / count) * 10) / 10 : null;
+  return { rating, count, stars };
+}
+
+const findMine = (productId, customerId) => R().findOne({ product_id: productId, customer_id: customerId }, { projection: { _id: 0, customer_id: 0 } });
+
+// Keeps the product's stars in step with its published reviews
+async function refresh(productId) {
+  const { rating, count } = await summary(productId);
+  await Product.setRating(productId, rating, count);
+}
+
+// Writes the customer's review of the product, or changes the one they wrote
+async function save({ product, customer, rating, title, body }) {
+  const at = now();
+  const existing = await R().findOne({ product_id: product.id, customer_id: customer.id });
+  if (existing) {
+    await R().updateOne({ id: existing.id }, { $set: { rating, title, body, name: shownName(customer.name), updated_at: at } });
+  } else {
+    await R().insertOne({
+      id: await nextId('reviews'), product_id: product.id, store: product.store, customer_id: customer.id, name: shownName(customer.name),
+      rating, title, body, status: 'published', created_at: at, updated_at: at,
+    });
+  }
+  await refresh(product.id);
+  return findMine(product.id, customer.id);
+}
+
+// The shop's latest published reviews with their product (name, address, photo), for its home page.
+// Only reviews with something written, of products still on sale.
+async function latestForStore(store, limit = 6) {
+  const reviews = await R().find({ store, status: 'published', body: { $nin: ['', null] } }, { projection: { _id: 0, customer_id: 0 } })
+    .sort({ created_at: -1, id: -1 }).limit(limit * 3).toArray();
+  const ids = [...new Set(reviews.map((r) => r.product_id))];
+  const products = ids.length ? await col('products').find({ id: { $in: ids }, active: 1, approval: 'approved' }, { projection: { _id: 0, id: 1, name: 1, slug: 1, image: 1 } }).toArray() : [];
+  const byId = new Map(products.map((p) => [p.id, p]));
+  return reviews.filter((r) => byId.has(r.product_id)).slice(0, limit).map((r) => ({ ...r, product: byId.get(r.product_id) }));
+}
+
+// ---- The store ----
+
+// The reviews in one shop, newest first, with the product's name; `status` limits them
+async function listForStore(store, status) {
+  const reviews = await R().find({ store, ...(status ? { status } : {}) }, PUBLIC).sort({ created_at: -1, id: -1 }).limit(500).toArray();
+  const ids = [...new Set(reviews.map((r) => r.product_id))];
+  const products = ids.length ? await col('products').find({ id: { $in: ids } }, { projection: { _id: 0, id: 1, name: 1, slug: 1 } }).toArray() : [];
+  const byId = new Map(products.map((p) => [p.id, p]));
+  return reviews.map((r) => ({ ...r, product_name: (byId.get(r.product_id) || {}).name || '(deleted product)', product_slug: (byId.get(r.product_id) || {}).slug || '' }));
+}
+
+const findById = (id) => R().findOne({ id }, PUBLIC);
+
+async function setStatus(id, status) {
+  const review = await findById(id);
+  if (!review) return null;
+  await R().updateOne({ id }, { $set: { status } });
+  await refresh(review.product_id);
+  return findById(id);
+}
+
+module.exports = { hasBought, forProduct, summary, findMine, save, latestForStore, listForStore, findById, setStatus, shownName };
