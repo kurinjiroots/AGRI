@@ -2,7 +2,7 @@
   "name": "agri-store",
   "version": "1.0.0",
   "private": true,
-  "description": "Agrinanban: the Agro and Kurinji Roots shops, admin and seller panels (frontend/) on one shared API (backend/)",
+  "description": "Kurinji Roots: the Kurinji Roots and Kurinji Roots Agro shops, admin and seller panels (frontend/) on one shared API (backend/)",
   "scripts": {
     "install:all": "npm install && npm install --prefix backend && npm install --prefix frontend",
     "dev": "concurrently -n api,agro,hills,admin,seller \"npm run dev --prefix backend\" \"npm run dev:agro --prefix frontend\" \"npm run dev:hills --prefix frontend\" \"npm run dev:admin --prefix frontend\" \"npm run dev:seller --prefix frontend\"",

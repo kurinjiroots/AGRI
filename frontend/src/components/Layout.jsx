@@ -28,6 +28,9 @@ import PhoneOutlinedIcon from '@mui/icons-material/PhoneOutlined';
 import SearchIcon from '@mui/icons-material/Search';
 import ShoppingCartOutlinedIcon from '@mui/icons-material/ShoppingCartOutlined';
 import Logo from './Logo.jsx';
+import { chatProps } from './WhatsAppButton.jsx';
+import EmailOutlinedIcon from '@mui/icons-material/EmailOutlined';
+import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutlineOutlined';
 import { shopCopy } from '../site.js';
 import { useCategoryTree, useMoney } from '../hooks.js';
 import { selectCartCount } from '../slices/cartSlice.js';
@@ -125,10 +128,12 @@ export default function Layout() {
     { key: 'all', to: '/shop', label: 'All products', active: location.pathname === '/shop' && !openCategory && !openBrand },
     ...(brandColumns.length ? [{ key: 'brands', to: '/shop', label: 'Brands', active: !!openBrand, columns: brandColumns }] : []),
     ...categories.map((c) => ({ key: c.id, to: categoryLink(c), label: c.name, active: openPath[0] === c && !openBrand, columns: categoryColumns(c), tree: c.children })),
+    { key: 'story', to: '/about', label: 'Our story', active: location.pathname === '/about' },
   ];
 
   return (
-    <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
+    // overflow-x clip: the home page's full-width sections never make the page scroll sideways
+    <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', overflowX: 'clip' }}>
       {/* A thin strip above the header: the delivery offer, and how to reach the store */}
       <Box data-top-strip sx={{ color: 'rgba(255,255,255,.9)', fontSize: '.82rem', background: brand.topStrip }}>
         <Container maxWidth="lg" sx={{ display: 'flex', alignItems: 'center', justifyContent: { xs: 'center', md: 'space-between' }, gap: 2, minHeight: 36 }}>
@@ -138,8 +143,9 @@ export default function Layout() {
           </Stack>
           <Stack direction="row" spacing={2.5} sx={{ display: { xs: 'none', md: 'flex' }, alignItems: 'center', '& a': { color: 'inherit', '&:hover': { color: '#fff' } }, '& svg': { fontSize: 16, mr: 0.5, verticalAlign: '-3px', color: 'secondary.light' } }}>
             {settings.contact_phone && <Link href={`tel:${settings.contact_phone}`} underline="hover"><PhoneOutlinedIcon />{settings.contact_phone}</Link>}
+            {settings.contact_email && <Link href={`mailto:${settings.contact_email}`} underline="hover" sx={{ display: { md: 'none', lg: 'inline' } }}><EmailOutlinedIcon />{settings.contact_email}</Link>}
             <Link component={RouterLink} to="/about" underline="hover">About us</Link>
-            <Link component={RouterLink} to="/account?tab=support" underline="hover">Customer support</Link>
+            <Link {...chatProps(settings)} underline="hover" data-top-chat><ChatBubbleOutlineIcon />Chat with us</Link>
           </Stack>
         </Container>
       </Box>
@@ -153,7 +159,7 @@ export default function Layout() {
           boxShadow: scrolled ? `0 8px 28px rgba(${brand.rgb.shadow},.12)` : 'none',
         }}>
         <Container maxWidth="lg">
-          <Toolbar disableGutters sx={{ gap: { xs: 0.5, sm: 2 }, minHeight: { xs: 60, md: 72 } }}>
+          <Toolbar disableGutters sx={{ gap: { xs: 0.5, sm: 2 }, minHeight: { xs: 62, md: 80 } }}>
             <IconButton edge="start" aria-label="Open menu" onClick={() => setMenuOpen(true)} sx={{ display: { md: 'none' } }}>
               <MenuIcon />
             </IconButton>
@@ -181,7 +187,7 @@ export default function Layout() {
         <Box component="nav" aria-label="Categories" onMouseLeave={hideFlyout} onKeyDown={(event) => { if (event.key === 'Escape') setFlyout(null); }}
           sx={{ bgcolor: brand.nav.bg, borderTop: `1px solid ${brand.nav.border}`, display: { xs: 'none', md: 'block' }, position: 'relative' }}>
           <Container maxWidth="lg">
-            <Stack direction="row" sx={{ overflowX: 'auto', mx: -1.5 }}>
+            <Stack direction="row" sx={{ overflowX: 'auto', mx: -1.5, justifyContent: { md: 'center' } }}>
               {navLinks.map((link) => {
                 const hasMenu = !!(link.columns && link.columns.length);
                 const open = flyout === link.key;
@@ -191,11 +197,12 @@ export default function Layout() {
                     onMouseEnter={() => (hasMenu ? showFlyout(link.key) : hideFlyout())} onFocus={() => (hasMenu ? showFlyout(link.key) : setFlyout(null))}
                     endIcon={hasMenu ? <KeyboardArrowDownIcon sx={{ transform: open ? 'rotate(180deg)' : 'none', transition: `transform .25s ${ease}` }} /> : undefined}
                     sx={{
-                      color: link.active || open ? brand.nav.active : brand.nav.text, px: 1.5, py: 1.4, borderRadius: 0, whiteSpace: 'nowrap', flexShrink: 0, position: 'relative',
+                      color: link.active || open ? brand.nav.active : brand.nav.text, px: 1.75, py: 1.5, borderRadius: 0, whiteSpace: 'nowrap', flexShrink: 0, position: 'relative',
+                      fontSize: '.88rem', fontWeight: 600, letterSpacing: '.02em',
                       bgcolor: open ? brand.nav.openBg : 'transparent', '& .MuiButton-endIcon': { ml: 0.25 },
                       // Underline that grows from the middle on hover and stays for the open page
                       '&::after': {
-                        content: '""', position: 'absolute', left: 12, right: 12, bottom: 0, height: 3, borderRadius: '3px 3px 0 0', bgcolor: brand.nav.underline,
+                        content: '""', position: 'absolute', left: 14, right: 14, bottom: 0, height: 2, borderRadius: 2, bgcolor: brand.nav.underline,
                         transform: link.active || open ? 'scaleX(1)' : 'scaleX(0)', transition: `transform .3s ${ease}`,
                       },
                       '&:hover': { color: brand.nav.active, bgcolor: brand.nav.hoverBg, transform: 'none' },

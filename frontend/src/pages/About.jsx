@@ -1,6 +1,7 @@
 import { useSelector } from 'react-redux';
 import { Link as RouterLink } from 'react-router';
 import Box from '@mui/material/Box';
+import Link from '@mui/material/Link';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
@@ -51,7 +52,10 @@ export default function About() {
 
       <Reveal>
         <Box sx={{ display: 'grid', gap: 2.5, mb: 3, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(4, minmax(0, 1fr))' } }}>
-          <Value icon={<SpaOutlinedIcon />} title="Chosen for the field">Products picked for the crops and conditions our customers actually work with.</Value>
+          {/* Each shop in its own words */}
+          {brand.mark === 'hills'
+            ? <Value icon={<SpaOutlinedIcon />} title="Straight from the hills">Spices, tea, coffee and honey from small growers on the hills, packed fresh in small batches.</Value>
+            : <Value icon={<SpaOutlinedIcon />} title="Chosen for the field">Products picked for the crops and conditions our customers actually work with.</Value>}
           <Value icon={<VerifiedOutlinedIcon />} title="Clear prices">The price and pack size are on every product. No surprises at checkout.</Value>
           <Value icon={<LocalShippingOutlinedIcon />} title="Delivered to you">{delivery}</Value>
           <Value icon={<SupportAgentOutlinedIcon />} title="Help when you need it">Ask about an order, a delivery or a product from your account and we reply there.</Value>
@@ -67,6 +71,11 @@ export default function About() {
                 || 'Send us a message from your account'}
               {(settings.contact_phone || settings.contact_email) && ', or send a message from your account.'}
             </Typography>
+            {settings.sales_email && (
+              <Typography color="text.secondary" sx={{ mt: 0.5 }} data-sales-email>
+                For bulk and business orders, write to <Link href={`mailto:${settings.sales_email}`}>{settings.sales_email}</Link>.
+              </Typography>
+            )}
           </Box>
           <Stack direction="row" spacing={1.5} sx={{ flexShrink: 0 }}>
             <Button component={RouterLink} to="/shop" variant="contained">Browse products</Button>

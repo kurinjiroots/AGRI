@@ -322,8 +322,8 @@ https://kurinjiroots.com, https://agro.kurinjiroots.com and so on.
 - **Kurinji Roots:** in the admin panel (Kurinji Roots selected), set Store config (contacts)
   and Delivery config (fees, pickup PIN code and Shiprocket pickup location), then add
   categories, products and banners.
-- **Agro:** its shop name is still "Agrinanban". Rename it under Store config with Agro
-  selected if you like.
+- **Agro:** the shop is called "Kurinji Roots Agro" (the old names "Agrinanban" and "Green
+  Harvest" are replaced once at start-up). Change it under Store config with Agro selected.
 
 ### Backups
 

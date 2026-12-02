@@ -119,9 +119,13 @@ function StoreSettingsForm({ initial, section }) {
 
   const live = form.delivery_mode === 'shiprocket';
 
+  // Contact details set in the server's .env are used everywhere and cannot be changed here
+  const ENV_NAMES = { contact_phone: 'CONTACT_PHONE', contact_email: 'CONTACT_EMAIL', sales_email: 'SALES_EMAIL', whatsapp: 'WHATSAPP_NUMBER' };
+  const fromEnv = (name) => (form.contact_from_env || []).includes(name);
   const field = (name, label, hint, className) => (
-    <TextField name={name} label={label} size="medium" className={className} value={form[name]} onChange={update}
-      error={!!errors[name]} helperText={errors[name] || hint} />
+    <TextField name={name} label={label} size="medium" className={className} value={form[name] ?? ''} onChange={update}
+      disabled={fromEnv(name)} error={!!errors[name]}
+      helperText={errors[name] || (fromEnv(name) ? `Set in the server's .env (${ENV_NAMES[name]}), used in both shops` : hint)} />
   );
 
   return (
@@ -137,6 +141,7 @@ function StoreSettingsForm({ initial, section }) {
         {field('contact_email', 'Contact email')}
         {field('contact_phone', 'Contact phone')}
         {field('whatsapp', 'WhatsApp number', 'Shoppers chat with you from the green button on every page. Empty uses the contact phone.')}
+        {field('sales_email', 'Sales email', 'For bulk and business orders, shown in the footer and on the About page')}
         {field('currency', 'Currency', '3-letter code, e.g. INR')}
         {field('commission_rate', 'Seller commission (%)', "The store's share of what a seller sells, unless the seller has their own rate")}
       </Box>

@@ -64,6 +64,16 @@ module.exports = async function bootstrap() {
     await Setting.set('hills_named_kurinji', '1');
   }
 
+  // The business is Kurinji Roots, and its farm-supplies shop Kurinji Roots Agro. An Agro shop name
+  // or banner title still one of the old ones ("Agrinanban", or the placeholder "Green Harvest")
+  // takes the new name; anything the admin chose is left alone. Runs once.
+  if (!(await Setting.get('agro_named_kurinji'))) {
+    const OLD = ['Agrinanban', 'Green Harvest'];
+    if (OLD.includes(await Setting.get('store_name', 'agro'))) await Setting.set('store_name', 'Kurinji Roots Agro', 'agro');
+    await col('banners').updateMany({ store: { $in: ['agro', null] }, title: { $in: OLD } }, { $set: { title: 'Kurinji Roots Agro' } });
+    await Setting.set('agro_named_kurinji', '1');
+  }
+
   // Orders placed while checkout saved no currency (a bug, fixed 2 Dec 2026) get the store's. Their
   // payment can then be confirmed: the check compares the paid currency with the order's.
   const { currency } = await Setting.all();

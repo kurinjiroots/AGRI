@@ -26,19 +26,13 @@ import NotFound from './pages/NotFound.jsx';
 import PageMeta from './components/PageMeta.jsx';
 import WhatsAppButton from './components/WhatsAppButton.jsx';
 import { BUSINESS_NAME, isShop, SITE } from './site.js';
-import { brand } from './brand.js';
-import BoutiqueLayout from './components/boutique/BoutiqueLayout.jsx';
-import BoutiqueHome from './pages/BoutiqueHome.jsx';
-import BoutiqueCategories from './pages/boutique/Categories.jsx';
-import BoutiqueAbout from './pages/boutique/About.jsx';
 
-// Kurinji Roots has its own page frame and home page (the 'boutique' style in brand.js); every
-// other page is shared and takes on the shop's look from the theme
-const boutique = brand.style === 'boutique';
-const ShopFrame = boutique ? BoutiqueLayout : Layout;
-const HomePage = boutique ? BoutiqueHome : Home;
-const CategoriesPage = boutique ? BoutiqueCategories : Categories;
-const AboutPage = boutique ? BoutiqueAbout : About;
+// Both shops share the page frame and pages (the modern premium look); each brings its own
+// colours, words and logo (brand.js)
+const ShopFrame = Layout;
+const HomePage = Home;
+const CategoriesPage = Categories;
+const AboutPage = About;
 
 // Each panel is its own site (admin.kurinjiroots.com, seller.kurinjiroots.com) and only its own build
 // loads it; the shops never download them.

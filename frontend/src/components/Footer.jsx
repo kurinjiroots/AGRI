@@ -8,6 +8,7 @@ import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import EmailOutlinedIcon from '@mui/icons-material/EmailOutlined';
 import PhoneOutlinedIcon from '@mui/icons-material/PhoneOutlined';
+import StorefrontOutlinedIcon from '@mui/icons-material/StorefrontOutlined';
 import Logo from './Logo.jsx';
 import PaymentMethods from './PaymentMethods.jsx';
 import { useCategoryTree } from '../hooks.js';
@@ -64,6 +65,9 @@ export default function Footer() {
             <Stack spacing={1}>
               {settings.contact_phone && <Info icon={<PhoneOutlinedIcon />} href={`tel:${settings.contact_phone}`}>{settings.contact_phone}</Info>}
               {settings.contact_email && <Info icon={<EmailOutlinedIcon />} href={`mailto:${settings.contact_email}`}>{settings.contact_email}</Info>}
+              {settings.sales_email && settings.sales_email !== settings.contact_email && (
+                <Info icon={<StorefrontOutlinedIcon />} href={`mailto:${settings.sales_email}`}>{settings.sales_email} <Box component="span" sx={{ opacity: 0.7 }}>(bulk & business orders)</Box></Info>
+              )}
             </Stack>
           </Box>
 

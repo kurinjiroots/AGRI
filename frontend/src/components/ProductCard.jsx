@@ -30,7 +30,15 @@ import { brand } from '../brand.js';
 const TONES = brand.photoTones;
 
 // Product photo, or a coloured leaf tile when the product has no photo yet. Fills its parent.
-export function ProductImage({ product }) {
+export function ProductImage({ product, cover = false }) {
+  if (product.image && cover) {
+    return (
+      <Box data-product-photo sx={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden', bgcolor: brand.photoBg }}>
+        <Box component="img" src={`/uploads/${product.image}`} alt={product.name} loading="lazy"
+          sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+      </Box>
+    );
+  }
   if (product.image) {
     const src = `/uploads/${product.image}`;
     // The whole photo is always shown, whatever its shape. The space it leaves at the sides or
@@ -120,20 +128,20 @@ const fromPrice = (product) => {
   return sizes.length > 1 && new Set(sizes.map((s) => s.price)).size > 1;
 };
 
-// Kurinji Roots' boutique look (brand.js) has its own card; Agro has the card further down
+// The grid's skeleton follows the old boutique look only if a shop still uses it
 const boutique = brand.style === 'boutique';
 
 // `columns` is how many cards go in a row on a computer
 const gridSx = (columns = 4) => ({
   display: 'grid', gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', sm: 'repeat(3, minmax(0, 1fr))', md: `repeat(${columns}, minmax(0, 1fr))` },
-  ...(boutique ? { columnGap: { xs: 2, sm: 3 }, rowGap: { xs: 3.5, sm: 5 } } : { gap: { xs: 1.5, sm: 2.5 } }),
+  columnGap: { xs: 1.5, sm: 2.5, md: 3 }, rowGap: { xs: 3, sm: 4.5 },
 });
 
 // `reveal` fades each card in as it scrolls into view, cards in a row one after another.
 // Turn it off where the whole grid is animated instead (the shop's category switch).
 // `moveToCart` is for the wishlist page.
 export function ProductGrid({ products, reveal = true, moveToCart = false, columns = 4 }) {
-  const Item = boutique ? BoutiqueCard : ProductCard;
+  const Item = ProductCard;
   return (
     <Box sx={gridSx(columns)}>
       {products.map((p, i) => (reveal
@@ -143,47 +151,6 @@ export function ProductGrid({ products, reveal = true, moveToCart = false, colum
   );
 }
 
-// Kurinji Roots' card: no box, a tall photo with rounded corners, the name in the display face.
-// "Add to cart" rises over the photo on hover (and stays there on touch screens).
-export function BoutiqueCard({ product, moveToCart = false }) {
-  const money = useMoney();
-  const off = discountOf(product);
-  const pill = { position: 'absolute', top: 12, left: 12, px: 1.25, height: 26, display: 'inline-flex', alignItems: 'center', borderRadius: 99, fontSize: '.74rem', fontWeight: 700, letterSpacing: '.04em' };
-  return (
-    <Box data-product-card={product.id} sx={{
-      position: 'relative', height: '100%',
-      '&:hover .product-photo': { transform: 'scale(1.06)' },
-      '&:hover .quick-add, &:focus-within .quick-add': { opacity: 1, transform: 'none' },
-      '@media (hover: none)': { '& .quick-add': { opacity: 1, transform: 'none' } },
-    }}>
-      <Box sx={{ position: 'relative', aspectRatio: '4 / 5', borderRadius: 4, overflow: 'hidden', bgcolor: brand.photoBg }}>
-        <Box component={RouterLink} to={`/product/${product.slug}`} aria-label={product.name} sx={{ display: 'block', width: '100%', height: '100%' }}>
-          <Box className="product-photo" sx={{ width: '100%', height: '100%', transition: `transform .8s ${ease}` }}><ProductImage product={product} /></Box>
-        </Box>
-        {product.stock < 1 && <Box sx={{ ...pill, bgcolor: 'rgba(255,255,255,.92)', color: 'text.secondary' }}>Sold out</Box>}
-        {product.stock > 0 && off > 0 && <Box data-discount={off} sx={{ ...pill, bgcolor: brand.secondary.main, color: brand.secondary.contrastText }}>−{off}%</Box>}
-        {product.stock > 0 && !off && product.featured === 1 && <Box sx={{ ...pill, bgcolor: 'rgba(255,255,255,.92)', color: 'primary.main' }}>Hand-picked</Box>}
-        <WishButton product={product} sx={{ position: 'absolute', top: 8, right: 8, fontSize: 20, bgcolor: 'rgba(255,255,255,.9)', backdropFilter: 'blur(4px)', '&:hover': { bgcolor: '#fff' } }} />
-        <Box className="quick-add" sx={{ position: 'absolute', left: 12, right: 12, bottom: 12, opacity: 0, transform: 'translateY(10px)', transition: `opacity .3s, transform .35s ${ease}` }}>
-          <AddToCartButton product={product} move={moveToCart} sx={{ py: 1, boxShadow: `0 10px 24px rgba(${brand.rgb.shadow},.25)`, '&.Mui-disabled': { bgcolor: 'rgba(255,255,255,.92)', color: 'text.secondary' } }} />
-        </Box>
-      </Box>
-      <Box component={RouterLink} to={`/product/${product.slug}`} sx={{ display: 'block', pt: 1.75, color: 'inherit', textDecoration: 'none', '&:hover .product-name': { color: 'primary.main' } }}>
-        {product.category_name && (
-          <Typography sx={{ color: 'text.secondary', fontSize: '.7rem', fontWeight: 600, letterSpacing: '.16em', textTransform: 'uppercase', mb: 0.5 }} noWrap>{product.category_name}</Typography>
-        )}
-        <Typography className="product-name" sx={{ fontFamily: displayFont, fontWeight: 600, fontSize: { xs: '1rem', sm: '1.12rem' }, lineHeight: 1.3, mb: 0.75, transition: 'color .2s',
-          display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{product.name}</Typography>
-        <Stars rating={product.rating} count={product.rating_count} sx={{ mb: 0.5 }} />
-        <Box sx={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 0.75 }}>
-          <Typography component="span" sx={{ fontWeight: 700, fontSize: '1.05rem', color: 'text.primary' }}>{fromPrice(product) ? 'From ' : ''}{money(product.price)}</Typography>
-          {off > 0 && <Typography component="span" variant="body2" color="text.secondary" data-mrp sx={{ textDecoration: 'line-through' }}>{money(product.mrp)}</Typography>}
-          {product.unit && <Typography component="span" variant="body2" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>· {(product.variants || []).length > 1 ? `${product.variants.length} sizes` : product.unit}</Typography>}
-        </Box>
-      </Box>
-    </Box>
-  );
-}
 
 // Grey placeholders in the shape of the grid while products load
 export function ProductGridSkeleton({ count = 4, columns = 4 }) {
@@ -218,54 +185,47 @@ export function ProductGridSkeleton({ count = 4, columns = 4 }) {
   );
 }
 
+// Both shops' card (the modern premium look): a tall photo that fills its frame and zooms gently on
+// hover, the offer and the heart on it; beneath, the category, the name, the stars, the price and
+// an "Add to cart" that is always there
 export default function ProductCard({ product, moveToCart = false }) {
   const money = useMoney();
   const off = discountOf(product);
+  const sizes = (product.variants || []).length;
   return (
-    <Card sx={{
-      borderRadius: 4, height: '100%', display: 'flex', flexDirection: 'column', position: 'relative', boxShadow: shadows.soft, borderColor: `rgba(${brand.rgb.shadow},.08)`,
-      transition: `box-shadow .3s, transform .3s ${ease}, border-color .3s`,
-      '&:hover': { boxShadow: shadows.lifted, transform: 'translateY(-6px)', borderColor: 'primary.light' },
-      '&:hover .product-photo': { transform: 'scale(1.07)' },
-    }}>
-      {/* The photo and text open the product; the heart and the cart button sit outside this link */}
-      <CardActionArea component={RouterLink} to={`/product/${product.slug}`} sx={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'stretch' }}>
-        <Box sx={{ aspectRatio: '4 / 3', position: 'relative', overflow: 'hidden' }}>
-          <Box className="product-photo" sx={{ width: '100%', height: '100%', transition: `transform .6s ${ease}` }}>
-            <ProductImage product={product} />
-          </Box>
-          {product.stock < 1 && <Chip label="Out of stock" size="small" sx={{ position: 'absolute', top: 8, left: 8, bgcolor: 'rgba(255,255,255,.92)' }} />}
-          {/* An offer says more to a shopper than "Featured", so it takes the corner when there is one */}
-          {product.stock > 0 && off > 0 && (
-            <Box data-discount={off} sx={{ position: 'absolute', top: 8, left: 8, px: 1.1, height: 24, display: 'inline-flex', alignItems: 'center', borderRadius: 99, color: '#fff', bgcolor: '#e4572e', fontFamily: displayFont, fontWeight: 800, fontSize: '.74rem', lineHeight: 1, letterSpacing: '.03em', whiteSpace: 'nowrap', boxShadow: '0 4px 10px rgba(228,87,46,.35)' }}>
-              {off}% OFF
-            </Box>
-          )}
-          {product.stock > 0 && !off && product.featured === 1 && (
-            <Chip label="Featured" size="small" color="secondary" sx={{ position: 'absolute', top: 8, left: 8, fontWeight: 600 }} />
-          )}
+    <Box data-product-card={product.id} sx={{ position: 'relative', height: '100%', display: 'flex', flexDirection: 'column', '&:hover .product-photo': { transform: 'scale(1.05)' } }}>
+      <Box sx={{ position: 'relative', aspectRatio: '4 / 5', borderRadius: 3, overflow: 'hidden', bgcolor: brand.photoBg }}>
+        <Box component={RouterLink} to={`/product/${product.slug}`} aria-label={product.name} sx={{ display: 'block', width: '100%', height: '100%' }}>
+          <Box className="product-photo" sx={{ width: '100%', height: '100%', transition: `transform .7s ${ease}` }}><ProductImage product={product} cover /></Box>
         </Box>
-        <CardContent sx={{ flex: 1, p: { xs: 1.5, sm: 2 }, pb: { xs: 1, sm: 1.25 } }}>
-          {product.category_name && (
-            <Typography sx={{ display: 'inline-block', mb: 0.75, px: 1, py: 0.25, borderRadius: 99, bgcolor: brand.tint, color: 'primary.dark', fontSize: '.7rem', fontWeight: 700, letterSpacing: '.04em', textTransform: 'uppercase' }}>{product.category_name}</Typography>
-          )}
-          {/* Two lines at most, so every card in a row lines up */}
-          <Typography variant="h3" sx={{ mb: 0.75, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{product.name}</Typography>
-          {product.brand && <Typography variant="body2" color="text.secondary" data-brand sx={{ mt: -0.25, mb: 0.5 }}>{product.brand}</Typography>}
-          <Stars rating={product.rating} count={product.rating_count} sx={{ display: 'flex', mb: 0.5 }} />
-          <Typography component="span" color="primary.dark" sx={{ fontFamily: displayFont, fontWeight: 800, fontSize: '1.2rem' }}>{fromPrice(product) ? 'From ' : ''}{money(product.price)}</Typography>
-          {off > 0 && <Typography component="span" variant="body2" color="text.secondary" data-mrp sx={{ ml: 0.75, textDecoration: 'line-through' }}>{money(product.mrp)}</Typography>}
-          {/* The unit never breaks in the middle: if it does not fit beside the price it moves down whole */}
-          {product.unit && <Typography component="span" variant="body2" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}> / {(product.variants || []).length > 1 ? `${product.variants.length} sizes` : product.unit}</Typography>}
-        </CardContent>
-      </CardActionArea>
-
-      <WishButton product={product}
-        sx={{ position: 'absolute', top: 8, right: 8, fontSize: 20, bgcolor: 'rgba(255,255,255,.92)', boxShadow: '0 2px 6px rgba(0,0,0,.12)', '&:hover': { bgcolor: '#fff', color: 'error.main' } }} />
-
-      <Box sx={{ px: { xs: 1.5, sm: 2 }, pb: { xs: 1.5, sm: 2 } }}>
-        <AddToCartButton product={product} move={moveToCart} />
+        {product.stock < 1 && <Box sx={{ position: 'absolute', top: 10, left: 10, px: 1.1, py: 0.4, borderRadius: 1.5, fontSize: '.72rem', fontWeight: 700, bgcolor: 'rgba(255,255,255,.94)', color: 'text.secondary' }}>Sold out</Box>}
+        {product.stock > 0 && off > 0 && (
+          <Box data-discount={off} sx={{ position: 'absolute', top: 10, left: 10, px: 1.1, py: 0.4, borderRadius: 1.5, fontSize: '.74rem', fontWeight: 800, color: '#fff', bgcolor: '#2f8f4e' }}>{off}% OFF</Box>
+        )}
+        {product.stock > 0 && !off && product.featured === 1 && (
+          <Box sx={{ position: 'absolute', top: 10, left: 10, px: 1.1, py: 0.4, borderRadius: 1.5, fontSize: '.72rem', fontWeight: 700, color: 'primary.dark', bgcolor: 'rgba(255,255,255,.94)' }}>Bestseller</Box>
+        )}
+        <WishButton product={product} sx={{ position: 'absolute', top: 6, right: 6, fontSize: 20, bgcolor: 'rgba(255,255,255,.92)', '&:hover': { bgcolor: '#fff' } }} />
       </Box>
-    </Card>
+      <Box sx={{ pt: 1.5, flex: 1, display: 'flex', flexDirection: 'column' }}>
+        {product.category_name && (
+          <Typography noWrap sx={{ color: 'text.secondary', fontSize: '.7rem', fontWeight: 700, letterSpacing: '.12em', textTransform: 'uppercase', mb: 0.4 }}>{product.category_name}</Typography>
+        )}
+        <Typography component={RouterLink} to={`/product/${product.slug}`}
+          sx={{ color: 'text.primary', textDecoration: 'none', fontWeight: 600, fontSize: { xs: '.95rem', sm: '1.02rem' }, lineHeight: 1.35, mb: 0.5,
+            display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', '&:hover': { color: 'primary.main' } }}>{product.name}</Typography>
+        {product.brand && product.brand !== brand.logo.name && <Typography variant="body2" color="text.secondary" data-brand noWrap sx={{ mb: 0.4 }}>{product.brand}</Typography>}
+        <Stars rating={product.rating} count={product.rating_count} sx={{ mb: 0.5 }} />
+        <Box sx={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 0.75, mt: 'auto' }}>
+          <Typography component="span" sx={{ fontWeight: 800, fontSize: '1.08rem', color: 'text.primary' }}>{fromPrice(product) ? 'From ' : ''}{money(product.price)}</Typography>
+          {off > 0 && <Typography component="span" variant="body2" color="text.secondary" data-mrp sx={{ textDecoration: 'line-through' }}>{money(product.mrp)}</Typography>}
+          {product.unit && <Typography component="span" variant="body2" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>· {sizes > 1 ? `${sizes} sizes` : product.unit}</Typography>}
+        </Box>
+        <Box sx={{ mt: 1.25 }}>
+          <AddToCartButton product={product} move={moveToCart} variant="outlined"
+            sx={{ py: 0.9, borderWidth: 1.5, fontWeight: 700, '&:hover': { borderWidth: 1.5, bgcolor: 'primary.main', color: 'primary.contrastText', borderColor: 'primary.main' } }} />
+        </Box>
+      </Box>
+    </Box>
   );
 }

@@ -3,7 +3,7 @@ const { col } = require('../config/db');
 
 // Money settings (shipping_fee, free_shipping_over) are stored in minor units, like prices.
 const DEFAULTS = {
-  store_name: 'Green Harvest',
+  store_name: 'Kurinji Roots Agro',
   tagline: 'Quality seeds, fertilizers and farm supplies delivered to your door.',
   currency: 'INR',
   shipping_fee: '2500',
@@ -12,6 +12,8 @@ const DEFAULTS = {
   contact_phone: '',
   // The number shoppers chat with on WhatsApp (the chat button); empty uses contact_phone
   whatsapp: '',
+  // Where businesses write for bulk and trade orders (shown beside the contact email)
+  sales_email: '',
   // Printed on invoices
   store_address: '',
   gstin: '',
@@ -37,11 +39,24 @@ const DEFAULTS = {
   commission_rate: '10',
 };
 
+// The business's own contact details. Set in .env (CONTACT_PHONE, CONTACT_EMAIL, SALES_EMAIL,
+// WHATSAPP_NUMBER), they are used everywhere, in both shops, whatever the admin panel says; the
+// admin panel shows them as set in .env. Without .env, the admin panel's values are used, and
+// where those are empty, these (the details of Kurinji Roots).
+const CONTACT = {
+  contact_phone: { env: 'CONTACT_PHONE', fallback: '9487617625' },
+  contact_email: { env: 'CONTACT_EMAIL', fallback: 'info@kurinjiroots.com' },
+  sales_email: { env: 'SALES_EMAIL', fallback: 'sales@kurinjiroots.com' },
+  whatsapp: { env: 'WHATSAPP_NUMBER', fallback: '' },
+};
+// The contact settings .env decides (the admin panel cannot change them)
+const fromEnv = () => Object.keys(CONTACT).filter((key) => String(process.env[CONTACT[key].env] || '').trim());
+
 // Each shop has its own name, tagline, contact details, delivery charges and pickup address.
 // The rest (currency, tax, invoice details, delivery mode, commission) is shared by both.
 // Agro's own values stay under the plain key, as before there were two shops; another shop's
 // are kept under "<shop>:<key>", e.g. "hills:store_name".
-const PER_STORE = ['store_name', 'tagline', 'contact_email', 'contact_phone', 'whatsapp', 'shipping_fee', 'free_shipping_over', 'pickup_pincode', 'pickup_location'];
+const PER_STORE = ['store_name', 'tagline', 'contact_email', 'contact_phone', 'whatsapp', 'sales_email', 'shipping_fee', 'free_shipping_over', 'pickup_pincode', 'pickup_location'];
 // What a shop other than Agro starts with, where it should not simply copy Agro
 const STORE_DEFAULTS = {
   hills: {
@@ -86,6 +101,12 @@ async function all(store = 'agro') {
   out.tax_rate = Number(out.tax_rate) || 0;
   out.commission_rate = Number(out.commission_rate) || 0;
   out.default_weight = Number(out.default_weight) || 500;
+  // The contact details: from .env, else as saved, else the business's own
+  for (const [key, { env, fallback }] of Object.entries(CONTACT)) {
+    const set = String(process.env[env] || '').trim();
+    out[key] = set || String(out[key] || '').trim() || fallback;
+  }
+  out.contact_from_env = fromEnv();
   try {
     out.tax_rates = JSON.parse(out.tax_rates).filter((entry) => entry && typeof entry.name === 'string' && Number.isFinite(entry.rate));
   } catch {
@@ -107,4 +128,4 @@ async function setMany(values, store) {
   })));
 }
 
-module.exports = { PER_STORE, ensureDefaults, get, all, set, setMany };
+module.exports = { PER_STORE, CONTACT, fromEnv, ensureDefaults, get, all, set, setMany };

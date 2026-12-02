@@ -66,6 +66,16 @@ exports.update = async (req, res) => {
     values.commission_rate = readRate(body.commission_rate);
     if (values.commission_rate === null) errors.commission_rate = 'Enter a rate between 0 and 100';
   }
+  // The sales email, when the form sends it
+  if (body.sales_email !== undefined) {
+    values.sales_email = text(body.sales_email, 160);
+    if (values.sales_email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.sales_email)) errors.sales_email = 'Enter a valid email address';
+  }
+  // Contact details set in .env are not changed from here (they win anyway)
+  for (const key of Setting.fromEnv()) {
+    delete values[key];
+    delete errors[key];
+  }
   if (values.store_name.length < 2) errors.store_name = 'Enter a store name';
   if (!/^[A-Z]{3}$/.test(values.currency)) errors.currency = 'Use a 3-letter currency code, e.g. INR';
   if (values.shipping_fee === null) errors.shipping_fee = 'Enter a valid amount';

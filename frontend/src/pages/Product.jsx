@@ -22,6 +22,7 @@ import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import SpaOutlinedIcon from '@mui/icons-material/SpaOutlined';
 import VerifiedOutlinedIcon from '@mui/icons-material/VerifiedOutlined';
 import WhatsAppIcon from '@mui/icons-material/WhatsApp';
+import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutlineOutlined';
 import { useLoad, useMoney } from '../hooks.js';
 import { fetchProduct } from '../slices/productSlice.js';
 import { addItem, selectInCart } from '../slices/cartSlice.js';
@@ -31,7 +32,7 @@ import QuantityInput from '../components/QuantityInput.jsx';
 import { PincodeCheck } from '../components/Delivery.jsx';
 import Reviews from '../components/Reviews.jsx';
 import Stars from '../components/Stars.jsx';
-import { whatsappLink } from '../components/WhatsAppButton.jsx';
+import { chatProps, whatsappNumber } from '../components/WhatsAppButton.jsx';
 import { EmptyState, Loading } from '../components/ui.jsx';
 import { discountOf } from '../utils/format.js';
 import { listProducts } from '../services/productService.js';
@@ -39,10 +40,11 @@ import { SectionHeading } from '../components/boutique/parts.jsx';
 import { displayFont } from '../theme.js';
 import { brand } from '../brand.js';
 
-const boutique = brand.style === 'boutique';
+// Kurinji Roots (hills) and Agro say things in their own words
+const hills = brand.mark === 'hills';
 
 // The promises under the buttons, in each shop's words
-const PROMISES = boutique
+const PROMISES = hills
   ? [[SpaOutlinedIcon, 'Grown & made in the hills'], [VerifiedOutlinedIcon, 'Quality checked, packed fresh'], [LocalShippingOutlinedIcon, 'Delivered across India'], [LockOutlinedIcon, 'Secure payment']]
   : [[VerifiedOutlinedIcon, 'Genuine products'], [SpaOutlinedIcon, 'Trusted by farmers'], [LocalShippingOutlinedIcon, 'Delivered to your door'], [LockOutlinedIcon, 'Secure payment']];
 
@@ -138,7 +140,7 @@ export default function Product() {
   const taxRate = settings.tax_enabled ? (product.tax_rate ?? settings.tax_rate) : 0;
   const available = view.stock - inCart;
   const quantity = Math.max(1, Math.min(qty, available));
-  const chat = whatsappLink(settings, `Hi ${settings.store_name}, I have a question about ${product.name}${size ? ` (${size.label})` : ''}: ${window.location.origin}/product/${product.slug}`);
+  const chat = chatProps(settings, `Hi ${settings.store_name}, I have a question about ${product.name}${size ? ` (${size.label})` : ''}: ${window.location.origin}/product/${product.slug}`);
 
   function addToCart() {
     dispatch(addItem({ id: product.id, variant: size ? size.id : undefined, qty: quantity }));
@@ -178,7 +180,7 @@ export default function Product() {
             <Link component={RouterLink} to={`/shop?brand=${encodeURIComponent(product.brand)}`} underline="hover" data-brand
               sx={{ display: 'inline-block', mb: 0.75, fontWeight: 700, fontSize: '.78rem', letterSpacing: '.14em', textTransform: 'uppercase', color: 'secondary.dark' }}>{product.brand}</Link>
           )}
-          <Typography variant="h1" sx={{ mb: 1, fontSize: { xs: '1.9rem', md: '2.5rem' }, fontWeight: boutique ? 600 : 800, lineHeight: 1.12 }}>{product.name}</Typography>
+          <Typography variant="h1" sx={{ mb: 1, fontSize: { xs: '1.9rem', md: '2.5rem' }, fontWeight: hills ? 600 : 800, lineHeight: 1.12 }}>{product.name}</Typography>
           {product.rating_count > 0 && (
             <Link href="#reviews" underline="none" sx={{ display: 'inline-block', mb: 1.5 }}><Stars rating={product.rating} count={product.rating_count} size="medium" /></Link>
           )}
@@ -229,10 +231,10 @@ export default function Product() {
             ))}
           </Box>
 
-          {chat && (
-            <Button component="a" href={chat} target="_blank" rel="noopener noreferrer" startIcon={<WhatsAppIcon />} data-ask-whatsapp
-              sx={{ mt: 1.5, color: '#128c4a', fontWeight: 600 }}>Have a question? Chat with us on WhatsApp</Button>
-          )}
+          <Button {...chat} startIcon={whatsappNumber(settings) ? <WhatsAppIcon /> : <ChatBubbleOutlineIcon />} data-ask-chat
+            sx={{ mt: 1.5, color: whatsappNumber(settings) ? '#128c4a' : 'primary.main', fontWeight: 600 }}>
+            Have a question? Chat with us{whatsappNumber(settings) ? ' on WhatsApp' : ''}
+          </Button>
 
           <Box sx={{ mt: 3, '& .MuiAccordion-root': { bgcolor: 'transparent', boxShadow: 'none', borderTop: 1, borderColor: 'divider', '&:before': { display: 'none' } }, '& .MuiAccordion-root:last-of-type': { borderBottom: 1, borderColor: 'divider' } }}>
             {product.description && (

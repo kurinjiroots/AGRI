@@ -23,7 +23,7 @@ export function ArchArt({ image, children, sx }) {
       <Box aria-hidden sx={{ position: 'absolute', inset: 0, transform: 'translate(16px, -16px)', border: `1px solid ${brand.lineStrong}`, borderRadius: arch, zIndex: -1 }} />
       <Box sx={{ position: 'relative', aspectRatio: '4 / 5', borderRadius: arch, overflow: 'hidden', boxShadow: `0 30px 60px rgba(${brand.rgb.shadow},.18)`,
         ...(image ? { bgcolor: brand.photoBg } : { background: brand.banner, backgroundSize: '300% 300%', animation: 'gradientShift 16s ease infinite' }) }}>
-        {image ? <Box component="img" src={image} alt="" sx={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} /> : (
+        {image ? <Box component="img" src={image} alt="" sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} /> : (
           <>
             <Box aria-hidden sx={{ position: 'absolute', width: '70%', aspectRatio: '1', left: '15%', top: '12%', borderRadius: '50%', background: `radial-gradient(circle, rgba(${brand.rgb.glow},.55), transparent 65%)` }} />
             <HillRanges colour="#fff" strength={1.3} sx={{ height: '62%' }} />
@@ -52,11 +52,11 @@ export function CollectionBadges({ categories, photos = {} }) {
                 '&:hover .collection-ring': { transform: 'rotate(90deg)', borderColor: accent }, '&:hover .collection-disc': { transform: 'scale(1.05)' }, '&:hover .collection-name': { color: 'primary.main' } }}>
               <Box sx={{ position: 'relative', width: { xs: 108, md: 136 }, aspectRatio: '1' }}>
                 <Box className="collection-ring" aria-hidden sx={{ position: 'absolute', inset: -7, borderRadius: '50%', border: `1.5px dashed ${accent}66`, transition: `transform .8s ${ease}, border-color .3s` }} />
-                <Box className="collection-disc" sx={{ width: '100%', height: '100%', borderRadius: '50%', display: 'grid', placeItems: 'center', color: accent, overflow: 'hidden',
+                <Box className="collection-disc" sx={{ position: 'relative', width: '100%', height: '100%', borderRadius: '50%', display: 'grid', placeItems: 'center', color: accent, overflow: 'hidden',
                   background: `radial-gradient(circle at 35% 30%, #fff, ${bg} 70%)`, transition: `transform .4s ${ease}`, '& svg': { fontSize: { xs: 40, md: 50 } },
                   boxShadow: photos[c.slug] ? `0 14px 30px rgba(${brand.rgb.shadow},.18)` : 'none' }}>
                   {photos[c.slug]
-                    ? <Box component="img" src={`/uploads/${photos[c.slug]}`} alt="" loading="lazy" sx={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+                    ? <Box component="img" src={`/uploads/${photos[c.slug]}`} alt="" loading="lazy" sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
                     : <Icon />}
                 </Box>
               </Box>

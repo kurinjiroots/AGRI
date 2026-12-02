@@ -15,7 +15,7 @@ const BRANDS = {
     // The darkest shades, for the banner and the strip at the very top
     deep: '#0b3b38',
     deepest: '#042f2e',
-    bg: '#f3f7f6',
+    bg: '#f7faf9',
     paper: '#fff',
     ink: '#12292b',
     muted: '#566a69',
@@ -51,9 +51,10 @@ const BRANDS = {
     // The logo (brand/kurinji-roots-agro): the KR monogram with a sprig, the name and the line beneath
     logo: { name: 'Kurinji Roots', tag: 'Agro · Farm supplies' },
     // 'app': cards, gradients and a dark menu bar. 'boutique': Kurinji Roots' own layout (see components/boutique)
-    style: 'app',
-    topStrip: 'linear-gradient(90deg, #042f2e 0%, #0f766e 55%, #0d9488 100%)',
-    nav: { bg: '#134e4a', text: 'rgba(255,255,255,.82)', active: '#fff', hoverBg: 'rgba(255,255,255,.08)', openBg: 'rgba(255,255,255,.1)', underline: '#a3e635', border: 'transparent' },
+    // 'modern': both shops' clean premium layout (Layout.jsx, pages/Home.jsx)
+    style: 'modern',
+    topStrip: '#0b3b38',
+    nav: { bg: '#fff', text: '#24393a', active: '#0f766e', hoverBg: 'rgba(15,118,110,.05)', openBg: 'rgba(15,118,110,.06)', underline: '#0f766e', border: '#e6eeec' },
     footer: '#134e4a',
     banner: 'linear-gradient(120deg, #0b3b38, #0f766e, #14b8a6, #0f766e)',
     loaderBar: 'linear-gradient(90deg, #a3e635 0%, #84cc16 45%, #14b8a6 100%)',
@@ -84,8 +85,8 @@ const BRANDS = {
     secondary: { main: '#d9a441', dark: '#9a6a12', light: '#ecc56f', contrastText: '#2b1c03' },
     deep: '#2b1d47',
     deepest: '#1c1230',
-    bg: '#f8f4ec',
-    paper: '#fffdf9',
+    bg: '#fbf9f5',
+    paper: '#fff',
     ink: '#2a2233',
     muted: '#6b6275',
     line: '#e9e1d6',
@@ -117,9 +118,9 @@ const BRANDS = {
     mark: 'hills',
     // The logo (brand/kurinji-roots): the KR monogram with a bloom, the name and the line beneath
     logo: { name: 'Kurinji Roots', tag: 'From the hills' },
-    style: 'boutique',
-    topStrip: 'linear-gradient(90deg, #1c1230 0%, #2b1d47 60%, #3e2866 100%)',
-    nav: { bg: '#f3ecdf', text: '#4a4155', active: '#5b3d8f', hoverBg: 'rgba(91,61,143,.06)', openBg: 'rgba(91,61,143,.08)', underline: '#d9a441', border: '#e9e1d6' },
+    style: 'modern',
+    topStrip: '#2b1d47',
+    nav: { bg: '#fff', text: '#3a3045', active: '#5b3d8f', hoverBg: 'rgba(91,61,143,.05)', openBg: 'rgba(91,61,143,.06)', underline: '#5b3d8f', border: '#eee8f0' },
     footer: '#2b1d47',
     banner: 'linear-gradient(120deg, #1c1230, #3e2866, #6d4ca6, #3e2866)',
     loaderBar: 'linear-gradient(90deg, #ecc56f 0%, #d9a441 45%, #8b6cc4 100%)',

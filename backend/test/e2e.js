@@ -16,6 +16,8 @@ const { MongoMemoryServer } = require('mongodb-memory-server');
 
 // The test server always uses the standard addresses, whatever a local .env says
 for (const name of ['AGRO_URL', 'HILLS_URL', 'ADMIN_URL', 'SELLER_URL', 'API_URL', 'BASE_URL', 'DEFAULT_SITE']) process.env[name] = '';
+// …and no contact details from a local .env, so the admin panel's values count (as on GitHub)
+for (const name of ['CONTACT_PHONE', 'CONTACT_EMAIL', 'SALES_EMAIL', 'WHATSAPP_NUMBER']) process.env[name] = '';
 const { URLS } = require('../src/config/sites');
 
 const BACKEND = path.join(__dirname, '..');
@@ -389,6 +391,11 @@ async function run() {
   r = await call('admin', 'PUT', `/api/admin/reviews/${review.id}`, { status: 'hidden' }, HILLS);
   check('admin hides a review and the stars follow', r.status === 200 && (await call('hills', 'GET', `/api/products/${sized.slug}`)).json.rating_count === 0);
 
+  // ---- Contact details ----
+  r = await call('agro', 'GET', '/api/store');
+  check("without contact details anywhere, the business's own are shown", r.json.settings.contact_phone === '9487617625'
+    && r.json.settings.contact_email === 'info@kurinjiroots.com' && r.json.settings.sales_email === 'sales@kurinjiroots.com', JSON.stringify([r.json.settings.contact_phone, r.json.settings.contact_email, r.json.settings.sales_email]));
+
   // ---- WhatsApp chat number ----
   const hillsSettingsNow = (await call('admin', 'GET', '/api/admin/settings', undefined, HILLS)).json;
   r = await call('admin', 'PUT', '/api/admin/settings', { ...hillsSettingsNow, whatsapp: '98765 43210' }, HILLS);
@@ -461,7 +468,21 @@ async function checkLiveStart() {
     await connect(mongo.getUri('live-start'));
     const bootstrap = require('../src/config/bootstrap');
     const counts = async () => Promise.all(['hills', 'agro'].map((store) => col('products').countDocuments({ store })));
+    // A database from before the rename: the Agro shop and a banner still carry the old name
+    await col('settings').insertOne({ _id: 'store_name', value: 'Agrinanban' });
+    await col('banners').insertOne({ id: 9001, store: 'agro', title: 'Agrinanban', active: 1, sort: 0 });
     await bootstrap();
+    const agroName = (await col('settings').findOne({ _id: 'store_name' })).value;
+    const bannerTitle = (await col('banners').findOne({ id: 9001 })).title;
+    // Contact details set in .env are used in both shops, whatever is saved
+    const Setting = require('../src/models/settingModel');
+    await Setting.set('contact_email', 'old@example.test', 'hills');
+    Object.assign(process.env, { CONTACT_EMAIL: 'info@example.test', SALES_EMAIL: 'sales@example.test' });
+    const [hillsSet, agroSet] = await Promise.all([Setting.all('hills'), Setting.all('agro')]);
+    check('contact details in .env are used in both shops and marked as such', hillsSet.contact_email === 'info@example.test' && agroSet.sales_email === 'sales@example.test'
+      && hillsSet.contact_from_env.includes('contact_email') && !hillsSet.contact_from_env.includes('contact_phone'), JSON.stringify(hillsSet.contact_from_env));
+    Object.assign(process.env, { CONTACT_EMAIL: '', SALES_EMAIL: '' });
+    check('the old name Agrinanban becomes Kurinji Roots Agro', agroName === 'Kurinji Roots Agro' && bannerTitle === 'Kurinji Roots Agro', `${agroName} / ${bannerTitle}`);
     const [hills, agro] = await counts();
     const { HILLS_PRODUCTS } = require('../src/config/seed');
     const photos = await col('products').countDocuments({ store: 'hills', image: { $ne: null } });

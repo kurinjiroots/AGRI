@@ -1,7 +1,8 @@
 import { useSelector } from 'react-redux';
-import { useLocation } from 'react-router';
+import { Link as RouterLink, useLocation } from 'react-router';
 import Fab from '@mui/material/Fab';
 import Tooltip from '@mui/material/Tooltip';
+import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutlineOutlined';
 import WhatsAppIcon from '@mui/icons-material/WhatsApp';
 
 // The shop's WhatsApp number for wa.me links: the WhatsApp number from the settings, or else the
@@ -18,8 +19,18 @@ export function whatsappLink(settings, message) {
   return number ? `https://wa.me/${number}?text=${encodeURIComponent(message)}` : '';
 }
 
-// The round green chat button in the corner of every shop page. On a product's page the message
-// names the product, so the shop knows what the question is about.
+// Where "Chat with us" goes: WhatsApp when the shop has a number, otherwise the shop's own
+// customer support (messages from the account page). Props for a Button, Link or Fab.
+export function chatProps(settings, message = `Hi ${settings.store_name}, `) {
+  const href = whatsappLink(settings, message);
+  return href
+    ? { component: 'a', href, target: '_blank', rel: 'noopener noreferrer', 'data-chat': 'whatsapp' }
+    : { component: RouterLink, to: '/account?tab=support', 'data-chat': 'support' };
+}
+
+// The round chat button in the corner of every shop page: green WhatsApp when the shop has a
+// number, otherwise the shop's colour opening customer support. On a product's page the WhatsApp
+// message names the product, so the shop knows what the question is about.
 export default function WhatsAppButton() {
   const settings = useSelector((state) => state.store.settings);
   const product = useSelector((state) => state.products.detail.data);
@@ -28,17 +39,19 @@ export default function WhatsAppButton() {
   const message = onProduct
     ? `Hi ${settings.store_name}, I have a question about ${product.name}: ${window.location.origin}/product/${product.slug}`
     : `Hi ${settings.store_name}, `;
-  const href = whatsappLink(settings, message);
+  const whatsapp = !!whatsappNumber(settings);
   // Not on the checkout and payment pages, where it would cover the buttons
-  if (!href || /^\/(checkout|pay)/.test(pathname)) return null;
+  if (/^\/(checkout|pay)/.test(pathname)) return null;
   return (
-    <Tooltip title="Chat with us on WhatsApp" placement="left">
-      <Fab component="a" href={href} target="_blank" rel="noopener noreferrer" aria-label="Chat with us on WhatsApp" data-whatsapp
+    <Tooltip title="Chat with us" placement="left">
+      <Fab {...chatProps(settings, message)} aria-label="Chat with us" data-whatsapp={whatsapp || undefined}
         sx={{
-          position: 'fixed', right: { xs: 14, md: 24 }, bottom: { xs: onProduct ? 86 : 18, md: 24 }, zIndex: 1200,
-          bgcolor: '#25d366', color: '#fff', boxShadow: '0 10px 24px rgba(37,211,102,.45)', '&:hover': { bgcolor: '#1ebe5b' },
+          position: 'fixed', right: { xs: 14, md: 24 }, bottom: { xs: onProduct ? 86 : 18, md: 24 }, zIndex: 1200, color: '#fff',
+          ...(whatsapp
+            ? { bgcolor: '#25d366', boxShadow: '0 10px 24px rgba(37,211,102,.45)', '&:hover': { bgcolor: '#1ebe5b' } }
+            : { bgcolor: 'primary.main', boxShadow: '0 10px 24px rgba(0,0,0,.25)', '&:hover': { bgcolor: 'primary.dark' } }),
         }}>
-        <WhatsAppIcon sx={{ fontSize: 30 }} />
+        {whatsapp ? <WhatsAppIcon sx={{ fontSize: 30 }} /> : <ChatBubbleOutlineIcon sx={{ fontSize: 26 }} />}
       </Fab>
     </Tooltip>
   );

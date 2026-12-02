@@ -74,12 +74,12 @@ export default function ProductGallery({ product }) {
           {photos.map((name, i) => (
             <Box key={name} component="button" type="button" role="tab" aria-selected={i === current} aria-label={`Photo ${i + 1}`} data-thumb={i} onClick={() => setIndex(i)}
               sx={{
-                flex: '0 0 auto', width: { xs: 64, sm: 78 }, height: { xs: 50, sm: 60 }, p: 0, borderRadius: 2.5, overflow: 'hidden', cursor: 'pointer', bgcolor: brand.photoBg,
+                position: 'relative', flex: '0 0 auto', width: { xs: 64, sm: 78 }, height: { xs: 50, sm: 60 }, p: 0, borderRadius: 2.5, overflow: 'hidden', cursor: 'pointer', bgcolor: brand.photoBg,
                 border: '2px solid', borderColor: i === current ? 'primary.main' : 'transparent', outline: '1px solid', outlineColor: i === current ? 'transparent' : `rgba(${brand.rgb.shadow},.12)`,
                 opacity: i === current ? 1 : 0.7, transition: `opacity .2s, border-color .2s, transform .2s ${ease}`,
                 '&:hover': { opacity: 1, transform: 'translateY(-2px)' },
               }}>
-              <Box component="img" src={`/uploads/${name}`} alt="" loading="lazy" sx={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+              <Box component="img" src={`/uploads/${name}`} alt="" loading="lazy" sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
             </Box>
           ))}
         </Box>
