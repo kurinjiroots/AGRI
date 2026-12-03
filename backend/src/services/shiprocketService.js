@@ -33,7 +33,7 @@ function testRate(pickup, delivery, weightGrams) {
 const testMode = {
   serviceability: testRate,
   pickupLocations: () => [{ name: 'Primary', pincode: '643001', city: 'Ooty', state: 'Tamil Nadu', address: 'Test pickup address (test mode)' }],
-  createOrder: (order) => ({ orderId: `TEST-O${order.id}`, shipmentId: `TEST-S${order.id}` }),
+  createOrder: (order, parcel = {}) => ({ orderId: `TEST-O${order.id}${parcel.ref || ''}`, shipmentId: `TEST-S${order.id}${parcel.ref || ''}` }),
   assignAwb: (shipmentId) => ({ awb: `TEST${String(shipmentId).replace(/\D/g, '').padStart(8, '0')}`, courier: TEST_COURIER }),
   track: () => ({
     status: 'In Transit (test)', url: '',
@@ -241,14 +241,18 @@ function orderDate(utc) {
   return new Date(date.getTime() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 16).replace('T', ' ');
 }
 
-// Enters the order in Shiprocket (nothing is charged yet). Answers { orderId, shipmentId }.
-// `parcel` is { weightGrams, pickupLocation }.
+// Enters the order's `items` in Shiprocket as one shipment (nothing is charged yet). Answers
+// { orderId, shipmentId }. `parcel` is { weightGrams, pickupLocation, ref }: `ref` follows the
+// order number when an order is sent as several shipments (one per pickup point), e.g. "-2".
 async function createOrder(order, items, parcel) {
-  if (TEST) return testMode.createOrder(order);
+  if (TEST) return testMode.createOrder(order, parcel);
+  // What these items cost after their share of any discount code
+  const discount = items.reduce((sum, item) => sum + (item.discount || 0), 0);
+  const goods = items.reduce((sum, item) => sum + item.price * item.quantity, 0) - discount;
   const answer = await api('/orders/create/adhoc', {
     method: 'POST',
     body: {
-      order_id: order.order_no,
+      order_id: `${order.order_no}${parcel.ref || ''}`,
       order_date: orderDate(order.created_at),
       pickup_location: parcel.pickupLocation,
       billing_customer_name: order.customer_name,
@@ -265,9 +269,8 @@ async function createOrder(order, items, parcel) {
         name: item.name, sku: item.sku || `P${item.product_id || item.id}${item.variant_id ? `-${item.variant_id}` : ''}`, units: item.quantity, selling_price: (item.price / 100).toFixed(2), hsn: item.hsn || '',
       })),
       payment_method: 'Prepaid',
-      // What the goods cost after any discount code
-      sub_total: ((order.subtotal - (order.discount || 0)) / 100).toFixed(2),
-      total_discount: ((order.discount || 0) / 100).toFixed(2),
+      sub_total: (goods / 100).toFixed(2),
+      total_discount: (discount / 100).toFixed(2),
       // Shiprocket wants a box size; a small carton stands in until real sizes are kept per product
       length: 20, breadth: 15, height: 10,
       weight: (Math.max(parcel.weightGrams, 50) / 1000).toFixed(2),

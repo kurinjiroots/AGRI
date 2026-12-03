@@ -25,7 +25,7 @@ async function salesSeries(days, store) {
 
 const sum = (rows, field) => rows.reduce((total, row) => total + row[field], 0);
 
-// Figures for the shop being managed (req.store). Customers and sellers are shared by both shops.
+// Figures for the shop being managed (req.store). Each shop has its own customers; sellers are shared.
 exports.show = async (req, res) => {
   const store = req.store;
   const paid = await Order.paidTotals(null, 0, store);
@@ -62,12 +62,12 @@ exports.show = async (req, res) => {
     salesByCategory: await Order.salesByCategory(6, null, store),
     topCustomers: await Order.topCustomers(5, null, store),
     products: await Product.countActive(store),
-    customers: await Customer.count(),
+    customers: await Customer.count(req.store),
     // The last 7 days next to the 7 before them, for the "up / down" marks
     week: {
       revenue: sum(thisWeek, 'revenue'), revenueBefore: sum(lastWeek, 'revenue'),
       orders: sum(thisWeek, 'orders'), ordersBefore: sum(lastWeek, 'orders'),
-      customers: await Customer.countNew(7), customersBefore: await Customer.countNew(14) - await Customer.countNew(7),
+      customers: await Customer.countNew(7, req.store), customersBefore: await Customer.countNew(14, req.store) - await Customer.countNew(7, req.store),
     },
     series,
     statusCounts: Object.fromEntries((await Order.statusCounts(null, store)).map((row) => [row.status, row.n])),
@@ -99,7 +99,7 @@ exports.period = async (req, res) => {
     tax: paid.tax,
     averageOrder: paid.orders ? Math.round(paid.revenue / paid.orders) : 0,
     before: before && { revenue: before.revenue, orders: before.orders },
-    newCustomers: days ? await Customer.countNew(days) : await Customer.count(),
+    newCustomers: days ? await Customer.countNew(days, req.store) : await Customer.count(req.store),
     series: await salesSeries(chartDays, store),
     statusCounts: Object.fromEntries((await Order.statusCounts(days, store)).map((row) => [row.status, row.n])),
     money: await Order.moneySplit(days, store),

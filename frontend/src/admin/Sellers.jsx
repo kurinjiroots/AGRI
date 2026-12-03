@@ -36,6 +36,7 @@ import * as adminService from '../services/adminService.js';
 import { confirmAction, notifyError, notifySuccess } from '../utils/alerts.js';
 import { formatDate, placeOf } from '../utils/format.js';
 import { ErrorAlert, Loading, PageHeader, Panel, TablePanel } from '../components/ui.jsx';
+import PickupPoints from '../components/PickupPoints.jsx';
 import { StatCard } from './Dashboard.jsx';
 import { BackLink } from './Products.jsx';
 import { AdminEmpty, NoMatches, Pager, TableToolbar, useServerTable, useTable } from './tableTools.jsx';
@@ -75,7 +76,10 @@ function SellerForm({ seller, usual, onClose }) {
     setError(null);
     setErrors({});
     try {
-      await dispatch(saveSeller({ id: seller?.id, ...form })).unwrap();
+      const values = { ...form };
+      // An existing seller's pickup points are changed on their page, not here
+      if (seller) for (const name of ['pickup_pincode', 'pickup_city', 'pickup_state']) delete values[name];
+      await dispatch(saveSeller({ id: seller?.id, ...values })).unwrap();
       notifySuccess(seller ? 'Seller saved' : 'Seller added');
       onClose();
     } catch (err) {
@@ -107,10 +111,11 @@ function SellerForm({ seller, usual, onClose }) {
           {/* Printed as "Sold by" on the invoices of the seller's goods */}
           {field('gstin', 'GSTIN', { helperText: errors.gstin || 'The 15-character GST number, printed on their invoices' })}
           {field('fssai', 'FSSAI licence number', { helperText: errors.fssai || '14 digits, for a seller of food', slotProps: { htmlInput: { inputMode: 'numeric', maxLength: 14 } } })}
-          {/* Delivery to shoppers is worked out from this PIN code to theirs */}
-          {field('pickup_pincode', 'Pickup PIN code', { helperText: errors.pickup_pincode || 'Where couriers collect the parcels', slotProps: { htmlInput: { inputMode: 'numeric', maxLength: 6 } } })}
-          {field('pickup_city', 'Pickup town or city')}
-          {field('pickup_state', 'Pickup state', { className: 'wide' })}
+          {/* A new seller's first pickup point: delivery to shoppers is worked out from this PIN code to theirs.
+              More points are added on the seller's page (or by the seller). */}
+          {!seller && field('pickup_pincode', 'Pickup PIN code', { helperText: errors.pickup_pincode || 'Where couriers collect the parcels. More places can be added later.', slotProps: { htmlInput: { inputMode: 'numeric', maxLength: 6 } } })}
+          {!seller && field('pickup_city', 'Pickup town or city')}
+          {!seller && field('pickup_state', 'Pickup state', { className: 'wide' })}
           {field('commission_rate', 'Commission (%)', { placeholder: `Store's usual: ${usual}%`, helperText: errors.commission_rate || `Leave empty to use the store's usual ${usual}%`, slotProps: { htmlInput: { inputMode: 'decimal' } } })}
           {seller && (
             <FormControlLabel className="wide" label="May sell: products show in the store and the seller can sign in"
@@ -288,6 +293,21 @@ function PayoutForm({ seller }) {
 
 const APPROVAL = { approved: ['In the store', 'success'], pending: ['Waiting for approval', 'warning'], rejected: ['Rejected', 'error'] };
 
+// "Parcels picked up from Coimbatore, Tamil Nadu 641001 and 1 more place"
+function pickupSummary(points) {
+  if (!points.length) return 'No pickup point yet: delivery for this seller’s products is worked out from the shop’s address';
+  const main = points.find((point) => point.is_default) || points[0];
+  const more = points.length - 1;
+  return `Parcels picked up from ${placeOf(main)}${more ? ` and ${more} more place${more === 1 ? '' : 's'}` : ''}`;
+}
+
+// One seller's pickup points, through the admin panel's API
+const pickupApi = (sellerId) => ({
+  list: () => adminService.listPickups(sellerId),
+  save: (id, values) => adminService.savePickup(id, values, sellerId),
+  remove: (id) => adminService.removePickup(id, sellerId),
+});
+
 export function SellerDetail() {
   const { id } = useParams();
   const money = useMoney();
@@ -318,11 +338,9 @@ export function SellerDetail() {
               <Typography color="text.secondary">
                 {[seller.contact_name, `Seller since ${formatDate(seller.created_at)}`, seller.gstin && `GSTIN ${seller.gstin}`].filter(Boolean).join(' · ')}
               </Typography>
-              <Typography variant="body2" color={seller.pickup_pincode || seller.house ? 'text.secondary' : 'warning.main'} data-seller-pickup sx={{ mt: 0.25 }}>
-                {seller.house ? 'The shop’s own products: added and edited in the seller panel with this account, shipped from the shop’s address (Settings)'
-                  : seller.pickup_pincode
-                  ? `Parcels picked up from ${placeOf({ city: seller.pickup_city, state: seller.pickup_state, pincode: seller.pickup_pincode })}`
-                  : 'No pickup PIN code yet: delivery for this seller’s products is worked out from the shop’s address'}
+              <Typography variant="body2" color={seller.house || (seller.pickups || []).length ? 'text.secondary' : 'warning.main'} data-seller-pickup sx={{ mt: 0.25 }}>
+                {seller.house ? 'The shop’s own products: added and edited in the seller panel with this account, shipped from the shop’s pickup points (Settings › Shipping)'
+                  : pickupSummary(seller.pickups || [])}
               </Typography>
             </Box>
           </Stack>
@@ -335,6 +353,13 @@ export function SellerDetail() {
           </Stack>
         </Stack>
       </Panel>
+
+      {!seller.house && (
+        <Panel data-seller-pickups>
+          <PickupPoints key={seller.id} api={pickupApi(seller.id)} onChange={reload}
+            intro="Where couriers collect this seller’s parcels. Each of their products ships from the main point unless the seller chooses another on its page. The seller can change these in the seller panel too." />
+        </Panel>
+      )}
 
       {seller.house && (
         <Alert severity="info" data-house-note>

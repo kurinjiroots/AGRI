@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useDispatch } from 'react-redux';
+import { useDispatch, useSelector } from 'react-redux';
 import { Link as RouterLink } from 'react-router';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -25,13 +25,14 @@ import { ErrorAlert, Loading, PageHeader, Panel } from '../components/ui.jsx';
 import { formatWeight } from '../utils/format.js';
 import { currentStore, storeLabel } from '../site.js';
 import PasswordField from '../components/PasswordField.jsx';
+import PickupPoints from '../components/PickupPoints.jsx';
 
 // What in each section belongs to the shop being managed, and what both shops share
 // (see PER_STORE in backend/src/models/settingModel.js)
 const SHOP = storeLabel(currentStore());
 const SCOPE = {
   store: <>The store name, tagline, contact email and phone are for the <b>{SHOP}</b> shop only. Currency, seller commission and invoice details are shared by both shops.</>,
-  delivery: <>The delivery fee, free delivery limit and pickup address are for the <b>{SHOP}</b> shop only. The way delivery is charged and the usual parcel weight are shared by both shops.</>,
+  delivery: <>The delivery fee, free delivery limit and pickup points are for the <b>{SHOP}</b> shop only. The way delivery is charged and the usual parcel weight are shared by both shops.</>,
   tax: <>Tax settings are shared by both shops.</>,
 };
 
@@ -63,45 +64,13 @@ function ShiprocketStatus() {
   );
 }
 
-// The pickup addresses saved in Shiprocket, to choose the shop's from: picking one fills in its
-// name exactly as Shiprocket knows it, with its PIN code, town and state
-function PickupChooser({ onPick }) {
-  const [state, setState] = useState(null); // null, 'loading', { list } or { error }
-  async function load() {
-    setState('loading');
-    try {
-      setState({ list: await adminService.getPickupLocations() });
-    } catch (err) {
-      setState({ error: err.message });
-    }
-  }
-  return (
-    <Box data-pickup-chooser className="wide">
-      <Button variant="outlined" size="small" onClick={load} disabled={state === 'loading'}>{state === 'loading' ? 'Loading…' : 'Choose from my Shiprocket pickup addresses'}</Button>
-      {state?.error && <Alert severity="warning" sx={{ mt: 1.5 }}>{state.error}</Alert>}
-      {state?.list && state.list.length === 0 && <Alert severity="info" sx={{ mt: 1.5 }}>No pickup addresses in Shiprocket yet. Add one there under Settings → Pickup Addresses.</Alert>}
-      {state?.list && state.list.length > 0 && (
-        <Stack spacing={1} sx={{ mt: 1.5 }}>
-          {state.list.map((pickup) => (
-            <Stack key={pickup.name} direction="row" spacing={1.5} data-pickup-option={pickup.name}
-              sx={{ alignItems: 'center', justifyContent: 'space-between', p: 1.5, borderRadius: 2, border: 1, borderColor: 'divider' }}>
-              <Box sx={{ minWidth: 0 }}>
-                <Typography sx={{ fontWeight: 600 }}>{pickup.name}</Typography>
-                <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>{[pickup.address, pickup.city, pickup.state, pickup.pincode].filter(Boolean).join(', ')}</Typography>
-              </Box>
-              <Button size="small" variant="contained" onClick={() => { onPick(pickup); setState(null); }}>Use this</Button>
-            </Stack>
-          ))}
-        </Stack>
-      )}
-    </Box>
-  );
-}
-
-// Tries a route: what Shiprocket would charge for one parcel from the pickup PIN code to another
-function RateTester({ from, weight }) {
+// Tries a route: what Shiprocket would charge for one parcel from a pickup PIN code (the main
+// point's to start with) to another
+function RateTester({ start, weight }) {
   const money = useMoney();
+  const [from, setFrom] = useState(start || '');
   const [to, setTo] = useState('');
+  useEffect(() => { if (start) setFrom(start); }, [start]);
   const [grams, setGrams] = useState(String(weight || 500));
   const [state, setState] = useState(null); // null, 'loading', a rate, or { error }
   async function check() {
@@ -117,15 +86,15 @@ function RateTester({ from, weight }) {
     <Box data-rate-tester sx={{ mt: 3, p: 2, borderRadius: 2.5, bgcolor: 'action.hover' }}>
       <Typography sx={{ fontWeight: 600 }}>Try a delivery rate</Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-        What Shiprocket charges for one parcel from your pickup PIN code{from ? ` (${from})` : ''} to another PIN code.
+        What Shiprocket charges for one parcel from one of your pickup points to a PIN code.
         For every courier, box sizes and cash on delivery, use the <Link component={RouterLink} to="/rate-calculator" sx={{ fontWeight: 600 }}>rate calculator</Link>.
       </Typography>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ alignItems: { sm: 'center' } }}>
+        <TextField size="small" label="From PIN code" name="rate_from" value={from} onChange={(e) => setFrom(e.target.value.replace(/\D/g, '').slice(0, 6))} slotProps={{ htmlInput: { inputMode: 'numeric' } }} sx={{ bgcolor: 'background.paper' }} />
         <TextField size="small" label="Deliver to PIN code" name="rate_to" value={to} onChange={(e) => setTo(e.target.value.replace(/\D/g, '').slice(0, 6))} slotProps={{ htmlInput: { inputMode: 'numeric' } }} sx={{ bgcolor: 'background.paper' }} />
         <TextField size="small" label="Weight (grams)" name="rate_weight" value={grams} onChange={(e) => setGrams(e.target.value.replace(/\D/g, ''))} slotProps={{ htmlInput: { inputMode: 'numeric' } }} sx={{ bgcolor: 'background.paper', maxWidth: { sm: 150 } }} />
         <Button variant="outlined" onClick={check} sx={{ whiteSpace: 'nowrap', flexShrink: 0 }} disabled={!/^\d{6}$/.test(from || '') || to.length !== 6 || state === 'loading'}>{state === 'loading' ? 'Asking Shiprocket…' : 'Check rate'}</Button>
       </Stack>
-      {!/^\d{6}$/.test(from || '') && <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>Enter the pickup PIN code above first.</Typography>}
       {state?.error && <Alert severity="warning" sx={{ mt: 1.5 }}>{state.error}</Alert>}
       {rate && (
         <Alert severity={rate.serviceable ? 'success' : 'warning'} sx={{ mt: 1.5 }} data-rate-result={rate.serviceable ? 'yes' : 'no'}>
@@ -152,10 +121,6 @@ function StoreSettings({ section }) {
     tax_inclusive: settings.tax_inclusive === false ? '0' : '1',
     commission_rate: String(settings.commission_rate ?? 0),
     delivery_mode: settings.delivery_mode || 'flat',
-    pickup_pincode: settings.pickup_pincode || '',
-    pickup_location: settings.pickup_location || 'Primary',
-    pickup_city: settings.pickup_city || '',
-    pickup_state: settings.pickup_state || '',
     default_weight: String(settings.default_weight ?? 500),
     // Each row of the rates list, as typed
     tax_rates: (settings.tax_rates || []).map((entry) => ({ name: entry.name, rate: String(entry.rate) })),
@@ -186,6 +151,8 @@ function StoreSettingsForm({ initial, section }) {
       // The old store-wide rate is no longer set here: each product has its own
       const values = { ...form };
       delete values.tax_rate;
+      // Where parcels are picked up from is the pickup points, saved on their own (below the form)
+      for (const name of ['pickup_pincode', 'pickup_location', 'pickup_city', 'pickup_state']) delete values[name];
       await dispatch(saveSettings(values)).unwrap();
       // The store reads these too (prices, tax lines), so it picks up the change at once
       dispatch(fetchStore());
@@ -268,17 +235,9 @@ function StoreSettingsForm({ initial, section }) {
           </Typography>
           <ShiprocketStatus />
           <Box sx={{ ...formGrid, mt: 2.5 }}>
-            {field('pickup_pincode', 'Pickup PIN code', live ? 'Where the courier collects your parcels. Rates are worked out from here.' : 'Where the courier collects your parcels. Needed for live courier rates.')}
-            {field('pickup_location', 'Pickup location name', 'The nickname of that pickup address in Shiprocket, e.g. Primary')}
-            {field('pickup_city', 'Pickup town or city', 'Shown to shoppers as where their parcel ships from')}
-            {field('pickup_state', 'Pickup state')}
             {field('default_weight', 'Usual parcel weight (grams)', 'Used for products that have no weight of their own')}
-            <PickupChooser onPick={(pickup) => setForm({ ...form, pickup_location: pickup.name, pickup_pincode: pickup.pincode || form.pickup_pincode, pickup_city: pickup.city || form.pickup_city, pickup_state: pickup.state || form.pickup_state })} />
           </Box>
-          <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
-            Sellers' products are sent from each seller's own pickup address (set by the seller, or under Sellers), so their delivery is worked out from there. An order with products from more than one place is charged for each parcel.
-          </Typography>
-          <RateTester from={form.pickup_pincode} weight={form.default_weight} />
+          {errors.pickup && <Alert severity="warning" sx={{ mt: 2 }} data-settings-pickup-error>{errors.pickup}</Alert>}
         </Box>
       )}
         </>
@@ -332,6 +291,28 @@ function StoreSettingsForm({ initial, section }) {
   );
 }
 
+// The shop's pickup points in the shop being managed, with the rate tester working from the main one
+function ShopPickups() {
+  const [main, setMain] = useState('');
+  const settings = useSelector((state) => state.adminSettings.values.data);
+  const api = {
+    list: async () => {
+      const points = await adminService.listPickups();
+      setMain(points[0]?.pincode || '');
+      return points;
+    },
+    save: (id, values) => adminService.savePickup(id, values),
+    remove: (id) => adminService.removePickup(id),
+  };
+  return (
+    <Panel sx={{ mt: 2.5 }} data-shop-pickups>
+      <PickupPoints api={api} shop chooseFrom={adminService.getPickupLocations}
+        intro={<>Where couriers collect the <b>{SHOP}</b> shop&rsquo;s own parcels. Each product ships from the main point, or from the one chosen on its page in the seller panel, and its delivery is worked out from there. An order with products from more than one place travels as one parcel per place, each charged and booked on its own. Sellers&rsquo; products ship from the seller&rsquo;s own pickup points (seller panel, or under Sellers).</>} />
+      <RateTester start={main} weight={settings?.default_weight} />
+    </Panel>
+  );
+}
+
 function PasswordForm() {
   const dispatch = useDispatch();
   const [current, setCurrent] = useState('');
@@ -381,6 +362,7 @@ export default function Settings({ section }) {
       <PageHeader title={title} subtitle={subtitle} />
       <Box sx={{ maxWidth: 760 }} data-settings={section}>
         <StoreSettings key={section} section={section} />
+        {section === 'delivery' && <ShopPickups />}
       </Box>
     </>
   );

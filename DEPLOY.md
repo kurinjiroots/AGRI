@@ -15,9 +15,16 @@ Every site calls the API at its own address (`/api/...`), so each site has its o
 ## What belongs to which shop
 
 - **Each shop has its own:** products, categories, home banners, orders, support requests,
-  and its own name, tagline, contact details, delivery charges and pickup address.
-- **Shared by both:** customer accounts (one account works on both shops, but signing in is
-  separate on each site), sellers, admins, currency, tax, invoice details, seller commission.
+  customers (with their addresses), and its own name, tagline, contact details, delivery
+  charges and pickup points. The same email can have one account in each shop: they are
+  separate accounts, with separate passwords, addresses and orders. Accounts made before
+  the shops were split belong to the shop of their last order (Agro if they had none).
+- **Shared by both:** sellers, admins, currency, tax, invoice details, seller commission.
+- **Pickup points:** the shop (in each shop) and every seller can have several places
+  parcels are picked up from, one of them the main one. Each product ships from the main
+  point or the one chosen on its page in the seller panel. An order with products from
+  several points travels as one parcel per point: each is charged for its own route, and
+  in the admin panel each is sent to Shiprocket and booked with a courier on its own.
 - **Admin panel:** the **Kurinji Roots | Agro** switch at the top picks the shop you are working on.
 - **Seller panel:** sellers choose the shop for each product. The admin approves it under
   that shop's Products.
@@ -326,7 +333,7 @@ https://kurinjiroots.com, https://agro.kurinjiroots.com and so on.
 - **Razorpay:** set the webhook URL to `https://api.kurinjiroots.com/webhooks/payment`.
   Customers are sent back to the shop they ordered from.
 - **Kurinji Roots:** in the admin panel (Kurinji Roots selected), set Store details (contacts)
-  and Shipping (fees, pickup PIN code and Shiprocket pickup location), then add
+  and Shipping (fees, and the pickup points with each one's Shiprocket pickup name), then add
   categories, products and banners.
 - **Agro:** the shop is called "Kurinji Roots Agro" (the old names "Agrinanban" and "Green
   Harvest" are replaced once at start-up). Change it under Store details with Agro selected.

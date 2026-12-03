@@ -3,6 +3,7 @@
 const crypto = require('crypto');
 const { col, nextId, now, dayBefore } = require('../config/db');
 const Product = require('./productModel');
+const Pickup = require('./pickupModel');
 const { STORES } = require('../config/sites');
 const { matchWords, numberOf, pageOf } = require('../utils/listQuery');
 const { containing } = require('../utils/helpers');
@@ -39,7 +40,10 @@ const parcelsFor = (delivery) => ((delivery && delivery.parcels) || []).map((p) 
 async function create({ store = 'agro', customer, delivery, billing, notes, cart, currency, provider }) {
   const id = await nextId('orders');
   const lines = [];
+  const points = new Map();
   for (const line of cart.lines) {
+    // The pickup point it is sent from (pickupModel), as it was when the order was placed
+    const point = await Pickup.forProduct(line.product, points);
     // `unit` is the pack size for a product with sizes ("100 g"); `discount` is this line's share
     // of the discount code (the line costs price × quantity − discount)
     lines.push({
@@ -47,6 +51,7 @@ async function create({ store = 'agro', customer, delivery, billing, notes, cart
       price: line.product.price, quantity: line.qty, discount: line.discount || 0, tax_rate: line.tax_rate || 0, tax: line.tax || 0, hsn: line.product.hsn || '',
       sku: line.product.sku || '', barcode: line.product.barcode || '',
       seller_id: line.product.seller_id || null, commission: line.commission || 0, status: 'processing',
+      pickup_id: point ? point.id : null, pickup_name: point ? point.name : '',
     });
   }
   await O().insertOne({
@@ -159,6 +164,25 @@ async function setShipment(id, fields) {
   const set = Object.fromEntries(['shiprocket_order_id', 'shiprocket_shipment_id', 'awb', 'courier'].filter((name) => fields[name] !== undefined).map((name) => [name, fields[name]]));
   if (Object.keys(set).length) await O().updateOne({ id }, { $set: set });
 }
+
+// The shop's own items travel as one Shiprocket shipment per pickup point they are sent from:
+// [{ key, pickup_id, point, shiprocket_order_id, shiprocket_shipment_id, awb, courier }]. The
+// order's single shipment fields copy the first, for searching and for pages from before.
+async function setShipments(id, shipments) {
+  const first = shipments[0] || {};
+  await O().updateOne({ id }, { $set: {
+    shipments,
+    shiprocket_order_id: first.shiprocket_order_id || '', shiprocket_shipment_id: first.shiprocket_shipment_id || '',
+    awb: first.awb || '', courier: first.courier || '',
+  } });
+}
+
+// Every tracking number of the order: one per shipment booked (the single one, for an order from
+// before shipments were kept per pickup point)
+const awbsOf = (order) => {
+  const list = (order.shipments || []).map((s) => s.awb).filter(Boolean);
+  return list.length ? list : order.awb ? [order.awb] : [];
+};
 
 const setPaymentRef = (id, ref, provider) => O().updateOne({ id }, { $set: { payment_ref: ref, payment_provider: provider } });
 
@@ -333,6 +357,6 @@ async function topCustomers(limit, days, store) {
 const countToFulfil = (store) => O().countDocuments({ status: 'processing', ...inStore(store) });
 
 module.exports = {
-  findById, findByToken, items, invoiceFor, setSellerItemsStatus, listForSeller, setShipment, create, markPaid, setStatus, setPaymentRef, setMockPaid, listByCustomer,
+  findById, findByToken, items, invoiceFor, setSellerItemsStatus, listForSeller, setShipment, setShipments, awbsOf, create, markPaid, setStatus, setPaymentRef, setMockPaid, listByCustomer,
   list, search, filterCounts, listAllByCustomer, recentPaid, paidTotals, countToFulfil, todayTotals, moneySplit, salesByCategory, topCustomers, dailySales, statusCounts, topProducts,
 };

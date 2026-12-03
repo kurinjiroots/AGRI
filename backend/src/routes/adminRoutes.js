@@ -14,6 +14,7 @@ const sellers = require('../controllers/admin/sellerController');
 const banners = require('../controllers/admin/bannerController');
 const settings = require('../controllers/admin/settingsController');
 const coupons = require('../controllers/admin/couponController');
+const pickups = require('../controllers/admin/pickupController');
 const reviews = require('../controllers/reviewController');
 
 const router = express.Router();
@@ -69,6 +70,11 @@ router.get('/settings', settings.show);
 router.put('/settings', settings.update);
 router.get('/shipping/status', settings.shippingStatus);
 router.get('/shipping/pickups', settings.pickupLocations);
+// The shop's pickup points in the shop being managed, or with ?seller=<id> a seller's
+router.get('/pickups', pickups.list);
+router.post('/pickups', pickups.save);
+router.put('/pickups/:id', pickups.save);
+router.delete('/pickups/:id', pickups.remove);
 router.get('/shipping/rate', settings.rate);
 router.get('/shipping/calculator', settings.calculate);
 

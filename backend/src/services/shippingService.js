@@ -4,13 +4,14 @@
 //   shiprocket  Shiprocket's live rate to the customer's pincode; pincodes no courier serves are refused
 // "Free delivery over" applies either way.
 //
-// With live rates, an order travels as one parcel per place it is sent from: the shop's own
-// products from the shop's pickup address (Settings › Shipping), each seller's products from that
-// seller's pickup address. Every parcel is priced by Shiprocket for its own route and weight, and
-// the order's delivery charge is what its parcels cost together. A seller without a pickup PIN
-// code yet has their products sent from the shop's address.
+// With live rates, an order travels as one parcel per pickup point (pickupModel): each product
+// ships from the point chosen for it, or its owner's main one; the shop's own products from the
+// shop's points (Settings › Shipping), a seller's from that seller's. Every parcel is priced by
+// Shiprocket for its own route and weight, and the order's delivery charge is what its parcels
+// cost together. A seller without a pickup point yet has their products sent from the shop's main one.
 const shiprocket = require('./shiprocketService');
 const Seller = require('../models/sellerModel');
+const Pickup = require('../models/pickupModel');
 
 const PINCODE = /^\d{6}$/;
 
@@ -19,27 +20,50 @@ const weightOf = (lines, settings) => lines.reduce((sum, line) => sum + (line.pr
 
 const usesShiprocket = (settings) => settings.delivery_mode === 'shiprocket';
 
-// Where the shop's own products are sent from
-const shopOrigin = (settings) => ({ key: 'shop', seller_id: null, name: settings.store_name, pincode: settings.pickup_pincode || '', city: settings.pickup_city || '', state: settings.pickup_state || '' });
+// A pickup point as a parcel's origin. `point` is the point's own name ("Ooty factory"), `name`
+// the shop's or seller's; `location` is the shop's name for it in Shiprocket.
+const originOf = (point, sellerId, name) => ({
+  key: `pickup-${point.id}`, pickup_id: point.id, seller_id: sellerId, name, point: point.name, location: point.location || '',
+  pincode: point.pincode, city: point.city || '', state: point.state || '',
+});
 
-// The cart's lines grouped by where they are sent from: [{ from, lines }], the shop's first
+// Where the shop's own products are sent from when the shop has no pickup point at all: the
+// settings' pickup address (empty until one is set)
+const shopOrigin = (settings) => ({
+  key: 'shop', pickup_id: null, seller_id: null, name: settings.store_name, point: '', location: settings.pickup_location || '',
+  pincode: settings.pickup_pincode || '', city: settings.pickup_city || '', state: settings.pickup_state || '',
+});
+
+// Where one product is sent from. `product` needs seller_id, store and pickup_id; `cache` keeps
+// the points and sellers already looked up.
+async function fromOf(product, settings, cache) {
+  const sellerId = product.seller_id || null;
+  const shopPoint = async () => Pickup.forProduct({ seller_id: null, store: product.store, pickup_id: null }, cache.points);
+  if (sellerId) {
+    if (!cache.sellers.has(sellerId)) cache.sellers.set(sellerId, await Seller.findById(sellerId));
+    const seller = cache.sellers.get(sellerId);
+    const point = await Pickup.forProduct(product, cache.points);
+    if (seller && point && PINCODE.test(point.pincode)) return originOf(point, seller.id, seller.name);
+    // A seller without a pickup point yet: from the shop's main one
+    const main = await shopPoint();
+    return main ? originOf(main, null, settings.store_name) : shopOrigin(settings);
+  }
+  const point = await Pickup.forProduct(product, cache.points);
+  return point ? originOf(point, null, settings.store_name) : shopOrigin(settings);
+}
+
+// The cart's lines grouped by the pickup point they are sent from: [{ from, lines }], the shop's
+// own first, then the sellers'
 async function parcelsOf(lines, settings) {
   const groups = new Map();
-  const sellers = new Map();
+  const cache = { points: new Map(), sellers: new Map() };
   for (const line of lines) {
-    const sellerId = line.product.seller_id || null;
-    let from = shopOrigin(settings);
-    if (sellerId) {
-      if (!sellers.has(sellerId)) sellers.set(sellerId, await Seller.findById(sellerId));
-      const seller = sellers.get(sellerId);
-      if (seller && PINCODE.test(seller.pickup_pincode || '')) {
-        from = { key: `seller-${seller.id}`, seller_id: seller.id, name: seller.name, pincode: seller.pickup_pincode, city: seller.pickup_city || '', state: seller.pickup_state || '' };
-      }
-    }
+    const from = await fromOf(line.product, settings, cache);
     if (!groups.has(from.key)) groups.set(from.key, { from, lines: [] });
     groups.get(from.key).lines.push(line);
   }
-  return [...groups.values()].sort((a, b) => (a.from.key === 'shop' ? -1 : b.from.key === 'shop' ? 1 : 0));
+  const rank = (from) => (from.seller_id ? 1 : 0);
+  return [...groups.values()].sort((a, b) => rank(a.from) - rank(b.from));
 }
 
 // What one parcel holds, for showing: "2 × Wild Hill Honey (500 g)"
@@ -73,7 +97,7 @@ async function quote({ subtotal, lines, pincode }, settings) {
       const grams = weightOf(held, settings);
       const live = await shiprocket.serviceability(from.pincode, to, grams);
       parcels.push({
-        from: { name: from.name, pincode: from.pincode, city: from.city, state: from.state, seller_id: from.seller_id },
+        from: { name: from.name, point: from.point, pickup_id: from.pickup_id, pincode: from.pincode, city: from.city, state: from.state, seller_id: from.seller_id },
         items: contents(held), weight: grams, serviceable: live.serviceable,
         ...(live.serviceable ? { charge: live.charge, courier: live.courier, etd: live.etd, days: live.days, options: live.options || 1 } : {}),
         _city: live.city, _state: live.state,
@@ -102,4 +126,4 @@ async function quote({ subtotal, lines, pincode }, settings) {
   }
 }
 
-module.exports = { quote, weightOf, usesShiprocket, parcelsOf, PINCODE };
+module.exports = { quote, weightOf, usesShiprocket, parcelsOf, fromOf, PINCODE };

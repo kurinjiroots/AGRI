@@ -16,6 +16,10 @@ router.use(requireSeller);
 router.get('/me', seller.me);
 router.put('/password', seller.changePassword);
 router.put('/pickup', seller.notHouse, seller.setPickup);
+router.get('/pickups', seller.pickups);
+router.post('/pickups', seller.notHouse, seller.savePickup);
+router.put('/pickups/:id', seller.notHouse, seller.savePickup);
+router.delete('/pickups/:id', seller.notHouse, seller.removePickup);
 router.get('/dashboard', seller.dashboard);
 
 router.get('/products', seller.products);

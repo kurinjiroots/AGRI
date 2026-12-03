@@ -1,5 +1,6 @@
 const { col } = require('../../config/db');
 const Setting = require('../../models/settingModel');
+const Pickup = require('../../models/pickupModel');
 const { toMinor, text } = require('../../utils/helpers');
 const shiprocket = require('../../services/shiprocketService');
 const { isGstin, isFssai } = require('../../services/invoiceService');
@@ -57,14 +58,16 @@ exports.update = async (req, res) => {
   // Delivery by Shiprocket, when the form sends it
   if (body.delivery_mode !== undefined) {
     values.delivery_mode = body.delivery_mode === 'shiprocket' ? 'shiprocket' : 'flat';
-    values.pickup_pincode = text(body.pickup_pincode, 10).replace(/\s+/g, '');
-    values.pickup_location = text(body.pickup_location, 60) || 'Primary';
-    values.pickup_city = text(body.pickup_city, 80);
-    values.pickup_state = text(body.pickup_state, 80);
     const weight = Number(String(body.default_weight ?? '').trim() || '500');
     if (!(weight >= 1 && weight <= 100000)) errors.default_weight = 'Enter a weight in grams';
     else values.default_weight = Math.round(weight);
-    if (values.delivery_mode === 'shiprocket' && !/^\d{6}$/.test(values.pickup_pincode)) errors.pickup_pincode = 'Enter the 6-digit PIN code your parcels are picked up from';
+    // Where parcels are picked up from is the shop's pickup points (pickupModel, their own form).
+    // A single pickup address from an older form becomes the main point when the shop has none.
+    const shop = Pickup.shopOf(req.store);
+    if (body.pickup_pincode !== undefined && !(await Pickup.mainOf(shop))) {
+      await Pickup.setMainFromFields(shop, { pickup_pincode: text(body.pickup_pincode, 10).replace(/\s+/g, ''), pickup_city: text(body.pickup_city, 80), pickup_state: text(body.pickup_state, 80), pickup_location: text(body.pickup_location, 60) });
+    }
+    if (values.delivery_mode === 'shiprocket' && !(await Pickup.mainOf(shop))) errors.pickup = 'Add a pickup point first: live courier rates are worked out from it';
   }
   // The WhatsApp chat number, when the form sends it: digits only, with the country code or without
   if (body.whatsapp !== undefined) {

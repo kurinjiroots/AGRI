@@ -24,12 +24,14 @@ import CloseIcon from '@mui/icons-material/Close';
 import StarBorderIcon from '@mui/icons-material/StarBorder';
 import { categoryTree, discountOf, flatCategories } from '../utils/format.js';
 import { getStore } from '../services/storeService.js';
+import { listPickups } from '../services/sellerService.js';
+import { pointLine } from '../components/PickupPoints.jsx';
 import { STORES } from '../site.js';
 import { ErrorAlert, PageHeader, Panel } from '../components/ui.jsx';
 import { brand } from '../brand.js';
 
 // `store` is the shop it is sold in, chosen by the seller
-export const EMPTY = { store: 'agro', name: '', category_id: '', unit: '', price: '', stock: '0', description: '', images: [], tax_rate: '', hsn: '', brand: '', mrp: '', weight: '', sku: '', barcode: '', variants: [] };
+export const EMPTY = { store: 'agro', name: '', category_id: '', unit: '', price: '', stock: '0', description: '', images: [], tax_rate: '', hsn: '', brand: '', mrp: '', weight: '', sku: '', barcode: '', variants: [], pickup_id: '' };
 const MAX_PHOTOS = 8;
 const MAX_SIZES = 10;
 const money2 = (minor) => (minor === null || minor === undefined ? '' : (minor / 100).toFixed(2));
@@ -85,6 +87,7 @@ export const formValues = (product) => ({
   sku: product.sku || '',
   barcode: product.barcode || '',
   weight: product.weight ? String(product.weight) : '',
+  pickup_id: product.pickup_id ? String(product.pickup_id) : '',
   mrp: product.mrp ? (product.mrp / 100).toFixed(2) : '',
   variants: (product.variants || []).map((size) => ({
     key: size.id, id: size.id, label: size.label, price: money2(size.price), mrp: money2(size.mrp), stock: String(size.stock), weight: size.weight ? String(size.weight) : '',
@@ -116,6 +119,14 @@ export function ProductForm({ id, initial, save, listPath = '/products' }) {
   const shop = chosenShop || { categories: [], brands: [] };
   const categories = useMemo(() => categoryTree(shop.categories || []), [shop.categories]);
   const knownBrands = [...new Set((shop.brands || []).map((brand) => brand.name))].sort((a, b) => a.localeCompare(b));
+  // The places the product can ship from: the seller's pickup points, or for the house account the
+  // shop's in the shop chosen (those are set in the admin panel). Empty means the main one.
+  const [pickups, setPickups] = useState(null); // { points, editable }
+  useEffect(() => { listPickups().then(setPickups).catch(() => setPickups({ points: [], editable: true })); }, []);
+  const points = (pickups?.points || []).filter((point) => !point.store || point.store === shopStore);
+  const mainPoint = points.find((point) => point.is_default) || points[0];
+  // A point that is not in the list (deleted, or of the other shop) leaves the product on the main one
+  const pickupValue = points.some((point) => String(point.id) === form.pickup_id) ? form.pickup_id : '';
   // The product's photos in the order they will be shown; the first is the main one.
   // A saved photo has a `name`, one just chosen has its `file`. `url` is what to show.
   const [photos, setPhotos] = useState(() => (initial.images || []).map((name) => ({ key: name, name, url: `/uploads/${name}` })));
@@ -127,7 +138,7 @@ export function ProductForm({ id, initial, save, listPath = '/products' }) {
     const { name, type, checked, value } = event.target;
     // Each shop has its own categories, so moving to another shop starts the category afresh
     if (name === 'store') {
-      setForm({ ...form, store: value, category_id: '' });
+      setForm({ ...form, store: value, category_id: '', pickup_id: '' });
       if (errors.store || errors.category_id) setErrors({ ...errors, store: undefined, category_id: undefined });
       return;
     }
@@ -145,6 +156,7 @@ export function ProductForm({ id, initial, save, listPath = '/products' }) {
     const body = new FormData();
     for (const key of ['name', 'category_id', 'unit', 'price', 'stock', 'description', 'tax_rate', 'hsn', 'brand', 'mrp', 'weight', 'sku', 'barcode']) body.append(key, form[key]);
     body.append('store', shopStore);
+    body.append('pickup_id', pickupValue);
     // Pack sizes, when the product is sold in them (an empty list sells it as one)
     body.append('variants', JSON.stringify(sized ? form.variants.map(({ key, ...size }) => size) : []));
     // The order to keep: saved photos by name, new ones by their place among the files sent
@@ -242,6 +254,24 @@ export function ProductForm({ id, initial, save, listPath = '/products' }) {
           })}
           {field('hsn', 'HSN code', { helperText: errors.hsn || 'Optional. Printed on the invoice.' })}
           {!sized && field('weight', 'Weight packed (grams)', { placeholder: 'e.g. 1200', helperText: errors.weight || 'Used to work out the courier charge. Leave empty to use the store\'s usual parcel weight.', slotProps: { htmlInput: { inputMode: 'numeric' } } })}
+          {pickups && (
+            <TextField select name="pickup_id" label="Ships from" size="medium" className="wide" value={pickupValue} onChange={update} data-product-pickup={points.length}
+              error={!!errors.pickup_id} disabled={points.length === 0}
+              slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}
+              helperText={errors.pickup_id || (points.length === 0
+                ? (pickups.editable ? 'Add your pickup points on the Dashboard first. Until then delivery is worked out from the store\'s address.' : 'The shop\'s pickup points are added in the admin panel, under Settings › Shipping.')
+                : 'Where couriers collect this product. An order with products from different places travels as one parcel from each.')}>
+              <MenuItem value="">{mainPoint ? `The main pickup point: ${mainPoint.name} (${[mainPoint.city, mainPoint.pincode].filter(Boolean).join(' ')})` : 'The main pickup point'}</MenuItem>
+              {points.filter((point) => point !== mainPoint).map((point) => (
+                <MenuItem key={point.id} value={String(point.id)}>
+                  <Box>
+                    <Typography>{point.name}</Typography>
+                    <Typography variant="body2" color="text.secondary">{pointLine(point)}</Typography>
+                  </Box>
+                </MenuItem>
+              ))}
+            </TextField>
+          )}
           {field('description', 'Description', { multiline: true, rows: 5, className: 'wide' })}
 
           <Box className="wide" data-photos={photos.length}>

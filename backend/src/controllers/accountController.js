@@ -1,4 +1,5 @@
-// Customer accounts: register, sign in, and the signed-in customer's own orders
+// Customer accounts: register, sign in, and the signed-in customer's own orders. Each shop has its
+// own accounts (req.store): signing up in one makes no account in the other.
 const bcrypt = require('bcryptjs');
 const Address = require('../models/addressModel');
 const Customer = require('../models/customerModel');
@@ -20,19 +21,19 @@ exports.register = async (req, res) => {
   if (!EMAIL.test(email)) errors.email = 'Enter a valid email address';
   if (password.length < 8) errors.password = 'Password must be at least 8 characters';
   else if (password.length > 200) errors.password = 'Password is too long';
-  if (!errors.email && await Customer.findByEmail(email)) {
-    errors.email = 'An account with this email already exists. Sign in instead.';
+  if (!errors.email && await Customer.findByEmail(email, req.store)) {
+    errors.email = 'An account with this email already exists in this shop. Sign in instead.';
   }
   if (Object.keys(errors).length) return res.status(422).json({ error: 'Please check the form', errors });
 
-  const customer = await Customer.create({ name, email, passwordHash: await bcrypt.hash(password, 12) });
+  const customer = await Customer.create({ name, email, passwordHash: await bcrypt.hash(password, 12), store: req.store });
   req.session.customerId = customer.id;
   res.status(201).json({ customer: Customer.toPublic(customer) });
 };
 
 exports.login = async (req, res) => {
   const body = req.body || {};
-  const customer = await Customer.findByEmail(text(body.email, 160).toLowerCase());
+  const customer = await Customer.findByEmail(text(body.email, 160).toLowerCase(), req.store);
   if (!customer || !(await bcrypt.compare(String(body.password || ''), customer.password_hash))) {
     return res.status(401).json({ error: 'Incorrect email or password' });
   }

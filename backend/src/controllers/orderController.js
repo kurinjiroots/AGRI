@@ -19,6 +19,8 @@ async function publicOrder(order) {
     notes, subtotal, shipping, total, tax, tax_inclusive, tax_label, currency, status, payment_status, payment_provider, created_at, paid_at, awb, courier, discount, coupon_code,
     // How delivery was worked out: one parcel per place it is sent from
     parcels,
+    // The shop's parcels booked with a courier so far, each with its tracking number
+    shipments: (order.shipments || []).filter((x) => x.awb).map((x) => ({ awb: x.awb, courier: x.courier || '', point: x.point || '' })),
     items, invoice: await Order.invoiceFor(order, items) };
 }
 
@@ -89,12 +91,15 @@ exports.show = async (req, res) => {
   res.json(await publicOrder(order));
 };
 
-// Where the parcel is, for anyone with the order link
+// Where a parcel is, for anyone with the order link: ?awb= one of the order's tracking numbers
+// (its first when left out)
 exports.track = async (req, res) => {
   const order = await Order.findByToken(req.params.token);
-  if (!order || !order.awb) return res.status(404).json({ error: 'No tracking for this order yet' });
+  const awbs = order ? Order.awbsOf(order) : [];
+  const awb = req.query.awb || awbs[0];
+  if (!awb || !awbs.includes(awb)) return res.status(404).json({ error: 'No tracking for this order yet' });
   try {
-    res.json(await shiprocket.track(order.awb));
+    res.json(await shiprocket.track(awb));
   } catch (err) {
     res.status(502).json({ error: 'Tracking is not available right now. Please try again later.' });
   }

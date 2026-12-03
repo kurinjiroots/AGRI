@@ -242,10 +242,21 @@ async function run() {
   // Razorpay and Stripe confirm a payment only when its currency is the order's
   check('the order is saved in the store\'s currency', r.json.currency === 'INR', String(r.json.currency));
 
+  // Each shop has its own customers: the Kurinji Roots account does not sign in to Agro, and the
+  // same email makes a separate Agro account there, with nothing of the first one's
   const hillsOrders = (await call('hills', 'GET', '/api/account/orders')).json;
-  await call('agro', 'POST', '/api/account/login', { email, password: 'shopper-password' });
+  r = await call('agro', 'POST', '/api/account/login', { email, password: 'shopper-password' });
+  check('a Kurinji Roots account does not sign in to Agro', r.status === 401, r.status);
+  r = await call('agro', 'POST', '/api/account/register', { name: 'Test Shopper', email, password: 'agro-password', phone: '9876543210' });
+  check('the same email makes its own account in Agro', r.status === 201 && r.json.customer.store === 'agro', `${r.status} ${JSON.stringify(r.json)}`);
   const agroOrders = (await call('agro', 'GET', '/api/account/orders')).json;
-  check('one account works on both shops and sees each shop\'s own orders', Array.isArray(agroOrders) && agroOrders.length === 0 && hillsOrders.length === 1);
+  const agroAddresses = (await call('agro', 'GET', '/api/account/addresses')).json;
+  check('each shop\'s account has its own orders and addresses', Array.isArray(agroOrders) && agroOrders.length === 0 && hillsOrders.length === 1 && Array.isArray(agroAddresses) && agroAddresses.length === 0);
+  r = await call('hills', 'POST', '/api/account/register', { name: 'Test Shopper', email, password: 'another-password' });
+  check('an email registers only once in the same shop', r.status === 422 && /already exists in this shop/.test(r.json.errors && r.json.errors.email), JSON.stringify(r.json));
+  r = await call('hills', 'POST', '/api/account/login', { email, password: 'agro-password' });
+  check('the Agro password does not open the Kurinji Roots account', r.status === 401, r.status);
+  await call('hills', 'POST', '/api/account/login', { email, password: 'shopper-password' });
 
   const adminHills = (await call('admin', 'GET', '/api/admin/orders?filter=all', undefined, HILLS)).json;
   const adminAgro = (await call('admin', 'GET', '/api/admin/orders?filter=all', undefined, AGRO)).json;
@@ -348,12 +359,14 @@ async function run() {
   const stockAfterCancel = (await call('admin', 'GET', `/api/admin/products/${honeyProduct.id}`, undefined, HILLS)).json.stock;
   check('cancelling a paid order puts the stock back', r.status === 200 && r.json.status === 'cancelled' && stockAfterCancel === 20, `${r.json.status} stock ${stockAfterCancel}`);
 
-  r = await call('admin', 'GET', '/api/admin/customers');
+  r = await call('admin', 'GET', '/api/admin/customers', undefined, HILLS);
   const shopper = Array.isArray(r.json) && r.json.find((c) => c.email === email);
-  check('customers list with their figures', r.status === 200 && !!shopper && shopper.order_count === 1 && shopper.city === 'Ooty', JSON.stringify(shopper));
+  check('customers list with their figures', r.status === 200 && !!shopper && shopper.order_count === 1 && shopper.city === 'Ooty' && shopper.store === 'hills', JSON.stringify(shopper));
+  const agroCustomers = (await call('admin', 'GET', '/api/admin/customers', undefined, AGRO)).json;
+  check('each shop lists only its own customers', agroCustomers.filter((c) => c.email === email).length === 1 && agroCustomers.every((c) => c.store === 'agro') && r.json.every((c) => c.store === 'hills'));
   r = await call('admin', 'GET', `/api/admin/customers/${shopper.id}`);
   check('one customer with their orders', r.status === 200 && JSON.stringify(r.json).includes(token));
-  r = await call('admin', 'GET', '/api/admin/customers?page=0&q=ooty');
+  r = await call('admin', 'GET', '/api/admin/customers?page=0&q=ooty', undefined, HILLS);
   check('a customer is found by the town they live in', r.json.total >= 1 && r.json.rows.some((c) => c.id === shopper.id && c.order_count === 1), JSON.stringify(r.json).slice(0, 160));
   r = await call('admin', 'GET', `/api/admin/orders?customer=${shopper.id}&filter=all&page=0`, undefined, AGRO);
   check("a customer's orders in both shops, a page at a time", r.json.total === 1 && r.json.rows[0].token === token, r.json.total);
@@ -528,6 +541,69 @@ async function run() {
   check('admin lists the pickup addresses in Shiprocket', r.status === 200 && Array.isArray(r.json) && !!r.json[0].name && /^\d{6}$/.test(r.json[0].pincode), JSON.stringify(r.json).slice(0, 160));
   r = await call('admin', 'GET', `/api/admin/sellers/${seller.id}`);
   check('admin sees the seller\'s pickup address', r.json.seller ? r.json.seller.pickup_pincode === '641001' : r.json.pickup_pincode === '641001', JSON.stringify(r.json).slice(0, 160));
+  // ---- Pickup points: a seller, or the shop, sends from several places ----
+  r = await call('admin', 'GET', '/api/admin/pickups', undefined, HILLS);
+  const shopMain = r.json[0];
+  check('the shop\'s pickup address became its main pickup point', r.status === 200 && r.json.length === 1 && shopMain.name === 'Main' && shopMain.pincode === '643001' && shopMain.is_default === 1 && shopMain.location === 'Primary', JSON.stringify(r.json));
+  check('a pickup point needs a whole address', (await call('admin', 'POST', '/api/admin/pickups', { name: 'Kumily', pincode: '68', city: 'Kumily', state: 'Kerala' }, HILLS)).status === 422);
+  r = await call('admin', 'POST', '/api/admin/pickups', { name: 'Kumily warehouse', address: 'Spice market road', pincode: '685509', city: 'Kumily', state: 'Kerala', location: 'Kumily' }, HILLS);
+  const kumily = r.json;
+  check('admin adds a second pickup point for the shop', r.status === 201 && kumily.is_default === 0 && kumily.location === 'Kumily'
+    && (await call('admin', 'GET', '/api/admin/settings', undefined, HILLS)).json.pickup_pincode === '643001', JSON.stringify(kumily));
+  r = await call('seller', 'GET', '/api/seller/pickups');
+  check('the seller\'s pickup address became their main pickup point', r.status === 200 && r.json.editable === true && r.json.points.length === 1 && r.json.points[0].pincode === '641001', JSON.stringify(r.json));
+  r = await call('seller', 'POST', '/api/seller/pickups', { name: 'Salem godown', pincode: '636001', city: 'Salem', state: 'Tamil Nadu' });
+  const salem = r.json;
+  check('a seller adds another pickup point', r.status === 201 && salem.seller_id === seller.id && salem.store === null, JSON.stringify(salem));
+  r = await call(HOUSE, 'GET', '/api/seller/pickups');
+  check('the house account sees the shop\'s points, set in the admin panel', r.json.editable === false && r.json.points.some((p) => p.id === kumily.id && p.store === 'hills')
+    && (await call(HOUSE, 'POST', '/api/seller/pickups', { name: 'X', pincode: '600001', city: 'Chennai', state: 'Tamil Nadu' })).status === 403);
+  r = await call(HOUSE, 'POST', '/api/seller/products', { store: 'hills', name: 'Kumily Cardamom', category_id: honey.id, price: '200', stock: '20', weight: '100', tax_rate: '5', pickup_id: String(salem.id) });
+  check('a product cannot ship from someone else\'s pickup point', r.status === 422 && !!r.json.errors.pickup_id, JSON.stringify(r.json));
+  r = await call(HOUSE, 'POST', '/api/seller/products', { store: 'hills', name: 'Kumily Cardamom', category_id: honey.id, price: '200', stock: '20', weight: '100', tax_rate: '5', pickup_id: String(kumily.id) });
+  const kumilyCardamom = r.json;
+  check('a product ships from the pickup point chosen for it', r.status === 201 && kumilyCardamom.pickup_id === kumily.id, JSON.stringify(r.json).slice(0, 200));
+  await call('admin', 'PUT', `/api/admin/products/${kumilyCardamom.id}/approval`, { approval: 'approved' }, HILLS);
+  r = await call('seller', 'PUT', `/api/seller/products/${cardamom.id}`, { store: 'hills', name: 'Seller Cardamom', category_id: honey.id, price: '150', stock: '10', weight: '250', tax_rate: '5', pickup_id: String(salem.id) });
+  check('changing only where a product ships from needs no approval again', r.status === 200 && r.json.pickup_id === salem.id && r.json.approval === 'approved', JSON.stringify(r.json).slice(0, 200));
+  r = await call('hills', 'POST', '/api/cart', { items: [{ id: honeyProduct.id, qty: 1 }, { id: kumilyCardamom.id, qty: 1 }, { id: cardamom.id, qty: 1 }], pincode: '600001' });
+  const three = r.json.delivery;
+  check('a cart travels as one parcel per pickup point, the shop\'s first, each priced for its route', three.parcels.length === 3
+    && three.parcels.map((p) => p.from.pincode).join() === '643001,685509,636001' && three.parcels[1].from.point === 'Kumily warehouse' && three.parcels[2].from.seller_id === seller.id
+    && three.charge === three.parcels.reduce((sum, p) => sum + p.charge, 0), JSON.stringify(three.parcels && three.parcels.map((p) => p.from)).slice(0, 300));
+  // An order of the shop's products from two of its points is shipped as two parcels
+  r = await call('hills', 'POST', '/api/checkout', { address_id: (await call('hills', 'GET', '/api/account/addresses')).json[0].id, items: [{ id: honeyProduct.id, qty: 1 }, { id: kumilyCardamom.id, qty: 1 }] }, { Origin: URLS.hills });
+  const twoPointToken = r.json.token;
+  r = await call('hills', 'POST', `/api/pay/mock/${twoPointToken}`);
+  const twoPoint = r.json;
+  check('each line of an order keeps the pickup point it is sent from', twoPoint.payment_status === 'paid'
+    && twoPoint.items.find((l) => l.product_id === honeyProduct.id).pickup_id === shopMain.id && twoPoint.items.find((l) => l.product_id === kumilyCardamom.id).pickup_id === kumily.id, JSON.stringify(twoPoint.items).slice(0, 240));
+  r = await call('admin', 'GET', `/api/admin/orders/${twoPoint.id}`, undefined, HILLS);
+  check('admin sees the order\'s parcels, one per pickup point', r.json.shipments.length === 2 && r.json.shipments[0].pincode === '643001' && r.json.shipments[1].point === 'Kumily warehouse'
+    && r.json.shipments[1].location === 'Kumily' && r.json.shipments[1].weight === 100, JSON.stringify(r.json.shipments).slice(0, 300));
+  r = await call('admin', 'GET', `/api/admin/orders/${twoPoint.id}/rates`, undefined, HILLS);
+  check('…and its courier rates for each', r.status === 200 && r.json.parcels.length === 2 && r.json.parcels[1].from.pincode === '685509' && !!r.json.parcels[1].card, JSON.stringify(r.json.parcels.map((p) => p.from)).slice(0, 200));
+  r = await call('admin', 'POST', `/api/admin/orders/${twoPoint.id}/shipment`, {}, HILLS);
+  r = await call('admin', 'POST', `/api/admin/orders/${twoPoint.id}/shipment`, { key: `pickup-${kumily.id}` }, HILLS);
+  check('each parcel goes to Shiprocket on its own, the second with -2 after the order number', r.status === 200 && r.json.shipments.every((x) => !!x.shiprocket_shipment_id)
+    && r.json.shipments[1].shiprocket_shipment_id === `${r.json.shipments[0].shiprocket_shipment_id}-2`, JSON.stringify(r.json.shipments || r.json).slice(0, 240));
+  r = await call('admin', 'POST', `/api/admin/orders/${twoPoint.id}/shipment/awb`, {}, HILLS);
+  check('booking the first parcel leaves the order processing', r.status === 200 && !!r.json.shipments[0].awb && !r.json.shipments[1].awb && r.json.status === 'processing', `${r.status} ${r.json.status}`);
+  r = await call('admin', 'POST', `/api/admin/orders/${twoPoint.id}/shipment/awb`, {}, HILLS);
+  check('…and booking the last marks it shipped', r.status === 200 && r.json.shipments.every((x) => !!x.awb) && r.json.status === 'shipped', `${r.status} ${r.json.status}`);
+  const secondAwb = r.json.shipments[1].awb;
+  r = await call('hills', 'GET', `/api/orders/${twoPointToken}`);
+  check('the shopper sees both parcels\' tracking numbers', r.json.shipments.length === 2 && r.json.shipments[1].awb === secondAwb, JSON.stringify(r.json.shipments));
+  check('…and can track each', (await call('hills', 'GET', `/api/orders/${twoPointToken}/track?awb=${secondAwb}`)).status === 200
+    && (await call('hills', 'GET', `/api/orders/${twoPointToken}/track?awb=NOTOURS1`)).status === 404);
+  r = await call('admin', 'DELETE', `/api/admin/pickups/${kumily.id}`, undefined, HILLS);
+  check('deleting a pickup point sends its products from the main one', r.status === 200 && r.json.moved === 1 && (await call('admin', 'GET', `/api/admin/products/${kumilyCardamom.id}`, undefined, HILLS)).json.pickup_id === null, JSON.stringify(r.json));
+  r = await call('seller', 'PUT', `/api/seller/pickups/${salem.id}`, { name: 'Salem godown', pincode: '636001', city: 'Salem', state: 'Tamil Nadu', is_default: true });
+  check('a seller makes another point their main one, which becomes their pickup address', r.status === 200 && r.json.is_default === 1
+    && (await call('seller', 'GET', '/api/seller/me')).json.pickup_pincode === '636001', JSON.stringify(r.json));
+  await call('admin', 'PUT', `/api/admin/orders/${twoPoint.id}/status`, { status: 'cancelled' }, HILLS);
+  await call('admin', 'PUT', `/api/admin/products/${kumilyCardamom.id}/active`, { active: false }, HILLS);
+
   // Back to the fixed fee and without the seller's product, for the checks that follow
   await call('seller', 'DELETE', `/api/seller/products/${cardamom.id}`);
   r = await call('admin', 'PUT', '/api/admin/settings', { ...flatSettings, shipping_fee: (flatSettings.shipping_fee / 100).toFixed(2), free_shipping_over: (flatSettings.free_shipping_over / 100).toFixed(2), delivery_mode: 'flat' }, HILLS);
@@ -603,8 +679,13 @@ async function run() {
   // ---- Courier rates for an order, worked out from its products' weights ----
   const sizedOrderId = r.json.id;
   check('courier rates for an order that does not exist', (await call('admin', 'GET', '/api/admin/orders/999999/rates', undefined, HILLS)).status === 404);
+  // Without any pickup point (the shop's are deleted; its address in the settings goes with them)
+  const removeShopPoints = async () => {
+    for (const point of (await call('admin', 'GET', '/api/admin/pickups', undefined, HILLS)).json) await call('admin', 'DELETE', `/api/admin/pickups/${point.id}`, undefined, HILLS);
+  };
+  await removeShopPoints();
   r = await call('admin', 'GET', `/api/admin/orders/${sizedOrderId}/rates`, undefined, HILLS);
-  check("without the shop's pickup PIN code, an order's courier rates say what to add", r.status === 200 && r.json.parcels.length === 1 && /pickup PIN code/.test(r.json.parcels[0].error || ''), JSON.stringify(r.json).slice(0, 200));
+  check("without a pickup point, an order's courier rates say what to add", r.status === 200 && r.json.parcels.length === 1 && /pickup point/.test(r.json.parcels[0].error || ''), JSON.stringify(r.json).slice(0, 200));
   const beforeRates = (await call('admin', 'GET', '/api/admin/settings', undefined, HILLS)).json;
   const ratesMoney = { shipping_fee: (beforeRates.shipping_fee / 100).toFixed(2), free_shipping_over: (beforeRates.free_shipping_over / 100).toFixed(2) };
   await call('admin', 'PUT', '/api/admin/settings', { ...beforeRates, ...ratesMoney, delivery_mode: 'flat', pickup_pincode: '643001', pickup_location: 'Primary', pickup_city: 'Ooty', pickup_state: 'Tamil Nadu', default_weight: '500' }, HILLS);
@@ -617,6 +698,7 @@ async function run() {
     && rateParcel.value === 28000 - 2800 && rateParcel.card.weight.applicable === 1000 && rateParcel.card.couriers.length === 3 && r.json.charged === 6000,
   JSON.stringify(rateParcel && rateParcel.card && { value: rateParcel.value, applicable: rateParcel.card.weight.applicable, couriers: rateParcel.card.couriers.length, charged: r.json.charged }));
   await call('admin', 'PUT', '/api/admin/settings', { ...beforeRates, ...ratesMoney }, HILLS);
+  await removeShopPoints();
   check('the shop\'s pickup address is put back as it was', (await call('admin', 'GET', '/api/admin/settings', undefined, HILLS)).json.pickup_pincode === beforeRates.pickup_pincode);
   r = await call('admin', 'GET', `/api/admin/products/${sized.id}`, undefined, HILLS);
   const sizesAfter = Object.fromEntries((r.json.variants || []).map((s) => [s.label, s.stock]));

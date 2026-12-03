@@ -25,6 +25,10 @@ module.exports = async function bootstrap() {
     await Setting.set('store_emptied', '1');
   }
 
+  // Each shop has its own customers (customerModel): an account from before then gets its shop
+  const placed = await require('../models/customerModel').giveEachAShop();
+  if (placed) console.log(`Customers: ${placed} account(s) from before each shop had its own customers given their shop`);
+
   // The admin account named in .env is created if it does not exist yet, except the one the fresh
   // start replaced (its email is kept as `admin_replaced`). An account that already exists is left
   // alone, so a password changed in the admin panel is never reset.
@@ -167,6 +171,11 @@ module.exports = async function bootstrap() {
       console.log('Seller panel: house account made for the shop’s own products, signing in as ' + login.email);
     }
   }
+
+  // Pickup points (pickupModel): each shop's pickup address and each seller's from before become
+  // their "Main" point. Makes nothing once every address has one.
+  const points = await require('../models/pickupModel').fromSingleAddresses();
+  if (points) console.log(`Pickup points: ${points} made from the pickup addresses set before`);
 
   // Every product has a SKU and a barcode. Products from before they were asked for, and the
   // samples above, get theirs made here (productModel). Products that have them are not touched.

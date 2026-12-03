@@ -1,16 +1,18 @@
-// Customer accounts. One account works in both shops.
+// Customer accounts. Each shop has its own (`store`: agro or hills), with its own address book,
+// orders, reviews and support requests: someone who shops in both has an account in each, which
+// may use the same email. (Until 3 Dec 2026 one account worked in both.)
 const { col, nextId, now, dayBefore, PUBLIC } = require('../config/db');
 const { containing } = require('../utils/helpers');
-const { matchWords, numberOf, pageOf } = require('../utils/listQuery');
+const { allOf, matchWords, numberOf, pageOf } = require('../utils/listQuery');
 
 const C = () => col('customers');
 
 const findById = (id) => C().findOne({ id }, PUBLIC);
-const findByEmail = (email) => C().findOne({ email }, PUBLIC);
+const findByEmail = (email, store) => C().findOne({ email, store }, PUBLIC);
 
-async function create({ name, email, passwordHash }) {
+async function create({ name, email, passwordHash, store }) {
   const id = await nextId('customers');
-  await C().insertOne({ id, name, email, password_hash: passwordHash, phone: '', created_at: now() });
+  await C().insertOne({ id, store, name, email, password_hash: passwordHash, phone: '', created_at: now() });
   return findById(id);
 }
 
@@ -27,7 +29,7 @@ async function setPassword(id, passwordHash) {
 // ---- Admin ----
 
 // Each customer with `city` (of their default delivery address), how many orders they placed
-// (in either shop) and what they have spent on paid orders that were not cancelled
+// (in their shop) and what they have spent on paid orders that were not cancelled
 async function withFigures(customers) {
   if (!customers.length) return [];
   const ids = customers.map((c) => c.id);
@@ -44,26 +46,27 @@ async function withFigures(customers) {
     } },
   ]).toArray();
   const byCustomer = new Map(figures.map((f) => [f._id, f]));
-  return customers.map(({ id, name, email, phone, created_at: createdAt }) => ({
-    id, name, email, phone, created_at: createdAt, city: city.get(id) ?? null,
+  return customers.map(({ id, store, name, email, phone, created_at: createdAt }) => ({
+    id, store, name, email, phone, created_at: createdAt, city: city.get(id) ?? null,
     order_count: byCustomer.get(id)?.order_count || 0, total_spent: byCustomer.get(id)?.total_spent || 0,
   }));
 }
 
-const count = () => C().countDocuments();
-// Customers who registered in the last `days` days
-const countNew = (days) => C().countDocuments({ created_at: { $gt: `${dayBefore(days)} 23:59:59` } });
+// One shop's customers
+const count = (store) => C().countDocuments({ store });
+// One shop's customers who registered in the last `days` days
+const countNew = (days, store) => C().countDocuments({ store, created_at: { $gt: `${dayBefore(days)} 23:59:59` } });
 
-const listForAdmin = async () => withFigures(await C().find({}, PUBLIC).sort({ id: -1 }).limit(1000).toArray());
+const listForAdmin = async (store) => withFigures(await C().find({ store }, PUBLIC).sort({ id: -1 }).limit(1000).toArray());
 
-// The admin's customer list, found by name, email, phone or the town of one of their
+// One shop's customer list for the admin, found by name, email, phone or the town of one of their
 // addresses (`list`: see utils/listQuery.js), newest first, with their figures
-async function search(list) {
+async function search(list, store) {
   const where = await matchWords(list.q, ['name', 'email', 'phone'], async (word) => {
     const living = await col('addresses').distinct('customer_id', { $or: [{ city: containing(word) }, { state: containing(word) }, { pincode: containing(word) }] });
     return [...(living.length ? [{ id: { $in: living } }] : []), ...(numberOf(word) !== null ? [{ id: numberOf(word) }] : [])];
   });
-  return pageOf(C(), { where, project: { password_hash: 0 }, list, shape: withFigures });
+  return pageOf(C(), { where: allOf({ store }, where), project: { password_hash: 0 }, list, shape: withFigures });
 }
 async function findForAdmin(id) {
   const customer = await findById(id);
@@ -71,6 +74,17 @@ async function findForAdmin(id) {
 }
 
 // The fields that are safe to send to the browser
-const toPublic = ({ id, name, email, phone }) => ({ id, name, email, phone });
+const toPublic = ({ id, store, name, email, phone }) => ({ id, store, name, email, phone });
 
-module.exports = { findById, findByEmail, create, updateProfile, setPassword, count, countNew, listForAdmin, search, findForAdmin, toPublic };
+// Accounts from before each shop had its own customers belong to the shop they ordered in last,
+// else to Agro, the first shop. Runs at every start; finds nothing once all have a shop.
+async function giveEachAShop() {
+  const without = await C().find({ store: { $exists: false } }, { projection: { id: 1 } }).toArray();
+  for (const { id } of without) {
+    const [last] = await col('orders').find({ customer_id: id }, { projection: { store: 1 } }).sort({ id: -1 }).limit(1).toArray();
+    await C().updateOne({ id }, { $set: { store: (last && last.store) || 'agro' } });
+  }
+  return without.length;
+}
+
+module.exports = { findById, findByEmail, create, updateProfile, setPassword, count, countNew, listForAdmin, search, findForAdmin, toPublic, giveEachAShop };

@@ -25,7 +25,8 @@ const INDEXES = {
   categories: [[{ id: 1 }, { unique: true }], [{ slug: 1 }, { unique: true }], [{ store: 1, sort: 1 }]],
   products: [[{ id: 1 }, { unique: true }], [{ slug: 1 }, { unique: true }], [{ store: 1 }], [{ category_id: 1 }], [{ seller_id: 1 }]],
   orders: [[{ id: 1 }, { unique: true }], [{ token: 1 }, { unique: true }], [{ store: 1, payment_status: 1 }], [{ customer_id: 1 }], [{ 'items.seller_id': 1 }]],
-  customers: [[{ id: 1 }, { unique: true }], [{ email: 1 }, { unique: true }]],
+  // Each shop has its own customers (asked for on 3 Dec 2026): an email is unique within a shop
+  customers: [[{ id: 1 }, { unique: true }], [{ store: 1, email: 1 }, { unique: true }]],
   addresses: [[{ id: 1 }, { unique: true }], [{ customer_id: 1 }]],
   admins: [[{ id: 1 }, { unique: true }], [{ email: 1 }, { unique: true }]],
   sellers: [[{ id: 1 }, { unique: true }], [{ email: 1 }, { unique: true }]],
@@ -35,7 +36,12 @@ const INDEXES = {
   coupons: [[{ id: 1 }, { unique: true }], [{ code: 1 }, { unique: true }]],
   // One review per customer per product
   reviews: [[{ id: 1 }, { unique: true }], [{ product_id: 1, customer_id: 1 }, { unique: true }], [{ product_id: 1, status: 1, created_at: -1 }], [{ store: 1, created_at: -1 }], [{ store: 1, status: 1, created_at: -1 }]],
+  // Where parcels are picked up from: the shop's own places (per shop) and each seller's
+  pickups: [[{ id: 1 }, { unique: true }], [{ seller_id: 1, store: 1 }]],
 };
+
+// Indexes from before that would now be wrong: one account per email across both shops
+const DROPPED = { customers: ['email_1'] };
 
 // Connects once, at start-up (server.js), and prepares the collections
 async function connect(uri = process.env.MONGODB_URI) {
@@ -47,6 +53,10 @@ async function connect(uri = process.env.MONGODB_URI) {
   database = client.db(process.env.MONGODB_DB || (named && named !== 'test' ? named : 'kurinjiroots'));
   for (const [name, indexes] of Object.entries(INDEXES)) {
     for (const [keys, options] of indexes) await database.collection(name).createIndex(keys, options || {});
+  }
+  for (const [name, indexes] of Object.entries(DROPPED)) {
+    const have = (await database.collection(name).indexes()).map((index) => index.name);
+    for (const index of indexes) if (have.includes(index)) await database.collection(name).dropIndex(index);
   }
   return database;
 }

@@ -328,6 +328,8 @@ async function create(values, photos) {
     id, slug, ...Object.fromEntries(FIELDS.map((field) => [field, v[field] ?? null])),
     ...Object.fromEntries(TEXT_FIELDS.map((field) => [field, v[field] || ''])),
     seller_id: v.seller_id || null, approval: v.approval || 'approved', approval_note: '', weight: v.weight ?? null,
+    // The pickup point it ships from (pickupModel); null for its owner's main one
+    pickup_id: v.pickup_id ?? null,
     variants: v.variants, rating: null, rating_count: 0,
     store: v.store || 'agro', images: photos, image: photos[0] || null, created_at: now(),
   });
@@ -341,6 +343,8 @@ async function update(id, values, photos) {
   const set = { ...Object.fromEntries(FIELDS.map((field) => [field, v[field] ?? null])), weight: v.weight ?? null, variants: v.variants, images: photos, image: photos[0] || null, updated_at: now() };
   for (const field of TEXT_FIELDS) set[field] = v[field] || '';
   if (v.store) set.store = v.store;
+  // Only a form that chose a pickup point changes it
+  if (v.pickup_id !== undefined) set.pickup_id = v.pickup_id;
   await P().updateOne({ id }, { $set: set });
   return findById(id);
 }

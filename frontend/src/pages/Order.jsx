@@ -114,7 +114,12 @@ export default function Order() {
         <OrderItems order={order} />
         <Parcels parcels={order.parcels} />
 
-        {order.awb && <Box sx={{ mt: 2.5 }}><Tracking order={order} load={() => orderService.trackOrder(order.token)} /></Box>}
+        {/* One tracking number per parcel: an order sent from several places travels in several */}
+        {(order.shipments?.length ? order.shipments : order.awb ? [{ awb: order.awb, courier: order.courier }] : []).map((shipment, index, all) => (
+          <Box key={shipment.awb} sx={{ mt: index ? 1.5 : 2.5 }}>
+            <Tracking order={shipment} note={all.length > 1 ? `Parcel ${index + 1} of ${all.length}` : undefined} load={() => orderService.trackOrder(order.token, shipment.awb)} />
+          </Box>
+        ))}
 
         {/* The invoice comes with the parcel: it is there from the moment the order is shipped */}
         {paid && !cancelled && (

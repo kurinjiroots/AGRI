@@ -3,9 +3,9 @@ const Address = require('../../models/addressModel');
 const Order = require('../../models/orderModel');
 const { readList } = require('../../utils/listQuery');
 
-// Every customer (they shop in both shops). ?q searches them; with ?page (and ?limit) the
+// The customers of the shop being managed (req.store). ?q searches them; with ?page (and ?limit) the
 // answer is one page: { rows, total, all, page, limit }.
-exports.list = async (req, res) => res.json(await Customer.search(readList(req.query)));
+exports.list = async (req, res) => res.json(await Customer.search(readList(req.query), req.store));
 
 // The customer with their address book and every order they have placed
 exports.show = async (req, res) => {

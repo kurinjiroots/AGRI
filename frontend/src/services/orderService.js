@@ -9,5 +9,5 @@ export const getOrder = (token) => get(orderPath(token));
 export const payOrder = (token) => post(`${orderPath(token)}/pay`);
 // Test payments only
 export const mockPay = (token) => post(`/pay/mock/${encodeURIComponent(token)}`);
-// Where the parcel is: { status, url, events }
-export const trackOrder = (token) => get(`${orderPath(token)}/track`);
+// Where the parcel is: { status, url, events }. `awb` picks one parcel of an order sent in several.
+export const trackOrder = (token, awb) => get(`${orderPath(token)}/track${awb ? `?awb=${encodeURIComponent(awb)}` : ''}`);

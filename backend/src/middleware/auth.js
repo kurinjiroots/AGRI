@@ -18,10 +18,12 @@ async function requireSeller(req, res, next) {
   next();
 }
 
-// Sets req.customer to the signed-in customer, or leaves it undefined for guests
+// Sets req.customer to the signed-in customer, or leaves it undefined for guests. An account is
+// only signed in to its own shop: another shop's account counts as no one.
 async function loadCustomer(req, res, next) {
   const id = req.session.customerId;
-  req.customer = id ? await Customer.findById(id) : undefined;
+  const customer = id ? await Customer.findById(id) : undefined;
+  req.customer = customer && customer.store === req.store ? customer : undefined;
   next();
 }
 

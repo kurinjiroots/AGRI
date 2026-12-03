@@ -25,6 +25,7 @@ import { OrderTable } from './Orders.jsx';
 import { BackLink } from './Products.jsx';
 import { AdminEmpty, NoMatches, Pager, TableToolbar, useServerTable } from './tableTools.jsx';
 import { brand } from '../brand.js';
+import { currentStore, storeLabel } from '../site.js';
 
 const initial = (name) => name.trim().charAt(0).toUpperCase();
 const dash = <Typography component="span" color="text.secondary">—</Typography>;
@@ -38,10 +39,11 @@ export function CustomerList() {
 
   return (
     <>
-      <PageHeader title="Customers" subtitle={customers ? `${table.all} registered` : undefined} />
+      {/* Each shop has its own customers: these are the ones of the shop chosen at the top */}
+      <PageHeader title="Customers" subtitle={customers ? `${table.all} registered in ${storeLabel(currentStore())}` : undefined} />
       {error && <ErrorAlert>{error.message}</ErrorAlert>}
       {!customers && !error && <Loading />}
-      {customers && table.all === 0 && <AdminEmpty title="No customers yet" text="Customers appear here when they create an account in the store." />}
+      {customers && table.all === 0 && <AdminEmpty title="No customers yet" text={`Customers appear here when they create an account in ${storeLabel(currentStore())}. Each shop has its own customers.`} />}
       {customers && table.all > 0 && (
         <TablePanel>
           <TableToolbar {...table.search} placeholder="Search by name, email, phone, town or PIN code…" />
@@ -85,7 +87,7 @@ export function CustomerDetail() {
   const { id } = useParams();
   const money = useMoney();
   const { data: customer, error } = useLoad(fetchCustomer, (state) => state.adminCustomers.detail, id);
-  // Their orders in both shops, searched and paged by the server
+  // Their orders (in their own shop), searched and paged by the server
   const orderTable = useServerTable(adminService.listOrders, { filters: { filter: 'all', customer: id } });
 
   if (error) return <ErrorAlert>{error.message}</ErrorAlert>;

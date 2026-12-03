@@ -38,15 +38,23 @@ export const setOrderStatus = (id, status) => put(`/admin/orders/${id}/status`, 
 export const verifyOrderPayment = (id) => post(`/admin/orders/${id}/verify`);
 
 // Shipment with Shiprocket: enter the order there, then book a courier (which gives the tracking number)
-export const createShipment = (id) => post(`/admin/orders/${id}/shipment`);
-export const assignAwb = (id) => post(`/admin/orders/${id}/shipment/awb`);
-export const trackShipment = (id) => get(`/admin/orders/${id}/shipment/track`);
+// An order with products from several pickup points travels as one parcel per point (the order's
+// `shipments`): `key` names the parcel.
+export const createShipment = (id, key) => post(`/admin/orders/${id}/shipment`, { key });
+export const assignAwb = (id, key) => post(`/admin/orders/${id}/shipment/awb`, { key });
+export const trackShipment = (id, awb) => get(`/admin/orders/${id}/shipment/track${queryOf({ awb })}`);
 // What each courier would charge to send the order: one rate card per parcel (place it is sent from)
 export const orderRates = (id) => get(`/admin/orders/${id}/rates`);
 // { ok, message }: is Shiprocket set up and does its login work?
 export const getShippingStatus = () => get('/admin/shipping/status');
 // The pickup addresses saved in the Shiprocket account: [{ name, pincode, city, state, address }]
 export const getPickupLocations = () => get('/admin/shipping/pickups');
+// Pickup points: the shop's in the shop being managed, or with `seller` (an id) that seller's.
+// values: { name, address, pincode, city, state, location (the shop's: its name in Shiprocket), is_default }
+export const listPickups = (seller) => get(`/admin/pickups${queryOf({ seller })}`);
+export const savePickup = (id, values, seller) => (id ? put : post)(`/admin/pickups${id ? `/${id}` : ''}${queryOf({ seller })}`, values);
+// Answers { ok, moved }: how many products now ship from the main point
+export const removePickup = (id, seller) => del(`/admin/pickups/${id}${queryOf({ seller })}`);
 // What Shiprocket charges for one parcel: { serviceable, charge, courier, etd, days, options }
 export const getShippingRate = (params) => get(`/admin/shipping/rate${queryOf(params)}`);
 // The rate calculator: { from, to, weight (kg), length, breadth, height (cm), cod: '1'|'0', value (rupees) }.

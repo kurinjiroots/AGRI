@@ -29,12 +29,12 @@ import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import Inventory2OutlinedIcon from '@mui/icons-material/Inventory2Outlined';
 import LocalShippingOutlinedIcon from '@mui/icons-material/LocalShippingOutlined';
 import LogoutIcon from '@mui/icons-material/Logout';
-import PlaceOutlinedIcon from '@mui/icons-material/PlaceOutlined';
 import PaymentsOutlinedIcon from '@mui/icons-material/PaymentsOutlined';
 import ReceiptLongOutlinedIcon from '@mui/icons-material/ReceiptLongOutlined';
 import SavingsOutlinedIcon from '@mui/icons-material/SavingsOutlined';
 import ScheduleOutlinedIcon from '@mui/icons-material/ScheduleOutlined';
 import { LogoMark } from '../components/Logo.jsx';
+import PickupPoints from '../components/PickupPoints.jsx';
 import SpaceDashboardOutlinedIcon from '@mui/icons-material/SpaceDashboardOutlined';
 import { useLoad } from '../hooks.js';
 import {
@@ -42,7 +42,7 @@ import {
   saveSellerProduct, sellerLogin, sellerLogout, setSellerOrderStatus,
 } from '../slices/sellerSlice.js';
 import { confirmAction, notifyError, notifySuccess } from '../utils/alerts.js';
-import { discountOf, formatDate, formatMoney, placeOf, STATUS_LABELS } from '../utils/format.js';
+import { discountOf, formatDate, formatMoney, STATUS_LABELS } from '../utils/format.js';
 import { ProductImage } from '../components/ProductCard.jsx';
 import { Enter } from '../components/motion.jsx';
 import { ErrorAlert, Loading, PageHeader, Panel, StatusChip, TablePanel } from '../components/ui.jsx';
@@ -134,59 +134,19 @@ function Login() {
 
 // ---- Dashboard ----
 
-// Where couriers collect the seller's parcels. Delivery for shoppers is worked out from this PIN
-// code to theirs, so a seller without one is asked for it first.
-function PickupAddress({ seller }) {
-  const dispatch = useDispatch();
-  const missing = !/^\d{6}$/.test(seller.pickup_pincode || '');
-  const [open, setOpen] = useState(missing);
-  const [form, setForm] = useState({ pickup_pincode: seller.pickup_pincode || '', pickup_city: seller.pickup_city || '', pickup_state: seller.pickup_state || '' });
-  const [errors, setErrors] = useState({});
-  const [busy, setBusy] = useState(false);
-  const update = (event) => { setForm({ ...form, [event.target.name]: event.target.value }); setErrors({ ...errors, [event.target.name]: undefined }); };
+// Where couriers collect the seller's parcels: one or more pickup points, the main one first.
+// Delivery for shoppers is worked out from the point each product ships from to their PIN code.
+const SELLER_PICKUPS = {
+  list: async () => (await sellerService.listPickups()).points,
+  save: sellerService.savePickup,
+  remove: sellerService.removePickup,
+};
 
-  async function save(event) {
-    event.preventDefault();
-    setBusy(true);
-    try {
-      await sellerService.setPickup(form);
-      await dispatch(fetchSeller());
-      notifySuccess('Pickup address saved');
-      setOpen(false);
-    } catch (err) {
-      setErrors(err.data?.errors || {});
-      if (!err.data?.errors) notifyError(err.message);
-    }
-    setBusy(false);
-  }
-
+function SellerPickups() {
   return (
-    <Panel data-seller-pickup={missing ? 'missing' : 'set'} sx={{ mb: 2.5, ...(missing ? { borderColor: 'warning.main' } : {}) }}>
-      <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', rowGap: 1 }}>
-        <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', minWidth: 0 }}>
-          <PlaceOutlinedIcon color={missing ? 'warning' : 'primary'} />
-          <Box sx={{ minWidth: 0 }}>
-            <Typography sx={{ fontWeight: 600 }}>{missing ? 'Add your pickup address' : `Parcels are picked up from ${placeOf({ city: seller.pickup_city, state: seller.pickup_state, pincode: seller.pickup_pincode })}`}</Typography>
-            <Typography variant="body2" color="text.secondary">
-              {missing ? 'Shoppers see delivery charges and times worked out from your PIN code. Until you add it, they are worked out from the store\'s address.'
-                : 'Shoppers see delivery charges and times worked out from this PIN code to theirs.'}
-            </Typography>
-          </Box>
-        </Stack>
-        {!open && <Button variant="outlined" size="small" onClick={() => setOpen(true)}>Change</Button>}
-      </Stack>
-      {open && (
-        <Box component="form" onSubmit={save} noValidate sx={{ mt: 2, display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: '160px 1fr 1fr auto' }, alignItems: 'start' }}>
-          <TextField name="pickup_pincode" label="PIN code" value={form.pickup_pincode} onChange={update} error={!!errors.pickup_pincode} helperText={errors.pickup_pincode}
-            slotProps={{ htmlInput: { inputMode: 'numeric', maxLength: 6 } }} />
-          <TextField name="pickup_city" label="Town or city" value={form.pickup_city} onChange={update} error={!!errors.pickup_city} helperText={errors.pickup_city} />
-          <TextField name="pickup_state" label="State" value={form.pickup_state} onChange={update} error={!!errors.pickup_state} helperText={errors.pickup_state} />
-          <Stack direction="row" spacing={1} sx={{ pt: 1 }}>
-            <Button type="submit" variant="contained" disabled={busy}>Save</Button>
-            {!missing && <Button onClick={() => setOpen(false)}>Cancel</Button>}
-          </Stack>
-        </Box>
-      )}
+    <Panel sx={{ mb: 2.5 }} data-seller-pickups>
+      <PickupPoints api={SELLER_PICKUPS}
+        intro="Where couriers collect your parcels. Each product ships from your main point unless you choose another on its page. An order with products from more than one of your points travels as one parcel from each, and shoppers see delivery worked out from there." />
     </Panel>
   );
 }
@@ -223,7 +183,7 @@ function Dashboard() {
       <PageHeader title={`Hello, ${seller.name}`} subtitle="Here is how your shop is doing." action={(
         <Button component={RouterLink} to="/products/new" variant="contained" startIcon={<AddIcon />}>Add product</Button>
       )} />
-      <PickupAddress seller={seller} />
+      <SellerPickups />
       {data.products === 0 && <Alert severity="info" sx={{ mb: 2.5 }}>Add your first product to start selling. The store checks each product before it shows to shoppers.</Alert>}
       <Box sx={{ display: 'grid', gap: 2.5, mb: 3, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(4, minmax(0, 1fr))' } }}>
         <StatCard icon={<LocalShippingOutlinedIcon />} label="Orders to ship" value={data.toShip} to="/orders" />
@@ -399,7 +359,13 @@ function OrderCard({ order, onChanged }) {
           <Typography sx={{ fontWeight: 700, fontSize: '.78rem', letterSpacing: '.08em', textTransform: 'uppercase', color: 'text.secondary', mb: 0.5 }}>Your items</Typography>
           {order.items.map((item) => (
             <Stack key={item.id} direction="row" spacing={2} sx={{ justifyContent: 'space-between', py: 1, borderBottom: 1, borderColor: 'divider' }}>
-              <span>{item.quantity} × {item.name}{item.unit && <Typography component="span" color="text.secondary"> ({item.unit})</Typography>}</span>
+              <span>
+                {item.quantity} × {item.name}{item.unit && <Typography component="span" color="text.secondary"> ({item.unit})</Typography>}
+                {/* Items sent from different pickup points go in separate parcels */}
+                {new Set(order.items.map((x) => x.pickup_name || '')).size > 1 && item.pickup_name && (
+                  <Typography variant="body2" color="text.secondary" data-item-pickup>Send from {item.pickup_name}</Typography>
+                )}
+              </span>
               <Box component="span" sx={{ whiteSpace: 'nowrap' }}>{money(item.price * item.quantity)}</Box>
             </Stack>
           ))}

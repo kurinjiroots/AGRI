@@ -224,9 +224,10 @@ export function CartPincode({ delivery }) {
   );
 }
 
-// On an order: the courier, the tracking number and, on request, where the parcel is.
+// On an order: the courier, the tracking number and, on request, where the parcel is. `order` is
+// the order, or one parcel of it ({ awb, courier }); `note` says which parcel it is.
 // `load()` fetches the tracking; it is the customer's or the admin's call.
-export function Tracking({ order, load }) {
+export function Tracking({ order, load, note }) {
   const [state, setState] = useState(null); // null, 'loading', { status, url, events } or { error }
 
   async function open() {
@@ -247,7 +248,7 @@ export function Tracking({ order, load }) {
           <LocalShippingOutlinedIcon sx={{ color: 'info.main' }} />
           <Box sx={{ minWidth: 0 }}>
             <Typography sx={{ fontWeight: 600 }}>{order.courier || 'Courier'} · {order.awb}</Typography>
-            <Typography variant="body2" color="text.secondary">{shown ? shown.status : 'Tracking number for your parcel'}</Typography>
+            <Typography variant="body2" color="text.secondary">{shown ? shown.status : note || 'Tracking number for your parcel'}</Typography>
           </Box>
         </Stack>
         <Stack direction="row" spacing={1}>

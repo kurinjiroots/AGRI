@@ -8,6 +8,12 @@ export const logout = () => post('/seller/logout');
 export const changePassword = (current, next) => put('/seller/password', { current, next });
 // Where the seller's parcels are picked up from: { pickup_pincode, pickup_city, pickup_state }
 export const setPickup = (pickup) => put('/seller/pickup', pickup);
+// Every place the seller's parcels are picked up from: { points, editable }. The house account gets
+// the shop's points in both shops, which are set in the admin panel (editable: false).
+export const listPickups = () => get('/seller/pickups');
+// values: { name, address, pincode, city, state, is_default }
+export const savePickup = (id, values) => (id ? put(`/seller/pickups/${id}`, values) : post('/seller/pickups', values));
+export const removePickup = (id) => del(`/seller/pickups/${id}`);
 
 export const getDashboard = () => get('/seller/dashboard');
 

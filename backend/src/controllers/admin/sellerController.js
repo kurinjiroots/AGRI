@@ -4,6 +4,7 @@ const bcrypt = require('bcryptjs');
 const Seller = require('../../models/sellerModel');
 const Product = require('../../models/productModel');
 const Setting = require('../../models/settingModel');
+const Pickup = require('../../models/pickupModel');
 const { text, toMinor, EMAIL } = require('../../utils/helpers');
 const { readList } = require('../../utils/listQuery');
 const { isGstin, isFssai } = require('../../services/invoiceService');
@@ -54,7 +55,17 @@ const detail = async (seller) => ({
   commission: seller.commission_rate === null ? (await Setting.all()).commission_rate : seller.commission_rate,
   // The house account's products are the shop's own (see sellerModel)
   products: await Product.search({ owner: Seller.ownerOf(seller) }, readList({})),
+  // Where their parcels are picked up from (the house account's are the shop's, under Settings)
+  pickups: seller.house ? [] : await Pickup.list(Pickup.sellerOf(seller.id)),
 });
+
+// The pickup address in the seller form is the seller's main pickup point (pickupModel): saved as
+// that point, or, left empty, the main point they have stays
+async function keepMainPickup(seller, values) {
+  if (seller.house) return;
+  if (Pickup.PINCODE.test(values.pickup_pincode || '')) await Pickup.setMainFromFields(Pickup.sellerOf(seller.id), values);
+  else await Pickup.mirror(Pickup.sellerOf(seller.id));
+}
 
 // Every seller, with the store's usual commission and how many are waiting for approval.
 // ?q searches them; with ?page (and ?limit) `sellers` is one page: { rows, total, all, page, limit }.
@@ -71,7 +82,9 @@ exports.show = async (req, res) => {
 exports.create = async (req, res) => {
   const { values, errors, password } = await readSeller(req.body || {}, null);
   if (Object.keys(errors).length) return res.status(422).json({ error: 'Please check the form', errors });
-  res.status(201).json(Seller.toPublic(await Seller.create(values, bcrypt.hashSync(password, 12))));
+  const seller = await Seller.create(values, bcrypt.hashSync(password, 12));
+  await keepMainPickup(seller, values);
+  res.status(201).json(Seller.toPublic(await Seller.findById(seller.id)));
 };
 
 exports.update = async (req, res) => {
@@ -80,6 +93,7 @@ exports.update = async (req, res) => {
   const { values, errors, password } = await readSeller(req.body || {}, seller);
   if (Object.keys(errors).length) return res.status(422).json({ error: 'Please check the form', errors });
   await Seller.update(seller.id, values);
+  await keepMainPickup(seller, values);
   if (password) await Seller.setPassword(seller.id, bcrypt.hashSync(password, 12));
   res.json(await detail(await Seller.findById(seller.id)));
 };
