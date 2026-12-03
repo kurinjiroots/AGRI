@@ -6,6 +6,7 @@ import Chip from '@mui/material/Chip';
 import IconButton from '@mui/material/IconButton';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
+import Switch from '@mui/material/Switch';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
@@ -15,11 +16,10 @@ import TextField from '@mui/material/TextField';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import AddIcon from '@mui/icons-material/Add';
-import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import SubdirectoryArrowRightIcon from '@mui/icons-material/SubdirectoryArrowRight';
 import { useLoad } from '../hooks.js';
-import { createCategory, deleteCategory, fetchAdminCategories, renameCategory } from '../slices/adminCategorySlice.js';
+import { createCategory, fetchAdminCategories, renameCategory, setCategoryActive } from '../slices/adminCategorySlice.js';
 import { categoryTree, flatCategories } from '../utils/format.js';
 import { ErrorAlert, Loading, PageHeader, Panel, TablePanel } from '../components/ui.jsx';
 import { confirmAction, notifySuccess } from '../utils/alerts.js';
@@ -73,14 +73,18 @@ export default function Categories() {
     if (await run(renameCategory({ id: editing.id, name: editing.name }))) setEditing(null);
   }
 
-  async function remove(category) {
-    const { inside, total_products: products } = category;
-    const parts = [];
-    if (inside) parts.push(`The ${inside} categor${inside === 1 ? 'y' : 'ies'} inside it will be deleted too.`);
-    if (products) parts.push(`${products} product(s) will be kept without a category.`);
-    if (!parts.length) parts.push('This cannot be undone.');
-    if (!(await confirmAction({ title: `Delete "${category.name}"?`, text: parts.join(' ') }))) return;
-    if (await run(deleteCategory(category.id))) notifySuccess('Category deleted');
+// Categories are never deleted. Switched off, a category, everything inside it and the products
+  // filed in them leave the shop until it is switched on again.
+  async function switchOn(category, on) {
+    if (!on) {
+      const { inside, total_products: products } = category;
+      const parts = [];
+      if (inside) parts.push(`the ${inside} categor${inside === 1 ? 'y' : 'ies'} inside it`);
+      if (products) parts.push(`${products} product${products === 1 ? '' : 's'}`);
+      const text = `Shoppers will no longer see it${parts.length ? `, ${parts.join(' or its ')}` : ''}. Nothing is deleted: switch it on again to bring it all back.`;
+      if (!(await confirmAction({ title: `Switch off "${category.name}"?`, text, confirmText: 'Switch off' }))) return;
+    }
+    if (await run(setCategoryActive({ id: category.id, active: on }))) notifySuccess(on ? `"${category.name}" is back in the shop` : `"${category.name}" is switched off`);
   }
 
   // Choose where the next one goes, and bring the form into view
@@ -92,7 +96,7 @@ export default function Categories() {
 
   return (
     <>
-      <PageHeader title="Categories" subtitle="Three levels: a category, the groups inside it, and the sub-categories inside a group. These build the store's menu." />
+      <PageHeader title="Categories" subtitle="Three levels: a category, the groups inside it, and the sub-categories inside a group. These build the store's menu. Categories are never deleted: switch one off to take it and its products out of the shop." />
       {(error || table.error || actionError) && <ErrorAlert>{error?.message || table.error?.message || actionError}</ErrorAlert>}
 
       <Panel component="form" onSubmit={add} sx={{ mb: 2.5 }} data-category-form>
@@ -118,15 +122,16 @@ export default function Categories() {
           {table.total === 0 && <NoMatches onClear={() => table.setQuery('')} />}
           <Table sx={{ display: table.total === 0 ? 'none' : 'table' }}>
             <TableHead>
-              <TableRow><TableCell>Name</TableCell><TableCell>Level</TableCell><TableCell align="right">Products</TableCell><TableCell /></TableRow>
+              <TableRow><TableCell>Name</TableCell><TableCell>Level</TableCell><TableCell align="right">Products</TableCell><TableCell>In the shop</TableCell><TableCell /></TableRow>
             </TableHead>
             <TableBody>
               {table.rows.map((c) => {
                 const level = LEVELS[c.depth];
                 // Products filed here and in everything inside it
                 const total = c.total_products;
+                const on = c.active !== 0 && c.active !== false;
                 return (
-                  <TableRow key={c.id} hover data-category-row={c.name} data-depth={c.depth}>
+                  <TableRow key={c.id} hover data-category-row={c.name} data-depth={c.depth} data-active={on ? 1 : 0} sx={{ opacity: on && !c.off_above ? 1 : 0.72 }}>
                     <TableCell sx={{ pl: 2 + c.depth * 3.5 }}>
                       {editing?.id === c.id ? (
                         <Stack component="form" direction="row" spacing={1} onSubmit={save} sx={{ minWidth: 280 }}>
@@ -147,10 +152,18 @@ export default function Categories() {
                       {total}
                       {total !== c.product_count && <Typography variant="body2" color="text.secondary">{c.product_count} directly</Typography>}
                     </TableCell>
+                    <TableCell>
+                      <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
+                        <Tooltip title={on ? 'Switched on. Click to take it out of the shop' : 'Switched off. Click to put it back in the shop'}>
+                          <Switch checked={on} onChange={(event) => switchOn(c, event.target.checked)} slotProps={{ input: { 'aria-label': `${c.name}: in the shop` } }} data-category-switch />
+                        </Tooltip>
+                        {!on && <Chip size="small" label="Switched off" />}
+                        {on && c.off_above && <Typography variant="body2" color="text.secondary" data-off-above>Hidden: "{c.off_above}" is off</Typography>}
+                      </Stack>
+                    </TableCell>
                     <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
                       {level.add && <Button size="small" startIcon={<AddIcon />} onClick={() => addInside(c)}>{level.add}</Button>}
                       <Tooltip title="Rename"><IconButton aria-label={`Rename ${c.name}`} onClick={() => setEditing({ id: c.id, name: c.name })}><EditOutlinedIcon /></IconButton></Tooltip>
-                      <Tooltip title="Delete"><IconButton color="error" aria-label={`Delete ${c.name}`} onClick={() => remove(c)}><DeleteOutlinedIcon /></IconButton></Tooltip>
                     </TableCell>
                   </TableRow>
                 );

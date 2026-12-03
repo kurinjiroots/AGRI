@@ -22,3 +22,10 @@ export const getSupportTicket = (id) => get(`/account/support/${id}`);
 export const createSupportTicket = (request) => post('/account/support', request);
 export const replySupportTicket = (id, body) => post(`/account/support/${id}/messages`, { body });
 export const closeSupportTicket = (id) => post(`/account/support/${id}/close`);
+
+// Reviews. What the customer bought in this shop, each with their review: [{ product, bought_at, review }]
+export const getMyReviews = () => get('/account/reviews');
+// One product they bought: { product, review, can_review }
+export const getMyReview = (slug) => get(`/account/reviews/${encodeURIComponent(slug)}`);
+// Writes or changes their review { rating, title, body }; it shows on the website once the store approves it
+export const saveMyReview = (slug, review) => post(`/account/reviews/${encodeURIComponent(slug)}`, review);

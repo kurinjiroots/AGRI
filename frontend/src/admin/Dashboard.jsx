@@ -187,6 +187,7 @@ export default function Dashboard() {
     { count: data.supportOpen, label: plural(data.supportOpen, 'support request to answer', 'support requests to answer'), to: '/support' },
     { count: data.pendingProducts, label: plural(data.pendingProducts, 'seller product to approve', 'seller products to approve'), to: '/products?show=pending' },
     { count: data.pendingSellers, label: plural(data.pendingSellers, 'seller application to review', 'seller applications to review'), to: '/sellers' },
+    { count: data.pendingReviews, label: plural(data.pendingReviews, 'customer review to approve', 'customer reviews to approve'), to: '/reviews' },
   ].filter((item) => item.count > 0);
   // Jobs to do, plus products to restock
   const waiting = todo.length + data.lowStock.length;

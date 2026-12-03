@@ -9,7 +9,7 @@ const shipping = require('../services/shippingService');
 const { text } = require('../utils/helpers');
 
 exports.store = async (req, res) => {
-  res.json({ store: req.store, settings: await Setting.all(req.store), categories: await Category.all(req.store), brands: await Product.brands(req.store), banners: await Banner.listActive(req.store), paymentProvider: payments.PROVIDER, paymentTest: payments.testMode() });
+  res.json({ store: req.store, settings: await Setting.all(req.store), categories: await Category.allPublic(req.store), brands: await Product.brands(req.store), banners: await Banner.listActive(req.store), paymentProvider: payments.PROVIDER, paymentTest: payments.testMode() });
 };
 
 // ?ids=3,7,12 -> [3, 7, 12]; undefined when the parameter is not sent
@@ -43,7 +43,9 @@ exports.priceCart = async (req, res) => {
 };
 
 // "Can you deliver to my pincode?" for one product, from its page: ?pincode=643212&product=12&qty=1
-// (&variant=3 for one of its pack sizes)
+// (&variant=3 for one of its pack sizes). Answers the delivery quote (services/shippingService.js)
+// with how it was worked out: where the product is sent from, its weight, and what is left to
+// spend for free delivery.
 exports.checkPincode = async (req, res) => {
   const pincode = text(req.query.pincode, 10).replace(/\s+/g, '');
   if (!shipping.PINCODE.test(pincode)) return res.status(422).json({ error: 'Enter a valid 6-digit PIN code' });
@@ -54,5 +56,14 @@ exports.checkPincode = async (req, res) => {
   if (!product) return res.status(404).json({ error: 'Product not found' });
   const qty = Math.max(1, Math.min(parseInt(req.query.qty, 10) || 1, 100));
   const lines = [{ product, qty }];
-  res.json({ ...(await shipping.quote({ subtotal: product.price * qty, lines, pincode }, settings)), pincode, live: shipping.usesShiprocket(settings) });
+  const subtotal = product.price * qty;
+  const quote = await shipping.quote({ subtotal, lines, pincode }, settings);
+  // Where this product is sent from, its weight, and how far the order is from free delivery
+  const [{ from }] = await shipping.parcelsOf(lines, settings);
+  res.json({
+    ...quote, pincode, live: shipping.usesShiprocket(settings), qty,
+    from: { name: from.name, pincode: from.pincode, city: from.city, state: from.state, seller: !!from.seller_id },
+    item_weight: product.weight || settings.default_weight, weight_known: !!product.weight,
+    free_left: quote.free_over > 0 && !quote.free ? quote.free_over - subtotal : 0,
+  });
 };

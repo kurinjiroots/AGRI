@@ -61,3 +61,13 @@ export function discountOf(product) {
   if (!product.mrp || product.mrp <= product.price) return 0;
   return Math.round(((product.mrp - product.price) / product.mrp) * 100);
 }
+
+// 500 -> "500 g", 1250 -> "1.25 kg"
+export function formatWeight(grams) {
+  const g = Math.round(Number(grams) || 0);
+  if (g < 1000) return `${g} g`;
+  return `${Number((g / 1000).toFixed(2))} kg`;
+}
+
+// "Ooty, Tamil Nadu 643001" from the parts that are known
+export const placeOf = ({ city, state, pincode } = {}) => [[city, state].filter(Boolean).join(', '), pincode].filter(Boolean).join(' ');

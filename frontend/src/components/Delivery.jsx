@@ -1,5 +1,6 @@
-// Delivery to a pincode: the "can you deliver to me?" box on a product page, the pincode
-// line in the cart, and the parcel tracking on an order.
+// Delivery to a pincode: the "can you deliver to me?" box on a product page with how the charge
+// is worked out, the pincode line in the cart, the parcels an order travels in, and the parcel
+// tracking on an order.
 import { useEffect, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import Box from '@mui/material/Box';
@@ -17,6 +18,7 @@ import { useMoney } from '../hooks.js';
 import { setPincode } from '../slices/cartSlice.js';
 import * as storeService from '../services/storeService.js';
 import { brand } from '../brand.js';
+import { formatWeight, placeOf } from '../utils/format.js';
 
 const SIX_DIGITS = /^\d{6}$/;
 
@@ -52,15 +54,82 @@ function Verdict({ result }) {
     <Stack direction="row" spacing={1} data-delivery="yes" sx={{ alignItems: 'flex-start', color: 'success.dark' }}>
       <CheckCircleOutlinedIcon fontSize="small" sx={{ mt: '2px' }} />
       <Typography variant="body2" sx={{ fontWeight: 600 }}>
-        {result.live && !result.fallback ? arrival(result) : 'We deliver here'} to {result.pincode}
+        {result.live && !result.fallback ? arrival(result) : 'We deliver here'} to {result.to ? placeOf(result.to) : result.pincode}
         <Box component="span" sx={{ color: 'text.secondary', fontWeight: 400 }}> · {result.charge > 0 ? `delivery ${money(result.charge)}` : 'free delivery'}</Box>
       </Typography>
     </Stack>
   );
 }
 
-// On a product page: can this product be delivered to my pincode, when, and for how much?
-// The pincode is remembered, so the cart can show the delivery charge too.
+// One row of a delivery calculation: a label on the left, the value on the right
+function Row({ label, children, strong = false }) {
+  return (
+    <Stack direction="row" spacing={2} sx={{ justifyContent: 'space-between', alignItems: 'baseline', py: 0.75, '& + &': { borderTop: 1, borderColor: 'divider' } }}>
+      <Typography variant="body2" color="text.secondary" sx={{ flexShrink: 0 }}>{label}</Typography>
+      <Typography variant="body2" component="div" sx={{ textAlign: 'right', fontWeight: strong ? 700 : 500, minWidth: 0, overflowWrap: 'anywhere' }}>{children}</Typography>
+    </Stack>
+  );
+}
+
+// "Kurinji Roots · Ooty, Tamil Nadu 643001"
+const origin = (from) => [from.name, placeOf(from)].filter(Boolean).join(' · ');
+
+// How the delivery charge for this product was worked out: where it is sent from and to, the
+// parcel's weight, the courier, when it arrives, the charge, and free delivery
+function Calculation({ result }) {
+  const money = useMoney();
+  const parcel = (result.parcels || [])[0];
+  const live = result.live && !result.fallback && parcel;
+  const to = result.to || { pincode: result.pincode };
+  const each = result.item_weight;
+  return (
+    <Box data-delivery-calculation sx={{ mt: 1.5, px: 2, py: 1, borderRadius: 3, border: 1, borderColor: 'divider', bgcolor: 'background.paper', maxWidth: 440 }}>
+      {result.from && placeOf(result.from) && <Row label="Ships from"><span data-ships-from>{origin(result.from)}</span></Row>}
+      <Row label="Deliver to"><span data-deliver-to>{placeOf(to)}</span></Row>
+      {live && result.weight > 0 && (
+        <Row label="Parcel weight">
+          {formatWeight(result.weight)}
+          {result.qty > 1 && each ? <Box component="span" sx={{ color: 'text.secondary', fontWeight: 400 }}> ({result.qty} × {formatWeight(each)})</Box> : null}
+        </Row>
+      )}
+      {live && (
+        <Row label="Courier">
+          {parcel.courier || 'Courier'}
+          {parcel.options > 1 && <Box component="span" sx={{ color: 'text.secondary', fontWeight: 400 }}> · cheapest of {parcel.options}</Box>}
+        </Row>
+      )}
+      {live && (parcel.etd || parcel.days) && (
+        <Row label="Arrives">
+          {parcel.days ? `In about ${parcel.days} day${parcel.days === 1 ? '' : 's'}` : ''}{parcel.days && parcel.etd ? ' · ' : ''}{parcel.etd ? `by ${parcel.etd}` : ''}
+        </Row>
+      )}
+      <Row label="Delivery charge" strong>
+        <span data-delivery-charge>
+          {result.charge > 0 ? money(result.charge) : (
+            <>
+              <Box component="span" sx={{ color: 'success.dark' }}>Free</Box>
+              {result.cost > 0 && <Box component="span" sx={{ ml: 0.75, color: 'text.secondary', fontWeight: 400, textDecoration: 'line-through' }}>{money(result.cost)}</Box>}
+            </>
+          )}
+        </span>
+      </Row>
+      {result.free_over > 0 && (
+        <Typography variant="caption" component="p" data-free-left sx={{ py: 0.75, borderTop: 1, borderColor: 'divider', color: result.free_left > 0 ? 'text.secondary' : 'success.dark' }}>
+          {result.free_left > 0
+            ? <>Free delivery on orders over {money(result.free_over)}: add <b>{money(result.free_left)}</b> more.</>
+            : <>Free delivery: this order is over {money(result.free_over)}.</>}
+        </Typography>
+      )}
+      {!result.weight_known && result.live && (
+        <Typography variant="caption" component="p" color="text.secondary" sx={{ pb: 0.75 }}>Worked out at the usual parcel weight.</Typography>
+      )}
+    </Box>
+  );
+}
+
+// On a product page: can this product be delivered to my pincode, when, and for how much, and how
+// that is worked out (from the seller's or the shop's pickup PIN code to this one). The pincode is
+// remembered, so the cart can show the delivery charge too.
 export function PincodeCheck({ product, qty = 1 }) {
   const dispatch = useDispatch();
   const saved = useSelector((state) => state.cart.pincode);
@@ -92,7 +161,44 @@ export function PincodeCheck({ product, qty = 1 }) {
         <LocalShippingOutlinedIcon fontSize="small" /> <Typography variant="body2" sx={{ fontWeight: 600 }}>Check delivery to your PIN code</Typography>
       </Stack>
       <PincodeField value={typed} onChange={(value) => { setTyped(value); setResult(null); }} onCheck={check} busy={busy} />
-      <Collapse in={!!result}><Box sx={{ mt: 1 }}>{result && <Verdict result={result} />}</Box></Collapse>
+      <Collapse in={!!result}>
+        <Box sx={{ mt: 1 }}>
+          {result && <Verdict result={result} />}
+          {result && result.serviceable !== false && <Calculation result={result} />}
+          {result && result.serviceable !== false && result.live && (
+            <Typography variant="caption" component="p" color="text.secondary" sx={{ mt: 0.75 }}>The charge for your whole cart is worked out the same way at checkout.</Typography>
+          )}
+        </Box>
+      </Collapse>
+    </Box>
+  );
+}
+
+// The parcels an order travels in, one for each place it is sent from (the shop or a seller), with
+// what is in each, its weight, courier, arrival and charge. Shown only when there is more than one,
+// or `always`.
+export function Parcels({ parcels, always = false, title = 'Sent in' }) {
+  const money = useMoney();
+  if (!parcels || !parcels.length || (parcels.length < 2 && !always)) return null;
+  return (
+    <Box data-parcels={parcels.length} sx={{ mt: 1.5 }}>
+      <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.75 }}>{title} {parcels.length} parcel{parcels.length === 1 ? '' : 's'}</Typography>
+      <Stack spacing={1}>
+        {parcels.map((parcel, index) => (
+          <Box key={index} data-parcel={index} sx={{ p: 1.25, borderRadius: 2.5, border: 1, borderColor: 'divider', bgcolor: 'background.paper' }}>
+            <Stack direction="row" spacing={1} sx={{ justifyContent: 'space-between', alignItems: 'baseline' }}>
+              <Typography variant="body2" sx={{ fontWeight: 600, minWidth: 0, overflowWrap: 'anywhere' }}>From {origin(parcel.from)}</Typography>
+              {parcel.charge !== undefined && <Typography variant="body2" sx={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{parcel.serviceable === false ? 'Not delivered here' : money(parcel.charge)}</Typography>}
+            </Stack>
+            <Typography variant="caption" component="p" color="text.secondary">
+              {parcel.items.map((item) => `${item.qty} × ${item.name}${item.unit ? ` (${item.unit})` : ''}`).join(', ')}
+            </Typography>
+            <Typography variant="caption" component="p" color="text.secondary">
+              {[parcel.weight ? formatWeight(parcel.weight) : '', parcel.courier, parcel.days ? `about ${parcel.days} day${parcel.days === 1 ? '' : 's'}` : '', parcel.etd ? `by ${parcel.etd}` : ''].filter(Boolean).join(' · ')}
+            </Typography>
+          </Box>
+        ))}
+      </Stack>
     </Box>
   );
 }
@@ -113,6 +219,7 @@ export function CartPincode({ delivery }) {
         <Typography variant="body2" color="success.dark" data-delivery="yes" sx={{ mt: 1, fontWeight: 600 }}>{arrival(delivery)}{delivery.courier ? ` · ${delivery.courier}` : ''}</Typography>
       )}
       {delivery.pending && <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>Enter your PIN code to see the delivery charge, or continue: it is worked out at checkout.</Typography>}
+      <Parcels parcels={delivery.parcels} />
     </Box>
   );
 }

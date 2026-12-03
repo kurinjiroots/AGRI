@@ -67,6 +67,38 @@ export function BannerSlide({ banner, image, animate = true }) {
   const text = hasText(banner);
   const enter = animate ? rise : () => ({});
 
+  // A photo with no words, or with its words placed under it, is a finished banner design: the shop
+  // shows it whole, never trimmed, the words in a band under it (Home.jsx)
+  const whole = <Box component="img" src={image} alt="" sx={{ display: 'block', width: '100%', height: 'auto' }} />;
+  if (image && !text) return <Box data-picture-only>{whole}</Box>;
+  if (image && banner.text_place === 'below') {
+    return (
+      <Box data-words-below sx={{ bgcolor: brand.deep, color: '#fff' }}>
+        {whole}
+        <Box sx={{ px: { xs: 2.5, sm: 3.5 }, py: 2.5, display: 'flex', flexWrap: 'wrap', gap: 2.5, alignItems: 'center', justifyContent: 'space-between' }}>
+          <Box sx={{ minWidth: 0 }}>
+            {banner.badge && <Typography sx={{ color: brand.secondary.light, fontWeight: 700, fontSize: '.72rem', letterSpacing: '.2em', textTransform: 'uppercase', mb: 0.5 }}>{banner.badge}</Typography>}
+            {banner.title && <Typography sx={{ fontWeight: 700, fontSize: '1.6rem', lineHeight: 1.15, overflowWrap: 'anywhere' }}>{banner.title}</Typography>}
+            {banner.text && <Typography sx={{ mt: 0.5, opacity: 0.85 }}>{banner.text}</Typography>}
+          </Box>
+          {points.length > 0 && (
+            <Stack spacing={0.5}>
+              {points.map((point) => (
+                <Stack key={point} direction="row" spacing={1} sx={{ alignItems: 'center', fontSize: '.95rem' }}>
+                  <CheckCircleIcon sx={{ fontSize: 18, color: 'secondary.light' }} /> <span>{point}</span>
+                </Stack>
+              ))}
+            </Stack>
+          )}
+          <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 1 }}>
+            {banner.button_text && <Button variant="contained" color="secondary" endIcon={<ArrowForwardIcon />}>{banner.button_text}</Button>}
+            {banner.button2_text && <Button variant="outlined" sx={{ color: '#fff', borderColor: 'rgba(255,255,255,.6)' }}>{banner.button2_text}</Button>}
+          </Stack>
+        </Box>
+      </Box>
+    );
+  }
+
   return (
     <Box sx={{
       position: 'relative', overflow: 'hidden', height: '100%', minHeight: { xs: 380, sm: 400, md: 470 }, display: 'flex', alignItems: 'center',

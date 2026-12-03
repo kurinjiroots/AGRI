@@ -12,6 +12,8 @@ import DialogTitle from '@mui/material/DialogTitle';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import IconButton from '@mui/material/IconButton';
 import MenuItem from '@mui/material/MenuItem';
+import Radio from '@mui/material/Radio';
+import RadioGroup from '@mui/material/RadioGroup';
 import Stack from '@mui/material/Stack';
 import Switch from '@mui/material/Switch';
 import TextField from '@mui/material/TextField';
@@ -34,7 +36,7 @@ import { confirmAction, notifySuccess } from '../utils/alerts.js';
 import { brand } from '../brand.js';
 
 const FIELDS = ['badge', 'title', 'text', 'points', 'button_text', 'button_link', 'button2_text', 'button2_link'];
-const EMPTY = { badge: '', title: '', text: '', points: '', button_text: '', button_link: '/shop', button2_text: '', button2_link: '/shop', active: true };
+const EMPTY = { badge: '', title: '', text: '', points: '', button_text: '', button_link: '/shop', button2_text: '', button2_link: '/shop', text_place: 'over', active: true };
 const formGrid = { display: 'grid', gap: 2.5, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, '& .wide': { gridColumn: { sm: '1 / -1' } } };
 
 // A slide drawn small. It is laid out at full size and scaled down, so it looks exactly like the real one.
@@ -207,7 +209,7 @@ export default function Banners() {
 function BannerForm({ banner, onClose, onSaved }) {
   const dispatch = useDispatch();
   const [form, setForm] = useState(() => (banner
-    ? { ...Object.fromEntries(FIELDS.map((name) => [name, banner[name] ?? ''])), active: !!banner.active, button_link: banner.button_link || '/shop', button2_link: banner.button2_link || '/shop' }
+    ? { ...Object.fromEntries(FIELDS.map((name) => [name, banner[name] ?? ''])), active: !!banner.active, text_place: banner.text_place || 'over', button_link: banner.button_link || '/shop', button2_link: banner.button2_link || '/shop' }
     : EMPTY));
   const categories = useCategoryTree();
   // Products a button can point at: only the ones shoppers can open
@@ -244,7 +246,11 @@ function BannerForm({ banner, onClose, onSaved }) {
     setError(null);
     setErrors({});
     const body = new FormData();
-    for (const name of FIELDS) body.append(name, name.endsWith('_link') && !form[name.replace('_link', '_text')].trim() ? '' : form[name]);
+    // A link is kept for a button with text; a finished design (a photo and no words) keeps the main one, for the picture
+    const pictureOnly = !!image && !FIELDS.some((name) => !name.endsWith('_link') && form[name].trim());
+    const linked = (name) => !!form[name.replace('_link', '_text')].trim() || (pictureOnly && name === 'button_link');
+    for (const name of FIELDS) body.append(name, name.endsWith('_link') && !linked(name) ? '' : form[name]);
+    body.append('text_place', form.text_place);
     body.append('active', form.active ? '1' : '0');
     if (removeImage && !file) body.append('remove_image', '1');
     // The file goes last so the server has read every other field before it
@@ -283,6 +289,7 @@ function BannerForm({ banner, onClose, onSaved }) {
         <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
           Fills the whole banner, behind the text. A wide photo works best, about 1600 × 600 pixels. JPG, PNG or WebP, up to 4 MB.
           The edges are trimmed to fit different screens, so keep the important part near the middle.
+          A finished banner design, with its words already in the picture, can be shown whole and never trimmed: choose &ldquo;Under the photo&rdquo; below, or leave all the text empty.
         </Typography>
         <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', flexWrap: 'wrap', rowGap: 1, mb: 0.5 }}>
           <Button component="label" variant="outlined" startIcon={<PhotoCameraOutlinedIcon />}>
@@ -298,6 +305,15 @@ function BannerForm({ banner, onClose, onSaved }) {
 
         <Typography variant="h3" sx={{ mt: 3.5, mb: 0.5 }}>Text</Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>All optional. Leave everything empty to show the photo on its own.</Typography>
+        {image && (
+          <Box data-text-place sx={{ mb: 2.5 }}>
+            <Typography sx={{ fontWeight: 600, mb: 0.5 }}>Where the words go</Typography>
+            <RadioGroup name="text_place" value={form.text_place} onChange={update}>
+              <FormControlLabel value="over" control={<Radio />} label="On the photo: the photo fills the banner, its edges trimmed to fit each screen" />
+              <FormControlLabel value="below" control={<Radio />} label="Under the photo: the photo is shown whole. Best for a finished banner design with words already in it" />
+            </RadioGroup>
+          </Box>
+        )}
         <Box sx={formGrid}>
           {field('badge', 'Small label above the heading', '', { className: 'wide' })}
           {field('title', 'Heading', '', { className: 'wide' })}
@@ -306,7 +322,9 @@ function BannerForm({ banner, onClose, onSaved }) {
         </Box>
 
         <Typography variant="h3" sx={{ mt: 3.5, mb: 0.5 }}>Buttons</Typography>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>Up to two. Give a button some text and choose where it takes the shopper.</Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          Up to two. Give a button some text and choose where it takes the shopper. With a photo and no words at all, the main button&apos;s place is where the picture itself takes the shopper.
+        </Typography>
         <Stack spacing={2}>
           {[['button', 'Main button'], ['button2', 'Second button']].map(([key, title]) => (
             <Box key={key} data-button={key} sx={{ border: 1, borderColor: 'divider', borderRadius: 2, p: 2 }}>

@@ -41,8 +41,12 @@ exports.rename = async (req, res) => {
   res.json({ ok: true });
 };
 
-exports.remove = async (req, res) => {
+// PUT /categories/:id/active { active: true|false }. Categories are never deleted: a switched-off
+// one, with everything inside it and the products filed there, leaves the shop until it is switched on.
+exports.setActive = async (req, res) => {
+  const active = (req.body || {}).active;
+  if (![true, false, 1, 0].includes(active)) return res.status(422).json({ error: 'Choose on or off' });
   if (!await Category.findInStore(Number(req.params.id), req.store)) return res.status(404).json({ error: 'Category not found' });
-  await Category.remove(Number(req.params.id));
+  await Category.setActive(Number(req.params.id), !!active);
   res.json({ ok: true });
 };

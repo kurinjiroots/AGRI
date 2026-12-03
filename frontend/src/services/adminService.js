@@ -11,21 +11,22 @@ export const getDashboard = () => get('/admin/dashboard');
 // The sales figures for a period: days is 1, 7, 30, 90, 365, or 'all'
 export const getDashboardPeriod = (days) => get(`/admin/dashboard/period?days=${encodeURIComponent(days)}`);
 
-// Products. `form` is a FormData so it can carry the photo.
+// Products. Sellers add and edit them in the seller panel; the admin approves them, switches them
+// on and off and features them. Nothing is deleted here.
 // Without `params` every product of the shop; with { q, category, show, seller, page, limit } one page
 // of the list: { rows, total, all, on_sale, page, limit } (the lists' search, filters and pages)
 export const listProducts = (params) => get(`/admin/products${queryOf(params)}`);
 export const getProduct = (id) => get(`/admin/products/${id}`);
-export const createProduct = (form) => post('/admin/products', form);
-export const updateProduct = (id, form) => put(`/admin/products/${id}`, form);
-export const deleteProduct = (id) => del(`/admin/products/${id}`);
+export const setProductActive = (id, active) => put(`/admin/products/${id}/active`, { active });
+export const setProductFeatured = (id, featured) => put(`/admin/products/${id}/featured`, { featured });
 
 // Categories. Pass parentId to create a subcategory.
 // Without `params` every category of the shop; with { q, page, limit } one page of the table
 export const listCategories = (params) => get(`/admin/categories${queryOf(params)}`);
 export const createCategory = (name, parentId) => post('/admin/categories', { name, parent_id: parentId || null });
 export const renameCategory = (id, name) => put(`/admin/categories/${id}`, { name });
-export const deleteCategory = (id) => del(`/admin/categories/${id}`);
+// Categories are never deleted: switched off, a category, those inside it and their products leave the shop
+export const setCategoryActive = (id, active) => put(`/admin/categories/${id}/active`, { active });
 
 // Orders and payments
 // { filter, customer, q, page, limit } -> { rows, total, all, page, limit }
@@ -42,6 +43,13 @@ export const assignAwb = (id) => post(`/admin/orders/${id}/shipment/awb`);
 export const trackShipment = (id) => get(`/admin/orders/${id}/shipment/track`);
 // { ok, message }: is Shiprocket set up and does its login work?
 export const getShippingStatus = () => get('/admin/shipping/status');
+// The pickup addresses saved in the Shiprocket account: [{ name, pincode, city, state, address }]
+export const getPickupLocations = () => get('/admin/shipping/pickups');
+// What Shiprocket charges for one parcel: { serviceable, charge, courier, etd, days, options }
+export const getShippingRate = (params) => get(`/admin/shipping/rate${queryOf(params)}`);
+// The rate calculator: { from, to, weight (kg), length, breadth, height (cm), cod: '1'|'0', value (rupees) }.
+// Answers every courier for the parcel, with its actual, volumetric and applicable weight.
+export const calculateShipping = (params) => get(`/admin/shipping/calculator${queryOf(params)}`);
 
 // { q, page, limit } -> { rows, total, all, page, limit }
 export const listCustomers = (params) => get(`/admin/customers${queryOf(params)}`);
@@ -83,7 +91,8 @@ export const createCoupon = (values) => post('/admin/coupons', values);
 export const updateCoupon = (id, values) => put(`/admin/coupons/${id}`, values);
 export const deleteCoupon = (id) => del(`/admin/coupons/${id}`);
 
-// Product reviews of the shop being managed; `status`: published, hidden or '' for all
+// Product reviews of the shop being managed; `status`: pending (waiting for approval), published,
+// hidden or '' for all. The answer also has `counts`: { pending, published, hidden }
 // { status, q, page, limit } -> { rows, total, all, page, limit }
 export const listReviews = (params) => get(`/admin/reviews${queryOf(params)}`);
 export const setReviewStatus = (id, status) => put(`/admin/reviews/${id}`, { status });

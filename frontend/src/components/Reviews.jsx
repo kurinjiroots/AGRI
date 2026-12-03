@@ -1,20 +1,17 @@
 import { useEffect, useState } from 'react';
 import { Link as RouterLink } from 'react-router';
-import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
-import Button from '@mui/material/Button';
 import LinearProgress from '@mui/material/LinearProgress';
+import Link from '@mui/material/Link';
 import Rating from '@mui/material/Rating';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import VerifiedOutlinedIcon from '@mui/icons-material/VerifiedOutlined';
-import { getReviews, saveReview } from '../services/productService.js';
-
+import { getReviews } from '../services/productService.js';
 import { displayFont } from '../theme.js';
-import { formatDate, signInPath } from '../utils/format.js';
+import { formatDate } from '../utils/format.js';
 
-const GOLD = '#e0a526';
+export const GOLD = '#e0a526';
 
 // "4.6 out of 5", the stars, and a bar for each number of stars
 function Summary({ summary }) {
@@ -58,51 +55,17 @@ function ReviewItem({ review }) {
   );
 }
 
-// Writing (or changing) the shopper's own review
-function ReviewForm({ slug, mine, onSaved }) {
-  const [rating, setRating] = useState(mine ? mine.rating : 0);
-  const [title, setTitle] = useState(mine ? mine.title : '');
-  const [body, setBody] = useState(mine ? mine.body : '');
-  const [state, setState] = useState({ busy: false, error: '', errors: {}, saved: false });
-
-  async function submit(event) {
-    event.preventDefault();
-    setState({ busy: true, error: '', errors: {}, saved: false });
-    try {
-      await saveReview(slug, { rating, title, body });
-      setState({ busy: false, error: '', errors: {}, saved: true });
-      onSaved();
-    } catch (err) {
-      setState({ busy: false, error: err.message, errors: (err.data && err.data.errors) || {}, saved: false });
-    }
-  }
-
-  return (
-    <Box component="form" onSubmit={submit} data-review-form sx={{ p: { xs: 2, md: 3 }, borderRadius: 4, bgcolor: 'action.hover' }}>
-      <Typography sx={{ fontWeight: 700, mb: 1 }}>{mine ? 'Your review' : 'Write a review'}</Typography>
-      <Rating value={rating} onChange={(e, value) => setRating(value || 0)} size="large" sx={{ color: GOLD }} aria-label="Your rating" />
-      {state.errors.rating && <Typography variant="body2" color="error">{state.errors.rating}</Typography>}
-      <TextField label="Title (optional)" value={title} onChange={(e) => setTitle(e.target.value)} fullWidth size="small" sx={{ mt: 1.5, bgcolor: 'background.paper' }} slotProps={{ htmlInput: { maxLength: 100 } }} />
-      <TextField label="What did you think? (optional)" value={body} onChange={(e) => setBody(e.target.value)} fullWidth multiline minRows={3} sx={{ mt: 1.5, bgcolor: 'background.paper' }}
-        error={!!state.errors.body} helperText={state.errors.body} slotProps={{ htmlInput: { maxLength: 2000 } }} />
-      {state.error && !Object.keys(state.errors).length && <Alert severity="error" sx={{ mt: 1.5 }}>{state.error}</Alert>}
-      {state.saved && <Alert severity="success" sx={{ mt: 1.5 }}>Thank you, your review is published.</Alert>}
-      <Button type="submit" variant="contained" disabled={state.busy || !rating} sx={{ mt: 1.5 }}>{mine ? 'Update review' : 'Publish review'}</Button>
-    </Box>
-  );
-}
-
-// The reviews section of a product's page. Only buyers can write one, so every review is from
+// The reviews section of a product's page: only reading. Buyers write their review from their
+// account (My reviews), and it shows here once the store has approved it, so every review is from
 // someone who really bought the product.
 export default function Reviews({ product }) {
   const [data, setData] = useState(null);
-  const [version, setVersion] = useState(0);
 
   useEffect(() => {
     let live = true;
     getReviews(product.slug).then((d) => { if (live) setData(d); }).catch(() => { if (live) setData(false); });
     return () => { live = false; };
-  }, [product.slug, version]);
+  }, [product.slug]);
 
   if (data === false) return null;
   return (
@@ -112,13 +75,10 @@ export default function Reviews({ product }) {
         <Box sx={{ display: 'grid', gap: { xs: 4, md: 6 }, gridTemplateColumns: { xs: '1fr', md: '5fr 7fr' }, alignItems: 'start' }}>
           <Stack spacing={3}>
             <Summary summary={data.summary} />
-            {data.can_review && <ReviewForm slug={product.slug} mine={data.mine} onSaved={() => setVersion((v) => v + 1)} />}
-            {!data.can_review && data.signed_in && <Typography variant="body2" color="text.secondary">You can review this product once you have bought it.</Typography>}
-            {!data.signed_in && (
-              <Typography variant="body2" color="text.secondary">
-                Bought this? <Button component={RouterLink} to={signInPath(`/product/${product.slug}#reviews`)} size="small">Sign in to review it</Button>
-              </Typography>
-            )}
+            <Typography variant="body2" color="text.secondary" data-review-note>
+              Every review is from a customer who bought this product. Bought it?{' '}
+              <Link component={RouterLink} to="/account?tab=reviews" sx={{ fontWeight: 600 }}>Review it from My reviews</Link>
+            </Typography>
           </Stack>
           <Box>
             {data.reviews.length === 0

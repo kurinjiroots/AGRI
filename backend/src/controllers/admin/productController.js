@@ -1,7 +1,10 @@
+// Products in the admin panel. Sellers add and edit products (the shop's own ones through the
+// "house" seller account, see bootstrap.js); the store approves or rejects them, switches them on
+// and off, and chooses which are featured. The product form is read here for the seller panel.
 const crypto = require('crypto');
 const Product = require('../../models/productModel');
 const Category = require('../../models/categoryModel');
-const { removeImage, MAX_PHOTOS } = require('../../middleware/upload');
+const Seller = require('../../models/sellerModel');
 const { toMinor, text } = require('../../utils/helpers');
 const { readList } = require('../../utils/listQuery');
 
@@ -134,9 +137,6 @@ async function readProduct(body, store, selfId = null) {
   return { values, errors };
 }
 
-const uploaded = (req) => (req.files || []).map((file) => file.filename);
-const discard = (filenames) => filenames.forEach(removeImage);
-
 // The photos the product should end up with, in the order the form shows them.
 // The form sends `order`: a JSON list where a saved photo is its file name and a newly
 // chosen one is "new:0", "new:1"… (its place among the uploaded files).
@@ -159,60 +159,27 @@ function readPhotos(body, saved, added) {
 exports.readProduct = readProduct;
 exports.readPhotos = readPhotos;
 
-// The products of the shop being managed (req.store)
 // The products of the shop being managed (req.store), or with ?seller=<id> one seller's (in
 // either shop). ?q searches them, ?category and ?show filter them (see Product.search); with
 // ?page (and ?limit) the answer is one page: { rows, total, all, on_sale, page, limit }.
 exports.list = async (req, res) => {
-  const seller = Number(req.query.seller) || null;
-  res.json(await Product.search({ store: req.store, seller, category: req.query.category, show: req.query.show }, readList(req.query)));
+  const sellerId = Number(req.query.seller) || null;
+  const chosen = sellerId && await Seller.findById(sellerId);
+  // The house account's products are the shop's own (those of no seller)
+  const scope = chosen ? { owner: Seller.ownerOf(chosen) } : sellerId ? { seller: sellerId } : { store: req.store };
+  res.json(await Product.search({ ...scope, category: req.query.category, show: req.query.show }, readList(req.query)));
+};
+
+// One product, with its category and seller names and whether it has been ordered
+const detail = async (id) => {
+  const product = await Product.findShown(id);
+  return product && { ...product, ordered: await Product.isOrdered(id) };
 };
 
 exports.show = async (req, res) => {
-  const product = await Product.findById(Number(req.params.id));
+  const product = await detail(Number(req.params.id));
   if (!product) return res.status(404).json({ error: 'Product not found' });
   res.json(product);
-};
-
-exports.create = async (req, res) => {
-  const body = req.body || {};
-  const added = uploaded(req);
-  const { values, errors } = await readProduct(body, req.store);
-  if (Object.keys(errors).length) {
-    discard(added);
-    return res.status(422).json({ error: 'Please check the form', errors });
-  }
-  const photos = readPhotos(body, [], added);
-  discard(added.filter((name) => !photos.includes(name)));
-  // Added to the shop being managed
-  res.status(201).json(await Product.create({ ...values, store: req.store }, photos));
-};
-
-exports.update = async (req, res) => {
-  const product = await Product.findById(Number(req.params.id));
-  const body = req.body || {};
-  const added = uploaded(req);
-  const { values, errors } = await readProduct(body, product ? product.store : req.store, product ? product.id : null);
-  const photos = product ? readPhotos(body, product.images, added) : [];
-  if (photos.length > MAX_PHOTOS) errors.images = `A product can have up to ${MAX_PHOTOS} photos`;
-  if (!product || Object.keys(errors).length) {
-    discard(added);
-    if (!product) return res.status(404).json({ error: 'Product not found' });
-    return res.status(422).json({ error: 'Please check the form', errors });
-  }
-
-  const saved = await Product.update(product.id, values, photos);
-  // Files that are no longer one of the product's photos
-  discard([...product.images, ...added].filter((name) => !photos.includes(name)));
-  res.json(saved);
-};
-
-exports.remove = async (req, res) => {
-  const product = await Product.findById(Number(req.params.id));
-  if (!product) return res.status(404).json({ error: 'Product not found' });
-  await Product.remove(product.id);
-  discard(product.images);
-  res.json({ ok: true });
 };
 
 // Approve or reject a seller's product. Only approved products show in the store.
@@ -224,5 +191,26 @@ exports.setApproval = async (req, res) => {
   const note = approval === 'rejected' ? text((req.body || {}).note, 300) : '';
   if (approval === 'rejected' && note.length < 3) return res.status(422).json({ error: 'Tell the seller why, so they can fix it' });
   await Product.setApproval(product.id, approval, note);
-  res.json(await Product.findById(product.id));
+  res.json(await detail(product.id));
+};
+
+const readSwitch = (value) => ([true, false, 1, 0].includes(value) ? !!value : null);
+
+// PUT /products/:id/active { active }: on or off in the shop. Products are never deleted here; one
+// that is off stays in the panels (and in orders) but shoppers cannot see or buy it.
+exports.setActive = async (req, res) => {
+  const on = readSwitch((req.body || {}).active);
+  if (on === null) return res.status(422).json({ error: 'Choose on or off' });
+  if (!await Product.findById(Number(req.params.id))) return res.status(404).json({ error: 'Product not found' });
+  await Product.setActive(Number(req.params.id), on);
+  res.json(await detail(Number(req.params.id)));
+};
+
+// PUT /products/:id/featured { featured }: shown on the shop's home page
+exports.setFeatured = async (req, res) => {
+  const on = readSwitch((req.body || {}).featured);
+  if (on === null) return res.status(422).json({ error: 'Choose on or off' });
+  if (!await Product.findById(Number(req.params.id))) return res.status(404).json({ error: 'Product not found' });
+  await Product.setFeatured(Number(req.params.id), on);
+  res.json(await detail(Number(req.params.id)));
 };

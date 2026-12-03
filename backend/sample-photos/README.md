@@ -1,9 +1,13 @@
 # Sample product photos (Kurinji Roots and Kurinji Roots Agro)
 
-Photos for the Kurinji Roots starting range (`src/config/seed.js`). On its first start, the server
-copies each photo into the uploads folder for the product with the same name (the file name is
-the product's name in web-address form). Replace them in the admin panel with photos of your own
-products at any time. Deleting a photo there does not affect these files.
+Photos for the Kurinji Roots sample range (`src/config/seed.js`), which a new install gets while
+developing (the live shop sells its own range). On its first start, the server copies each photo
+into the uploads folder for the product with the same name (the file name is the product's name
+in web-address form). Deleting a photo in the admin panel does not affect these files.
+
+`banner-kurinji-roots.jpg` is not a sample: it is Kurinji Roots' own banner design (the top part of
+its packaging showcase, 1536 × 772). The server adds it once as the first slide of the Kurinji Roots
+home page, shown whole with the shop's words and button under it.
 
 They are 4:5 crops (the shape of the shop's product cards) of photos that are in the public
 domain or under CC0, so they can be used commercially without credit. Where they came from:

@@ -3,6 +3,7 @@ const Product = require('../../models/productModel');
 const Customer = require('../../models/customerModel');
 const Support = require('../../models/supportModel');
 const Seller = require('../../models/sellerModel');
+const Review = require('../../models/reviewModel');
 const Setting = require('../../models/settingModel');
 const payments = require('../../services/paymentService');
 
@@ -44,6 +45,7 @@ exports.show = async (req, res) => {
     supportOpen: await Support.countOpen(store),
     pendingProducts: await Product.countPending(store),
     pendingSellers: await Seller.countPending(),
+    pendingReviews: await Review.countPending(store),
     // Today, and what the money received is made of
     today: await Order.todayTotals(store),
     money: {
@@ -54,7 +56,8 @@ exports.show = async (req, res) => {
       pendingToSellers: sellers.reduce((total, seller) => total + seller.money.pending, 0),
       paidToSellers: sellers.reduce((total, seller) => total + seller.money.paid, 0),
     },
-    sellers: sellers.filter((seller) => seller.active && seller.approval === 'approved').length,
+    // (The house account is the store's own login, not a seller)
+    sellers: sellers.filter((seller) => seller.active && seller.approval === 'approved' && !seller.house).length,
     stock: await Product.stockCounts(store),
     salesByCategory: await Order.salesByCategory(6, null, store),
     topCustomers: await Order.topCustomers(5, null, store),

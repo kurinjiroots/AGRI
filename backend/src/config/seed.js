@@ -1,7 +1,8 @@
 // Sample catalogues, added once by bootstrap.js:
-//  - Kurinji Roots (hills): its starting range of hill spices, tea and coffee, on every install,
-//    the live server included, each with a photo (addHillsPhotos). The admin edits, prices,
-//    replaces the photos of or deletes them as usual.
+//  - Kurinji Roots (hills): a range of hill spices, tea and coffee, each with a photo (addHillsPhotos),
+//    while developing only. The live shop started with it too and, on 3 Dec 2026, asked for every
+//    product it had to go, to sell its own range (clearHillsProducts). Its home page banner is its own
+//    design (addHillsBanner).
 //  - Kurinji Roots Agro: a range of farm supplies with photos and pack sizes. A new install gets
 //    it while developing (seedAgro); the live Agro shop, which started with the first, thinner
 //    sample, has it brought up to date once (refreshAgroSample), with two banner slides.
@@ -13,6 +14,7 @@ const { col, nextId, now, UPLOAD_DIR } = require('./db');
 const { slugify, uniqueSlug } = require('../utils/helpers');
 const Product = require('../models/productModel');
 const Banner = require('../models/bannerModel');
+const { removeImage } = require('../middleware/upload');
 
 // The sample photos: backend/sample-photos/<product name as a web address>.jpg for Kurinji Roots,
 // sample-photos/agro/ for Agro (with its banner photos)
@@ -269,4 +271,42 @@ async function addHillsPhotos() {
   return added;
 }
 
-module.exports = { seedAgro, refreshAgroSample, refreshAgroBanners, seedHills, addHillsPhotos, HILLS_PRODUCTS, AGRO_PRODUCTS, AGRO_BANNERS, FIRST_AGRO_SAMPLE };
+// Every Kurinji Roots product added before `before` ('YYYY-MM-DD HH:MM:SS', UTC, like created_at):
+// deleted with its photos, or, when it has been ordered, switched off instead and kept for the order
+// records (products that have been ordered are never deleted). Its categories stay, to be renamed,
+// used again or switched off in the admin panel. Returns how many were deleted and switched off.
+async function clearHillsProducts(before) {
+  const old = await col('products').find({ store: 'hills', $or: [{ created_at: { $lt: before } }, { created_at: null }] }).toArray();
+  const ordered = new Set(old.length ? await col('orders').distinct('items.product_id', { 'items.product_id': { $in: old.map((p) => p.id) } }) : []);
+  const gone = old.filter((p) => !ordered.has(p.id));
+  if (gone.length) {
+    const ids = gone.map((p) => p.id);
+    await col('products').deleteMany({ id: { $in: ids } });
+    await col('reviews').deleteMany({ product_id: { $in: ids } });
+    gone.forEach((p) => (p.images || []).forEach(removeImage));
+  }
+  const kept = old.filter((p) => ordered.has(p.id) && p.active).map((p) => p.id);
+  if (kept.length) await col('products').updateMany({ id: { $in: kept } }, { $set: { active: 0 } });
+  return { deleted: gone.length, switchedOff: kept.length };
+}
+
+// Kurinji Roots' home page banner: the shop's own design (sample-photos/banner-kurinji-roots.jpg),
+// a picture with its name already in it. So it is shown whole, with the starter slide's words and
+// button under it (text_place 'below'), and the picture opens the shop too. `shop` is the shop's
+// settings (its name and tagline). It goes first; the starter slide (bootstrap.js), if still as first
+// given, is switched off, its words now under the picture (not deleted: Admin → Home banners can show it again).
+const HILLS_STARTER_POINTS = 'Grown and made in the hills\nFresh from the farm to your door\nSecure payment and order tracking';
+async function addHillsBanner(shop) {
+  const image = copyPhoto('banner-kurinji-roots.jpg');
+  if (!image) return false;
+  const slide = await Banner.create({
+    image, text_place: 'below', badge: 'From the hills', title: shop.store_name, text: shop.tagline, points: HILLS_STARTER_POINTS,
+    button_text: 'Shop all products', button_link: '/shop', active: 1,
+  }, 'hills');
+  const others = (await Banner.listAll('hills')).filter((b) => b.id !== slide.id);
+  await Banner.reorder([slide.id, ...others.map((b) => b.id)]);
+  await col('banners').updateMany({ store: 'hills', badge: 'From the hills', image: '', points: HILLS_STARTER_POINTS }, { $set: { active: 0 } });
+  return true;
+}
+
+module.exports = { seedAgro, refreshAgroSample, refreshAgroBanners, seedHills, addHillsPhotos, clearHillsProducts, addHillsBanner, HILLS_PRODUCTS, AGRO_PRODUCTS, AGRO_BANNERS, FIRST_AGRO_SAMPLE };

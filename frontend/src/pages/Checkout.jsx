@@ -18,7 +18,7 @@ import CouponBox from '../components/CouponBox.jsx';
 import { checkout } from '../slices/orderSlice.js';
 import { signInPath } from '../utils/format.js';
 import { AddressDialog, AddressEntry, AddressHeading } from '../components/Address.jsx';
-import { arrival } from '../components/Delivery.jsx';
+import { arrival, Parcels } from '../components/Delivery.jsx';
 import { EmptyState, ErrorAlert, Loading, PageHeader, Panel, Totals } from '../components/ui.jsx';
 import { splitLayout, stickySummary } from './Cart.jsx';
 import { brand } from '../brand.js';
@@ -164,8 +164,10 @@ function CheckoutForm({ account }) {
           <Box sx={{ mt: 1.5 }}><Totals of={priced} currency={settings.currency} /></Box>
           {undeliverable && <Alert severity="error" data-undeliverable sx={{ mt: 1.5 }}>{delivery.message}. Choose another address to continue.</Alert>}
           {delivery.serviceable && (delivery.etd || delivery.days) && (
-            <Typography variant="body2" color="success.dark" data-delivery="yes" sx={{ mt: 1, fontWeight: 600, textAlign: 'right' }}>{arrival(delivery)} to {delivery.pincode}</Typography>
+            <Typography variant="body2" color="success.dark" data-delivery="yes" sx={{ mt: 1, fontWeight: 600, textAlign: 'right' }}>{arrival(delivery)} to {delivery.to && delivery.to.city ? `${delivery.to.city} ${delivery.pincode}` : delivery.pincode}</Typography>
           )}
+          {/* Products from more than one place travel as separate parcels, each priced for its own route */}
+          {!waiting && <Parcels parcels={delivery.parcels} />}
           <Button type="submit" variant="contained" size="large" fullWidth disabled={busy || !addressId || undeliverable || waiting} startIcon={<LockOutlinedIcon />} sx={{ mt: 2 }}>
             {busy ? 'Redirecting to payment…' : waiting ? 'Working out delivery…' : `Pay ${money(priced.total)}${paymentProvider === 'razorpay' ? '' : ' by card'}`}
           </Button>

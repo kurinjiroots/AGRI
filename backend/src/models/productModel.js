@@ -3,6 +3,7 @@
 const { col, nextId, now, PUBLIC } = require('../config/db');
 const { uniqueSlug, exactly, containing } = require('../utils/helpers');
 const { matchWords, numberOf, allOf, pageOf } = require('../utils/listQuery');
+const Category = require('./categoryModel');
 
 const P = () => col('products');
 
@@ -38,10 +39,17 @@ const decorateAll = async (products) => {
 
 // ---- Storefront: only products that are on sale ----
 
-// On sale: switched on, approved by the store, and its seller (if it has one) still selling
+// On sale: switched on and approved by the store, its seller (if it has one) still selling, and
+// not filed in a category the store switched off (or one inside it)
 async function onSale() {
-  const selling = await col('sellers').find({ active: 1, approval: 'approved' }, { projection: { id: 1 } }).toArray();
-  return { active: 1, approval: 'approved', $or: [{ seller_id: null }, { seller_id: { $in: selling.map((s) => s.id) } }] };
+  const [selling, offCategories] = await Promise.all([
+    col('sellers').find({ active: 1, approval: 'approved' }, { projection: { id: 1 } }).toArray(),
+    Category.offIds(),
+  ]);
+  return {
+    active: 1, approval: 'approved', $or: [{ seller_id: null }, { seller_id: { $in: selling.map((s) => s.id) } }],
+    ...(offCategories.length ? { category_id: { $nin: offCategories } } : {}),
+  };
 }
 
 // A category and everything inside it (by id)
@@ -139,12 +147,15 @@ const searchMore = (found) => (word) => {
 
 // One page of the panels' product list (or, without paging, every product that matches).
 //   store     one shop's products; seller: one seller's, in either shop
+//   owner     the products of that seller id, or with null the shop's own (no seller), in either shop
 //   category  a category's id (only products right in it), or 'none' for those without one
 //   show      one of the SHOWN filters
-// The page also says how many of all the products are on sale (`on_sale`).
-async function search({ store, seller, category, show }, list) {
+// The page also says how many of all the products are on sale (`on_sale`). Each product says
+// whether it has been `ordered` (then it can no longer be deleted).
+async function search({ store, seller, owner, category, show }, list) {
   const found = await lookups();
-  const scope = seller ? { seller_id: seller } : store ? { store } : {};
+  const mine = owner !== undefined || !!seller;
+  const scope = owner !== undefined ? { seller_id: owner } : seller ? { seller_id: seller } : store ? { store } : {};
   let inCategory = {};
   if (category === 'none') {
     const ids = [...found.categories.values()].map((c) => c.id);
@@ -153,11 +164,14 @@ async function search({ store, seller, category, show }, list) {
     inCategory = { category_id: Number(category) };
   }
   const where = allOf(inCategory, SHOWN[show] || {}, await matchWords(list.q, SEARCHED, searchMore(found)));
-  const shape = (rows) => rows.map((p) => decorate(p, found));
+  const shape = async (rows) => {
+    const ordered = await orderedIds(rows.map((p) => p.id));
+    return rows.map((p) => ({ ...decorate(p, found), ordered: ordered.has(p.id) }));
+  };
   const result = await pageOf(P(), { scope, where, list, cap: 5000, shape });
   if (!list.paged) return result;
   // (A seller's product is on sale once the store has approved it too)
-  return { ...result, on_sale: await P().countDocuments({ ...scope, active: YES, ...(seller ? { approval: 'approved' } : {}) }) };
+  return { ...result, on_sale: await P().countDocuments({ ...scope, active: YES, ...(mine ? { approval: 'approved' } : {}) }) };
 }
 
 // The brands on sale in a shop, with the main category each sells in: [{ name, category_id, products }].
@@ -181,6 +195,11 @@ async function brands(store = 'agro') {
 }
 
 const findById = (id) => P().findOne({ id }, PUBLIC);
+// The same, with its category names and its seller's name (as the lists show them)
+const findShown = async (id) => {
+  const product = await findById(id);
+  return product ? (await decorateAll([product]))[0] : null;
+};
 
 // Replaces the product's photos with `filenames`, in that order. The first becomes the main photo.
 const setImages = (id, filenames) => P().updateOne({ id }, { $set: { images: filenames, image: filenames[0] || null } });
@@ -326,7 +345,18 @@ async function update(id, values, photos) {
   return findById(id);
 }
 
+// Only a product nobody has ordered may be deleted (see isOrdered)
 const remove = (id) => P().deleteOne({ id });
+
+// Whether any order (paid or not) has the product in it. Such a product is kept for the order
+// records: it can be switched off, but not deleted.
+const isOrdered = async (id) => !!(await col('orders').findOne({ 'items.product_id': id }, { projection: { _id: 1 } }));
+// Which of these product ids have been ordered
+const orderedIds = async (ids) => (ids.length ? new Set(await col('orders').distinct('items.product_id', { 'items.product_id': { $in: ids } })) : new Set());
+
+// The store's own switches: on or off in the shop, and featured on the home page. Sellers cannot change either.
+const setActive = (id, on) => P().updateOne({ id }, { $set: { active: on ? 1 : 0 } });
+const setFeatured = (id, on) => P().updateOne({ id }, { $set: { featured: on ? 1 : 0 } });
 
 // A product other than `exceptId` whose own SKU or barcode, or one of whose sizes', is among
 // these (both shops: the codes are the business's). Null when they are all free.
@@ -373,6 +403,6 @@ const lowStock = (store) => P().find({ active: 1, stock: { $lte: 5 }, store }, {
   .sort({ stock: 1, name: 1 }).limit(10).toArray();
 
 module.exports = {
-  listPublic, findPublicBySlug, findActiveById, forSitemap, anyWithPhoto, listAll, search, brands, setApproval, countPending, stockCounts, findById, create, update, remove, usingCodes, fillMissingCodes, isGtin, gtinCheckDigit, adjustStock, countActive, lowStock,
-  inSize, withSizeTotals, setRating,
+  listPublic, findPublicBySlug, findActiveById, forSitemap, anyWithPhoto, listAll, search, brands, setApproval, countPending, stockCounts, findById, findShown, create, update, remove, isOrdered, setActive, setFeatured, usingCodes, fillMissingCodes, isGtin, gtinCheckDigit, adjustStock, countActive, lowStock,
+  inSize, withSizeTotals, setRating, onSale,
 };

@@ -1,5 +1,7 @@
 // The seller panel: a seller's own products, the orders that contain them, and their earnings.
-// Everything here is limited to the signed-in seller's own things.
+// Everything here is limited to the signed-in seller's own things. Seller accounts are opened by
+// the store (admin panel). Sellers add and edit their products; the store approves them and
+// switches them on and off. The house account manages the shop's own products (sellerModel).
 const bcrypt = require('bcryptjs');
 const Seller = require('../models/sellerModel');
 const Product = require('../models/productModel');
@@ -8,7 +10,7 @@ const Setting = require('../models/settingModel');
 const { removeImage, MAX_PHOTOS } = require('../middleware/upload');
 const { readProduct, readPhotos } = require('./admin/productController');
 const { isStore } = require('../config/sites');
-const { text, EMAIL } = require('../utils/helpers');
+const { text } = require('../utils/helpers');
 const { readList, pageOfRows } = require('../utils/listQuery');
 
 const uploaded = (req) => (req.files || []).map((file) => file.filename);
@@ -31,41 +33,21 @@ exports.login = async (req, res) => {
   res.json(await profile(seller));
 };
 
-// A business applies to sell. The account can be used only after the store approves it.
-exports.register = async (req, res) => {
-  const body = req.body || {};
-  const values = {
-    name: text(body.name, 120),
-    contact_name: text(body.contact_name, 120),
-    email: text(body.email, 160).toLowerCase(),
-    phone: text(body.phone, 40),
-    address: text(body.address, 300),
-    gstin: text(body.gstin, 20).toUpperCase(),
-    commission_rate: null, // the store's usual rate, unless the store sets another
-    approval: 'pending',
-  };
-  const password = String(body.password || '');
-  const errors = {};
-  if (values.name.length < 2) errors.name = 'Enter your business name';
-  if (values.contact_name.length < 2) errors.contact_name = 'Enter your name';
-  if (!EMAIL.test(values.email)) errors.email = 'Enter a valid email address';
-  else if (await Seller.findByEmail(values.email)) errors.email = 'A seller account with this email already exists. Sign in instead.';
-  if (values.phone.replace(/\D/g, '').length < 10) errors.phone = 'Enter a 10-digit mobile number';
-  if (values.address.length < 10) errors.address = 'Enter your business address';
-  if (password.length < 8) errors.password = 'Password must be at least 8 characters';
-  else if (password.length > 200) errors.password = 'Password is too long';
-  if (Object.keys(errors).length) return res.status(422).json({ error: 'Please check the form', errors });
-
-  await Seller.create(values, bcrypt.hashSync(password, 12));
-  res.status(201).json({ ok: true });
-};
-
 exports.logout = async (req, res) => {
   delete req.session.sellerId;
   res.json({ ok: true });
 };
 
 exports.me = async (req, res) => res.json(await profile(req.seller));
+
+// PUT /api/seller/pickup { pickup_pincode, pickup_city, pickup_state }: where the seller's parcels
+// are picked up from. Delivery to shoppers is worked out from this PIN code.
+exports.setPickup = async (req, res) => {
+  const { values, errors } = Seller.readPickup(req.body || {}, true);
+  if (Object.keys(errors).length) return res.status(422).json({ error: 'Please check the pickup address', errors });
+  await Seller.setPickup(req.seller.id, values);
+  res.json(await profile(await Seller.findById(req.seller.id)));
+};
 
 exports.changePassword = async (req, res) => {
   const body = req.body || {};
@@ -75,33 +57,44 @@ exports.changePassword = async (req, res) => {
   res.json({ ok: true });
 };
 
+// The house account sees only its products: the shop's orders and money are in the admin panel
 exports.dashboard = async (req, res) => {
+  const counts = await Seller.counts(req.seller);
+  const { currency } = await Setting.all();
+  if (req.seller.house) return res.json({ ...counts, currency, house: true });
   res.json({
-    ...await Seller.counts(req.seller.id), money: await Seller.money(req.seller.id), commission: await rateOf(req.seller),
-    currency: (await Setting.all()).currency, recentOrders: (await Order.listForSeller(req.seller.id)).slice(0, 5),
+    ...counts, money: await Seller.money(req.seller.id), commission: await rateOf(req.seller),
+    currency, recentOrders: (await Order.listForSeller(req.seller.id)).slice(0, 5),
   });
+};
+
+// For the parts of the panel that are a seller's business only: orders, earnings, pickup address
+exports.notHouse = (req, res, next) => {
+  if (req.seller.house) return res.status(403).json({ error: 'The shop’s own orders, delivery and money are in the admin panel' });
+  next();
 };
 
 // ---- Products ----
 
-// Only ever finds a product that belongs to the signed-in seller
+// Only ever finds a product that belongs to the signed-in seller (for the house account, one of the shop's own)
 const own = async (req) => {
   const product = await Product.findById(Number(req.params.id));
-  return product && product.seller_id === req.seller.id ? product : null;
+  return product && (product.seller_id ?? null) === Seller.ownerOf(req.seller) ? product : null;
 };
 
-// The seller's products in both shops
 // The seller's own products, in either shop. ?q searches them; with ?page (and ?limit) one page of them.
-exports.products = async (req, res) => res.json(await Product.search({ seller: req.seller.id }, readList(req.query)));
+// Each says whether it has been `ordered` (then it cannot be deleted).
+exports.products = async (req, res) => res.json(await Product.search({ owner: Seller.ownerOf(req.seller) }, readList(req.query)));
 
 exports.product = async (req, res) => {
   const product = await own(req);
   if (!product) return res.status(404).json({ error: 'Product not found' });
-  res.json(product);
+  res.json({ ...product, ordered: await Product.isOrdered(product.id) });
 };
 
 // A new product waits for the store to approve it before shoppers can see it. The seller
-// chooses the shop it is sold in (`store`: agro or hills).
+// chooses the shop it is sold in (`store`: agro or hills). Switching it on or off and featuring it
+// are the store's decisions: it starts switched on (so approving it puts it on sale) and not featured.
 exports.createProduct = async (req, res) => {
   const body = req.body || {};
   const added = uploaded(req);
@@ -113,12 +106,11 @@ exports.createProduct = async (req, res) => {
   }
   const photos = readPhotos(body, [], added);
   discard(added.filter((name) => !photos.includes(name)));
-  // Featuring a product on the home page is the store's decision
-  res.status(201).json(await Product.create({ ...values, store, featured: 0, seller_id: req.seller.id, approval: 'pending' }, photos));
+  res.status(201).json(await Product.create({ ...values, store, active: 1, featured: 0, seller_id: Seller.ownerOf(req.seller), approval: 'pending' }, photos));
 };
 
 // What shoppers read about a product, and the shop it is in. Changing any of it sends the product
-// back for approval; stock and "visible in the store" can be changed freely.
+// back for approval; stock can be changed freely. On/off and featured stay as the store set them.
 const DESCRIBED = ['store', 'name', 'category_id', 'unit', 'description', 'price', 'mrp', 'brand', 'tax_rate', 'hsn', 'weight'];
 
 exports.updateProduct = async (req, res) => {
@@ -141,15 +133,19 @@ exports.updateProduct = async (req, res) => {
   const next = Product.withSizeTotals(values);
   const changed = DESCRIBED.some((field) => (next[field] ?? null) !== (product[field] ?? null)) || sizesOf(next.variants) !== sizesOf(product.variants)
     || photos.join('|') !== product.images.join('|');
-  await Product.update(product.id, { ...values, featured: product.featured }, photos);
+  await Product.update(product.id, { ...values, featured: product.featured, active: product.active }, photos);
   if (changed && product.approval !== 'pending') await Product.setApproval(product.id, 'pending', '');
   discard([...product.images, ...added].filter((name) => !photos.includes(name)));
   res.json(await Product.findById(product.id));
 };
 
+// A product that has been ordered stays, for the order records: it cannot be deleted
 exports.removeProduct = async (req, res) => {
   const product = await own(req);
   if (!product) return res.status(404).json({ error: 'Product not found' });
+  if (await Product.isOrdered(product.id)) {
+    return res.status(409).json({ error: 'This product has been ordered, so it is kept for the order records and cannot be deleted. Set its stock to 0 to stop selling it, or ask the store to switch it off.' });
+  }
   await Product.remove(product.id);
   discard(product.images);
   res.json({ ok: true });

@@ -145,6 +145,11 @@ async function run() {
     `${agroProductsBefore.length} products; incomplete: ${agroIncomplete.join(', ')}`);
   const agroSlides = (await call('agro', 'GET', '/api/store')).json.banners;
   check('the Agro home page has two banner slides with photos', agroSlides.length === 2 && agroSlides.every((b) => b.image), JSON.stringify(agroSlides.map((b) => b.title)));
+  const hillsSlides = (await call('hills', 'GET', '/api/store')).json.banners;
+  check('the Kurinji Roots home page shows its banner design whole, its words and button under it', hillsSlides.length === 1 && !!hillsSlides[0].image
+    && hillsSlides[0].text_place === 'below' && hillsSlides[0].badge === 'From the hills' && hillsSlides[0].title === 'Kurinji Roots' && hillsSlides[0].points.split('\n').length === 3
+    && hillsSlides[0].button_text === 'Shop all products' && hillsSlides[0].button_link === '/shop', JSON.stringify(hillsSlides));
+  check('other slides keep their words on the photo', agroSlides.every((b) => b.text_place === 'over'), JSON.stringify(agroSlides.map((b) => b.text_place)));
 
   r = await call('admin', 'POST', '/api/admin/categories', { name: 'Hill Honey' }, HILLS);
   check('admin adds a Kurinji Roots category', r.status === 201, JSON.stringify(r.json));
@@ -154,28 +159,44 @@ async function run() {
   const agroCatsAfter = (await call('admin', 'GET', '/api/admin/categories', undefined, AGRO)).json;
   check('Agro categories are untouched', agroCatsAfter.length === agroCatsBefore.length, `${agroCatsBefore.length} -> ${agroCatsAfter.length}`);
 
-  r = await call('admin', 'POST', '/api/admin/products', { name: 'No Codes', category_id: honey.id, unit: '500 g', price: '450', stock: '20' }, HILLS);
+  // ---- The shop's own products: added and edited in the seller panel with the house account ----
+  // The admin panel no longer adds, edits or deletes products: it approves them, switches them on
+  // and off and features them. The house account signs in with the admin's email and password.
+  r = await call('admin', 'POST', '/api/admin/products', { name: 'Not Here', price: '10', stock: '1', tax_rate: '5' }, HILLS);
+  check('the admin panel cannot add a product', r.status === 404, r.status);
+  r = await call('seller', 'POST', '/api/seller/register', { name: 'Hill Spice Co', contact_name: 'Ravi K', email: 'spice@example.test', phone: '9876500000', address: '4 Market Road, Coimbatore', password: 'spice-password' });
+  const signedUp = (await call('admin', 'GET', '/api/admin/sellers?page=0&q=spice')).json.sellers;
+  check('nobody can sign up as a seller: the store opens seller accounts', r.status !== 201 && signedUp.total === 0, `${r.status}, ${signedUp.total} found`);
+  const HOUSE = local(HOSTS.seller);
+  r = await call(HOUSE, 'POST', '/api/seller/login', ADMIN);
+  check('the house account signs in to the seller panel with the admin email and password', r.status === 200 && r.json.house === 1, `${r.status} ${JSON.stringify(r.json).slice(0, 120)}`);
+  r = await call(HOUSE, 'POST', '/api/seller/products', { store: 'hills', name: 'No Codes', category_id: honey.id, unit: '500 g', price: '450', stock: '20' });
   check('a product needs its own tax rate, but not a SKU or barcode', r.status === 422 && !!(r.json.errors && r.json.errors.tax_rate && !r.json.errors.sku && !r.json.errors.barcode), JSON.stringify(r.json.errors));
-  r = await call('admin', 'POST', '/api/admin/products', { name: 'Wild Hill Honey', category_id: honey.id, unit: '500 g', price: '450', stock: '20', active: '1', sku: 'kr-hon-500 ', barcode: '890 1234 500002', tax_rate: '5' }, HILLS);
-  check('admin adds a Kurinji Roots product, its SKU and barcode tidied', r.status === 201 && r.json.store === 'hills' && r.json.sku === 'KR-HON-500' && r.json.barcode === '8901234500002' && r.json.tax_rate === 5,
+  r = await call(HOUSE, 'POST', '/api/seller/products', { store: 'hills', name: 'Wild Hill Honey', category_id: honey.id, unit: '500 g', price: '450', stock: '20', active: '0', featured: '1', sku: 'kr-hon-500 ', barcode: '890 1234 500002', tax_rate: '5' });
+  check("the house account adds one of the shop's own products, its SKU and barcode tidied", r.status === 201 && r.json.store === 'hills' && r.json.seller_id === null && r.json.sku === 'KR-HON-500' && r.json.barcode === '8901234500002' && r.json.tax_rate === 5,
     `${r.status} ${r.json.store} ${r.json.sku} ${r.json.barcode} ${r.json.tax_rate}`);
+  check('it waits for the admin, switched on and not featured whatever the form says', r.json.approval === 'pending' && r.json.active === 1 && r.json.featured === 0, `${r.json.approval} ${r.json.active} ${r.json.featured}`);
   const honeyProduct = r.json;
-  r = await call('admin', 'POST', '/api/admin/products', { name: 'Same SKU', price: '10', stock: '1', sku: 'KR-HON-500', barcode: '8901234599999', tax_rate: '5' }, AGRO);
+  check('a product waiting for approval is not in the shop', (await call('hills', 'GET', `/api/products/${honeyProduct.slug}`)).status === 404);
+  r = await call('admin', 'PUT', `/api/admin/products/${honeyProduct.id}/approval`, { approval: 'approved' }, HILLS);
+  check('the admin approves it', r.status === 200 && r.json.approval === 'approved' && (await call('hills', 'GET', `/api/products/${honeyProduct.slug}`)).status === 200, r.status);
+  r = await call(HOUSE, 'POST', '/api/seller/products', { store: 'agro', name: 'Same SKU', price: '10', stock: '1', sku: 'KR-HON-500', barcode: '8901234599999', tax_rate: '5' });
   check('a SKU belongs to one product only, across both shops', r.status === 422 && /already used by "Wild Hill Honey"/.test(r.json.errors && r.json.errors.sku), JSON.stringify(r.json.errors));
-  r = await call('admin', 'POST', '/api/admin/products', { name: 'Same Barcode', price: '10', stock: '1', sku: 'AG-OTHER-1', barcode: '8901234500002', tax_rate: '5' }, AGRO);
+  r = await call(HOUSE, 'POST', '/api/seller/products', { store: 'agro', name: 'Same Barcode', price: '10', stock: '1', sku: 'AG-OTHER-1', barcode: '8901234500002', tax_rate: '5' });
   check('so does a barcode', r.status === 422 && /already used/.test(r.json.errors && r.json.errors.barcode), JSON.stringify(r.json.errors));
   // Left empty, the SKU and barcode are made: the shop's letters and the product number, and an
   // EAN-13 starting 20 (a business's own range) with a correct last digit. Saving again keeps them.
   const gtinOk = (code) => code.slice(-1) === String((10 - ([...code.slice(0, -1)].reverse().reduce((t, d, i) => t + Number(d) * (i % 2 ? 1 : 3), 0) % 10)) % 10);
-  r = await call('admin', 'POST', '/api/admin/products', { name: 'Coded For Me', price: '10', stock: '1', tax_rate: '0' }, AGRO);
+  r = await call(HOUSE, 'POST', '/api/seller/products', { store: 'agro', name: 'Coded For Me', price: '10', stock: '1', tax_rate: '0' });
   const autoCoded = r.json;
   check('an empty SKU and barcode are made automatically', r.status === 201 && autoCoded.sku === `KRA-${String(autoCoded.id).padStart(4, '0')}` && /^20\d{11}$/.test(autoCoded.barcode) && gtinOk(autoCoded.barcode),
     `${r.status} ${autoCoded.sku} ${autoCoded.barcode}`);
-  r = await call('admin', 'PUT', `/api/admin/products/${autoCoded.id}`, { name: 'Coded For Me', price: '12', stock: '1', tax_rate: '0', sku: '', barcode: '' }, AGRO);
+  r = await call(HOUSE, 'PUT', `/api/seller/products/${autoCoded.id}`, { store: 'agro', name: 'Coded For Me', price: '12', stock: '1', tax_rate: '0', sku: '', barcode: '' });
   check('saving it again keeps its codes', r.status === 200 && r.json.sku === autoCoded.sku && r.json.barcode === autoCoded.barcode, `${r.json.sku} ${r.json.barcode}`);
-  await call('admin', 'DELETE', `/api/admin/products/${autoCoded.id}`, undefined, AGRO);
+  r = await call(HOUSE, 'DELETE', `/api/seller/products/${autoCoded.id}`);
+  check('a product nobody has ordered can be deleted', r.status === 200, r.status);
   if (agroCatsBefore.length) {
-    r = await call('admin', 'POST', '/api/admin/products', { name: 'Wrong shop', category_id: agroCatsBefore[0].id, price: '10', stock: '1' }, HILLS);
+    r = await call(HOUSE, 'POST', '/api/seller/products', { store: 'hills', name: 'Wrong shop', category_id: agroCatsBefore[0].id, price: '10', stock: '1' });
     check('an Agro category is refused for a Kurinji Roots product', r.status === 422 && !!(r.json.errors && r.json.errors.category_id), r.status);
   }
   const hillsList = (await call('admin', 'GET', '/api/admin/products', undefined, HILLS)).json;
@@ -317,7 +338,17 @@ async function run() {
   const slides = (await call('admin', 'GET', '/api/admin/banners', undefined, HILLS)).json;
   r = await call('admin', 'PUT', '/api/admin/banners/order', { ids: slides.map((b) => b.id).reverse() }, HILLS);
   check('banners are reordered', r.status === 200 && r.json[0].id === banner.id, r.status);
-  check('the shop shows both slides', (await call('hills', 'GET', '/api/store')).json.banners.length === slides.length);
+  check('the shop shows the slides that are switched on', (await call('hills', 'GET', '/api/store')).json.banners.length === slides.filter((b) => b.active).length);
+  check('the starter slide was switched off for the banner design, not deleted', slides.some((b) => b.badge === 'From the hills' && !b.active));
+  const design = slides.find((b) => b.image);
+  r = await call('admin', 'PUT', `/api/admin/banners/${design.id}`, { title: 'Hill tea', button_text: 'Shop tea', button_link: '/shop', text_place: 'below' }, HILLS);
+  check('where a slide\'s words go is saved', r.status === 200 && r.json.text_place === 'below' && r.json.title === 'Hill tea', JSON.stringify(r.json).slice(0, 160));
+  r = await call('admin', 'PUT', `/api/admin/banners/${design.id}`, { button_link: '/shop?category=honey' }, HILLS);
+  check('a picture with no words keeps its link without button text (the picture opens it)', r.status === 200 && r.json.button_link === '/shop?category=honey' && r.json.image === design.image, JSON.stringify(r.json).slice(0, 160));
+  r = await call('admin', 'PUT', `/api/admin/banners/${design.id}`, { title: 'Words', button_link: '/shop' }, HILLS);
+  check('a slide with words still needs button text for a link', r.status === 422 && !!(r.json.errors || {}).button_text, r.status);
+  r = await call('admin', 'PUT', `/api/admin/banners/${slides.find((b) => !b.image).id}`, { button_link: '/shop' }, HILLS);
+  check('so does a slide with no photo', r.status === 422, r.status);
   r = await call('admin', 'DELETE', `/api/admin/banners/${banner.id}`, undefined, HILLS);
   check('a banner is deleted', r.status === 200 && (await call('admin', 'GET', '/api/admin/banners', undefined, HILLS)).json.length === slides.length - 1);
   check('an Agro banner cannot be changed from Kurinji Roots', (await call('admin', 'DELETE', `/api/admin/banners/${(await call('admin', 'GET', '/api/admin/banners', undefined, AGRO)).json[0].id}`, undefined, HILLS)).status === 404);
@@ -330,6 +361,39 @@ async function run() {
   r = await call('admin', 'GET', '/api/admin/categories?page=0&q=jams', undefined, HILLS);
   check('categories are searched by the server, each with the ones above it in its path', r.json.total === 2 && r.json.all === withSub.length && r.json.rows[0].name === 'Hill Honey & Jams'
     && r.json.rows[0].inside === 1 && r.json.rows[1].depth === 1 && r.json.rows[1].path === 'Hill Honey & Jams › Raw Honey', JSON.stringify(r.json).slice(0, 200));
+
+  // ---- Switched off, never deleted ----
+  const inShop = async (product) => (await call('hills', 'GET', `/api/products/${product.slug}`)).status === 200;
+  r = await call('admin', 'DELETE', `/api/admin/categories/${honey.id}`, undefined, HILLS);
+  check('a category cannot be deleted', r.status === 404, r.status);
+  r = await call('admin', 'PUT', `/api/admin/categories/${honey.id}/active`, { active: false }, HILLS);
+  let shopCats = (await call('hills', 'GET', '/api/store')).json.categories;
+  check('a switched-off category and the ones inside it leave the shop', r.status === 200 && !shopCats.some((c) => c.id === honey.id || c.parent_id === honey.id), r.status);
+  check('and so do the products filed in it', !(await inShop(honeyProduct)) && !(await call('hills', 'GET', '/api/products')).json.some((p) => p.id === honeyProduct.id));
+  r = await call('admin', 'GET', '/api/admin/categories?page=0&q=jams', undefined, HILLS);
+  check('the admin still lists it, and the one inside it says which category hides it', r.json.rows[0].active === 0 && r.json.rows[1].off_above === 'Hill Honey & Jams', JSON.stringify(r.json.rows).slice(0, 200));
+  r = await call('admin', 'PUT', `/api/admin/categories/${honey.id}/active`, { active: true }, HILLS);
+  shopCats = (await call('hills', 'GET', '/api/store')).json.categories;
+  check('switched on again, it is back with its products', r.status === 200 && shopCats.some((c) => c.id === honey.id) && await inShop(honeyProduct));
+
+  r = await call('admin', 'DELETE', `/api/admin/products/${honeyProduct.id}`, undefined, HILLS);
+  check('the admin panel cannot delete a product', r.status === 404, r.status);
+  r = await call('admin', 'PUT', `/api/admin/products/${honeyProduct.id}/active`, { active: false }, HILLS);
+  check('the admin switches a product off; it says it has been ordered', r.status === 200 && r.json.active === 0 && r.json.ordered === true, `${r.status} ${r.json.active} ${r.json.ordered}`);
+  check('a switched-off product leaves the shop', !(await inShop(honeyProduct)));
+  const honeyForm = { store: 'hills', name: 'Wild Hill Honey', category_id: honey.id, unit: '500 g', price: '450', stock: '20', active: '1', featured: '1', sku: 'KR-HON-500', barcode: '8901234500002', tax_rate: '5' };
+  r = await call(HOUSE, 'PUT', `/api/seller/products/${honeyProduct.id}`, honeyForm);
+  check('saving it in the seller panel cannot switch it back on or feature it', r.status === 200 && r.json.active === 0 && r.json.featured === 0 && r.json.approval === 'approved', `${r.status} ${r.json.active} ${r.json.featured} ${r.json.approval}`);
+  r = await call(HOUSE, 'DELETE', `/api/seller/products/${honeyProduct.id}`);
+  check('an ordered product cannot be deleted', r.status === 409 && /ordered/.test(r.json.error), r.status);
+  r = await call(HOUSE, 'GET', '/api/seller/products?page=0&q=kr-hon');
+  check('the seller panel shows it as ordered and switched off', r.json.rows.length === 1 && r.json.rows[0].ordered === true && r.json.rows[0].active === 0, JSON.stringify(r.json.rows).slice(0, 160));
+  check('the admin on/off takes only on or off', (await call('admin', 'PUT', `/api/admin/products/${honeyProduct.id}/active`, { active: 'maybe' }, HILLS)).status === 422);
+  r = await call('admin', 'PUT', `/api/admin/products/${honeyProduct.id}/featured`, { featured: true }, HILLS);
+  check('the admin features a product', r.status === 200 && r.json.featured === 1, r.status);
+  await call('admin', 'PUT', `/api/admin/products/${honeyProduct.id}/featured`, { featured: false }, HILLS);
+  r = await call('admin', 'PUT', `/api/admin/products/${honeyProduct.id}/active`, { active: true }, HILLS);
+  check('switched on again, it is back in the shop', r.status === 200 && r.json.active === 1 && await inShop(honeyProduct));
 
   for (const [query, label] of [['q=honey', 'search'], [`category=${honey.slug}`, 'a category'], ['sort=price_asc', 'sorted by price'], ['sort=name', 'sorted by name'], ['featured=1', 'featured'], [`ids=${honeyProduct.id}`, 'by id']]) {
     r = await call('hills', 'GET', `/api/products?${query}`);
@@ -372,28 +436,94 @@ async function run() {
   check('admin cannot pay a seller more than they are owed', r.status === 422, r.status);
   r = await call('admin', 'GET', `/api/admin/sellers/${seller.id}`);
   check('one seller with their products and payouts', r.status === 200 && r.json.products.length === 1 && Array.isArray(r.json.payouts), r.status);
+  const shopOwn = (await call(HOUSE, 'GET', '/api/seller/products')).json;
+  check("the house account manages the shop's own products, in both shops", Array.isArray(shopOwn) && shopOwn.length > 0 && shopOwn.every((p) => p.seller_id === null)
+    && shopOwn.some((p) => p.store === 'hills') && shopOwn.some((p) => p.store === 'agro'), Array.isArray(shopOwn) ? shopOwn.length : JSON.stringify(shopOwn));
+  check("but not a seller's", (await call(HOUSE, 'GET', `/api/seller/products/${sellerProduct.id}`)).status === 404);
+  check("the shop's orders and money stay in the admin panel", (await call(HOUSE, 'GET', '/api/seller/orders')).status === 403 && (await call(HOUSE, 'GET', '/api/seller/earnings')).status === 403
+    && (await call(HOUSE, 'GET', '/api/seller/dashboard')).json.house === true);
+  const houseRow = sellers.sellers.find((s) => s.house === 1);
+  check('the admin lists the house account with the shop\'s products', !!houseRow && houseRow.products === shopOwn.length, houseRow && houseRow.products);
+  check('the dashboard does not count the house account as a seller', (await call('admin', 'GET', '/api/admin/dashboard', undefined, HILLS)).json.sellers === 1);
+
+  // ---- Delivery worked out from where each parcel is sent from (Shiprocket test mode) ----
+  r = await call('seller', 'PUT', '/api/seller/pickup', { pickup_pincode: '6410', pickup_city: 'Coimbatore', pickup_state: 'Tamil Nadu' });
+  check('a pickup PIN code needs six digits', r.status === 422 && !!r.json.errors.pickup_pincode);
+  r = await call('seller', 'PUT', '/api/seller/pickup', { pickup_pincode: '641001', pickup_city: 'Coimbatore', pickup_state: 'Tamil Nadu' });
+  check('the seller saves where their parcels are picked up', r.status === 200 && r.json.pickup_pincode === '641001' && r.json.pickup_city === 'Coimbatore');
+  r = await call('seller', 'POST', '/api/seller/products', { store: 'hills', name: 'Seller Cardamom', category_id: honey.id, price: '150', stock: '10', weight: '250', tax_rate: '5' });
+  const cardamom = r.json;
+  await call('admin', 'PUT', `/api/admin/products/${cardamom.id}/approval`, { approval: 'approved' }, HILLS);
+  const flatSettings = (await call('admin', 'GET', '/api/admin/settings', undefined, HILLS)).json;
+  r = await call('admin', 'PUT', '/api/admin/settings', { ...flatSettings, shipping_fee: (flatSettings.shipping_fee / 100).toFixed(2), free_shipping_over: '0',
+    delivery_mode: 'shiprocket', pickup_pincode: '643001', pickup_location: 'Primary', pickup_city: 'Ooty', pickup_state: 'Tamil Nadu', default_weight: '500' }, HILLS);
+  check('live courier rates are switched on, with the shop\'s pickup town', r.status === 200, `${r.status} ${JSON.stringify(r.json.errors || '')}`);
+  r = await call('hills', 'GET', `/api/shipping/check?pincode=600001&product=${cardamom.id}&qty=2`);
+  check('a seller\'s product is quoted from the seller\'s PIN code', r.status === 200 && r.json.live && r.json.from.pincode === '641001' && r.json.from.seller === true && r.json.from.city === 'Coimbatore'
+    && r.json.parcels.length === 1 && r.json.parcels[0].from.pincode === '641001' && r.json.weight === 500 && r.json.item_weight === 250 && r.json.qty === 2, JSON.stringify(r.json).slice(0, 300));
+  check('the product page gets the whole calculation', r.json.charge > 0 && r.json.charge === r.json.parcels[0].charge && !!r.json.parcels[0].courier && !!r.json.etd && r.json.to.pincode === '600001' && r.json.free_left === 0);
+  const fromSeller = r.json.charge;
+  r = await call('hills', 'GET', `/api/shipping/check?pincode=641002&product=${cardamom.id}&qty=2`);
+  check('nearer the seller, delivery costs less and is quicker', r.json.charge < fromSeller && r.json.days < 6, `${r.json.charge} vs ${fromSeller}, ${r.json.days} days`);
+  r = await call('hills', 'GET', `/api/shipping/check?pincode=600001&product=${honeyProduct.id}&qty=1`);
+  check('the shop\'s own product is quoted from the shop\'s pickup PIN code', r.json.from.pincode === '643001' && r.json.from.seller === false && r.json.from.city === 'Ooty' && r.json.weight_known === false);
+  r = await call('hills', 'POST', '/api/cart', { items: [{ id: honeyProduct.id, qty: 1 }, { id: cardamom.id, qty: 2 }], pincode: '600001' });
+  const two = r.json.delivery;
+  check('a cart with the shop\'s and a seller\'s products travels as two parcels, each priced for its route', two.parcels.length === 2 && two.parcels[0].from.pincode === '643001' && two.parcels[1].from.pincode === '641001'
+    && two.charge === two.parcels[0].charge + two.parcels[1].charge && r.json.shipping === two.charge && two.parcels[1].items[0].name === 'Seller Cardamom' && two.parcels[1].weight === 500, JSON.stringify(two).slice(0, 300));
+  r = await call('hills', 'POST', '/api/cart', { items: [{ id: honeyProduct.id, qty: 1 }, { id: cardamom.id, qty: 1 }], pincode: '990001' });
+  check('a PIN code no courier serves cannot be ordered to', r.json.delivery.serviceable === false && r.json.delivery.charge === null && /990001/.test(r.json.delivery.message), JSON.stringify(r.json.delivery).slice(0, 160));
+  r = await call('admin', 'GET', '/api/admin/shipping/rate?from=643001&to=643002&weight=500', undefined, HILLS);
+  const near = r.json;
+  r = await call('admin', 'GET', '/api/admin/shipping/rate?from=643001&to=110001&weight=500', undefined, HILLS);
+  check('admin tries a rate: far away costs more and takes longer', near.serviceable && r.json.serviceable && r.json.charge > near.charge && r.json.days > near.days && r.json.from === '643001', JSON.stringify([near, r.json]).slice(0, 200));
+  check('admin rate needs real PIN codes', (await call('admin', 'GET', '/api/admin/shipping/rate?from=64&to=110001&weight=500', undefined, HILLS)).status === 422);
+  // The rate calculator: a light but big box is charged for its volumetric weight (30 × 20 × 15 cm ÷ 5000 = 1.8 kg, so 2 kg)
+  const calculator = (query) => call('admin', 'GET', `/api/admin/shipping/calculator?${query}`, undefined, HILLS);
+  r = await calculator('from=643001&to=110001&weight=0.3&length=30&breadth=20&height=15&cod=1&value=1000');
+  check('the rate calculator charges a big light box for its volumetric weight', r.status === 200 && r.json.weight.actual === 300 && r.json.weight.volumetric === 1800 && r.json.weight.applicable === 2000
+    && r.json.from.city === 'Ooty' && r.json.value === 100000 && r.json.cod === true, JSON.stringify(r.json).slice(0, 240));
+  const listed = r.json.couriers || [];
+  check('it lists every courier, air and surface, cheapest first, with the cash on delivery charge', listed.length === 3 && listed.some((c) => c.mode === 'air') && listed.some((c) => c.mode === 'surface')
+    && listed.every((c, i) => i === 0 || listed[i - 1].charge <= c.charge) && listed.every((c) => c.cod_charges > 0 && c.charge === c.freight + c.cod_charges)
+    && r.json.cheapest === listed[0].id && listed.find((c) => c.id === r.json.fastest).days === Math.min(...listed.map((c) => c.days)), JSON.stringify(listed).slice(0, 240));
+  r = await calculator('from=643001&to=643002&weight=0.3');
+  check('a small parcel is charged for half a kilogram at least, and prepaid has no COD charge', r.json.weight.applicable === 500 && r.json.couriers.every((c) => c.cod_charges === 0) && r.json.couriers[0].charge < listed[0].freight, JSON.stringify(r.json.weight));
+  r = await calculator('from=643001&to=110001&weight=0.3&length=30&cod=1');
+  check('cash on delivery needs the value, and a box needs all three sides', r.status === 422 && !!r.json.errors.value && !!r.json.errors.dimensions, JSON.stringify(r.json.errors));
+  r = await calculator('from=643001&to=990001&weight=1');
+  check('the calculator says when no courier serves the route', r.status === 200 && r.json.serviceable === false && r.json.couriers.length === 0, JSON.stringify(r.json).slice(0, 160));
+  r = await call('admin', 'GET', '/api/admin/shipping/pickups', undefined, HILLS);
+  check('admin lists the pickup addresses in Shiprocket', r.status === 200 && Array.isArray(r.json) && !!r.json[0].name && /^\d{6}$/.test(r.json[0].pincode), JSON.stringify(r.json).slice(0, 160));
+  r = await call('admin', 'GET', `/api/admin/sellers/${seller.id}`);
+  check('admin sees the seller\'s pickup address', r.json.seller ? r.json.seller.pickup_pincode === '641001' : r.json.pickup_pincode === '641001', JSON.stringify(r.json).slice(0, 160));
+  // Back to the fixed fee and without the seller's product, for the checks that follow
+  await call('seller', 'DELETE', `/api/seller/products/${cardamom.id}`);
+  r = await call('admin', 'PUT', '/api/admin/settings', { ...flatSettings, shipping_fee: (flatSettings.shipping_fee / 100).toFixed(2), free_shipping_over: (flatSettings.free_shipping_over / 100).toFixed(2), delivery_mode: 'flat' }, HILLS);
+  check('the fixed delivery fee is back', r.status === 200 && (await call('hills', 'GET', '/api/store')).json.settings.delivery_mode === 'flat');
 
   // ---- Pack sizes ----
-  r = await call('admin', 'POST', '/api/admin/products', {
-    name: 'Hill Pepper in Sizes', category_id: honey.id, active: '1', description: 'Pepper in two pack sizes.', tax_rate: '5',
+  r = await call(HOUSE, 'POST', '/api/seller/products', {
+    store: 'hills', name: 'Hill Pepper in Sizes', category_id: honey.id, description: 'Pepper in two pack sizes.', tax_rate: '5',
     variants: [{ label: '50 g', price: '60', mrp: '70', stock: '5', sku: 'KR-PEP-50', barcode: '8901234500050' }, { label: '100 g', price: '110', stock: '3', weight: '120', sku: 'KR-PEP-100', barcode: '8901234500100' }],
-  }, HILLS);
+  });
   const sized = r.json;
+  if (sized.id) await call('admin', 'PUT', `/api/admin/products/${sized.id}/approval`, { approval: 'approved' }, HILLS);
   const [small, large] = sized.variants || [];
   check('a product is added in pack sizes; it lists from the lowest price, with all the stock',
     r.status === 201 && sized.variants.length === 2 && sized.price === 6000 && sized.mrp === 7000 && sized.unit === '50 g' && sized.stock === 8 && !!small.id && !!large.id,
     `${r.status} ${JSON.stringify(r.json).slice(0, 160)}`);
-  r = await call('admin', 'POST', '/api/admin/products', { name: 'Bad Sizes', category_id: honey.id, variants: [{ label: '1 kg', price: '100', mrp: '50', stock: '1' }] }, HILLS);
+  r = await call(HOUSE, 'POST', '/api/seller/products', { store: 'hills', name: 'Bad Sizes', category_id: honey.id, variants: [{ label: '1 kg', price: '100', mrp: '50', stock: '1' }] });
   check('a size whose MRP is below its price is refused', r.status === 422 && /MRP/.test(r.json.errors && r.json.errors.variants), JSON.stringify(r.json.errors));
-  r = await call('admin', 'POST', '/api/admin/products', { name: 'Sizes Without Codes', tax_rate: '5', variants: [{ label: '1 kg', price: '100', stock: '1' }, { label: '5 kg bag', price: '450', stock: '1', sku: 'MY-OWN-5' }] }, HILLS);
+  r = await call(HOUSE, 'POST', '/api/seller/products', { store: 'hills', name: 'Sizes Without Codes', tax_rate: '5', variants: [{ label: '1 kg', price: '100', stock: '1' }, { label: '5 kg bag', price: '450', stock: '1', sku: 'MY-OWN-5' }] });
   const autoSizes = r.json.variants || [];
   check('each size gets its own SKU and barcode, unless one is typed', r.status === 201 && autoSizes[0].sku === `KR-${String(r.json.id).padStart(4, '0')}-1KG` && autoSizes[1].sku === 'MY-OWN-5'
     && /^20\d{11}$/.test(autoSizes[0].barcode) && /^20\d{11}$/.test(autoSizes[1].barcode) && autoSizes[0].barcode !== autoSizes[1].barcode && r.json.sku === '',
     `${r.status} ${JSON.stringify(autoSizes.map((z) => [z.sku, z.barcode]))}`);
-  if (r.json.id) await call('admin', 'DELETE', `/api/admin/products/${r.json.id}`, undefined, HILLS);
-  r = await call('admin', 'POST', '/api/admin/products', { name: 'Sizes Sharing a SKU', tax_rate: '5', variants: [{ label: '1 kg', price: '100', stock: '1', sku: 'X-1', barcode: '11112222' }, { label: '2 kg', price: '180', stock: '1', sku: 'x-1', barcode: '11113333' }] }, HILLS);
+  if (r.json.id) await call(HOUSE, 'DELETE', `/api/seller/products/${r.json.id}`);
+  r = await call(HOUSE, 'POST', '/api/seller/products', { store: 'hills', name: 'Sizes Sharing a SKU', tax_rate: '5', variants: [{ label: '1 kg', price: '100', stock: '1', sku: 'X-1', barcode: '11112222' }, { label: '2 kg', price: '180', stock: '1', sku: 'x-1', barcode: '11113333' }] });
   check('two sizes cannot share a SKU', r.status === 422 && /another size/.test(r.json.errors && r.json.errors.variants), JSON.stringify(r.json.errors));
-  r = await call('admin', 'POST', '/api/admin/products', { name: 'Size Taking a Product SKU', tax_rate: '5', variants: [{ label: '1 kg', price: '100', stock: '1', sku: 'KR-HON-500', barcode: '11114444' }] }, HILLS);
+  r = await call(HOUSE, 'POST', '/api/seller/products', { store: 'hills', name: 'Size Taking a Product SKU', tax_rate: '5', variants: [{ label: '1 kg', price: '100', stock: '1', sku: 'KR-HON-500', barcode: '11114444' }] });
   check('a size cannot take another product\'s SKU', r.status === 422 && /Wild Hill Honey/.test(r.json.errors && r.json.errors.variants), JSON.stringify(r.json.errors));
   r = await call('hills', 'POST', '/api/cart', { items: [{ id: sized.id, variant: large.id, qty: 2 }, { id: sized.id, variant: small.id, qty: 1 }] });
   check('each size is its own cart line at its own price', r.json.lines.length === 2 && r.json.subtotal === 28000
@@ -422,9 +552,14 @@ async function run() {
   r = await call('hills', 'POST', '/api/cart', { items: sizedCart, coupon: 'NOSUCHCODE' });
   check('an unknown code is refused', r.json.coupon && !r.json.coupon.valid && r.json.discount === 0);
 
-  // ---- Reviews: only after buying ----
-  r = await call('hills', 'POST', `/api/products/${sized.slug}/reviews`, { rating: 5, body: 'I have not bought this yet' });
+  // ---- Reviews: only after buying, from the customer's account, shown once the store approves ----
+  r = await call('hills', 'POST', `/api/account/reviews/${sized.slug}`, { rating: 5, body: 'I have not bought this yet' });
   check('a shopper cannot review what they have not bought', r.status === 403, r.status);
+  r = await call('hills', 'GET', `/api/account/reviews/${sized.slug}`);
+  check('the review page says so before buying', r.status === 200 && r.json.can_review === false && r.json.review === null, JSON.stringify(r.json).slice(0, 120));
+  r = await call('hills', 'POST', `/api/products/${sized.slug}/reviews`, { rating: 5 });
+  check('reviews are not written from the product page', r.status === 404, r.status);
+  check('signed out, there is no review page', (await call(local(HOSTS.hills), 'GET', `/api/account/reviews/${sized.slug}`)).status === 401);
 
   const shopperAddress = (await call('hills', 'GET', '/api/account/addresses')).json[0].id;
   r = await call('hills', 'POST', '/api/checkout', { address_id: shopperAddress, items: sizedCart, coupon: 'HILLS10' }, { Origin: URLS.hills });
@@ -445,16 +580,41 @@ async function run() {
   r = await call('hills', 'POST', '/api/cart', { items: [{ id: sized.id, variant: small.id, qty: 1 }], coupon: 'ONCEONLY' });
   check('a once-per-customer code cannot be used twice', r.json.coupon && !r.json.coupon.valid && /already/.test(r.json.coupon.message), JSON.stringify(r.json.coupon));
 
-  r = await call('hills', 'GET', `/api/products/${sized.slug}/reviews`);
-  check('a buyer may review the product', r.json.can_review === true && r.json.summary.count === 0);
-  r = await call('hills', 'POST', `/api/products/${sized.slug}/reviews`, { rating: 7 });
+  r = await call('hills', 'GET', '/api/account/reviews');
+  const bought = (r.json || []).find((x) => x.product.slug === sized.slug);
+  check('My reviews lists what the buyer bought, not yet reviewed', !!bought && bought.review === null && !!bought.bought_at, JSON.stringify(r.json).slice(0, 160));
+  check('but not what they bought in the other shop', (await call('agro', 'GET', '/api/account/reviews')).json.every((x) => x.product.slug !== sized.slug));
+  r = await call('hills', 'GET', `/api/account/reviews/${sized.slug}`);
+  check('a buyer may review the product', r.json.can_review === true && r.json.review === null && r.json.product.name === 'Hill Pepper in Sizes');
+  r = await call('hills', 'POST', `/api/account/reviews/${sized.slug}`, { rating: 7 });
   check('a review needs 1 to 5 stars', r.status === 422 && !!r.json.errors.rating);
-  r = await call('hills', 'POST', `/api/products/${sized.slug}/reviews`, { rating: 4, title: 'Fresh', body: 'Fresh and aromatic, well packed.' });
+  r = await call('hills', 'POST', `/api/account/reviews/${sized.slug}`, { rating: 4, title: 'Fresh', body: 'Fresh and aromatic, well packed.' });
   // Shown with their first name and initial only ("Test Shopper Two" -> "Test T.")
-  check('a buyer reviews the product', r.status === 201 && r.json.rating === 4 && r.json.name === 'Test T.', `${r.status} ${JSON.stringify(r.json)}`);
-  r = await call('hills', 'POST', `/api/products/${sized.slug}/reviews`, { rating: 5, title: 'Even better', body: 'Ordered again, still excellent.' });
+  check('a buyer reviews the product and it waits for approval', r.status === 201 && r.json.rating === 4 && r.json.name === 'Test T.' && r.json.status === 'pending', `${r.status} ${JSON.stringify(r.json)}`);
   r = await call('hills', 'GET', `/api/products/${sized.slug}/reviews`);
-  check('changing the review keeps one review per buyer', r.json.summary.count === 1 && r.json.summary.rating === 5 && r.json.reviews[0].title === 'Even better' && r.json.reviews[0].customer_id === undefined);
+  check('a review waiting for approval is not on the website', r.json.summary.count === 0 && r.json.reviews.length === 0 && r.json.can_review === undefined);
+  check('nor among the shop\'s latest reviews', (await call('hills', 'GET', '/api/reviews')).json.length === 0);
+  check('the dashboard counts the reviews to approve', (await call('admin', 'GET', '/api/admin/dashboard', undefined, HILLS)).json.pendingReviews === 1);
+  r = await call('admin', 'GET', '/api/admin/reviews?status=pending', undefined, HILLS);
+  const review = (r.json || []).find((x) => x.product_id === sized.id);
+  check('admin sees the review waiting, with its product', !!review && review.status === 'pending' && review.product_name === 'Hill Pepper in Sizes');
+  r = await call('admin', 'GET', '/api/admin/reviews?status=pending&page=0&q=pepper', undefined, HILLS);
+  check('reviews are searched by the server, by product name too, with how many of each', r.json.total === 1 && r.json.rows[0].id === review.id
+    && r.json.counts.pending === 1 && r.json.counts.published === 0, JSON.stringify(r.json).slice(0, 160));
+  check('the other shop cannot approve it', (await call('admin', 'PUT', `/api/admin/reviews/${review.id}`, { status: 'published' }, AGRO)).status === 404);
+  check('approving needs a known choice', (await call('admin', 'PUT', `/api/admin/reviews/${review.id}`, { status: 'pending' }, HILLS)).status === 422);
+  r = await call('admin', 'PUT', `/api/admin/reviews/${review.id}`, { status: 'published' }, HILLS);
+  check('admin approves the review', r.status === 200 && r.json.status === 'published');
+  r = await call('hills', 'GET', `/api/products/${sized.slug}/reviews`);
+  check('an approved review is on the website', r.json.summary.count === 1 && r.json.summary.rating === 4 && r.json.reviews[0].title === 'Fresh' && r.json.reviews[0].customer_id === undefined);
+  r = await call('hills', 'POST', `/api/account/reviews/${sized.slug}`, { rating: 5, title: 'Even better', body: 'Ordered again, still excellent.' });
+  check('a changed review waits for approval again', r.status === 201 && r.json.status === 'pending' && r.json.id === review.id);
+  check('and is off the website until then', (await call('hills', 'GET', `/api/products/${sized.slug}`)).json.rating_count === 0);
+  r = await call('hills', 'GET', '/api/account/reviews');
+  check('My reviews shows where the review is', ((r.json || []).find((x) => x.product.slug === sized.slug) || {}).review?.status === 'pending');
+  await call('admin', 'PUT', `/api/admin/reviews/${review.id}`, { status: 'published' }, HILLS);
+  r = await call('hills', 'GET', `/api/products/${sized.slug}/reviews`);
+  check('changing the review keeps one review per buyer', r.json.summary.count === 1 && r.json.summary.rating === 5 && r.json.reviews[0].title === 'Even better');
   r = await call('hills', 'GET', `/api/products/${sized.slug}`);
   check('the product shows its stars', r.json.rating === 5 && r.json.rating_count === 1, `${r.json.rating} ${r.json.rating_count}`);
   r = await call('hills', 'GET', `/api/meta?path=${encodeURIComponent(`/product/${sized.slug}`)}`);
@@ -464,11 +624,6 @@ async function run() {
   r = await call('hills', 'GET', '/api/reviews');
   check('the shop\'s latest reviews come with their product, for the home page', r.json.length === 1 && r.json[0].product.slug === sized.slug && r.json[0].customer_id === undefined, JSON.stringify(r.json).slice(0, 120));
   check('another shop does not show them', (await call('agro', 'GET', '/api/reviews')).json.length === 0);
-  r = await call('admin', 'GET', '/api/admin/reviews', undefined, HILLS);
-  const review = (r.json || []).find((x) => x.product_id === sized.id);
-  check('admin sees the review with its product', !!review && review.product_name === 'Hill Pepper in Sizes');
-  r = await call('admin', 'GET', '/api/admin/reviews?page=0&q=pepper', undefined, HILLS);
-  check('reviews are searched by the server, by product name too', r.json.total === 1 && r.json.rows[0].id === review.id, JSON.stringify(r.json).slice(0, 160));
   r = await call('admin', 'PUT', `/api/admin/reviews/${review.id}`, { status: 'hidden' }, HILLS);
   check('admin hides a review and the stars follow', r.status === 200 && (await call('hills', 'GET', `/api/products/${sized.slug}`)).json.rating_count === 0);
 
@@ -539,10 +694,57 @@ async function run() {
 
   await checkLiveStart();
   await checkAgroRefresh();
+  await checkHillsCleared();
 }
 
-// A first start on the live server (NODE_ENV=production), on a second empty database: Kurinji
-// Roots gets its sample range, Agro stays empty, and starting again adds nothing twice.
+// The live Kurinji Roots shop, given the sample range when it opened. On the next start every product
+// it had before the store asked for them all to go is deleted with its photos, except one that has
+// been ordered, which is switched off instead. A product added since, and Agro's, stay. The banner
+// design goes first. Starting again changes nothing.
+async function checkHillsCleared() {
+  const { connect, close, col, nextId, UPLOAD_DIR } = require('../src/config/db');
+  const saved = process.env.NODE_ENV;
+  process.env.NODE_ENV = 'production';
+  try {
+    await connect(mongo.getUri('hills-cleared'));
+    const bootstrap = require('../src/config/bootstrap');
+    for (const key of ['hills_seeded', 'hills_photos_added', 'hills_banners_ready', 'banners_ready', 'seeded', 'agro_sample_refreshed']) await col('settings').insertOne({ _id: key, value: '1' });
+    await col('banners').insertOne({ id: await nextId('banners'), store: 'hills', sort: 0, active: 1, image: '', badge: 'From the hills', title: 'Kurinji Roots', text: '',
+      points: 'Grown and made in the hills\nFresh from the farm to your door\nSecure payment and order tracking', button_text: 'Shop all products', button_link: '/shop', button2_text: '', button2_link: '' });
+    const photo = 'e2e-hills-sample.jpg';
+    fs.writeFileSync(path.join(UPLOAD_DIR, photo), 'not really a photo');
+    const add = async (store, name, created_at, images = []) => {
+      const id = await nextId('products');
+      await col('products').insertOne({ id, store, name, slug: `${name.toLowerCase().replace(/\W+/g, '-')}-${id}`, price: 10000, stock: 5, active: 1, featured: 0, approval: 'approved',
+        seller_id: null, images, image: images[0] || null, created_at });
+      return id;
+    };
+    const sample = await add('hills', 'Nilgiri Tea Powder', '2026-11-30 10:00:00', [photo]);
+    const ordered = await add('hills', 'Wild Hill Honey', '2026-12-01 17:02:08');
+    const added = await add('hills', 'Kurinji Roots Green Tea', '2026-12-04 09:00:00');
+    const agro = await add('agro', 'Carrot Seeds', '2026-11-30 10:00:00');
+    await col('orders').insertOne({ id: await nextId('orders'), items: [{ product_id: ordered, name: 'Wild Hill Honey', price: 35000, quantity: 1 }], created_at: '2026-12-02 08:00:00' });
+    await bootstrap();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const left = new Map((await col('products').find({}).toArray()).map((p) => [p.id, p]));
+    check('the Kurinji Roots products from before are deleted with their photos', !left.has(sample) && !fs.existsSync(path.join(UPLOAD_DIR, photo)), [...left.keys()].join(','));
+    check('...except one that has been ordered, which is switched off and kept', left.has(ordered) && left.get(ordered).active === 0);
+    check('a product added since, and the Agro shop\'s, stay as they were', left.get(added)?.active === 1 && left.get(agro)?.active === 1);
+    const slides = await col('banners').find({ store: 'hills' }).sort({ sort: 1 }).toArray();
+    check('the banner design goes first and the starter slide is switched off', slides.length === 2 && !!slides[0].image && slides[0].active === 1 && slides[1].active === 0,
+      JSON.stringify(slides.map((b) => [b.badge, b.active])));
+    await col('products').updateOne({ id: ordered }, { $set: { active: 1 } });
+    await bootstrap();
+    check('starting again deletes nothing more and leaves the admin\'s choices alone', (await col('products').countDocuments({})) === 3
+      && (await col('products').findOne({ id: ordered })).active === 1 && (await col('banners').countDocuments({ store: 'hills' })) === 2);
+  } finally {
+    process.env.NODE_ENV = saved;
+    await close();
+  }
+}
+
+// A first start on the live server (NODE_ENV=production), on a second empty database: both shops
+// start with no products, Kurinji Roots with its banner design, and starting again adds nothing twice.
 async function checkLiveStart() {
   const { connect, close, col } = require('../src/config/db');
   const saved = { NODE_ENV: process.env.NODE_ENV, ADMIN_EMAIL: process.env.ADMIN_EMAIL, ADMIN_PASSWORD: process.env.ADMIN_PASSWORD };
@@ -555,6 +757,10 @@ async function checkLiveStart() {
     await col('settings').insertOne({ _id: 'store_name', value: 'Agrinanban' });
     await col('banners').insertOne({ id: 9001, store: 'agro', title: 'Agrinanban', active: 1, sort: 0 });
     await bootstrap();
+    const houseAccount = await col('sellers').findOne({ house: 1 });
+    check('the live server gets the house seller account, signing in with the admin email and password', !!houseAccount && houseAccount.email === 'live-admin@example.test'
+      && require('bcryptjs').compareSync('live-admin-password', houseAccount.password_hash) && houseAccount.approval === 'approved' && houseAccount.active === 1 && houseAccount.name === 'Kurinji Roots',
+      JSON.stringify(houseAccount && { email: houseAccount.email, name: houseAccount.name }));
     const agroName = (await col('settings').findOne({ _id: 'store_name' })).value;
     const bannerTitle = (await col('banners').findOne({ id: 9001 })).title;
     // Contact details set in .env are used in both shops, whatever is saved
@@ -567,16 +773,15 @@ async function checkLiveStart() {
     Object.assign(process.env, { CONTACT_EMAIL: '', SALES_EMAIL: '' });
     check('the old name Agrinanban becomes Kurinji Roots Agro', agroName === 'Kurinji Roots Agro' && bannerTitle === 'Kurinji Roots Agro', `${agroName} / ${bannerTitle}`);
     const [hills, agro] = await counts();
-    const { HILLS_PRODUCTS } = require('../src/config/seed');
-    const photos = await col('products').countDocuments({ store: 'hills', image: { $ne: null } });
-    check('the live server starts Kurinji Roots with its sample range and Agro empty', hills === HILLS_PRODUCTS.length && photos === hills && agro === 0, `hills ${hills} (${photos} with photos), agro ${agro}`);
-    // A photo the admin removed stays removed after a restart
-    const [first] = await col('products').find({ store: 'hills' }).limit(1).toArray();
-    await col('products').updateOne({ id: first.id }, { $set: { images: [], image: null } });
+    check('the live server starts both shops with no products (they are added in the seller panel)', hills === 0 && agro === 0, `hills ${hills}, agro ${agro}`);
+    const slidesOf = () => col('banners').find({ store: 'hills' }).sort({ sort: 1 }).toArray();
+    const slides = await slidesOf();
+    check('Kurinji Roots starts with its banner design first, the starter slide switched off', slides.length === 2 && !!slides[0].image && slides[0].active === 1 && slides[0].text_place === 'below'
+      && slides[0].button_text === 'Shop all products' && slides[0].button_link === '/shop' && slides[1].badge === 'From the hills' && slides[1].active === 0, JSON.stringify(slides.map((b) => [b.title, b.active, !!b.image])));
     await bootstrap();
     const again = await counts();
-    const cleared = await col('products').findOne({ id: first.id });
-    check('starting again adds no sample products or photos twice', again[0] === hills && again[1] === 0 && cleared.image === null, `hills ${again[0]}, agro ${again[1]}`);
+    check('starting again adds no products or banners', again[0] === 0 && again[1] === 0 && (await slidesOf()).length === 2, `hills ${again[0]}, agro ${again[1]}`);
+    check('nor a second house account', (await col('sellers').countDocuments({ house: 1 })) === 1);
   } finally {
     for (const [key, value] of Object.entries(saved)) {
       if (value === undefined) delete process.env[key];

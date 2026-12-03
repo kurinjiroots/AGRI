@@ -34,7 +34,7 @@ import { useLoad, useMoney } from '../hooks.js';
 import { fetchSellerDetail, recordPayout, saveSeller, setSellerApproval } from '../slices/adminSellerSlice.js';
 import * as adminService from '../services/adminService.js';
 import { confirmAction, notifyError, notifySuccess } from '../utils/alerts.js';
-import { formatDate } from '../utils/format.js';
+import { formatDate, placeOf } from '../utils/format.js';
 import { ErrorAlert, Loading, PageHeader, Panel, TablePanel } from '../components/ui.jsx';
 import { StatCard } from './Dashboard.jsx';
 import { BackLink } from './Products.jsx';
@@ -44,7 +44,7 @@ import { brand } from '../brand.js';
 
 const initial = (name) => name.trim().charAt(0).toUpperCase();
 const formGrid = { display: 'grid', gap: 2.25, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, '& .wide': { gridColumn: { sm: '1 / -1' } } };
-const EMPTY = { name: '', contact_name: '', email: '', phone: '', address: '', gstin: '', commission_rate: '', password: '', active: true };
+const EMPTY = { name: '', contact_name: '', email: '', phone: '', address: '', gstin: '', pickup_pincode: '', pickup_city: '', pickup_state: '', commission_rate: '', password: '', active: true };
 
 // Add a seller, or change one. `seller` is the one being edited, or null for a new one.
 function SellerDialog({ open, seller, usual, onClose }) {
@@ -105,6 +105,10 @@ function SellerForm({ seller, usual, onClose }) {
           })}
           {field('address', 'Business address', { className: 'wide', multiline: true, minRows: 2 })}
           {field('gstin', 'GSTIN')}
+          {/* Delivery to shoppers is worked out from this PIN code to theirs */}
+          {field('pickup_pincode', 'Pickup PIN code', { helperText: errors.pickup_pincode || 'Where couriers collect the parcels', slotProps: { htmlInput: { inputMode: 'numeric', maxLength: 6 } } })}
+          {field('pickup_city', 'Pickup town or city')}
+          {field('pickup_state', 'Pickup state', { className: 'wide' })}
           {field('commission_rate', 'Commission (%)', { placeholder: `Store's usual: ${usual}%`, helperText: errors.commission_rate || `Leave empty to use the store's usual ${usual}%`, slotProps: { htmlInput: { inputMode: 'decimal' } } })}
           {seller && (
             <FormControlLabel className="wide" label="May sell: products show in the store and the seller can sign in"
@@ -122,6 +126,12 @@ function SellerForm({ seller, usual, onClose }) {
 
 // Where a seller stands: waiting for the store, turned down, switched off, or selling
 function SellerStatus({ seller }) {
+  // The store's own login to the seller panel, for the shop's own products
+  if (seller.house) {
+    return seller.active
+      ? <Chip size="small" color="primary" variant="outlined" label="The shop’s own account" data-seller-status="house" />
+      : <Chip size="small" label="Shop’s own account, switched off" data-seller-status="off" />;
+  }
   if (seller.approval === 'pending') return <Chip size="small" color="warning" label="Waiting for approval" data-seller-status="pending" />;
   if (seller.approval === 'rejected') return <Chip size="small" color="error" variant="outlined" label="Rejected" data-seller-status="rejected" />;
   return seller.active
@@ -166,12 +176,14 @@ export function SellerList() {
         <Button variant="contained" startIcon={<AddIcon />} onClick={() => setEditing(null)} data-add-seller>Add seller</Button>
       )} />
       <Alert severity="info" sx={{ mb: 2.5 }}>
-        Sellers sign in at <Link href={siteUrl('seller')} target="_blank" rel="noreferrer"><b>{siteUrl('seller').replace(/^https?:\/\//, '')}</b></Link>. A business can also apply there (<Link href={siteUrl('seller', '/register')} target="_blank" rel="noreferrer"><b>Sell with us</b></Link>) and can sign in once you approve it here. A seller chooses the shop each product is sold in, Agro or Hills; it shows there once you approve it under that shop's Products.
+        Only you open seller accounts: add one here and give the seller its email and password. Sellers sign in at <Link href={siteUrl('seller')} target="_blank" rel="noreferrer"><b>{siteUrl('seller').replace(/^https?:\/\//, '')}</b></Link>,
+        add and edit their products and choose the shop each is sold in, Agro or Hills; a product shows there once you approve it under that shop&rsquo;s Products.
+        The shop&rsquo;s own products are added there too, with <b>the shop&rsquo;s own account</b>.
       </Alert>
-      {waiting > 0 && <Alert severity="warning" sx={{ mb: 2.5 }} data-sellers-waiting>{waiting} seller{waiting === 1 ? ' has' : 's have'} applied and {waiting === 1 ? 'is' : 'are'} waiting for your approval.</Alert>}
+      {waiting > 0 && <Alert severity="warning" sx={{ mb: 2.5 }} data-sellers-waiting>{waiting} seller{waiting === 1 ? '' : 's'} applied before signing up was closed and {waiting === 1 ? 'is' : 'are'} waiting for your answer.</Alert>}
       {error && <ErrorAlert>{error.message}</ErrorAlert>}
       {!sellers && !error && <Loading />}
-      {sellers && table.all === 0 && <AdminEmpty title="No sellers yet" text="Add the first one, or wait for a business to apply through Sell with us." />}
+      {sellers && table.all === 0 && <AdminEmpty title="No sellers yet" text="Add the first one with Add seller." />}
       {sellers && table.all > 0 && (
         <TablePanel>
           <TableToolbar {...table.search} placeholder="Search by business, contact, email, phone or GSTIN…" />
@@ -199,12 +211,17 @@ export function SellerList() {
                     {s.products}
                     {s.pendingProducts > 0 && <Typography variant="body2"><Link component={RouterLink} to="/products?show=pending" underline="hover" color="warning.dark">{s.pendingProducts} to approve</Link></Typography>}
                   </TableCell>
-                  <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{money(s.money.sales)}</TableCell>
-                  <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
-                    {money(s.money.commission)}
-                    <Typography variant="body2" color="text.secondary">{s.commission_rate === null ? `${data.commission}% (usual)` : `${s.commission_rate}%`}</Typography>
-                  </TableCell>
-                  <TableCell align="right" sx={{ whiteSpace: 'nowrap', fontWeight: 700, color: s.money.due > 0 ? 'warning.dark' : 'inherit' }}>{money(s.money.due)}</TableCell>
+                  {/* The shop's own account sells nothing of its own: its sales are the shop's */}
+                  {s.house ? <><TableCell align="right" colSpan={3} sx={{ color: 'text.secondary' }}>The shop&rsquo;s sales are under Orders</TableCell></> : (
+                    <>
+                      <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{money(s.money.sales)}</TableCell>
+                      <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                        {money(s.money.commission)}
+                        <Typography variant="body2" color="text.secondary">{s.commission_rate === null ? `${data.commission}% (usual)` : `${s.commission_rate}%`}</Typography>
+                      </TableCell>
+                      <TableCell align="right" sx={{ whiteSpace: 'nowrap', fontWeight: 700, color: s.money.due > 0 ? 'warning.dark' : 'inherit' }}>{money(s.money.due)}</TableCell>
+                    </>
+                  )}
                   <TableCell><SellerStatus seller={s} /></TableCell>
                   <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
                     {s.approval === 'pending' && (
@@ -299,6 +316,12 @@ export function SellerDetail() {
               <Typography color="text.secondary">
                 {[seller.contact_name, `Seller since ${formatDate(seller.created_at)}`, seller.gstin && `GSTIN ${seller.gstin}`].filter(Boolean).join(' · ')}
               </Typography>
+              <Typography variant="body2" color={seller.pickup_pincode || seller.house ? 'text.secondary' : 'warning.main'} data-seller-pickup sx={{ mt: 0.25 }}>
+                {seller.house ? 'The shop’s own products: added and edited in the seller panel with this account, shipped from the shop’s address (Settings)'
+                  : seller.pickup_pincode
+                  ? `Parcels picked up from ${placeOf({ city: seller.pickup_city, state: seller.pickup_state, pincode: seller.pickup_pincode })}`
+                  : 'No pickup PIN code yet: delivery for this seller’s products is worked out from the shop’s address'}
+              </Typography>
             </Box>
           </Stack>
           <Stack direction={{ xs: 'column', sm: 'row' }} sx={{ gap: { xs: 1, sm: 2.5 }, alignItems: { sm: 'center' }, flexWrap: 'wrap', '& svg': { fontSize: 20, color: 'text.secondary' } }}>
@@ -311,6 +334,13 @@ export function SellerDetail() {
         </Stack>
       </Panel>
 
+      {seller.house && (
+        <Alert severity="info" data-house-note>
+          This is the shop&rsquo;s own login to the seller panel ({seller.email}). Its products are the shop&rsquo;s own, so their orders, delivery and money stay in this admin panel.
+          Use Edit to change its email or password.
+        </Alert>
+      )}
+      {!seller.house && (<>
       <Box sx={{ display: 'grid', gap: 2.5, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(4, minmax(0, 1fr))' } }}>
         <StatCard icon={<ShoppingBagOutlinedIcon />} label="Sales" value={money(seller.money.sales)} />
         <StatCard icon={<PercentOutlinedIcon />} label={`Store commission (${seller.commission}%)`} value={money(seller.money.commission)} />
@@ -344,12 +374,13 @@ export function SellerDetail() {
           </TablePanel>
         )}
       </Box>
+      </>)}
 
       <Box>
         <Typography variant="h2" sx={{ mb: 1.5 }}>Products {productTable.all > 0 && <Box component="span" sx={{ color: 'text.secondary', fontWeight: 400 }}>({productTable.all})</Box>}</Typography>
         {productTable.error && <ErrorAlert>{productTable.error.message}</ErrorAlert>}
         {!productTable.rows && !productTable.error && <Loading />}
-        {productTable.rows && (productTable.all === 0 ? <Panel><Typography color="text.secondary">This seller has not added a product yet.</Typography></Panel> : (
+        {productTable.rows && (productTable.all === 0 ? <Panel><Typography color="text.secondary">{seller.house ? 'No products of the shop’s own yet.' : 'This seller has not added a product yet.'}</Typography></Panel> : (
           <TablePanel>
             <TableToolbar {...productTable.search} placeholder="Search this seller's products…" />
             {productTable.total === 0 && <NoMatches onClear={() => productTable.setQuery('')} />}
@@ -366,7 +397,7 @@ export function SellerDetail() {
                     <TableRow key={p.id} hover>
                       <TableCell>{link}</TableCell>
                       <TableCell>{storeLabel(p.store)}</TableCell>
-                      <TableCell><Chip size="small" color={color} variant={p.approval === 'pending' ? 'filled' : 'outlined'} label={p.approval === 'approved' && !p.active ? 'Hidden by the seller' : label} /></TableCell>
+                      <TableCell><Chip size="small" color={color} variant={p.approval === 'pending' ? 'filled' : 'outlined'} label={p.approval === 'approved' && !p.active ? 'Switched off' : label} /></TableCell>
                       <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{money(p.price)}</TableCell>
                       <TableCell align="right">{p.stock}</TableCell>
                     </TableRow>

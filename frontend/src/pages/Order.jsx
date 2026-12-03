@@ -13,6 +13,7 @@ import StepLabel from '@mui/material/StepLabel';
 import Stepper from '@mui/material/Stepper';
 import Typography from '@mui/material/Typography';
 import DownloadOutlinedIcon from '@mui/icons-material/DownloadOutlined';
+import RateReviewOutlinedIcon from '@mui/icons-material/RateReviewOutlined';
 import ReceiptLongOutlinedIcon from '@mui/icons-material/ReceiptLongOutlined';
 import { useLoad } from '../hooks.js';
 import { sessionExpired } from '../slices/accountSlice.js';
@@ -20,10 +21,11 @@ import { clearCart } from '../slices/cartSlice.js';
 import { fetchOrder, payOrder } from '../slices/orderSlice.js';
 import { formatDate, formatMoney, signInPath } from '../utils/format.js';
 import { AddressLines, billingOf, deliveryOf } from '../components/Address.jsx';
-import { Tracking } from '../components/Delivery.jsx';
+import { Parcels, Tracking } from '../components/Delivery.jsx';
 import * as orderService from '../services/orderService.js';
 import { EmptyState, Loading, OrderItems, Panel, StatusChip } from '../components/ui.jsx';
 import { PENDING_ORDER_KEY } from './Checkout.jsx';
+import { MY_REVIEWS } from './Review.jsx';
 import { brand } from '../brand.js';
 
 // Where a paid order is on its way to the customer
@@ -110,6 +112,7 @@ export default function Order() {
         )}
 
         <OrderItems order={order} />
+        <Parcels parcels={order.parcels} />
 
         {order.awb && <Box sx={{ mt: 2.5 }}><Tracking order={order} load={() => orderService.trackOrder(order.token)} /></Box>}
 
@@ -127,6 +130,21 @@ export default function Order() {
               </Box>
             </Stack>
             {order.invoice && <Button component={RouterLink} to={`/order/${order.token}/invoice`} variant="contained" startIcon={<DownloadOutlinedIcon />}>Download invoice</Button>}
+          </Stack>
+        )}
+
+        {/* Buyers review what they bought from their account, one page per product */}
+        {paid && !cancelled && (
+          <Stack direction="row" spacing={1.5} data-order-review
+            sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', rowGap: 1, mt: 1.5, p: 2, borderRadius: 3, bgcolor: brand.bg, border: '1px solid', borderColor: 'divider' }}>
+            <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', minWidth: 0 }}>
+              <RateReviewOutlinedIcon sx={{ color: 'primary.main' }} />
+              <Box sx={{ minWidth: 0 }}>
+                <Typography sx={{ fontWeight: 600 }}>{order.status === 'delivered' ? 'How was your order?' : 'Review what you bought'}</Typography>
+                <Typography variant="body2" color="text.secondary">Your review helps other shoppers. It shows on the website once the store has approved it.</Typography>
+              </Box>
+            </Stack>
+            <Button component={RouterLink} to={MY_REVIEWS} variant="outlined">Write a review</Button>
           </Stack>
         )}
 

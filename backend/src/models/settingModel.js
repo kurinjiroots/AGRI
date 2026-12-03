@@ -28,12 +28,15 @@ const DEFAULTS = {
   tax_inclusive: '1',
   store_state: '',
   // Delivery: 'flat' charges shipping_fee everywhere; 'shiprocket' asks Shiprocket for the rate to
-  // the customer's pincode and refuses pincodes no courier serves. Parcels leave from pickup_pincode,
-  // from the pickup address Shiprocket knows as pickup_location. A product without a weight of its
-  // own counts as default_weight grams.
+  // the customer's pincode and refuses pincodes no courier serves. The shop's parcels leave from
+  // pickup_pincode (in pickup_city, pickup_state, shown to shoppers as where it ships from), from
+  // the pickup address Shiprocket knows as pickup_location; sellers' parcels from their own
+  // pickup address. A product without a weight of its own counts as default_weight grams.
   delivery_mode: 'flat',
   pickup_pincode: '',
   pickup_location: 'Primary',
+  pickup_city: '',
+  pickup_state: '',
   default_weight: '500',
   // The store's share of what a seller sells, in percent, unless the seller has their own rate
   commission_rate: '10',
@@ -56,7 +59,7 @@ const fromEnv = () => Object.keys(CONTACT).filter((key) => String(process.env[CO
 // The rest (currency, tax, invoice details, delivery mode, commission) is shared by both.
 // Agro's own values stay under the plain key, as before there were two shops; another shop's
 // are kept under "<shop>:<key>", e.g. "hills:store_name".
-const PER_STORE = ['store_name', 'tagline', 'contact_email', 'contact_phone', 'whatsapp', 'sales_email', 'shipping_fee', 'free_shipping_over', 'pickup_pincode', 'pickup_location'];
+const PER_STORE = ['store_name', 'tagline', 'contact_email', 'contact_phone', 'whatsapp', 'sales_email', 'shipping_fee', 'free_shipping_over', 'pickup_pincode', 'pickup_location', 'pickup_city', 'pickup_state'];
 // What a shop other than Agro starts with, where it should not simply copy Agro
 const STORE_DEFAULTS = {
   hills: {

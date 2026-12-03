@@ -27,6 +27,12 @@ async function items(orderId) {
   return lines.map((line) => ({ ...line, order_id: orderId, seller_name: line.seller_id ? names.get(line.seller_id) ?? null : null }));
 }
 
+// The parcels of a delivery quote (services/shippingService.js), as an order keeps them
+const parcelsFor = (delivery) => ((delivery && delivery.parcels) || []).map((p) => ({
+  from: p.from, weight: p.weight, charge: p.charge || 0, courier: p.courier || '', etd: p.etd || '', days: p.days || null,
+  items: p.items.map((i) => ({ name: i.name, unit: i.unit, qty: i.qty })),
+}));
+
 // `delivery` and `billing` are entries from the customer's address book; the order keeps
 // its own copy so later edits to the address book do not change past orders.
 // `cart` is a priced cart from orderService.priceCart. `store` is the shop it was placed in.
@@ -56,6 +62,9 @@ async function create({ store = 'agro', customer, delivery, billing, notes, cart
     discount: cart.discount || 0, coupon_code: cart.coupon && cart.coupon.valid ? cart.coupon.code : '',
     tax: cart.tax || 0, tax_inclusive: cart.tax_inclusive === false ? 0 : 1, tax_label: cart.tax ? cart.tax_label : '',
     weight: cart.weight || 0, courier: (cart.delivery && cart.delivery.courier) || '',
+    // How delivery was worked out (live rates): one parcel per place it is sent from, each with
+    // its route, weight, courier and charge; `shipping_cost` is what they cost before free delivery
+    parcels: parcelsFor(cart.delivery), shipping_cost: (cart.delivery && cart.delivery.cost) ?? cart.shipping ?? 0,
     status: 'awaiting_payment', payment_status: 'unpaid', payment_provider: provider, payment_ref: null,
     shiprocket_order_id: '', shiprocket_shipment_id: '', awb: '',
     created_at: now(), paid_at: null, shipped_at: null,

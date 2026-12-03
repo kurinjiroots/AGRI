@@ -64,10 +64,16 @@ exports.createShipment = async (req, res) => {
   if (!order) return res.status(404).json({ error: 'Order not found' });
   if (!shippable(order)) return res.status(422).json({ error: 'Only a paid order that is not cancelled can be shipped' });
   if (order.shiprocket_shipment_id) return res.status(422).json({ error: 'This order is already in Shiprocket' });
-  // Picked up from the address of the shop the order was placed in
+  // Picked up from the address of the shop the order was placed in. Sellers send their own
+  // products, so only the shop's own go in this shipment, at the weight of the shop's parcel.
   const settings = await Setting.all(order.store);
+  const items = await Order.items(order.id);
+  const ours = items.filter((item) => !item.seller_id);
+  if (!ours.length) return res.status(422).json({ error: 'Every item in this order is sent by its seller, so there is nothing for the shop to ship' });
+  const shopParcel = (order.parcels || []).find((p) => !p.from || !p.from.seller_id);
+  const weightGrams = ours.length === items.length ? order.weight : (shopParcel && shopParcel.weight) || order.weight;
   try {
-    const made = await shiprocket.createOrder(order, await Order.items(order.id), { weightGrams: order.weight || settings.default_weight, pickupLocation: settings.pickup_location });
+    const made = await shiprocket.createOrder(order, ours, { weightGrams: weightGrams || settings.default_weight, pickupLocation: settings.pickup_location });
     await Order.setShipment(order.id, { shiprocket_order_id: made.orderId, shiprocket_shipment_id: made.shipmentId });
     res.json(await detail(await Order.findById(order.id)));
   } catch (err) {

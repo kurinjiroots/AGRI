@@ -1,4 +1,5 @@
-// The store's side of sellers: who may sell, at what commission, and what they are owed
+// The store's side of sellers: who may sell, at what commission, and what they are owed. Seller
+// accounts are opened only here (there is no signing up on the site).
 const bcrypt = require('bcryptjs');
 const Seller = require('../../models/sellerModel');
 const Product = require('../../models/productModel');
@@ -21,6 +22,10 @@ async function readSeller(body, existing) {
     commission_rate: typedRate === '' ? null : Number(typedRate),
     active: body.active === false || body.active === '0' ? 0 : 1,
   };
+  // The pickup address may be left for the seller to fill in, but what is given must be whole
+  const pickup = Seller.readPickup(body, false);
+  Object.assign(values, pickup.values);
+  Object.assign(errors, pickup.errors);
   if (values.name.length < 2) errors.name = 'Enter the business name';
   if (!EMAIL.test(values.email)) errors.email = 'Enter a valid email address';
   else {
@@ -38,9 +43,10 @@ async function readSeller(body, existing) {
 }
 
 const detail = async (seller) => ({
-  ...Seller.toPublic(seller), ...await Seller.counts(seller.id), money: await Seller.money(seller.id), payouts: await Seller.payouts(seller.id),
+  ...Seller.toPublic(seller), ...await Seller.counts(seller), money: await Seller.money(seller.id), payouts: await Seller.payouts(seller.id),
   commission: seller.commission_rate === null ? (await Setting.all()).commission_rate : seller.commission_rate,
-  products: await Product.search({ seller: seller.id }, readList({})),
+  // The house account's products are the shop's own (see sellerModel)
+  products: await Product.search({ owner: Seller.ownerOf(seller) }, readList({})),
 });
 
 // Every seller, with the store's usual commission and how many are waiting for approval.
@@ -83,7 +89,7 @@ exports.payout = async (req, res) => {
   res.status(201).json(await detail(seller));
 };
 
-// Approve or reject a seller who signed up on the site
+// Approve or reject a seller who signed up on the site (when signing up was open)
 exports.setApproval = async (req, res) => {
   const seller = await Seller.findById(Number(req.params.id));
   if (!seller) return res.status(404).json({ error: 'Seller not found' });

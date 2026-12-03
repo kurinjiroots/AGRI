@@ -5,7 +5,6 @@ import { addLoad, idle, thunk } from './helpers.js';
 
 export const fetchSeller = thunk('seller/fetch', () => sellerService.getSeller());
 export const sellerLogin = thunk('seller/login', (credentials) => sellerService.login(credentials));
-export const sellerRegister = thunk('seller/register', (details) => sellerService.register(details));
 export const sellerLogout = thunk('seller/logout', () => sellerService.logout());
 export const changeSellerPassword = thunk('seller/changePassword', ({ current, next }) => sellerService.changePassword(current, next));
 

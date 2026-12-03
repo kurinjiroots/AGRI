@@ -1,11 +1,16 @@
 // First-run setup: default settings, the first admin account and the sample catalogues.
 // Runs at every start (server.js) once the database is connected; each part only acts once.
+const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const { col } = require('./db');
 const Setting = require('../models/settingModel');
 const Admin = require('../models/adminModel');
 const Banner = require('../models/bannerModel');
 const Product = require('../models/productModel');
+const Seller = require('../models/sellerModel');
+
+// When the store asked for every Kurinji Roots product it had to go (UTC, as created_at is kept)
+const HILLS_CLEARED_BEFORE = '2026-12-03 07:40:00';
 
 module.exports = async function bootstrap() {
   await Setting.ensureDefaults();
@@ -81,18 +86,38 @@ module.exports = async function bootstrap() {
   const fixed = await col('orders').updateMany({ $or: [{ currency: null }, { currency: { $exists: false } }] }, { $set: { currency } });
   if (fixed.modifiedCount) console.log(`Orders: currency (${currency}) added to ${fixed.modifiedCount} order(s) that had none`);
 
-  const { seedAgro, refreshAgroSample, refreshAgroBanners, seedHills, addHillsPhotos } = require('./seed');
+  const { seedAgro, refreshAgroSample, refreshAgroBanners, seedHills, addHillsPhotos, clearHillsProducts, addHillsBanner } = require('./seed');
 
-  // Kurinji Roots starts with its range of hill spices, tea, coffee and honey (seed.js), on the
-  // live server too. Runs once, and only into an empty shop, so products the admin deletes stay deleted.
-  if (!(await Setting.get('hills_seeded'))) {
+  // Kurinji Roots sells its own range, added in the seller panel (the house account). Every product
+  // the shop had when the store asked for them all to go (3 Dec 2026), the sample range included, is
+  // deleted once; one that had been ordered is switched off instead (seed.js). Products added since
+  // stay. A shop that was never given the sample range (a new install) has nothing to clear.
+  if (!(await Setting.get('hills_products_cleared'))) {
+    if (await Setting.get('hills_seeded')) {
+      const { deleted, switchedOff } = await clearHillsProducts(HILLS_CLEARED_BEFORE);
+      if (deleted || switchedOff) console.log(`Kurinji Roots: ${deleted} earlier product(s) deleted, ${switchedOff} that had been ordered switched off`);
+    }
+    await Setting.set('hills_products_cleared', '1');
+  }
+
+  // Kurinji Roots' own banner design goes first on its home page (seed.js). Runs once, so a slide
+  // the admin deletes stays deleted.
+  if (!(await Setting.get('hills_banner_design'))) {
+    if (await addHillsBanner(await Setting.all('hills'))) console.log('Kurinji Roots: its banner design added to the home page');
+    await Setting.set('hills_banner_design', '1');
+  }
+
+  // While developing, Kurinji Roots starts with a sample range of hill spices, tea, coffee and honey
+  // (seed.js), so the shop is not empty. Runs once, into an empty shop, and never on a live server
+  // (NODE_ENV=production), whose shop has what is added in the seller panel.
+  if (process.env.NODE_ENV !== 'production' && !(await Setting.get('hills_seeded'))) {
     if (await seedHills()) console.log('Kurinji Roots: sample products added');
     await Setting.set('hills_seeded', '1');
   }
 
   // ...with a photo each (backend/sample-photos). Runs once; a shop seeded before the photos
   // existed gets them here too. Photos the admin removes or replaces later stay as the admin left them.
-  if (!(await Setting.get('hills_photos_added'))) {
+  if (process.env.NODE_ENV !== 'production' && !(await Setting.get('hills_photos_added'))) {
     const added = await addHillsPhotos();
     if (added) console.log(`Kurinji Roots: ${added} sample photos added`);
     await Setting.set('hills_photos_added', '1');
@@ -113,6 +138,24 @@ module.exports = async function bootstrap() {
     const slides = await refreshAgroBanners();
     if (updated || added || slides) console.log(`Kurinji Roots Agro: ${updated} sample products updated, ${added} added, ${slides} banner slide(s) with photos`);
     await Setting.set('agro_sample_refreshed', '1');
+  }
+
+  // The store's own login to the seller panel: the "house" seller (sellerModel), with which the shop's
+  // own products (those of no seller) are added and edited. The admin panel only approves products
+  // and switches them on and off. Made once, signing in with the admin's email and password when no
+  // seller uses that email; otherwise with a password nobody knows, to be set in Admin → Sellers.
+  if (!(await Seller.findHouse())) {
+    const admin = email && await Admin.findByEmail(email);
+    const login = admin && !(await Seller.findByEmail(email))
+      ? { email, hash: admin.password_hash }
+      : { email: 'shop@kurinjiroots.com', hash: bcrypt.hashSync(crypto.randomBytes(24).toString('hex'), 12) };
+    if (await Seller.findByEmail(login.email)) {
+      console.warn('Seller panel: no house account made, as a seller already uses ' + login.email);
+    } else {
+      const name = (await Setting.get('store_name', 'hills')) || 'Kurinji Roots';
+      await Seller.create({ name, contact_name: '', email: login.email, commission_rate: 0, approval: 'approved', house: true }, login.hash);
+      console.log('Seller panel: house account made for the shop’s own products, signing in as ' + login.email);
+    }
   }
 
   // Every product has a SKU and a barcode. Products from before they were asked for, and the

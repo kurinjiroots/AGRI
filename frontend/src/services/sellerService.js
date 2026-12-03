@@ -4,10 +4,10 @@ import { del, get, post, put, queryOf } from './http.js';
 
 export const getSeller = () => get('/seller/me');
 export const login = (credentials) => post('/seller/login', credentials);
-// details: { name, contact_name, email, phone, address, gstin, password }. The account works once the store approves it.
-export const register = (details) => post('/seller/register', details);
 export const logout = () => post('/seller/logout');
 export const changePassword = (current, next) => put('/seller/password', { current, next });
+// Where the seller's parcels are picked up from: { pickup_pincode, pickup_city, pickup_state }
+export const setPickup = (pickup) => put('/seller/pickup', pickup);
 
 export const getDashboard = () => get('/seller/dashboard');
 

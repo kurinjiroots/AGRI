@@ -36,6 +36,7 @@ import ReceiptLongOutlinedIcon from '@mui/icons-material/ReceiptLongOutlined';
 import SpaceDashboardOutlinedIcon from '@mui/icons-material/SpaceDashboardOutlined';
 import SupportAgentOutlinedIcon from '@mui/icons-material/SupportAgentOutlined';
 import LocalOfferOutlinedIcon from '@mui/icons-material/LocalOfferOutlined';
+import CalculateOutlinedIcon from '@mui/icons-material/CalculateOutlined';
 import RateReviewOutlinedIcon from '@mui/icons-material/RateReviewOutlined';
 import { adminLogin, adminLogout, fetchAdmin } from '../slices/adminAuthSlice.js';
 import { fetchDashboard } from '../slices/adminDashboardSlice.js';
@@ -46,7 +47,7 @@ import { ErrorAlert, Loading } from '../components/ui.jsx';
 import { admin as look, adminTheme, ease } from '../theme.js';
 import { currentStore, siteUrl, storeLabel, STORES, switchAdminStore } from '../site.js';
 import Dashboard from './Dashboard.jsx';
-import { EditProduct, NewProduct, ProductList } from './Products.jsx';
+import { ProductList, ProductView } from './Products.jsx';
 import Categories from './Categories.jsx';
 import { OrderDetail, OrderList } from './Orders.jsx';
 import { CustomerDetail, CustomerList } from './Customers.jsx';
@@ -56,6 +57,7 @@ import Banner from './Banner.jsx';
 import Coupons from './Coupons.jsx';
 import Reviews from './Reviews.jsx';
 import Settings, { ChangePassword } from './Settings.jsx';
+import RateCalculator from './RateCalculator.jsx';
 import { brand } from '../brand.js';
 
 const WIDE = 264;
@@ -77,7 +79,7 @@ const NAV = [
   { group: 'Catalogue', items: [
     { to: '/products', label: 'Products', icon: <Inventory2OutlinedIcon />, badge: 'pendingProducts' },
     { to: '/categories', label: 'Categories', icon: <CategoryOutlinedIcon /> },
-    { to: '/reviews', label: 'Reviews', icon: <RateReviewOutlinedIcon /> },
+    { to: '/reviews', label: 'Reviews', icon: <RateReviewOutlinedIcon />, badge: 'pendingReviews' },
     { to: '/sellers', label: 'Sellers', icon: <StoreMallDirectoryOutlinedIcon />, badge: 'pendingSellers' },
   ] },
   { group: 'Marketing', items: [
@@ -88,6 +90,7 @@ const NAV = [
     { to: '/settings/store', label: 'Store details', icon: <StorefrontOutlinedIcon /> },
     { to: '/settings/tax', label: 'Taxes', icon: <PercentOutlinedIcon /> },
     { to: '/settings/delivery', label: 'Shipping', icon: <LocalShippingOutlinedIcon /> },
+    { to: '/rate-calculator', label: 'Rate calculator', icon: <CalculateOutlinedIcon /> },
   ] },
 ];
 const isActive = (item, pathname) => (item.exact ? pathname === item.to : pathname.startsWith(item.to));
@@ -330,8 +333,7 @@ function Shell() {
               <Route path="orders" element={<OrderList />} />
               <Route path="orders/:id" element={<OrderDetail />} />
               <Route path="products" element={<ProductList />} />
-              <Route path="products/new" element={<NewProduct />} />
-              <Route path="products/:id" element={<EditProduct />} />
+              <Route path="products/:id" element={<ProductView />} />
               <Route path="categories" element={<Categories />} />
               <Route path="customers" element={<CustomerList />} />
               <Route path="customers/:id" element={<CustomerDetail />} />
@@ -347,6 +349,7 @@ function Shell() {
               <Route path="settings/tax" element={<Settings section="tax" />} />
               <Route path="settings/delivery" element={<Settings section="delivery" />} />
               <Route path="settings/password" element={<ChangePassword />} />
+              <Route path="rate-calculator" element={<RateCalculator />} />
               <Route path="*" element={<Typography>Page not found. <Link component={RouterLink} to="/">Back to dashboard</Link></Typography>} />
             </Routes>
           </Enter>

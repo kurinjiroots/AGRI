@@ -23,7 +23,7 @@ const PRIVATE = {
   '/cart': 'Your cart', '/wishlist': 'Your wishlist', '/checkout': 'Checkout', '/login': 'Sign in',
   '/register': 'Create an account', '/account': 'Your account',
 };
-const PRIVATE_PREFIX = [[/^\/order\/[^/]+(\/invoice)?$/, 'Your order'], [/^\/pay\/mock\/[^/]+$/, 'Payment']];
+const PRIVATE_PREFIX = [[/^\/order\/[^/]+(\/invoice)?$/, 'Your order'], [/^\/pay\/mock\/[^/]+$/, 'Payment'], [/^\/review\/[^/]+$/, 'Review what you bought']];
 
 // ---- Text ----
 
@@ -59,7 +59,7 @@ async function describe(req, store, url) {
   const pathOnly = pathname.replace(/\/+$/, '') || '/';
   const settings = await Setting.all(store);
   const name = settings.store_name;
-  const categories = await Category.all(store);
+  const categories = await Category.allPublic(store);
   const topNames = categories.filter((c) => !c.parent_id).map((c) => c.name);
 
   const page = {
@@ -244,7 +244,7 @@ function robots(req, store) {
   if (!store) return 'User-agent: *\nDisallow: /\n';
   return [
     'User-agent: *',
-    ...['/cart', '/checkout', '/account', '/wishlist', '/order/', '/pay/'].map((p) => `Disallow: ${p}`),
+    ...['/cart', '/checkout', '/account', '/wishlist', '/order/', '/pay/', '/review/'].map((p) => `Disallow: ${p}`),
     'Allow: /',
     '',
     `Sitemap: ${baseUrl(req, store)}/sitemap.xml`,
@@ -257,7 +257,8 @@ const xml = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').
 // The shop's home page, its pages, categories (with products) and every product on sale
 async function sitemap(req, store) {
   const base = baseUrl(req, store);
-  const categories = (await Category.allWithProductCounts(store)).filter((c) => c.product_count > 0);
+  const off = new Set(await Category.offIds());
+  const categories = (await Category.allWithProductCounts(store)).filter((c) => c.product_count > 0 && !off.has(c.id));
   const products = await Product.forSitemap(store);
   const entry = (loc, { lastmod, images = [], priority } = {}) => [
     '  <url>',

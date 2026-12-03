@@ -17,6 +17,7 @@ import Wishlist from './pages/Wishlist.jsx';
 import Checkout from './pages/Checkout.jsx';
 import Login from './pages/Login.jsx';
 import Account from './pages/Account.jsx';
+import Review from './pages/Review.jsx';
 import Order from './pages/Order.jsx';
 import MockPay from './pages/MockPay.jsx';
 import About from './pages/About.jsx';
@@ -58,6 +59,7 @@ function ShopRoutes() {
           <Route path="login" element={<Login />} />
           <Route path="register" element={<Login register />} />
           <Route path="account" element={<Account />} />
+          <Route path="review/:slug" element={<Review />} />
           <Route path="about" element={<AboutPage />} />
           <Route path="terms" element={<Terms />} />
           <Route path="order/:token" element={<Order />} />

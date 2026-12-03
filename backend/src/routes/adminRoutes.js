@@ -2,7 +2,7 @@
 const express = require('express');
 const { requireAdmin } = require('../middleware/auth');
 const { adminLoginLimiter } = require('../middleware/rateLimit');
-const { uploadImage, uploadImages } = require('../middleware/upload');
+const { uploadImage } = require('../middleware/upload');
 const auth = require('../controllers/admin/authController');
 const dashboard = require('../controllers/admin/dashboardController');
 const products = require('../controllers/admin/productController');
@@ -31,10 +31,9 @@ router.get('/dashboard/period', dashboard.period);
 
 router.get('/products', products.list);
 router.get('/products/:id', products.show);
-router.post('/products', uploadImages, products.create);
-router.put('/products/:id', uploadImages, products.update);
-router.delete('/products/:id', products.remove);
 router.put('/products/:id/approval', products.setApproval);
+router.put('/products/:id/active', products.setActive);
+router.put('/products/:id/featured', products.setFeatured);
 
 router.get('/sellers', sellers.list);
 router.post('/sellers', sellers.create);
@@ -46,7 +45,7 @@ router.put('/sellers/:id/approval', sellers.setApproval);
 router.get('/categories', categories.list);
 router.post('/categories', categories.create);
 router.put('/categories/:id', categories.rename);
-router.delete('/categories/:id', categories.remove);
+router.put('/categories/:id/active', categories.setActive);
 
 router.get('/orders', orders.list);
 router.get('/orders/counts', orders.counts);
@@ -68,6 +67,9 @@ router.put('/support/:id/status', support.setStatus);
 router.get('/settings', settings.show);
 router.put('/settings', settings.update);
 router.get('/shipping/status', settings.shippingStatus);
+router.get('/shipping/pickups', settings.pickupLocations);
+router.get('/shipping/rate', settings.rate);
+router.get('/shipping/calculator', settings.calculate);
 
 router.get('/coupons', coupons.list);
 router.post('/coupons', coupons.create);

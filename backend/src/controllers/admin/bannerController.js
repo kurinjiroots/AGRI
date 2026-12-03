@@ -10,8 +10,12 @@ const MAX_BANNERS = 10;
 // such as "javascript:", is refused because the link is shown to every visitor.
 const isLink = (value) => /^\/(?!\/)/.test(value) || /^https?:\/\/\S+$/i.test(value);
 
-// Reads and validates the slide form (sent as multipart, so every value is text)
-function readBanner(body) {
+const hasWords = (values) => !!(values.badge || values.title || values.text || values.points || values.button_text || values.button2_text);
+
+// Reads and validates the slide form (sent as multipart, so every value is text). `image` is the
+// slide's photo, if it has one: a photo with no words is a finished banner design, shown whole, and
+// the main button's link is then where the picture itself goes (so it needs no button text).
+function readBanner(body, image) {
   const points = String(body.points ?? '').split(/\r?\n/).map((line) => text(line, 120)).filter(Boolean);
   const values = {
     badge: text(body.badge, 60),
@@ -22,29 +26,31 @@ function readBanner(body) {
     button_link: text(body.button_link, 300),
     button2_text: text(body.button2_text, 40),
     button2_link: text(body.button2_link, 300),
+    text_place: body.text_place === 'below' ? 'below' : 'over',
     active: body.active === '0' || body.active === false ? 0 : 1,
   };
   const errors = {};
+  const pictureOnly = !!image && !hasWords(values);
   if (points.length > MAX_POINTS) errors.points = `Use at most ${MAX_POINTS} lines`;
   for (const button of ['button', 'button2']) {
     const label = values[`${button}_text`];
     const link = values[`${button}_link`];
     if (label && !link) errors[`${button}_link`] = 'Choose where this button goes';
     else if (link && !isLink(link)) errors[`${button}_link`] = 'Start with / for a page on this site, or https:// for another site';
-    else if (link && !label) errors[`${button}_text`] = 'Enter the text for this button';
+    else if (link && !label && !(pictureOnly && button === 'button')) errors[`${button}_text`] = 'Enter the text for this button';
   }
   return { values, errors };
 }
 
 const uploaded = (req) => (req.file ? req.file.filename : '');
-const hasContent = (values, image) => !!(image || values.badge || values.title || values.text || values.points || values.button_text || values.button2_text);
+const hasContent = (values, image) => !!image || hasWords(values);
 const EMPTY = { error: 'Add a photo or some text', errors: { title: 'Add a photo or some text' } };
 
 // The slides of the shop being managed (req.store)
 exports.list = async (req, res) => res.json(await Banner.listAll(req.store));
 
 exports.create = async (req, res) => {
-  const { values, errors } = readBanner(req.body || {});
+  const { values, errors } = readBanner(req.body || {}, uploaded(req));
   const fail = (status, body) => {
     removeImage(uploaded(req));
     return res.status(status).json(body);
@@ -58,7 +64,9 @@ exports.create = async (req, res) => {
 exports.update = async (req, res) => {
   const banner = await Banner.findInStore(Number(req.params.id), req.store);
   const body = req.body || {};
-  const { values, errors } = readBanner(body);
+  // The photo it will have: a new one, none (removed), or the one it has
+  const image = req.file ? req.file.filename : body.remove_image === '1' || !banner ? '' : banner.image;
+  const { values, errors } = readBanner(body, image);
   const fail = (status, answer) => {
     removeImage(uploaded(req));
     return res.status(status).json(answer);
@@ -66,9 +74,6 @@ exports.update = async (req, res) => {
   if (!banner) return fail(404, { error: 'Banner not found' });
   if (Object.keys(errors).length) return fail(422, { error: 'Please check the form', errors });
 
-  let image = banner.image;
-  if (req.file) image = req.file.filename;
-  else if (body.remove_image === '1') image = '';
   if (!hasContent(values, image)) return fail(422, EMPTY);
 
   if (image !== banner.image) removeImage(banner.image);

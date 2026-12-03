@@ -81,6 +81,7 @@ export default function Footer() {
               <>
                 <FooterLink to="/account">My account</FooterLink>
                 <FooterLink to="/account?tab=orders">My orders</FooterLink>
+                <FooterLink to="/account?tab=reviews">My reviews</FooterLink>
               </>
             ) : (
               <>
@@ -94,7 +95,10 @@ export default function Footer() {
             <FooterLink to="/about">About us</FooterLink>
             <FooterLink to="/terms">Terms &amp; conditions</FooterLink>
             <FooterLink to="/account?tab=support">Customer support</FooterLink>
-            <FooterLink href={siteUrl('seller', '/register')}>Sell with us</FooterLink>
+            {/* Seller accounts are opened by the store, so a business that wants to sell writes in */}
+            {(settings.sales_email || settings.contact_email) && (
+              <FooterLink href={`mailto:${settings.sales_email || settings.contact_email}?subject=${encodeURIComponent(`Selling on ${settings.store_name}`)}`}>Sell with us</FooterLink>
+            )}
             {otherShop && <FooterLink href={siteUrl(otherShop.id)}>Visit our {otherShop.name} shop</FooterLink>}
           </Column>
         </Box>

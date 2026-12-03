@@ -34,7 +34,7 @@ import { fetchDashboard } from '../slices/adminDashboardSlice.js';
 import { assignAwb, createShipment, fetchAdminOrder, setOrderStatus, verifyOrderPayment } from '../slices/adminOrderSlice.js';
 import { formatDate, formatMoney, STATUS_LABELS } from '../utils/format.js';
 import { AddressLines, billingOf, deliveryOf } from '../components/Address.jsx';
-import { Tracking } from '../components/Delivery.jsx';
+import { Parcels, Tracking } from '../components/Delivery.jsx';
 import * as adminService from '../services/adminService.js';
 import { ErrorAlert, Loading, OrderItems, PageHeader, Panel, PaymentChip, Row, StatusChip, TablePanel } from '../components/ui.jsx';
 import { confirmAction, notifyError, notifyInfo, notifySuccess } from '../utils/alerts.js';
@@ -341,6 +341,10 @@ export function OrderDetail() {
 
   const paid = order.payment_status === 'paid';
   const cancelled = order.status === 'cancelled';
+  // Sellers send their own products: the shop ships only its own items, at its parcel's weight
+  const ownItems = order.items.filter((item) => !item.seller_id).length;
+  const shopParcel = (order.parcels || []).find((p) => !p.from || !p.from.seller_id);
+  const shipWeight = ownItems < order.items.length && shopParcel ? shopParcel.weight : order.weight;
 
   return (
     <>
@@ -398,12 +402,22 @@ export function OrderDetail() {
                 <Typography variant="body2" color="text.secondary" data-shipment-state>
                   {order.awb ? `Booked with ${order.courier || 'a courier'}. Tracking number ${order.awb}.`
                     : order.shiprocket_shipment_id ? `In Shiprocket as shipment ${order.shiprocket_shipment_id}. Book a courier to get the tracking number.`
-                      : `Not sent to Shiprocket yet. Parcel weight ${((order.weight || 0) / 1000).toFixed(2)} kg.`}
+                      : !ownItems ? 'Every item in this order is sent by its seller, so there is nothing for the shop to ship.'
+                        : `Not sent to Shiprocket yet. Parcel weight ${((shipWeight || 0) / 1000).toFixed(2)} kg${ownItems < order.items.length ? ' (the shop’s own items)' : ''}.`}
                 </Typography>
               </Box>
-              {!order.shiprocket_shipment_id && <Button variant="contained" disabled={busy} onClick={() => run(createShipment(id))}>Create shipment</Button>}
+              {!order.shiprocket_shipment_id && ownItems > 0 && <Button variant="contained" disabled={busy} onClick={() => run(createShipment(id))}>Create shipment</Button>}
               {order.shiprocket_shipment_id && !order.awb && <Button variant="contained" disabled={busy} onClick={bookCourier}>Book courier</Button>}
             </Stack>
+            {/* How the delivery charge was worked out at checkout: one parcel per place it is sent from */}
+            {order.parcels && order.parcels.length > 0 && (
+              <Box data-order-parcels sx={{ mb: 2 }}>
+                <Parcels parcels={order.parcels} always title="Delivery charged for" />
+                {order.parcels.some((p) => p.from && p.from.seller_id) && (
+                  <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>Sellers send their own parcels. A shipment created here holds only the shop's own items.</Typography>
+                )}
+              </Box>
+            )}
             {order.awb && <Tracking order={order} load={() => adminService.trackShipment(order.id)} />}
             {!order.shiprocket_shipment_id && (
               <Typography variant="body2" color="text.secondary" data-shipment-hint sx={{ mt: 1.5 }}>

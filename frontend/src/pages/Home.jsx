@@ -38,6 +38,11 @@ const AUTOPLAY_MS = 6500;
 const fullWidth = { width: '100vw', ml: 'calc(50% - 50vw)' };
 const linkProps = (link) => (link.startsWith('/') ? { component: RouterLink, to: link } : { component: 'a', href: link, rel: 'noopener' });
 const pointsOf = (banner) => String(banner.points || '').split('\n').map((line) => line.trim()).filter(Boolean);
+const hasWords = (banner) => !!(banner.badge || banner.title || banner.text || banner.points || banner.button_text || banner.button2_text);
+// A finished banner design is shown whole: a photo with no words, or with its words placed under it
+const shownWhole = (banner) => !!banner.image && (banner.text_place === 'below' || !hasWords(banner));
+// Read by screen readers and search engines, not shown
+const offScreen = { position: 'absolute', width: 1, height: 1, p: 0, m: -1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap', border: 0 };
 const photo = (name) => `/uploads/${name}`;
 // Fills its frame without ever stretching it
 const fillImg = { position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', display: 'block' };
@@ -89,16 +94,26 @@ function Hero({ banners, settings, photos }) {
         {slide.title || settings.store_name}
       </Typography>
       {slide.text && <Typography sx={{ fontSize: { xs: '1.02rem', md: '1.15rem' }, lineHeight: 1.65, color: light ? 'rgba(255,255,255,.88)' : 'text.secondary', mb: 2.5 }}>{slide.text}</Typography>}
-      {points.length > 0 && (
-        <Stack spacing={0.9} sx={{ mb: 3.5 }}>
-          {points.map((point) => (
-            <Stack key={point} direction="row" spacing={1.25} sx={{ alignItems: 'center' }}>
-              <CheckCircleOutlineIcon sx={{ fontSize: 20, color: light ? brand.secondary.light : 'primary.main' }} />
-              <Typography sx={{ color: light ? 'rgba(255,255,255,.92)' : 'text.primary' }}>{point}</Typography>
-            </Stack>
-          ))}
-        </Stack>
-      )}
+      {points.length > 0 && pointList(light, { mb: 3.5 })}
+      {buttons(light)}
+    </Box>
+  );
+
+  function pointList(light, sx) {
+    return (
+      <Stack spacing={0.9} sx={sx}>
+        {points.map((point) => (
+          <Stack key={point} direction="row" spacing={1.25} sx={{ alignItems: 'center' }}>
+            <CheckCircleOutlineIcon sx={{ fontSize: 20, color: light ? brand.secondary.light : 'primary.main' }} />
+            <Typography sx={{ color: light ? 'rgba(255,255,255,.92)' : 'text.primary' }}>{point}</Typography>
+          </Stack>
+        ))}
+      </Stack>
+    );
+  }
+
+  function buttons(light) {
+    return (
       <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 1.5 }}>
         {slide.button_text && (
           <Button {...linkProps(slide.button_link || '/shop')} variant="contained" size="large" color={light ? 'secondary' : 'primary'} endIcon={<ArrowForwardIcon />} sx={{ px: 3.5, py: 1.4 }}>{slide.button_text}</Button>
@@ -107,8 +122,8 @@ function Hero({ banners, settings, photos }) {
           <Button {...linkProps(slide.button2_link || '/shop')} variant="outlined" size="large" sx={{ px: 3, py: 1.4, ...(light && { color: '#fff', borderColor: 'rgba(255,255,255,.6)', '&:hover': { borderColor: '#fff', bgcolor: 'rgba(255,255,255,.08)' } }) }}>{slide.button2_text}</Button>
         )}
       </Stack>
-    </Box>
-  );
+    );
+  }
 
   const dots = slides.length > 1 && (
     <Stack direction="row" spacing={1} role="tablist" aria-label="Choose a slide" sx={{ position: 'absolute', bottom: 22, left: '50%', transform: 'translateX(-50%)', zIndex: 2 }}>
@@ -124,6 +139,45 @@ function Hero({ banners, settings, photos }) {
       <Icon />
     </Box>
   ));
+
+  // A finished banner design: shown whole at its own shape, never trimmed, as wide as the screen
+  // (and no taller than most of it, a blurred copy filling the sides then). It opens the slide's link.
+  // Its words, if it has any, go in a band under it.
+  if (shownWhole(slide)) {
+    const worded = hasWords(slide);
+    const picture = (
+      <Box key={`img-${slide.id}`} component="img" src={photo(slide.image)} alt={worded ? '' : settings.store_name}
+        sx={{ position: 'relative', display: 'block', width: '100%', height: 'auto', maxHeight: { md: worded ? '64vh' : '80vh' }, objectFit: 'contain', animation: `fadeIn .9s ${ease} both` }} />
+    );
+    // With words, the band's button is the way in for the keyboard and screen readers; the picture is a shortcut for the mouse
+    const link = slide.button_link || (worded && slide.button_text ? '/shop' : '');
+    return (
+      <Box component="section" aria-roledescription="carousel" aria-label="Highlights" data-hero="whole" onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}
+        sx={{ ...fullWidth, position: 'relative', bgcolor: brand.deep }}>
+        <Box sx={{ position: 'relative', overflow: 'hidden' }}>
+          <Box aria-hidden component="img" src={photo(slide.image)} alt="" sx={{ ...fillImg, filter: 'blur(28px)', transform: 'scale(1.15)', opacity: 0.75 }} />
+          {link ? <Box {...linkProps(link)} data-hero-link {...(worded && { tabIndex: -1, 'aria-hidden': true })} sx={{ display: 'block', position: 'relative' }}>{picture}</Box> : picture}
+          {arrows}{dots}
+        </Box>
+        {worded ? (
+          <Box key={`band-${slide.id}`} data-hero-words sx={{
+            maxWidth: 1200, mx: 'auto', px: { xs: 2.5, md: 3 }, py: { xs: 3, md: 3.5 }, display: 'grid', alignItems: 'center', gap: { xs: 2.5, md: 5 },
+            gridTemplateColumns: { xs: '1fr', md: points.length ? 'minmax(0, 1.3fr) minmax(0, 1fr) auto' : 'minmax(0, 1fr) auto' }, animation: `fadeUp .7s ${ease} both`,
+          }}>
+            <Box>
+              {slide.badge && <Typography sx={{ color: brand.secondary.light, fontWeight: 700, fontSize: '.74rem', letterSpacing: '.22em', textTransform: 'uppercase', mb: 1 }}>{slide.badge}</Typography>}
+              <Typography component="h1" sx={{ fontFamily: displayFont, fontWeight: hills ? 600 : 800, fontSize: 'clamp(1.8rem, 1.3rem + 1.4vw, 2.6rem)', lineHeight: 1.08, color: '#fff', overflowWrap: 'anywhere' }}>
+                {slide.title || settings.store_name}
+              </Typography>
+              {slide.text && <Typography sx={{ mt: 1, lineHeight: 1.6, color: 'rgba(255,255,255,.85)' }}>{slide.text}</Typography>}
+            </Box>
+            {points.length > 0 && pointList(true)}
+            {buttons(true)}
+          </Box>
+        ) : <Typography component="h1" sx={offScreen}>{settings.store_name}</Typography>}
+      </Box>
+    );
+  }
 
   // The admin's own photo: across the whole banner, the words over a soft shade on the left
   if (slide.image) {

@@ -1,5 +1,10 @@
 // Sellers: other businesses that list their own products in the store, ship their own
-// items and are paid what they sold less the store's commission.
+// items and are paid what they sold less the store's commission. Only the store opens seller
+// accounts (admin panel); there is no signing up.
+//
+// One account is the "house" seller (`house`: 1, made in bootstrap.js): the store's own login to the
+// seller panel, where the shop's own products (those of no seller, `seller_id` null) are added and
+// edited like any seller's. The shop's orders, delivery and money stay in the admin panel.
 const { col, nextId, now, PUBLIC } = require('../config/db');
 
 const { matchWords, numberOf, pageOf } = require('../utils/listQuery');
@@ -8,6 +13,10 @@ const S = () => col('sellers');
 
 const findById = (id) => S().findOne({ id }, PUBLIC);
 const findByEmail = (email) => S().findOne({ email }, PUBLIC);
+const findHouse = () => S().findOne({ house: 1 }, PUBLIC);
+
+// The `seller_id` of the products this seller manages: their own id, or null (the shop's own) for the house account
+const ownerOf = (seller) => (seller.house ? null : seller.id);
 
 // What a seller, or the admin, may see of a seller: everything but the password
 const toPublic = ({ password_hash, ...seller }) => seller; // eslint-disable-line no-unused-vars
@@ -44,36 +53,44 @@ async function money(sellerId) {
   return { ...figures, paid, due: figures.earned - paid };
 }
 
-async function counts(sellerId) {
+// How many products the seller manages, how many wait for the store's approval, and how many
+// orders have something of theirs still to send (none for the house: the admin sends the shop's)
+async function counts(seller) {
+  const owner = ownerOf(seller);
   const [products, pendingProducts, toShip] = await Promise.all([
-    col('products').countDocuments({ seller_id: sellerId }),
-    col('products').countDocuments({ seller_id: sellerId, approval: 'pending' }),
-    // Orders with something of theirs still to send
-    col('orders').countDocuments({ ...SOLD_ORDER, items: { $elemMatch: { seller_id: sellerId, status: 'processing' } } }),
+    col('products').countDocuments({ seller_id: owner }),
+    col('products').countDocuments({ seller_id: owner, approval: 'pending' }),
+    seller.house ? 0 : col('orders').countDocuments({ ...SOLD_ORDER, items: { $elemMatch: { seller_id: seller.id, status: 'processing' } } }),
   ]);
   return { products, pendingProducts, toShip };
 }
 
-// Every seller with their figures: those waiting for approval first, then newest first
+// Those waiting for approval first, then the house account, then the rest
+const RANK = { $cond: [{ $eq: ['$approval', 'pending'] }, 0, { $cond: [{ $eq: ['$house', 1] }, 1, 2] }] };
+const rankOf = (seller) => (seller.approval === 'pending' ? 0 : seller.house ? 1 : 2);
+
+// Every seller with their figures (see RANK), newest first
 async function list() {
   const sellers = await S().find({}, PUBLIC).sort({ id: -1 }).toArray();
-  sellers.sort((a, b) => (a.approval === 'pending' ? 0 : 1) - (b.approval === 'pending' ? 0 : 1));
+  sellers.sort((a, b) => rankOf(a) - rankOf(b));
   return withFigures(sellers);
 }
-const withFigures = (sellers) => Promise.all(sellers.map(async (seller) => ({ ...toPublic(seller), ...(await counts(seller.id)), money: await money(seller.id) })));
+const withFigures = (sellers) => Promise.all(sellers.map(async (seller) => ({ ...toPublic(seller), ...(await counts(seller)), money: await money(seller.id) })));
 
 // The admin's seller list, found by business or contact name, email, phone or GSTIN (`list`:
-// see utils/listQuery.js). Those waiting for approval come first, then the newest.
+// see utils/listQuery.js), in the order of RANK, newest first.
 async function search(list) {
   const where = await matchWords(list.q, ['name', 'contact_name', 'email', 'phone', 'gstin', 'address'], (word) => (numberOf(word) !== null ? [{ id: numberOf(word) }] : []));
-  return pageOf(S(), { where, rank: { $cond: [{ $eq: ['$approval', 'pending'] }, 0, 1] }, project: { password_hash: 0 }, list, shape: withFigures });
+  return pageOf(S(), { where, rank: RANK, project: { password_hash: 0 }, list, shape: withFigures });
 }
 
 async function create(v, passwordHash) {
   const id = await nextId('sellers');
   await S().insertOne({
     id, name: v.name, contact_name: v.contact_name || '', email: v.email, phone: v.phone || '', address: v.address || '', gstin: v.gstin || '',
+    pickup_pincode: v.pickup_pincode || '', pickup_city: v.pickup_city || '', pickup_state: v.pickup_state || '',
     commission_rate: v.commission_rate ?? null, password_hash: passwordHash, active: 1, approval: v.approval || 'approved', created_at: now(),
+    ...(v.house ? { house: 1 } : {}),
   });
   return findById(id);
 }
@@ -81,11 +98,32 @@ async function create(v, passwordHash) {
 async function update(id, v) {
   await S().updateOne({ id }, { $set: {
     name: v.name, contact_name: v.contact_name, email: v.email, phone: v.phone, address: v.address, gstin: v.gstin, commission_rate: v.commission_rate, active: v.active,
+    pickup_pincode: v.pickup_pincode, pickup_city: v.pickup_city, pickup_state: v.pickup_state,
   } });
   return findById(id);
 }
 
-// The store's answer to a seller who signed up: approved or rejected
+// Where the seller's parcels are picked up from, for working out delivery from their location.
+// Reads { pickup_pincode, pickup_city, pickup_state } from a form; `required` when signing up.
+function readPickup(body, required) {
+  const values = {
+    pickup_pincode: String(body.pickup_pincode ?? '').replace(/\s+/g, '').slice(0, 10),
+    pickup_city: String(body.pickup_city ?? '').trim().slice(0, 80),
+    pickup_state: String(body.pickup_state ?? '').trim().slice(0, 80),
+  };
+  const errors = {};
+  const given = values.pickup_pincode || values.pickup_city || values.pickup_state;
+  if (required || given) {
+    if (!/^\d{6}$/.test(values.pickup_pincode)) errors.pickup_pincode = 'Enter the 6-digit PIN code parcels are picked up from';
+    if (values.pickup_city.length < 2) errors.pickup_city = 'Enter the town or city';
+    if (values.pickup_state.length < 2) errors.pickup_state = 'Enter the state';
+  }
+  return { values, errors };
+}
+
+const setPickup = (id, v) => S().updateOne({ id }, { $set: { pickup_pincode: v.pickup_pincode, pickup_city: v.pickup_city, pickup_state: v.pickup_state } });
+
+// The store's answer to a seller who signed up (when signing up was open): approved or rejected
 const setApproval = (id, approval) => S().updateOne({ id }, { $set: { approval } });
 const countPending = () => S().countDocuments({ approval: 'pending' });
 
@@ -96,4 +134,4 @@ async function addPayout(sellerId, amount, note) {
   await col('seller_payouts').insertOne({ id: await nextId('seller_payouts'), seller_id: sellerId, amount, note, created_at: now() });
 }
 
-module.exports = { findById, findByEmail, toPublic, money, counts, list, search, create, update, setPassword, setApproval, countPending, payouts, addPayout };
+module.exports = { findById, findByEmail, findHouse, ownerOf, toPublic, money, counts, list, search, create, update, readPickup, setPickup, setPassword, setApproval, countPending, payouts, addPayout };

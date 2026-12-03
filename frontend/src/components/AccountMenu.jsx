@@ -13,6 +13,7 @@ import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import LocationOnOutlinedIcon from '@mui/icons-material/LocationOnOutlined';
 import LogoutIcon from '@mui/icons-material/Logout';
 import PersonOutlinedIcon from '@mui/icons-material/PersonOutlined';
+import RateReviewOutlinedIcon from '@mui/icons-material/RateReviewOutlined';
 import ReceiptLongOutlinedIcon from '@mui/icons-material/ReceiptLongOutlined';
 import SupportAgentOutlinedIcon from '@mui/icons-material/SupportAgentOutlined';
 import { logout } from '../slices/accountSlice.js';
@@ -70,6 +71,7 @@ export default function AccountMenu() {
         {link('/account', <PersonOutlinedIcon fontSize="small" />, 'My profile')}
         {link('/account?tab=address', <LocationOnOutlinedIcon fontSize="small" />, 'My address')}
         {link('/account?tab=orders', <ReceiptLongOutlinedIcon fontSize="small" />, 'My orders')}
+        {link('/account?tab=reviews', <RateReviewOutlinedIcon fontSize="small" />, 'My reviews')}
         {link('/wishlist', <FavoriteBorderIcon fontSize="small" />, 'My wishlist')}
         {link('/account?tab=support', <SupportAgentOutlinedIcon fontSize="small" />, 'Customer support')}
         <Divider sx={{ my: 0.5 }} />

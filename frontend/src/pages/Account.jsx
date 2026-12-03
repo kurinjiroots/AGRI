@@ -27,11 +27,13 @@ import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import LogoutIcon from '@mui/icons-material/Logout';
 import PersonOutlinedIcon from '@mui/icons-material/PersonOutlined';
 import PhoneOutlinedIcon from '@mui/icons-material/PhoneOutlined';
+import RateReviewOutlinedIcon from '@mui/icons-material/RateReviewOutlined';
 import ReceiptLongOutlinedIcon from '@mui/icons-material/ReceiptLongOutlined';
 import ShoppingBagOutlinedIcon from '@mui/icons-material/ShoppingBagOutlined';
 import { LogoLine } from '../components/Logo.jsx';
 import SupportAgentOutlinedIcon from '@mui/icons-material/SupportAgentOutlined';
 import AccountSupport from './AccountSupport.jsx';
+import AccountReviews from './AccountReviews.jsx';
 import { useLoad } from '../hooks.js';
 import { changePassword, deleteAddress, fetchAddresses, fetchMyOrders, logout, saveAddress, updateProfile } from '../slices/accountSlice.js';
 import { confirmAction, notifySuccess } from '../utils/alerts.js';
@@ -48,6 +50,7 @@ const SECTIONS = [
   { key: 'profile', label: 'My profile', icon: <PersonOutlinedIcon /> },
   { key: 'address', label: 'My address', icon: <LocationOnOutlinedIcon /> },
   { key: 'orders', label: 'My orders', icon: <ReceiptLongOutlinedIcon /> },
+  { key: 'reviews', label: 'My reviews', icon: <RateReviewOutlinedIcon /> },
   { key: 'support', label: 'Customer support', icon: <SupportAgentOutlinedIcon /> },
   { key: 'password', label: 'Password', icon: <LockOutlinedIcon /> },
 ];
@@ -403,6 +406,7 @@ export default function Account() {
             {section === 'orders' && <MyOrders />}
             {section === 'profile' && <ProfileForm customer={customer} />}
             {section === 'address' && <AddressBook customer={customer} />}
+            {section === 'reviews' && <AccountReviews />}
             {section === 'support' && <AccountSupport />}
             {section === 'password' && <PasswordForm />}
           </Enter>

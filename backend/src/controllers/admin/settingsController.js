@@ -1,3 +1,4 @@
+const { col } = require('../../config/db');
 const Setting = require('../../models/settingModel');
 const { toMinor, text } = require('../../utils/helpers');
 const shiprocket = require('../../services/shiprocketService');
@@ -50,6 +51,8 @@ exports.update = async (req, res) => {
     values.delivery_mode = body.delivery_mode === 'shiprocket' ? 'shiprocket' : 'flat';
     values.pickup_pincode = text(body.pickup_pincode, 10).replace(/\s+/g, '');
     values.pickup_location = text(body.pickup_location, 60) || 'Primary';
+    values.pickup_city = text(body.pickup_city, 80);
+    values.pickup_state = text(body.pickup_state, 80);
     const weight = Number(String(body.default_weight ?? '').trim() || '500');
     if (!(weight >= 1 && weight <= 100000)) errors.default_weight = 'Enter a weight in grams';
     else values.default_weight = Math.round(weight);
@@ -119,5 +122,95 @@ exports.shippingStatus = async (req, res) => {
     res.json({ ok: true, message: 'Connected to Shiprocket' });
   } catch (err) {
     res.json({ ok: false, message: err.message });
+  }
+};
+
+// The pickup addresses saved in the Shiprocket account, so the admin can pick the shop's one
+// instead of typing its name (which must match Shiprocket's exactly)
+exports.pickupLocations = async (req, res) => {
+  const missing = shiprocket.TEST ? null : shiprocket.configError();
+  if (missing) return res.status(422).json({ error: missing });
+  try {
+    res.json(await shiprocket.pickupLocations());
+  } catch (err) {
+    res.status(502).json({ error: err.message });
+  }
+};
+
+// GET /api/admin/shipping/rate?from=643001&to=600001&weight=500: what Shiprocket would charge
+// for one parcel, for trying routes from Settings › Shipping
+exports.rate = async (req, res) => {
+  const from = text(req.query.from, 10).replace(/\s+/g, '');
+  const to = text(req.query.to, 10).replace(/\s+/g, '');
+  const weight = Math.round(Number(req.query.weight) || 0);
+  const errors = {};
+  if (!/^\d{6}$/.test(from)) errors.from = 'Enter a 6-digit PIN code';
+  if (!/^\d{6}$/.test(to)) errors.to = 'Enter a 6-digit PIN code';
+  if (!(weight >= 1 && weight <= 100000)) errors.weight = 'Enter a weight in grams';
+  if (Object.keys(errors).length) return res.status(422).json({ error: 'Please check the route', errors });
+  const missing = shiprocket.TEST ? null : shiprocket.configError();
+  if (missing) return res.status(422).json({ error: missing });
+  try {
+    res.json({ from, to, weight, ...(await shiprocket.serviceability(from, to, weight)) });
+  } catch (err) {
+    res.status(502).json({ error: err.message });
+  }
+};
+
+// The town and state of a PIN code, from the places the store already knows: each shop's pickup
+// address, the sellers' pickup addresses and the pickup addresses saved in Shiprocket
+async function knownPlaces() {
+  const places = new Map();
+  const add = (pincode, city, state) => { if (/^\d{6}$/.test(pincode || '') && city && !places.has(pincode)) places.set(pincode, { city, state: state || '' }); };
+  for (const store of ['hills', 'agro']) {
+    const s = await Setting.all(store);
+    add(s.pickup_pincode, s.pickup_city, s.pickup_state);
+  }
+  for (const seller of await col('sellers').find({}, { projection: { _id: 0, pickup_pincode: 1, pickup_city: 1, pickup_state: 1 } }).toArray()) {
+    add(seller.pickup_pincode, seller.pickup_city, seller.pickup_state);
+  }
+  try {
+    for (const p of await shiprocket.pickupLocations()) add(p.pincode, p.city, p.state);
+  } catch { /* Shiprocket not reachable: the places above are enough */ }
+  return places;
+}
+
+const readCm = (value) => {
+  const typed = String(value ?? '').trim();
+  return typed === '' ? null : Number(typed);
+};
+
+// GET /api/admin/shipping/calculator?from&to&weight (kg)&length&breadth&height (cm, optional)&cod=1&value (₹):
+// every courier Shiprocket offers for the parcel, as its own rate calculator shows them, with the
+// chargeable weight worked out from the actual and the volumetric weight (Settings › Rate calculator)
+exports.calculate = async (req, res) => {
+  const q = req.query;
+  const from = text(q.from, 10).replace(/\s+/g, '');
+  const to = text(q.to, 10).replace(/\s+/g, '');
+  const kg = Number(String(q.weight ?? '').trim());
+  const sides = { length: readCm(q.length), breadth: readCm(q.breadth), height: readCm(q.height) };
+  const cod = q.cod === '1' || q.cod === 'true';
+  const value = String(q.value ?? '').trim() === '' ? 0 : toMinor(q.value);
+  const errors = {};
+  if (!/^\d{6}$/.test(from)) errors.from = 'Enter the 6-digit pickup PIN code';
+  if (!/^\d{6}$/.test(to)) errors.to = 'Enter the 6-digit delivery PIN code';
+  if (!(kg > 0 && kg <= 500)) errors.weight = 'Enter the weight in kg, e.g. 0.5';
+  const given = Object.values(sides).filter((side) => side !== null);
+  if (given.length && given.length < 3) errors.dimensions = 'Enter all three sides, or none';
+  else if (given.some((side) => !(side >= 0.5 && side <= 500))) errors.dimensions = 'Each side is 0.5 to 500 cm';
+  if (value === null || value < 0) errors.value = 'Enter the value in rupees';
+  else if (cod && !value) errors.value = 'Cash on delivery needs the shipment value';
+  if (Object.keys(errors).length) return res.status(422).json({ error: 'Please check the details', errors });
+  const missing = shiprocket.TEST ? null : shiprocket.configError();
+  if (missing) return res.status(422).json({ error: missing });
+  try {
+    const dims = given.length === 3 ? sides : null;
+    const card = await shiprocket.rateCard({ from, to, grams: Math.round(kg * 1000), dims, cod, value });
+    const places = await knownPlaces();
+    const placeOf = (pincode, city, state) => (city ? { pincode, city, state } : { pincode, ...(places.get(pincode) || { city: '', state: '' }) });
+    const { city, state, ...rest } = card;
+    res.json({ test: shiprocket.TEST, from: placeOf(from), to: placeOf(to, city, state), dims, cod, value, ...rest });
+  } catch (err) {
+    res.status(502).json({ error: err.message });
   }
 };

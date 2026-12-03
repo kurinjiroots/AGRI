@@ -1,6 +1,8 @@
 // The seller panel (seller.kurinjiroots.com): a seller's own products, the orders that contain them
 // and their earnings. A seller sells in either shop, Agro or Kurinji Roots, choosing the shop per product.
-// Sellers apply here or are added by the store in the admin panel.
+// Only the store opens seller accounts (admin panel). Sellers add and edit their products; the store
+// approves them and switches them on and off. The store's own "house" account signs in here too, to
+// add and edit the shop's own products: it has no orders or earnings (those are in the admin panel).
 import { useEffect, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { Link as RouterLink, Navigate, Route, Routes, useLocation, useParams } from 'react-router';
@@ -22,12 +24,12 @@ import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import { ThemeProvider } from '@mui/material/styles';
 import AddIcon from '@mui/icons-material/Add';
-import CheckCircleOutlinedIcon from '@mui/icons-material/CheckCircleOutlined';
 import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import Inventory2OutlinedIcon from '@mui/icons-material/Inventory2Outlined';
 import LocalShippingOutlinedIcon from '@mui/icons-material/LocalShippingOutlined';
 import LogoutIcon from '@mui/icons-material/Logout';
+import PlaceOutlinedIcon from '@mui/icons-material/PlaceOutlined';
 import PaymentsOutlinedIcon from '@mui/icons-material/PaymentsOutlined';
 import ReceiptLongOutlinedIcon from '@mui/icons-material/ReceiptLongOutlined';
 import SavingsOutlinedIcon from '@mui/icons-material/SavingsOutlined';
@@ -37,10 +39,10 @@ import SpaceDashboardOutlinedIcon from '@mui/icons-material/SpaceDashboardOutlin
 import { useLoad } from '../hooks.js';
 import {
   deleteSellerProduct, fetchSeller, fetchSellerDashboard, fetchSellerEarnings, fetchSellerProduct,
-  saveSellerProduct, sellerLogin, sellerLogout, sellerRegister, setSellerOrderStatus,
+  saveSellerProduct, sellerLogin, sellerLogout, setSellerOrderStatus,
 } from '../slices/sellerSlice.js';
 import { confirmAction, notifyError, notifySuccess } from '../utils/alerts.js';
-import { discountOf, formatDate, formatMoney, STATUS_LABELS } from '../utils/format.js';
+import { discountOf, formatDate, formatMoney, placeOf, STATUS_LABELS } from '../utils/format.js';
 import { ProductImage } from '../components/ProductCard.jsx';
 import { Enter } from '../components/motion.jsx';
 import { ErrorAlert, Loading, PageHeader, Panel, StatusChip, TablePanel } from '../components/ui.jsx';
@@ -48,7 +50,7 @@ import { admin as look, adminTheme, ease } from '../theme.js';
 import { StatCard } from '../admin/Dashboard.jsx';
 import { NoMatches, Pager, TableToolbar, useServerTable, useTable } from '../admin/tableTools.jsx';
 import * as sellerService from '../services/sellerService.js';
-import { EMPTY, formValues, ProductForm } from '../admin/Products.jsx';
+import { EMPTY, formValues, ProductForm } from './ProductForm.jsx';
 import { BUSINESS_NAME, siteUrl, storeLabel, STORES } from '../site.js';
 import { brand } from '../brand.js';
 
@@ -64,18 +66,22 @@ function ShopLinks({ label = 'Visit the shops:' }) {
   );
 }
 
+// `sellerOnly`: not for the house account, whose orders and money are in the admin panel
 const NAV = [
   { to: '/', label: 'Dashboard', icon: <SpaceDashboardOutlinedIcon />, exact: true },
   { to: '/products', label: 'My products', icon: <Inventory2OutlinedIcon /> },
-  { to: '/orders', label: 'Orders', icon: <ReceiptLongOutlinedIcon />, badge: 'toShip' },
-  { to: '/earnings', label: 'Earnings', icon: <PaymentsOutlinedIcon /> },
+  { to: '/orders', label: 'Orders', icon: <ReceiptLongOutlinedIcon />, badge: 'toShip', sellerOnly: true },
+  { to: '/earnings', label: 'Earnings', icon: <PaymentsOutlinedIcon />, sellerOnly: true },
 ];
+const navFor = (seller) => NAV.filter((item) => !(item.sellerOnly && seller.house));
 const isActive = (item, pathname) => (item.exact ? pathname === item.to : pathname.startsWith(item.to));
 const useCurrency = () => useSelector((state) => state.store.settings.currency);
 
 function Login() {
   const dispatch = useDispatch();
   const storeName = BUSINESS_NAME;
+  const settings = useSelector((state) => state.store.settings);
+  const writeTo = settings.sales_email || settings.contact_email;
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState(null);
@@ -111,8 +117,12 @@ function Login() {
           <TextField name="email" label="Email" type="email" autoComplete="username" required size="medium" value={email} onChange={(e) => setEmail(e.target.value)} />
           <TextField name="password" label="Password" type="password" autoComplete="current-password" required size="medium" value={password} onChange={(e) => setPassword(e.target.value)} />
           <Button type="submit" variant="contained" size="large" disabled={busy} sx={{ py: 1.4 }}>Sign in</Button>
-          <Typography variant="body2" color="text.secondary" sx={{ textAlign: 'center' }}>
-            Want to sell on {STORES.map((store) => store.name).join(' or ')}? <Link component={RouterLink} to="/register" sx={{ fontWeight: 600 }}>Apply to become a seller</Link>
+          {/* There is no signing up: the store opens seller accounts */}
+          <Typography variant="body2" color="text.secondary" sx={{ textAlign: 'center' }} data-seller-accounts-note>
+            Seller accounts are opened by {storeName}.{' '}
+            {writeTo
+              ? <>Want to sell on {STORES.map((store) => store.name).join(' or ')}? <Link href={`mailto:${writeTo}?subject=${encodeURIComponent('Selling with ' + storeName)}`} sx={{ fontWeight: 600 }}>Write to us</Link></>
+              : 'Ask the store to open one for you.'}
           </Typography>
           <ShopLinks />
         </Stack>
@@ -121,101 +131,90 @@ function Login() {
   );
 }
 
-// A business applies to sell. The store reviews the application; only then can they sign in.
-function Register() {
+// ---- Dashboard ----
+
+// Where couriers collect the seller's parcels. Delivery for shoppers is worked out from this PIN
+// code to theirs, so a seller without one is asked for it first.
+function PickupAddress({ seller }) {
   const dispatch = useDispatch();
-  const storeName = BUSINESS_NAME;
-  const [form, setForm] = useState({ name: '', contact_name: '', email: '', phone: '', address: '', gstin: '', password: '', confirm: '' });
+  const missing = !/^\d{6}$/.test(seller.pickup_pincode || '');
+  const [open, setOpen] = useState(missing);
+  const [form, setForm] = useState({ pickup_pincode: seller.pickup_pincode || '', pickup_city: seller.pickup_city || '', pickup_state: seller.pickup_state || '' });
   const [errors, setErrors] = useState({});
-  const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [sent, setSent] = useState(false);
+  const update = (event) => { setForm({ ...form, [event.target.name]: event.target.value }); setErrors({ ...errors, [event.target.name]: undefined }); };
 
-  const update = (event) => {
-    const { name, value } = event.target;
-    setForm({ ...form, [name]: value });
-    if (errors[name]) setErrors({ ...errors, [name]: undefined });
-  };
-
-  async function submit(event) {
+  async function save(event) {
     event.preventDefault();
-    setError(null);
-    if (form.password !== form.confirm) return setErrors({ confirm: 'The two passwords do not match' });
     setBusy(true);
-    setErrors({});
     try {
-      const { confirm, ...details } = form; // eslint-disable-line no-unused-vars
-      await dispatch(sellerRegister(details)).unwrap();
-      setSent(true);
+      await sellerService.setPickup(form);
+      await dispatch(fetchSeller());
+      notifySuccess('Pickup address saved');
+      setOpen(false);
     } catch (err) {
       setErrors(err.data?.errors || {});
-      setError(err.message);
+      if (!err.data?.errors) notifyError(err.message);
     }
     setBusy(false);
   }
 
-  const field = (name, label, props) => (
-    <TextField name={name} label={label} size="medium" value={form[name]} onChange={update} error={!!errors[name]} helperText={errors[name]} {...props} />
-  );
-  const frame = { minHeight: '100vh', display: 'grid', placeItems: 'center', p: 2.5, background: `radial-gradient(circle at 85% 10%, rgba(${brand.rgb.primaryLight},.18), transparent 40%), radial-gradient(circle at 8% 92%, rgba(${brand.rgb.secondary},.14), transparent 38%), ${look.canvas}` };
-
-  if (sent) {
-    return (
-      <Box sx={frame}>
-        <Panel data-seller-applied sx={{ width: '100%', maxWidth: 480, p: { xs: 3, sm: 4.5 }, borderRadius: 4, textAlign: 'center', animation: `fadeUp .6s ${ease} both` }}>
-          <Box sx={{ display: 'grid', placeItems: 'center', width: 72, height: 72, mx: 'auto', mb: 2, borderRadius: '50%', bgcolor: brand.tint, color: 'primary.main' }}><CheckCircleOutlinedIcon sx={{ fontSize: 40 }} /></Box>
-          <Typography variant="h1" sx={{ fontSize: '1.6rem', mb: 1 }}>Application sent</Typography>
-          <Typography color="text.secondary" sx={{ mb: 3 }}>
-            Thank you, {form.contact_name}. {storeName} will review <b>{form.name}</b>. Once it is approved you can sign in with <b>{form.email}</b> and the password you chose, and start adding products.
-          </Typography>
-          <Stack direction="row" spacing={1.5} sx={{ justifyContent: 'center' }}>
-            <Button component={RouterLink} to="/" variant="contained">Go to seller sign in</Button>
-          </Stack>
-        </Panel>
-      </Box>
-    );
-  }
-
   return (
-    <Box sx={frame}>
-      <Panel component="form" onSubmit={submit} noValidate data-seller-register sx={{ width: '100%', maxWidth: 640, p: { xs: 3, sm: 4.5 }, borderRadius: 4, animation: `fadeUp .6s ${ease} both` }}>
-        <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', mb: 3 }}>
-          <LogoMark size={44} />
-          <Box>
-            <Typography sx={{ fontWeight: 700, lineHeight: 1.2 }}>{storeName}</Typography>
-            <Typography variant="caption" sx={{ color: 'text.secondary', letterSpacing: '.12em' }}>SELL WITH US</Typography>
+    <Panel data-seller-pickup={missing ? 'missing' : 'set'} sx={{ mb: 2.5, ...(missing ? { borderColor: 'warning.main' } : {}) }}>
+      <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', rowGap: 1 }}>
+        <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', minWidth: 0 }}>
+          <PlaceOutlinedIcon color={missing ? 'warning' : 'primary'} />
+          <Box sx={{ minWidth: 0 }}>
+            <Typography sx={{ fontWeight: 600 }}>{missing ? 'Add your pickup address' : `Parcels are picked up from ${placeOf({ city: seller.pickup_city, state: seller.pickup_state, pincode: seller.pickup_pincode })}`}</Typography>
+            <Typography variant="body2" color="text.secondary">
+              {missing ? 'Shoppers see delivery charges and times worked out from your PIN code. Until you add it, they are worked out from the store\'s address.'
+                : 'Shoppers see delivery charges and times worked out from this PIN code to theirs.'}
+            </Typography>
           </Box>
         </Stack>
-        <Typography variant="h1" sx={{ fontSize: '1.7rem', mb: 0.5 }}>Become a seller</Typography>
-        <Typography color="text.secondary" sx={{ mb: 3 }}>Tell us about your business. We review every application; once yours is approved you can sign in, list your products and receive orders.</Typography>
-        {error && <ErrorAlert>{error}</ErrorAlert>}
-        <Box sx={{ display: 'grid', gap: 2.25, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, '& .wide': { gridColumn: { sm: '1 / -1' } } }}>
-          {field('name', 'Business name', { required: true, className: 'wide', helperText: errors.name || 'Shown to shoppers as "Sold by …"' })}
-          {field('contact_name', 'Your name', { required: true, autoComplete: 'name' })}
-          {field('phone', 'Mobile number', { required: true, type: 'tel', autoComplete: 'tel' })}
-          {field('email', 'Email', { required: true, type: 'email', autoComplete: 'username', className: 'wide', helperText: errors.email || 'You will sign in with this' })}
-          {field('address', 'Business address', { required: true, className: 'wide', multiline: true, minRows: 2 })}
-          {field('gstin', 'GSTIN (optional)', { className: 'wide' })}
-          {field('password', 'Password', { required: true, type: 'password', autoComplete: 'new-password', helperText: errors.password || 'At least 8 characters' })}
-          {field('confirm', 'Repeat password', { required: true, type: 'password', autoComplete: 'new-password' })}
+        {!open && <Button variant="outlined" size="small" onClick={() => setOpen(true)}>Change</Button>}
+      </Stack>
+      {open && (
+        <Box component="form" onSubmit={save} noValidate sx={{ mt: 2, display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: '160px 1fr 1fr auto' }, alignItems: 'start' }}>
+          <TextField name="pickup_pincode" label="PIN code" value={form.pickup_pincode} onChange={update} error={!!errors.pickup_pincode} helperText={errors.pickup_pincode}
+            slotProps={{ htmlInput: { inputMode: 'numeric', maxLength: 6 } }} />
+          <TextField name="pickup_city" label="Town or city" value={form.pickup_city} onChange={update} error={!!errors.pickup_city} helperText={errors.pickup_city} />
+          <TextField name="pickup_state" label="State" value={form.pickup_state} onChange={update} error={!!errors.pickup_state} helperText={errors.pickup_state} />
+          <Stack direction="row" spacing={1} sx={{ pt: 1 }}>
+            <Button type="submit" variant="contained" disabled={busy}>Save</Button>
+            {!missing && <Button onClick={() => setOpen(false)}>Cancel</Button>}
+          </Stack>
         </Box>
-        <Button type="submit" variant="contained" size="large" fullWidth disabled={busy} sx={{ mt: 3, py: 1.4 }}>Send application</Button>
-        <Typography variant="body2" color="text.secondary" sx={{ textAlign: 'center', mt: 2 }}>
-          Already a seller? <Link component={RouterLink} to="/" sx={{ fontWeight: 600 }}>Sign in</Link>
-        </Typography>
-        <Box sx={{ mt: 1 }}><ShopLinks /></Box>
-      </Panel>
-    </Box>
+      )}
+    </Panel>
   );
 }
 
-// ---- Dashboard ----
+// The house account: the shop's own products only
+function HouseDashboard({ seller, data }) {
+  return (
+    <>
+      <PageHeader title={`Hello, ${seller.name}`} subtitle="The shop’s own products, in both shops." action={(
+        <Button component={RouterLink} to="/products/new" variant="contained" startIcon={<AddIcon />}>Add product</Button>
+      )} />
+      <Alert severity="info" sx={{ mb: 2.5 }} data-house-note>
+        This is the shop&rsquo;s own account. Add and edit the shop&rsquo;s products here. The admin panel approves them, switches them on and off and features them.
+        Orders, delivery and money for these products are handled in the admin panel.
+      </Alert>
+      <Box sx={{ display: 'grid', gap: 2.5, mb: 3, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(4, minmax(0, 1fr))' } }}>
+        <StatCard icon={<Inventory2OutlinedIcon />} label="Products" value={data.products} to="/products" />
+        <StatCard icon={<ScheduleOutlinedIcon />} label="Waiting for approval" value={data.pendingProducts} to="/products" />
+      </Box>
+    </>
+  );
+}
 
 function Dashboard() {
   const { data, error, reload } = useLoad(fetchSellerDashboard, (state) => state.seller.dashboard);
   const seller = useSelector((state) => state.seller.seller);
   if (error) return <ErrorAlert>{error.message}</ErrorAlert>;
   if (!data) return <Loading />;
+  if (seller.house) return <HouseDashboard seller={seller} data={data} />;
   const money = (minor) => formatMoney(minor, data.currency);
 
   return (
@@ -223,6 +222,7 @@ function Dashboard() {
       <PageHeader title={`Hello, ${seller.name}`} subtitle="Here is how your shop is doing." action={(
         <Button component={RouterLink} to="/products/new" variant="contained" startIcon={<AddIcon />}>Add product</Button>
       )} />
+      <PickupAddress seller={seller} />
       {data.products === 0 && <Alert severity="info" sx={{ mb: 2.5 }}>Add your first product to start selling. The store checks each product before it shows to shoppers.</Alert>}
       <Box sx={{ display: 'grid', gap: 2.5, mb: 3, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(4, minmax(0, 1fr))' } }}>
         <StatCard icon={<LocalShippingOutlinedIcon />} label="Orders to ship" value={data.toShip} to="/orders" />
@@ -259,6 +259,7 @@ function Products() {
   const { error } = table;
   const money = (minor) => formatMoney(minor, currency);
 
+  // A product that has been ordered stays, for the order records (the delete button is off for it)
   async function remove(product) {
     if (!(await confirmAction({ title: 'Delete this product?', text: `"${product.name}" will be removed from the store. This cannot be undone.` }))) return;
     try {
@@ -302,7 +303,10 @@ function Products() {
                     </TableCell>
                     <TableCell>{storeLabel(p.store)}</TableCell>
                     <TableCell sx={{ maxWidth: 300 }}>
-                      <Chip size="small" color={approval.color} variant={approval.variant} label={p.approval === 'approved' && !p.active ? 'Hidden by you' : approval.label} />
+                      <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 0.5 }} data-active={p.active ? 1 : 0}>
+                        {p.active || p.approval !== 'approved' ? <Chip size="small" color={approval.color} variant={approval.variant} label={approval.label} /> : null}
+                        {!p.active && <Tooltip title="Shoppers cannot see it. Only the store can switch it on again."><Chip size="small" label="Switched off by the store" data-switched-off /></Tooltip>}
+                      </Stack>
                       {p.approval === 'rejected' && p.approval_note && <Typography variant="body2" color="error" sx={{ mt: 0.5 }}>The store says: {p.approval_note}</Typography>}
                     </TableCell>
                     <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
@@ -312,7 +316,11 @@ function Products() {
                     <TableCell align="right">{p.stock === 0 ? <Chip size="small" color="error" label="Sold out" /> : p.stock}</TableCell>
                     <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
                       <Tooltip title="Edit"><IconButton component={RouterLink} to={`/products/${p.id}`} aria-label={`Edit ${p.name}`}><EditOutlinedIcon /></IconButton></Tooltip>
-                      <Tooltip title="Delete"><IconButton color="error" aria-label={`Delete ${p.name}`} onClick={() => remove(p)}><DeleteOutlinedIcon /></IconButton></Tooltip>
+                      <Tooltip title={p.ordered ? 'It has been ordered, so it is kept for the order records and cannot be deleted. Set its stock to 0 to stop selling it, or ask the store to switch it off.' : 'Delete'}>
+                        <span>
+                          <IconButton color="error" aria-label={`Delete ${p.name}`} onClick={() => remove(p)} disabled={!!p.ordered} data-delete-product={p.ordered ? 'ordered' : 'free'}><DeleteOutlinedIcon /></IconButton>
+                        </span>
+                      </Tooltip>
                     </TableCell>
                   </TableRow>
                 );
@@ -326,16 +334,9 @@ function Products() {
   );
 }
 
-const APPROVAL_NOTE = 'The store checks new products, and changes to what shoppers read about one, before they show. You can change stock at any time without waiting.';
-
 function NewProduct() {
   const dispatch = useDispatch();
-  return (
-    <>
-      <Alert severity="info" sx={{ mb: 2, maxWidth: 760 }}>{APPROVAL_NOTE}</Alert>
-      <ProductForm initial={EMPTY} seller listPath="/products" save={(values) => dispatch(saveSellerProduct(values)).unwrap()} />
-    </>
-  );
+  return <ProductForm initial={EMPTY} listPath="/products" save={(values) => dispatch(saveSellerProduct(values)).unwrap()} />;
 }
 
 function EditProduct() {
@@ -347,10 +348,9 @@ function EditProduct() {
   if (!product || loading) return <Loading />;
   return (
     <>
-      {product.approval === 'rejected'
-        ? <Alert severity="error" sx={{ mb: 2, maxWidth: 760 }}>The store did not approve this product: {product.approval_note} Change it and save to send it again.</Alert>
-        : <Alert severity="info" sx={{ mb: 2, maxWidth: 760 }}>{APPROVAL_NOTE}</Alert>}
-      <ProductForm key={id} id={id} initial={formValues(product)} seller listPath="/products" save={(values) => dispatch(saveSellerProduct(values)).unwrap()} />
+      {product.approval === 'rejected' && <Alert severity="error" sx={{ mb: 2, maxWidth: 760 }}>The store did not approve this product: {product.approval_note} Change it and save to send it again.</Alert>}
+      {!product.active && <Alert severity="warning" sx={{ mb: 2, maxWidth: 760 }} data-switched-off>The store has switched this product off, so shoppers cannot see it. Only the store can switch it on again.</Alert>}
+      <ProductForm key={id} id={id} initial={formValues(product)} listPath="/products" save={(values) => dispatch(saveSellerProduct(values)).unwrap()} />
     </>
   );
 }
@@ -536,7 +536,7 @@ function Shell() {
               <Typography variant="caption" sx={{ color: '#94a3b8', letterSpacing: '.12em' }}>SELLER PANEL</Typography>
             </Box>
           </Stack>
-          <Stack component="nav" aria-label="Seller sections" spacing={0.5} sx={{ flex: 1 }}>{NAV.map((item) => link(item, false))}</Stack>
+          <Stack component="nav" aria-label="Seller sections" spacing={0.5} sx={{ flex: 1 }}>{navFor(seller).map((item) => link(item, false))}</Stack>
           <Stack spacing={1}>
             {STORES.map((store) => (
               <Button key={store.id} component="a" href={siteUrl(store.id)} target="_blank" rel="noreferrer" size="small" variant="outlined" sx={{ color: '#cbd5e1', borderColor: 'rgba(148,163,184,.3)' }}>View {store.name} shop</Button>
@@ -558,7 +558,7 @@ function Shell() {
         </Box>
         {/* Phones and tablets: the menu as a strip that scrolls sideways */}
         <Stack direction="row" component="nav" aria-label="Seller sections" spacing={0.75} sx={{ display: { md: 'none' }, overflowX: 'auto', px: 2, py: 1, bgcolor: '#fff', borderBottom: 1, borderColor: 'divider' }}>
-          {NAV.map((item) => link(item, true))}
+          {navFor(seller).map((item) => link(item, true))}
         </Stack>
 
         <Box component="main" sx={{ flex: 1, minWidth: 0, p: { xs: 2, sm: 3, lg: 4 }, '& .MuiOutlinedInput-root': { bgcolor: '#fff' } }}>
@@ -568,8 +568,8 @@ function Shell() {
               <Route path="products" element={<Products />} />
               <Route path="products/new" element={<NewProduct />} />
               <Route path="products/:id" element={<EditProduct />} />
-              <Route path="orders" element={<Orders />} />
-              <Route path="earnings" element={<Earnings />} />
+              {!seller.house && <Route path="orders" element={<Orders />} />}
+              {!seller.house && <Route path="earnings" element={<Earnings />} />}
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </Enter>
@@ -582,13 +582,12 @@ function Shell() {
 export default function SellerApp() {
   const dispatch = useDispatch();
   const { seller, checked } = useSelector((state) => state.seller);
-  const { pathname } = useLocation();
 
   useEffect(() => { dispatch(fetchSeller()); }, [dispatch]);
 
   return (
     <ThemeProvider theme={adminTheme}>
-      {!checked ? <Loading fullPage /> : seller ? <Shell /> : pathname === '/register' ? <Register /> : <Login />}
+      {!checked ? <Loading fullPage /> : seller ? <Shell /> : <Login />}
     </ThemeProvider>
   );
 }
