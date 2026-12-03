@@ -172,6 +172,11 @@ module.exports = async function bootstrap() {
     }
   }
 
+  // Each seller sells in the shops the store assigns (sellerModel); those from before get the shops
+  // of their products. Changes nothing once every seller has theirs.
+  const assigned = await Seller.giveStores();
+  if (assigned) console.log(`Sellers: ${assigned} seller(s) from before given the shops they sell in`);
+
   // Pickup points (pickupModel): each shop's pickup address and each seller's from before become
   // their "Main" point. Makes nothing once every address has one.
   const points = await require('../models/pickupModel').fromSingleAddresses();

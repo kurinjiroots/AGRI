@@ -42,8 +42,7 @@ import { ErrorAlert, Loading, OrderItems, PageHeader, Panel, PaymentChip, Row, S
 import { confirmAction, notifyError, notifyInfo, notifySuccess } from '../utils/alerts.js';
 import { BackLink } from './Products.jsx';
 import { CourierList, calculatorLink } from './RateCalculator.jsx';
-import { AdminEmpty, NoMatches, Pager, TableToolbar, useServerTable } from './tableTools.jsx';
-import { admin as look, ease, panel } from '../theme.js';
+import { AdminEmpty, NoMatches, OrderTile, Pager, TabLabel, TableToolbar, useServerTable } from './tableTools.jsx';
 import { currentStore, siteUrl, storeLabel } from '../site.js';
 
 const FILTERS = [
@@ -198,24 +197,6 @@ const EMPTY = {
   all: { icon: <ReceiptLongOutlinedIcon />, title: 'No orders yet', text: 'Orders appear here when customers check out in the store.' },
 };
 
-// One of the figures across the top of the orders list. It is also the way to that tab.
-function OrderTile({ to, active, icon, label, count, note, color }) {
-  return (
-    <Box component={RouterLink} to={to} data-order-tile={label} aria-current={active ? 'true' : undefined}
-      sx={{
-        ...panel, display: 'flex', alignItems: 'center', gap: 1.75, p: 2, textDecoration: 'none', color: 'text.primary', position: 'relative', overflow: 'hidden', minWidth: 0,
-        borderColor: active ? color : 'divider', boxShadow: active ? `0 0 0 3px ${color}22` : look.shadow,
-        transition: `transform .25s ${ease}, box-shadow .25s, border-color .2s`, '&:hover': { transform: 'translateY(-3px)', borderColor: color },
-      }}>
-      <Box sx={{ display: 'grid', placeItems: 'center', width: 46, height: 46, borderRadius: 2.5, flexShrink: 0, color, bgcolor: `${color}1a`, '& svg': { fontSize: 24 } }}>{icon}</Box>
-      <Box sx={{ minWidth: 0 }}>
-        <Typography variant="body2" color="text.secondary" noWrap sx={{ fontWeight: 500 }}>{label}</Typography>
-        <Typography sx={{ fontSize: '1.5rem', fontWeight: 700, lineHeight: 1.2, letterSpacing: '-.02em' }}>{count ?? '–'}</Typography>
-        <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>{note}</Typography>
-      </Box>
-    </Box>
-  );
-}
 
 export function OrderList() {
   const [params] = useSearchParams();
@@ -252,15 +233,7 @@ export function OrderList() {
       <Tabs value={filter} variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile sx={{ mb: 2.5, borderBottom: 1, borderColor: 'divider' }}>
         {FILTERS.map(([value, label]) => (
           <Tab key={value} value={value} component={RouterLink} to={`/orders?filter=${value}`} data-order-tab={value}
-            label={(
-              <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-                <span>{label}</span>
-                {countOf(value) !== null && (
-                  <Box component="span" data-tab-count sx={{ minWidth: 22, height: 20, px: 0.75, borderRadius: 99, display: 'inline-grid', placeItems: 'center', fontSize: '.72rem', fontWeight: 700,
-                    color: value === filter ? '#fff' : 'text.secondary', bgcolor: value === filter ? 'primary.main' : '#e8edf3', transition: 'background-color .2s, color .2s' }}>{countOf(value)}</Box>
-                )}
-              </Stack>
-            )} />
+            label={<TabLabel label={label} count={countOf(value)} active={value === filter} />} />
         ))}
       </Tabs>
 
@@ -295,11 +268,15 @@ const placeLine = (place) => [place.pincode, [place.city, place.state].filter(Bo
 // What each courier would charge to send this order, worked out on the server from the order
 // itself: its products' weights, the pickup PIN code (the shop's, or a seller's) and the delivery
 // PIN code. One rate card per parcel. `auto`: work it out as soon as the page opens.
-function OrderRates({ order, auto }) {
+// `onShipWith(parcel, courier)` books one of the shop's parcels with a courier chosen from its card
+// (when the order can be shipped); `booking` while it does. `request` ({ key }) is a parcel's
+// "Choose courier": the rates are worked out if they are not yet and the page goes to that parcel.
+function OrderRates({ order, auto, onShipWith = null, booking = false, request = null }) {
   const money = (minor) => formatMoney(minor, order.currency);
   const [rates, setRates] = useState(null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [goTo, setGoTo] = useState(null);
 
   const load = useCallback(async () => {
     setBusy(true);
@@ -311,7 +288,20 @@ function OrderRates({ order, auto }) {
     }
     setBusy(false);
   }, [order.id]);
-  useEffect(() => { if (auto) load(); }, [auto, load]);
+  // Worked out again when a parcel is booked, so its card says with whom
+  const bookedNow = (order.shipments || []).map((x) => x.awb).join();
+  const shown = rates !== null;
+  useEffect(() => { if (auto || shown) load(); }, [auto, load, bookedNow]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!request) return;
+    setGoTo(request.key);
+    if (!shown) load();
+  }, [request]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!rates || !goTo) return;
+    document.querySelector(`[data-order-rate-key="${goTo}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    setGoTo(null);
+  }, [rates, goTo]);
 
   const parcels = rates ? rates.parcels : [];
   const priced = parcels.filter((p) => p.card && p.card.serviceable && p.card.couriers.length);
@@ -340,7 +330,8 @@ function OrderRates({ order, auto }) {
             {parcels.length > 1 && <Chip variant="outlined" label={`${parcels.length} parcels: one from each place the items are sent from`} />}
           </Stack>
           {parcels.map((parcel) => (
-            <Box key={`${parcel.from.seller_id || 'shop'}-${parcel.from.pickup_id || ''}`} data-order-rate-parcel={parcel.from.seller_id || 'shop'} data-order-rate-point={parcel.from.point || ''} sx={{ border: 1, borderColor: 'divider', borderRadius: 2.5, overflow: 'hidden' }}>
+            <Box key={`${parcel.from.seller_id || 'shop'}-${parcel.from.pickup_id || ''}`} data-order-rate-parcel={parcel.from.seller_id || 'shop'} data-order-rate-point={parcel.from.point || ''} data-order-rate-key={parcel.key || undefined}
+              sx={{ border: 1, borderColor: parcel.booked ? 'success.light' : 'divider', borderRadius: 2.5, overflow: 'hidden', scrollMarginTop: 80 }}>
               <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} sx={{ p: 2, bgcolor: 'action.hover', justifyContent: 'space-between', alignItems: { md: 'flex-start' } }}>
                 <Box sx={{ minWidth: 0 }}>
                   <Typography sx={{ fontWeight: 700 }}>
@@ -368,9 +359,25 @@ function OrderRates({ order, auto }) {
                     size="small" variant="outlined" sx={{ flexShrink: 0 }} data-open-calculator>Open in rate calculator</Button>
                 )}
               </Stack>
+              {parcel.booked && (
+                <Alert severity="success" icon={<LocalShippingOutlinedIcon />} sx={{ m: 2, mb: 0 }} data-parcel-booked={parcel.booked.courier}>
+                  Booked with <b>{parcel.booked.courier || 'a courier'}</b>{parcel.booked.charge !== null && parcel.booked.charge !== undefined ? ` for ${money(parcel.booked.charge)}` : ''}. Tracking number {parcel.booked.awb}.
+                </Alert>
+              )}
+              {!parcel.booked && parcel.key && onShipWith && parcel.card && parcel.card.serviceable && (
+                <Typography variant="body2" color="text.secondary" sx={{ px: 2, pt: 1.5 }} data-ship-with-hint>
+                  Choose the courier for this parcel: &ldquo;Ship with this&rdquo; enters it in Shiprocket and books that courier.
+                </Typography>
+              )}
+              {parcel.from.seller_id && onShipWith && (
+                <Typography variant="body2" color="text.secondary" sx={{ px: 2, pt: 1.5 }} data-seller-parcel-note>
+                  The seller sends this parcel themselves, so these rates are for reference only.
+                </Typography>
+              )}
               {parcel.error ? <Alert severity="warning" sx={{ m: 2 }}>{parcel.error}</Alert>
                 : !parcel.card.serviceable ? <Alert severity="error" sx={{ m: 2 }}>No courier delivers from {parcel.from.pincode} to {rates.to.pincode}{parcel.card.message ? `: ${parcel.card.message}` : ''}.</Alert>
-                  : <CourierList card={parcel.card} />}
+                  : <CourierList card={parcel.card} busy={booking} bookedId={parcel.booked ? parcel.booked.courier_id ?? null : null}
+                    onPick={!parcel.booked && parcel.key && onShipWith ? (courier) => onShipWith(parcel, courier) : null} />}
             </Box>
           ))}
           <Typography variant="body2" color="text.secondary">
@@ -428,6 +435,32 @@ export function OrderDetail() {
       confirmText: 'Book courier', icon: 'question', danger: false,
     });
     if (agreed) run(assignAwb({ id, key: shipment.key }));
+  }
+
+  // A courier chosen from a parcel's rates: the parcel is entered in Shiprocket if it is not yet
+  // and booked with that courier, in one step
+  const [ratesRequest, setRatesRequest] = useState(null);
+  async function shipWith(parcel, courier) {
+    const several = (order.shipments || []).length > 1;
+    const agreed = await confirmAction({
+      title: `Ship with ${courier.name}?`,
+      text: `${courier.name} charges ${formatMoney(courier.charge, order.currency)}${courier.etd ? ` and expects to deliver by ${courier.etd}` : ''}. `
+        + `The parcel${several ? ` from ${parcel.from.point || 'the shop'}` : ''} goes to Shiprocket, the courier is booked and charged to your Shiprocket wallet, and the pickup is arranged. `
+        + (several ? 'The order is marked shipped once every parcel is booked.' : 'The order is then marked shipped.'),
+      confirmText: `Book ${courier.name}`, icon: 'question', danger: false,
+    });
+    if (!agreed) return;
+    setBusy(true);
+    setActionError(null);
+    try {
+      const updated = await dispatch(assignAwb({ id, key: parcel.key, courierId: courier.id })).unwrap();
+      const shipment = (updated.shipments || []).find((x) => x.key === parcel.key);
+      notifySuccess(`Booked with ${shipment?.courier || courier.name}${shipment?.awb ? `. Tracking number ${shipment.awb}` : ''}`);
+    } catch (err) {
+      setActionError(err.message);
+      notifyError(err.message);
+    }
+    setBusy(false);
   }
 
   const setStatus = async (status) => {
@@ -520,13 +553,17 @@ export function OrderDetail() {
                       </Typography>
                       <Typography variant="caption" color="text.secondary" data-shipment-detail>
                         {[formatWeight(shipment.weight || 0), shipment.location && `Shiprocket pickup “${shipment.location}”`,
-                          shipment.awb ? null : shipment.shiprocket_shipment_id ? `In Shiprocket as ${shipment.shiprocket_shipment_id}` : several ? 'Not sent to Shiprocket yet' : null].filter(Boolean).join(' · ')}
+                          shipment.awb ? (shipment.charge !== null && shipment.charge !== undefined ? `${shipment.courier || 'Courier'} chosen here for ${formatMoney(shipment.charge, order.currency)}` : null)
+                            : shipment.shiprocket_shipment_id ? `In Shiprocket as ${shipment.shiprocket_shipment_id}` : several ? 'Not sent to Shiprocket yet' : null].filter(Boolean).join(' · ')}
                       </Typography>
                     </Box>
-                    <Stack direction="row" spacing={1} sx={{ flexShrink: 0 }}>
-                      {!shipment.shiprocket_shipment_id && <Button variant="contained" disabled={busy} onClick={() => run(createShipment({ id, key: shipment.key }))} data-create-shipment={shipment.key}>Create shipment</Button>}
-                      {shipment.shiprocket_shipment_id && !shipment.awb && <Button variant="contained" disabled={busy} onClick={() => bookCourier(shipment, several)} data-book-courier={shipment.key}>Book courier</Button>}
-                    </Stack>
+                    {!shipment.awb && (
+                      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ flexShrink: 0 }}>
+                        <Button variant="contained" disabled={busy} startIcon={<LocalShippingOutlinedIcon />} onClick={() => setRatesRequest({ key: shipment.key })} data-choose-courier={shipment.key}>Choose courier</Button>
+                        {!shipment.shiprocket_shipment_id && <Button variant="outlined" disabled={busy} onClick={() => run(createShipment({ id, key: shipment.key }))} data-create-shipment={shipment.key}>Create shipment only</Button>}
+                        {shipment.shiprocket_shipment_id && <Button variant="outlined" disabled={busy} onClick={() => bookCourier(shipment, several)} data-book-courier={shipment.key}>Let Shiprocket choose</Button>}
+                      </Stack>
+                    )}
                   </Stack>
                   {shipment.awb && <Box sx={{ mt: 1.5 }}><Tracking order={shipment} load={() => adminService.trackShipment(order.id, shipment.awb)} /></Box>}
                 </Box>
@@ -543,7 +580,8 @@ export function OrderDetail() {
             )}
             {shipments.length > 0 && !shipments.some((x) => x.shiprocket_shipment_id) && (
               <Typography variant="body2" color="text.secondary" data-shipment-hint sx={{ mt: 1.5 }}>
-                "Create shipment" sends {several ? 'that parcel' : 'this order'} to your Shiprocket account, from the pickup address named there; "Book courier" then gets the tracking number. Shiprocket needs its API login in backend/.env:
+                &ldquo;Choose courier&rdquo; shows what each courier charges for {several ? 'that parcel' : 'this order'}: pick one and it is sent to your Shiprocket account, from the pickup address named there, and booked with that courier, which gives the tracking number.
+                {' '}&ldquo;Create shipment only&rdquo; sends it to Shiprocket without booking, to book there or let Shiprocket choose later. Shiprocket needs its API login in backend/.env:
                 {' '}<Link component={RouterLink} to="/settings/delivery">see Shipping settings</Link>. Not using Shiprocket for this order? Use "Mark shipped" above instead.
               </Typography>
             )}
@@ -551,7 +589,7 @@ export function OrderDetail() {
         )}
 
         {/* Worked out at once while the order waits to be sent; on request after that */}
-        {!cancelled && <OrderRates order={order} auto={paid && order.status === 'processing'} />}
+        {!cancelled && <OrderRates order={order} auto={paid && order.status === 'processing'} onShipWith={paid ? shipWith : null} booking={busy} request={ratesRequest} />}
 
         <Panel data-order-panel="customer">
           <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mb: 2 }}>

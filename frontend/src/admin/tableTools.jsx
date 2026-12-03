@@ -13,7 +13,8 @@ import CloseIcon from '@mui/icons-material/Close';
 import InboxOutlinedIcon from '@mui/icons-material/InboxOutlined';
 import SearchIcon from '@mui/icons-material/Search';
 import SearchOffIcon from '@mui/icons-material/SearchOff';
-import { admin, panel } from '../theme.js';
+import { Link as RouterLink } from 'react-router';
+import { admin, ease, panel } from '../theme.js';
 import { formatDate, STATUS_LABELS } from '../utils/format.js';
 import { brand } from '../brand.js';
 
@@ -175,6 +176,38 @@ export function Pager({ count, page, rowsPerPage, onPage, onRowsPerPage }) {
 
 // Shown where a list has nothing in it yet: an icon, what that means, and what to do next.
 // `tone` is 'good' when empty is the aim (nothing waiting), otherwise neutral.
+// One of the figures across the top of the orders list. It is also the way to that tab.
+export function OrderTile({ to, active, icon, label, count, note, color }) {
+  return (
+    <Box component={RouterLink} to={to} data-order-tile={label} aria-current={active ? 'true' : undefined}
+      sx={{
+        ...panel, display: 'flex', alignItems: 'center', gap: 1.75, p: 2, textDecoration: 'none', color: 'text.primary', position: 'relative', overflow: 'hidden', minWidth: 0,
+        borderColor: active ? color : 'divider', boxShadow: active ? `0 0 0 3px ${color}22` : admin.shadow,
+        transition: `transform .25s ${ease}, box-shadow .25s, border-color .2s`, '&:hover': { transform: 'translateY(-3px)', borderColor: color },
+      }}>
+      <Box sx={{ display: 'grid', placeItems: 'center', width: 46, height: 46, borderRadius: 2.5, flexShrink: 0, color, bgcolor: `${color}1a`, '& svg': { fontSize: 24 } }}>{icon}</Box>
+      <Box sx={{ minWidth: 0 }}>
+        <Typography variant="body2" color="text.secondary" noWrap sx={{ fontWeight: 500 }}>{label}</Typography>
+        <Typography sx={{ fontSize: '1.5rem', fontWeight: 700, lineHeight: 1.2, letterSpacing: '-.02em' }}>{count ?? '–'}</Typography>
+        <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>{note}</Typography>
+      </Box>
+    </Box>
+  );
+}
+
+// A tab's name with how many are under it (the orders lists' tabs)
+export function TabLabel({ label, count, active }) {
+  return (
+    <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+      <span>{label}</span>
+      {count !== null && count !== undefined && (
+        <Box component="span" data-tab-count sx={{ minWidth: 22, height: 20, px: 0.75, borderRadius: 99, display: 'inline-grid', placeItems: 'center', fontSize: '.72rem', fontWeight: 700,
+          color: active ? '#fff' : 'text.secondary', bgcolor: active ? 'primary.main' : '#e8edf3', transition: 'background-color .2s, color .2s' }}>{count}</Box>
+      )}
+    </Stack>
+  );
+}
+
 export function AdminEmpty({ icon = <InboxOutlinedIcon />, title, text, action, tone = 'neutral' }) {
   const good = tone === 'good';
   return (

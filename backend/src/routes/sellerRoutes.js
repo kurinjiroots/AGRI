@@ -16,10 +16,12 @@ router.use(requireSeller);
 router.get('/me', seller.me);
 router.put('/password', seller.changePassword);
 router.put('/pickup', seller.notHouse, seller.setPickup);
+// A seller's pickup points; the house account looks after the shop's, in each shop (?store=)
 router.get('/pickups', seller.pickups);
-router.post('/pickups', seller.notHouse, seller.savePickup);
-router.put('/pickups/:id', seller.notHouse, seller.savePickup);
-router.delete('/pickups/:id', seller.notHouse, seller.removePickup);
+router.post('/pickups', seller.savePickup);
+router.put('/pickups/:id', seller.savePickup);
+router.delete('/pickups/:id', seller.removePickup);
+router.get('/shipping/pickups', seller.houseOnly, seller.shiprocketPickups);
 router.get('/dashboard', seller.dashboard);
 
 router.get('/products', seller.products);
@@ -28,8 +30,10 @@ router.post('/products', uploadImages, seller.createProduct);
 router.put('/products/:id', uploadImages, seller.updateProduct);
 router.delete('/products/:id', seller.removeProduct);
 
-router.get('/orders', seller.notHouse, seller.orders);
-router.put('/orders/:id/status', seller.notHouse, seller.setOrderStatus);
+// A seller's orders; for the house account, the orders with the shop's own items (both shops)
+router.get('/orders', seller.orders);
+router.get('/orders/:id', seller.order);
+router.put('/orders/:id/status', seller.setOrderStatus);
 
 router.get('/earnings', seller.notHouse, seller.earnings);
 

@@ -26,7 +26,7 @@ import { categoryTree, discountOf, flatCategories } from '../utils/format.js';
 import { getStore } from '../services/storeService.js';
 import { listPickups } from '../services/sellerService.js';
 import { pointLine } from '../components/PickupPoints.jsx';
-import { STORES } from '../site.js';
+import { storeLabel, STORES } from '../site.js';
 import { ErrorAlert, PageHeader, Panel } from '../components/ui.jsx';
 import { brand } from '../brand.js';
 
@@ -106,7 +106,12 @@ export function ProductForm({ id, initial, save, listPath = '/products' }) {
   const rateChoices = initial.tax_rate !== '' && !taxRates.some((entry) => String(entry.rate) === initial.tax_rate)
     ? [...taxRates, { name: `${taxLabel} ${initial.tax_rate}%`, rate: Number(initial.tax_rate) }].sort((x, y) => x.rate - y.rate)
     : taxRates;
-  const [form, setForm] = useState(initial);
+  // The shops the store lets this seller sell in (both for the house account)
+  const mine = useSelector((state) => state.seller.seller?.stores) || STORES.map((store) => store.id);
+  const house = useSelector((state) => !!state.seller.seller?.house);
+  const shops = STORES.filter((store) => mine.includes(store.id));
+  // A new product starts in the seller's shop when they have only one
+  const [form, setForm] = useState(() => (!id && !mine.includes(initial.store) ? { ...initial, store: shops[0]?.id || initial.store } : initial));
   // The categories and brands of the shop the product is sold in, fetched for the shop chosen
   const [chosenShop, setChosenShop] = useState(null);
   const shopStore = form.store || 'agro';
@@ -120,7 +125,7 @@ export function ProductForm({ id, initial, save, listPath = '/products' }) {
   const categories = useMemo(() => categoryTree(shop.categories || []), [shop.categories]);
   const knownBrands = [...new Set((shop.brands || []).map((brand) => brand.name))].sort((a, b) => a.localeCompare(b));
   // The places the product can ship from: the seller's pickup points, or for the house account the
-  // shop's in the shop chosen (those are set in the admin panel). Empty means the main one.
+  // shop's in the shop chosen (set on its Dashboard too). Empty means the main one.
   const [pickups, setPickups] = useState(null); // { points, editable }
   useEffect(() => { listPickups().then(setPickups).catch(() => setPickups({ points: [], editable: true })); }, []);
   const points = (pickups?.points || []).filter((point) => !point.store || point.store === shopStore);
@@ -203,8 +208,9 @@ export function ProductForm({ id, initial, save, listPath = '/products' }) {
         <Box sx={{ display: 'grid', gap: 2.5, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, '& .wide': { gridColumn: { sm: '1 / -1' } } }}>
           {field('store', 'Shop', {
             select: true, className: 'wide', 'data-product-store': true,
-            helperText: errors.store || (id ? 'Moving it to the other shop sends it back for approval.' : 'Where shoppers will find it'),
-            children: STORES.map((store) => <MenuItem key={store.id} value={store.id}>{store.name} — {store.description}</MenuItem>),
+            helperText: errors.store || (shops.length < 2 ? `You sell in the ${shops[0]?.name || ''} shop, as the store has set` : id ? 'Moving it to the other shop sends it back for approval.' : 'Where shoppers will find it'),
+            disabled: shops.length < 2,
+            children: shops.map((store) => <MenuItem key={store.id} value={store.id}>{store.name} — {store.description}</MenuItem>),
           })}
           {field('name', 'Name', { required: true, className: 'wide' })}
           {field('category_id', 'Category', {
@@ -259,7 +265,7 @@ export function ProductForm({ id, initial, save, listPath = '/products' }) {
               error={!!errors.pickup_id} disabled={points.length === 0}
               slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}
               helperText={errors.pickup_id || (points.length === 0
-                ? (pickups.editable ? 'Add your pickup points on the Dashboard first. Until then delivery is worked out from the store\'s address.' : 'The shop\'s pickup points are added in the admin panel, under Settings › Shipping.')
+                ? `Add ${house ? `the ${storeLabel(shopStore)} shop’s` : 'your'} pickup points on the Dashboard first. Until then delivery is worked out from the store’s address.`
                 : 'Where couriers collect this product. An order with products from different places travels as one parcel from each.')}>
               <MenuItem value="">{mainPoint ? `The main pickup point: ${mainPoint.name} (${[mainPoint.city, mainPoint.pincode].filter(Boolean).join(' ')})` : 'The main pickup point'}</MenuItem>
               {points.filter((point) => point !== mainPoint).map((point) => (

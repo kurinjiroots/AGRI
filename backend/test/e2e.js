@@ -484,8 +484,15 @@ async function run() {
   check("the house account manages the shop's own products, in both shops", Array.isArray(shopOwn) && shopOwn.length > 0 && shopOwn.every((p) => p.seller_id === null)
     && shopOwn.some((p) => p.store === 'hills') && shopOwn.some((p) => p.store === 'agro'), Array.isArray(shopOwn) ? shopOwn.length : JSON.stringify(shopOwn));
   check("but not a seller's", (await call(HOUSE, 'GET', `/api/seller/products/${sellerProduct.id}`)).status === 404);
-  check("the shop's orders and money stay in the admin panel", (await call(HOUSE, 'GET', '/api/seller/orders')).status === 403 && (await call(HOUSE, 'GET', '/api/seller/earnings')).status === 403
-    && (await call(HOUSE, 'GET', '/api/seller/dashboard')).json.house === true);
+  r = await call(HOUSE, 'GET', '/api/seller/orders');
+  check("the house account sees the orders with the shop's own items, and only those items", r.status === 200 && Array.isArray(r.json)
+    && r.json.every((o) => o.items.length > 0 && o.items.every((item) => item.seller_id === null)), JSON.stringify(r.json).slice(0, 200));
+  r = await call(HOUSE, 'GET', '/api/seller/dashboard');
+  check("the shop's money stays in the admin panel; the house dashboard charts the shop's own sales", (await call(HOUSE, 'GET', '/api/seller/earnings')).status === 403
+    && r.json.house === true && r.json.money === undefined && Array.isArray(r.json.chart) && r.json.chart.length === 30 && typeof r.json.toShip === 'number', JSON.stringify(r.json).slice(0, 200));
+  r = await call('seller', 'GET', '/api/seller/dashboard');
+  check("a seller's dashboard charts their sales of the last 30 days", Array.isArray(r.json.chart) && r.json.chart.length === 30
+    && r.json.chart.every((d) => /^\d{4}-\d{2}-\d{2}$/.test(d.day) && Number.isInteger(d.orders) && Number.isInteger(d.revenue)), JSON.stringify(r.json.chart || r.json).slice(0, 160));
   const houseRow = sellers.sellers.find((s) => s.house === 1);
   check('the admin lists the house account with the shop\'s products', !!houseRow && houseRow.products === shopOwn.length, houseRow && houseRow.products);
   check('the dashboard does not count the house account as a seller', (await call('admin', 'GET', '/api/admin/dashboard', undefined, HILLS)).json.sellers === 1);
@@ -556,8 +563,19 @@ async function run() {
   const salem = r.json;
   check('a seller adds another pickup point', r.status === 201 && salem.seller_id === seller.id && salem.store === null, JSON.stringify(salem));
   r = await call(HOUSE, 'GET', '/api/seller/pickups');
-  check('the house account sees the shop\'s points, set in the admin panel', r.json.editable === false && r.json.points.some((p) => p.id === kumily.id && p.store === 'hills')
-    && (await call(HOUSE, 'POST', '/api/seller/pickups', { name: 'X', pincode: '600001', city: 'Chennai', state: 'Tamil Nadu' })).status === 403);
+  check('the house account sees the shop\'s points in both shops, and can change them', r.json.editable === true && r.json.points.some((p) => p.id === kumily.id && p.store === 'hills'), JSON.stringify(r.json).slice(0, 200));
+  r = await call(HOUSE, 'GET', '/api/seller/pickups?store=agro');
+  check('with a shop given, only that shop\'s points', r.status === 200 && r.json.store === 'agro' && r.json.points.every((p) => p.store === 'agro') && !r.json.points.some((p) => p.id === kumily.id), JSON.stringify(r.json).slice(0, 200));
+  check('the house account says which shop a new point is for', (await call(HOUSE, 'POST', '/api/seller/pickups', { name: 'X', pincode: '600001', city: 'Chennai', state: 'Tamil Nadu' })).status === 422);
+  r = await call(HOUSE, 'POST', '/api/seller/pickups?store=agro', { name: 'Chennai depot', address: 'Anna Salai', pincode: '600002', city: 'Chennai', state: 'Tamil Nadu', location: 'Chennai' });
+  const chennai = r.json;
+  check('the house account adds a pickup point to a shop, with its name in Shiprocket', r.status === 201 && chennai.store === 'agro' && chennai.seller_id === null && chennai.location === 'Chennai', JSON.stringify(r.json));
+  check('a seller cannot change the shop\'s points', (await call('seller', 'PUT', `/api/seller/pickups/${chennai.id}?store=agro`, { name: 'Mine', pincode: '600002', city: 'Chennai', state: 'Tamil Nadu' })).status === 404
+    && (await call('seller', 'GET', '/api/seller/shipping/pickups')).status === 403);
+  r = await call(HOUSE, 'GET', '/api/seller/shipping/pickups');
+  check('the house account lists the pickup addresses in Shiprocket', r.status === 200 && Array.isArray(r.json) && !!r.json[0].name, JSON.stringify(r.json).slice(0, 160));
+  r = await call(HOUSE, 'DELETE', `/api/seller/pickups/${chennai.id}?store=agro`);
+  check('the house account deletes one of the shop\'s points', r.status === 200 && !(await call('admin', 'GET', '/api/admin/pickups', undefined, AGRO)).json.some((p) => p.id === chennai.id), JSON.stringify(r.json));
   r = await call(HOUSE, 'POST', '/api/seller/products', { store: 'hills', name: 'Kumily Cardamom', category_id: honey.id, price: '200', stock: '20', weight: '100', tax_rate: '5', pickup_id: String(salem.id) });
   check('a product cannot ship from someone else\'s pickup point', r.status === 422 && !!r.json.errors.pickup_id, JSON.stringify(r.json));
   r = await call(HOUSE, 'POST', '/api/seller/products', { store: 'hills', name: 'Kumily Cardamom', category_id: honey.id, price: '200', stock: '20', weight: '100', tax_rate: '5', pickup_id: String(kumily.id) });
@@ -571,6 +589,23 @@ async function run() {
   check('a cart travels as one parcel per pickup point, the shop\'s first, each priced for its route', three.parcels.length === 3
     && three.parcels.map((p) => p.from.pincode).join() === '643001,685509,636001' && three.parcels[1].from.point === 'Kumily warehouse' && three.parcels[2].from.seller_id === seller.id
     && three.charge === three.parcels.reduce((sum, p) => sum + p.charge, 0), JSON.stringify(three.parcels && three.parcels.map((p) => p.from)).slice(0, 300));
+
+  // ---- A seller sells only in the shops the store assigns them ----
+  const sellerNow = (await call('admin', 'GET', `/api/admin/sellers/${seller.id}`)).json;
+  check('a seller sells in both shops until the store chooses', JSON.stringify(sellerNow.stores) === '["hills","agro"]', JSON.stringify(sellerNow.stores));
+  r = await call('admin', 'PUT', `/api/admin/sellers/${seller.id}`, { ...sellerNow, password: '', stores: [] });
+  check('a seller sells in one shop at least', r.status === 422 && !!r.json.errors.stores, r.status);
+  r = await call('admin', 'PUT', `/api/admin/sellers/${seller.id}`, { ...sellerNow, password: '', stores: ['agro'] });
+  check('the store assigns a seller to Agro only', r.status === 200 && JSON.stringify(r.json.stores) === '["agro"]', JSON.stringify(r.json.stores));
+  check('the seller panel knows', JSON.stringify((await call('seller', 'GET', '/api/seller/me')).json.stores) === '["agro"]');
+  r = await call('seller', 'POST', '/api/seller/products', { store: 'hills', name: 'Not Here', category_id: honey.id, price: '10', stock: '1', tax_rate: '5' });
+  check('the seller cannot add a product to a shop not assigned to them', r.status === 422 && /Agro shop only/.test(r.json.errors.store || ''), JSON.stringify(r.json.errors || r.json).slice(0, 160));
+  r = await call('seller', 'GET', '/api/seller/products?page=0');
+  check("…nor sees their products there", r.json.rows.every((p) => p.store === 'agro') && (await call('seller', 'GET', `/api/seller/products/${cardamom.id}`)).status === 404, JSON.stringify(r.json.rows.map((p) => p.store)));
+  check('…and those products leave that shop', (await call('hills', 'GET', `/api/products/${cardamom.slug}`)).status === 404);
+  r = await call('admin', 'PUT', `/api/admin/sellers/${seller.id}`, { ...sellerNow, password: '', stores: ['hills', 'agro'] });
+  check('assigned to both shops again, the products are back', r.status === 200 && (await call('hills', 'GET', `/api/products/${cardamom.slug}`)).status === 200);
+
   // An order of the shop's products from two of its points is shipped as two parcels
   r = await call('hills', 'POST', '/api/checkout', { address_id: (await call('hills', 'GET', '/api/account/addresses')).json[0].id, items: [{ id: honeyProduct.id, qty: 1 }, { id: kumilyCardamom.id, qty: 1 }] }, { Origin: URLS.hills });
   const twoPointToken = r.json.token;
@@ -582,20 +617,43 @@ async function run() {
   check('admin sees the order\'s parcels, one per pickup point', r.json.shipments.length === 2 && r.json.shipments[0].pincode === '643001' && r.json.shipments[1].point === 'Kumily warehouse'
     && r.json.shipments[1].location === 'Kumily' && r.json.shipments[1].weight === 100, JSON.stringify(r.json.shipments).slice(0, 300));
   r = await call('admin', 'GET', `/api/admin/orders/${twoPoint.id}/rates`, undefined, HILLS);
-  check('…and its courier rates for each', r.status === 200 && r.json.parcels.length === 2 && r.json.parcels[1].from.pincode === '685509' && !!r.json.parcels[1].card, JSON.stringify(r.json.parcels.map((p) => p.from)).slice(0, 200));
+  check('…and its courier rates for each, with the key each is booked by', r.status === 200 && r.json.parcels.length === 2 && r.json.parcels[1].from.pincode === '685509' && !!r.json.parcels[1].card
+    && r.json.parcels.map((p) => p.key).join() === `pickup-${shopMain.id},pickup-${kumily.id}` && r.json.parcels.every((p) => p.booked === null), JSON.stringify(r.json.parcels.map((p) => [p.key, p.from.pincode])).slice(0, 200));
   r = await call('admin', 'POST', `/api/admin/orders/${twoPoint.id}/shipment`, {}, HILLS);
-  r = await call('admin', 'POST', `/api/admin/orders/${twoPoint.id}/shipment`, { key: `pickup-${kumily.id}` }, HILLS);
-  check('each parcel goes to Shiprocket on its own, the second with -2 after the order number', r.status === 200 && r.json.shipments.every((x) => !!x.shiprocket_shipment_id)
-    && r.json.shipments[1].shiprocket_shipment_id === `${r.json.shipments[0].shiprocket_shipment_id}-2`, JSON.stringify(r.json.shipments || r.json).slice(0, 240));
+  check('each parcel goes to Shiprocket on its own', r.status === 200 && !!r.json.shipments[0].shiprocket_shipment_id && !r.json.shipments[1].shiprocket_shipment_id, JSON.stringify(r.json.shipments || r.json).slice(0, 240));
   r = await call('admin', 'POST', `/api/admin/orders/${twoPoint.id}/shipment/awb`, {}, HILLS);
-  check('booking the first parcel leaves the order processing', r.status === 200 && !!r.json.shipments[0].awb && !r.json.shipments[1].awb && r.json.status === 'processing', `${r.status} ${r.json.status}`);
-  r = await call('admin', 'POST', `/api/admin/orders/${twoPoint.id}/shipment/awb`, {}, HILLS);
+  check('booking the first parcel (Shiprocket choosing) leaves the order processing', r.status === 200 && !!r.json.shipments[0].awb && r.json.shipments[0].courier_id === null && !r.json.shipments[1].awb && r.json.status === 'processing', `${r.status} ${r.json.status}`);
+  const kumilyKey = `pickup-${kumily.id}`;
+  check('the courier chosen must be one from the rates', (await call('admin', 'POST', `/api/admin/orders/${twoPoint.id}/shipment/awb`, { key: kumilyKey, courier_id: 'fast' }, HILLS)).status === 422
+    && (await call('admin', 'POST', `/api/admin/orders/${twoPoint.id}/shipment/awb`, { key: kumilyKey, courier_id: 99 }, HILLS)).status === 422
+    && !(await call('admin', 'GET', `/api/admin/orders/${twoPoint.id}`, undefined, HILLS)).json.shipments[1].shiprocket_shipment_id);
+  r = await call('admin', 'POST', `/api/admin/orders/${twoPoint.id}/shipment/awb`, { key: kumilyKey, courier_id: 2 }, HILLS);
+  check('choosing a courier enters the parcel in Shiprocket (-2 after the order number) and books that courier', r.status === 200 && r.json.shipments[1].courier === 'Test Air Express'
+    && r.json.shipments[1].courier_id === 2 && r.json.shipments[1].charge > 0 && r.json.shipments[1].shiprocket_shipment_id === `${r.json.shipments[0].shiprocket_shipment_id}-2`, JSON.stringify(r.json.shipments || r.json).slice(0, 300));
   check('…and booking the last marks it shipped', r.status === 200 && r.json.shipments.every((x) => !!x.awb) && r.json.status === 'shipped', `${r.status} ${r.json.status}`);
   const secondAwb = r.json.shipments[1].awb;
+  check('a booked parcel is not booked again', (await call('admin', 'POST', `/api/admin/orders/${twoPoint.id}/shipment/awb`, { key: kumilyKey, courier_id: 1 }, HILLS)).status === 422);
+  r = await call('admin', 'GET', `/api/admin/orders/${twoPoint.id}/rates`, undefined, HILLS);
+  check('the rates say who each parcel is booked with', r.json.parcels[1].booked && r.json.parcels[1].booked.courier === 'Test Air Express' && r.json.parcels[1].booked.awb === secondAwb && r.json.parcels[0].booked.courier_id === null, JSON.stringify(r.json.parcels.map((p) => p.booked)));
   r = await call('hills', 'GET', `/api/orders/${twoPointToken}`);
   check('the shopper sees both parcels\' tracking numbers', r.json.shipments.length === 2 && r.json.shipments[1].awb === secondAwb, JSON.stringify(r.json.shipments));
   check('…and can track each', (await call('hills', 'GET', `/api/orders/${twoPointToken}/track?awb=${secondAwb}`)).status === 200
     && (await call('hills', 'GET', `/api/orders/${twoPointToken}/track?awb=NOTOURS1`)).status === 404);
+  // The house account processes the shop's own items in the seller panel, as a seller does theirs
+  r = await call(HOUSE, 'GET', '/api/seller/orders?page=1&limit=50&status=shipped');
+  const houseOrder = (r.json.rows || []).find((o) => o.id === twoPoint.id);
+  check("the house account lists the shop's shipped order with its items", r.status === 200 && !!houseOrder && houseOrder.items.length === 2 && houseOrder.items.every((item) => item.seller_id === null), JSON.stringify(r.json).slice(0, 200));
+  const adminStatus = async () => (await call('admin', 'GET', `/api/admin/orders/${twoPoint.id}`, undefined, HILLS)).json.status;
+  r = await call(HOUSE, 'PUT', `/api/seller/orders/${twoPoint.id}/status`, { status: 'processing' });
+  check('…moves it back to "not shipped yet", and the order follows', r.status === 200 && r.json.status === 'processing' && (await adminStatus()) === 'processing', `${r.status} ${JSON.stringify(r.json).slice(0, 120)}`);
+  r = await call(HOUSE, 'PUT', `/api/seller/orders/${twoPoint.id}/status`, { status: 'shipped' });
+  check('…and marks it shipped again', r.status === 200 && r.json.status === 'shipped' && (await adminStatus()) === 'shipped', `${r.status}`);
+  check("…but cannot touch an order without the shop's items", (await call(HOUSE, 'PUT', '/api/seller/orders/999999/status', { status: 'shipped' })).status === 404);
+  r = await call(HOUSE, 'GET', `/api/seller/orders/${twoPoint.id}`);
+  check("the house account opens one order, with the shop's items in it", r.status === 200 && r.json.items.length === 2 && r.json.status === 'shipped', `${r.status}`);
+  check("…which a seller with nothing in it cannot", (await call('seller', 'GET', `/api/seller/orders/${twoPoint.id}`)).status === 404);
+  r = await call(HOUSE, 'GET', '/api/seller/orders?page=1&status=processing');
+  check('the orders list says what the orders waiting to ship are worth', typeof r.json.counts.processingValue === 'number' && r.json.counts.currency === 'INR' && typeof r.json.counts.cancelled === 'number', JSON.stringify(r.json.counts));
   r = await call('admin', 'DELETE', `/api/admin/pickups/${kumily.id}`, undefined, HILLS);
   check('deleting a pickup point sends its products from the main one', r.status === 200 && r.json.moved === 1 && (await call('admin', 'GET', `/api/admin/products/${kumilyCardamom.id}`, undefined, HILLS)).json.pickup_id === null, JSON.stringify(r.json));
   r = await call('seller', 'PUT', `/api/seller/pickups/${salem.id}`, { name: 'Salem godown', pincode: '636001', city: 'Salem', state: 'Tamil Nadu', is_default: true });

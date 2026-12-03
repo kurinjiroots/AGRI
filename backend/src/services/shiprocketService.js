@@ -19,6 +19,8 @@ const configError = () => (TEST || hasLogin() ? null : 'SHIPROCKET_EMAIL and SHI
 // ---- Test mode: made-up answers in the shapes the real calls give ----
 
 const TEST_COURIER = 'Test Courier';
+// The made-up couriers' names by id (testCouriers), for booking one of them
+const TEST_COURIERS = { 1: 'Test Surface', 2: 'Test Air Express', 3: 'Test Economy Surface' };
 // "Oct 14, 2026", four days from now
 const testEtd = (days = 4) => new Date(Date.now() + days * 24 * 60 * 60 * 1000).toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
 function testRate(pickup, delivery, weightGrams) {
@@ -34,7 +36,7 @@ const testMode = {
   serviceability: testRate,
   pickupLocations: () => [{ name: 'Primary', pincode: '643001', city: 'Ooty', state: 'Tamil Nadu', address: 'Test pickup address (test mode)' }],
   createOrder: (order, parcel = {}) => ({ orderId: `TEST-O${order.id}${parcel.ref || ''}`, shipmentId: `TEST-S${order.id}${parcel.ref || ''}` }),
-  assignAwb: (shipmentId) => ({ awb: `TEST${String(shipmentId).replace(/\D/g, '').padStart(8, '0')}`, courier: TEST_COURIER }),
+  assignAwb: (shipmentId, courierId) => ({ awb: `TEST${String(shipmentId).replace(/\D/g, '').padStart(8, '0')}`, courier: TEST_COURIERS[courierId] || TEST_COURIER }),
   track: () => ({
     status: 'In Transit (test)', url: '',
     events: [
@@ -156,9 +158,9 @@ function testCouriers({ from, to, weight, cod, value }) {
   return {
     serviceable: true, city: '', state: '', recommended: 1,
     couriers: [
-      make(1, 'Test Surface', 'surface', 1, base.days, 4.2),
-      make(2, 'Test Air Express', 'air', 1.8, Math.max(1, Math.ceil(base.days / 2)), 4.5),
-      make(3, 'Test Economy Surface', 'surface', 0.85, base.days + 2, 3.8),
+      make(1, TEST_COURIERS[1], 'surface', 1, base.days, 4.2),
+      make(2, TEST_COURIERS[2], 'air', 1.8, Math.max(1, Math.ceil(base.days / 2)), 4.5),
+      make(3, TEST_COURIERS[3], 'surface', 0.85, base.days + 2, 3.8),
     ],
   };
 }
@@ -281,10 +283,12 @@ async function createOrder(order, items, parcel) {
 }
 
 // Books a courier for the shipment and asks for the pickup. This is the step Shiprocket charges for.
-// Answers { awb, courier }.
-async function assignAwb(shipmentId) {
-  if (TEST) return testMode.assignAwb(shipmentId);
-  const answer = await api('/courier/assign/awb', { method: 'POST', body: { shipment_id: shipmentId } });
+// `courierId` (a courier_company_id from rateCard) books that courier; without it Shiprocket chooses
+// by the account's courier priority. Answers { awb, courier }.
+async function assignAwb(shipmentId, courierId = null) {
+  if (TEST) return testMode.assignAwb(shipmentId, courierId);
+  const body = { shipment_id: shipmentId, ...(courierId ? { courier_id: Number(courierId) } : {}) };
+  const answer = await api('/courier/assign/awb', { method: 'POST', body });
   const data = (answer.body.response && answer.body.response.data) || {};
   if (answer.status >= 400 || !data.awb_code) throw failure({ status: answer.status, body: { message: data.awb_assign_error || answer.body.message } }, 'book a courier');
   // The pickup request can fail on its own (for example outside pickup hours); the AWB still stands

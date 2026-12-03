@@ -24,10 +24,20 @@ Every site calls the API at its own address (`/api/...`), so each site has its o
   parcels are picked up from, one of them the main one. Each product ships from the main
   point or the one chosen on its page in the seller panel. An order with products from
   several points travels as one parcel per point: each is charged for its own route, and
-  in the admin panel each is sent to Shiprocket and booked with a courier on its own.
+  in the admin panel each is sent to Shiprocket and booked with a courier on its own. The
+  shop's pickup points are set in the seller panel with the shop's own (house) account, a tab
+  per shop; admin Settings › Shipping only shows them.
+- **Booking a courier:** on an order's page, "Choose courier" opens the courier rates for
+  that parcel; "Ship with this" on a courier sends the parcel to Shiprocket and books that
+  courier in one step (charged to the Shiprocket wallet), giving the tracking number.
+  "Create shipment only" and "Let Shiprocket choose" still work as before.
 - **Admin panel:** the **Kurinji Roots | Agro** switch at the top picks the shop you are working on.
-- **Seller panel:** sellers choose the shop for each product. The admin approves it under
-  that shop's Products.
+- **Seller panel:** each seller sells only in the shops the admin assigns them (Sellers ›
+  Edit › Sells in): they add, see and edit products only there, and taking a shop away takes
+  their products there off sale. The admin approves each product under that shop's Products.
+  The shop's own login (the house account) adds the shop's products, sets the shop's pickup
+  points and processes their orders (mark shipped / delivered); couriers are booked in the
+  admin panel.
 - **Look:** each shop has its own colours, fonts and logo mark, set in `frontend/src/brand.js`.
   Kurinji Roots also has its own layout in `frontend/src/components/boutique/`,
   `frontend/src/pages/BoutiqueHome.jsx` and `frontend/src/pages/boutique/`.
@@ -333,8 +343,8 @@ https://kurinjiroots.com, https://agro.kurinjiroots.com and so on.
 - **Razorpay:** set the webhook URL to `https://api.kurinjiroots.com/webhooks/payment`.
   Customers are sent back to the shop they ordered from.
 - **Kurinji Roots:** in the admin panel (Kurinji Roots selected), set Store details (contacts)
-  and Shipping (fees, and the pickup points with each one's Shiprocket pickup name), then add
-  categories, products and banners.
+  and Shipping (fees), then add categories, products and banners. Sign in to the seller panel
+  with the shop's own account to add the pickup points, each with its Shiprocket pickup name.
 - **Agro:** the shop is called "Kurinji Roots Agro" (the old names "Agrinanban" and "Green
   Harvest" are replaced once at start-up). Change it under Store details with Agro selected.
 

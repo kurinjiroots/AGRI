@@ -1,7 +1,7 @@
 // Where parcels are picked up from (asked for on 3 Dec 2026: one seller may send from several
 // places). The shop has its own pickup points in each shop (`seller_id: null`, `store`), set in the
-// admin panel under Settings › Shipping; each seller has theirs (`seller_id`, no store), set in the
-// seller panel or under Sellers. Each list has one main point (`is_default`).
+// seller panel with the shop's own (house) account; each seller has theirs (`seller_id`, no store),
+// set in the seller panel or under Sellers in the admin panel. Each list has one main point (`is_default`).
 //
 // Every product ships from one of its owner's points (the product's `pickup_id`, chosen in the
 // product form; none means the main one), and an order travels as one parcel per point

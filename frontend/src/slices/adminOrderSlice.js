@@ -10,7 +10,7 @@ export const verifyOrderPayment = thunk('adminOrders/verifyPayment', (id) => adm
 // Shiprocket: both answer with the updated order
 // `key` names the parcel (the order's `shipments`, one per pickup point)
 export const createShipment = thunk('adminOrders/createShipment', ({ id, key }) => adminService.createShipment(id, key));
-export const assignAwb = thunk('adminOrders/assignAwb', ({ id, key }) => adminService.assignAwb(id, key));
+export const assignAwb = thunk('adminOrders/assignAwb', ({ id, key, courierId }) => adminService.assignAwb(id, key, courierId));
 
 // The list of orders is not kept here: the page asks the server for each page of it (admin/tableTools.jsx).
 // All of these answer with the updated order

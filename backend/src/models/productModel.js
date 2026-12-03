@@ -39,15 +39,19 @@ const decorateAll = async (products) => {
 
 // ---- Storefront: only products that are on sale ----
 
-// On sale: switched on and approved by the store, its seller (if it has one) still selling, and
-// not filed in a category the store switched off (or one inside it)
+// On sale: switched on and approved by the store, its seller (if it has one) still selling, and in
+// a shop the seller sells in (sellerModel.storesOf), and not filed in a category the store switched
+// off (or one inside it)
 async function onSale() {
   const [selling, offCategories] = await Promise.all([
-    col('sellers').find({ active: 1, approval: 'approved' }, { projection: { id: 1 } }).toArray(),
+    col('sellers').find({ active: 1, approval: 'approved' }, { projection: { id: 1, stores: 1, house: 1 } }).toArray(),
     Category.offIds(),
   ]);
+  const { storesOf } = require('./sellerModel');
+  const sellingIn = (store) => selling.filter((s) => storesOf(s).includes(store)).map((s) => s.id);
   return {
-    active: 1, approval: 'approved', $or: [{ seller_id: null }, { seller_id: { $in: selling.map((s) => s.id) } }],
+    active: 1, approval: 'approved',
+    $or: [{ seller_id: null }, { store: 'hills', seller_id: { $in: sellingIn('hills') } }, { store: 'agro', seller_id: { $in: sellingIn('agro') } }],
     ...(offCategories.length ? { category_id: { $nin: offCategories } } : {}),
   };
 }
@@ -148,14 +152,15 @@ const searchMore = (found) => (word) => {
 // One page of the panels' product list (or, without paging, every product that matches).
 //   store     one shop's products; seller: one seller's, in either shop
 //   owner     the products of that seller id, or with null the shop's own (no seller), in either shop
+//   stores    with owner: only those in these shops (the shops the seller sells in)
 //   category  a category's id (only products right in it), or 'none' for those without one
 //   show      one of the SHOWN filters
 // The page also says how many of all the products are on sale (`on_sale`). Each product says
 // whether it has been `ordered` (then it can no longer be deleted).
-async function search({ store, seller, owner, category, show }, list) {
+async function search({ store, seller, owner, stores, category, show }, list) {
   const found = await lookups();
   const mine = owner !== undefined || !!seller;
-  const scope = owner !== undefined ? { seller_id: owner } : seller ? { seller_id: seller } : store ? { store } : {};
+  const scope = owner !== undefined ? { seller_id: owner, ...(stores ? { store: { $in: stores } } : {}) } : seller ? { seller_id: seller } : store ? { store } : {};
   let inCategory = {};
   if (category === 'none') {
     const ids = [...found.categories.values()].map((c) => c.id);

@@ -8,6 +8,7 @@ const Product = require('../models/productModel');
 const Order = require('../models/orderModel');
 const Setting = require('../models/settingModel');
 const Pickup = require('../models/pickupModel');
+const shiprocket = require('../services/shiprocketService');
 const { removeImage, MAX_PHOTOS } = require('../middleware/upload');
 const { readProduct, readPhotos } = require('./admin/productController');
 const { isStore } = require('../config/sites');
@@ -19,7 +20,12 @@ const discard = (filenames) => filenames.forEach(removeImage);
 
 // The commission the store keeps from this seller, in percent
 const rateOf = async (seller) => (seller.commission_rate === null ? (await Setting.all()).commission_rate : seller.commission_rate);
-const profile = async (seller) => ({ ...Seller.toPublic(seller), commission: await rateOf(seller) });
+// `stores`: the shops the seller sells in, set by the store (both for the house account)
+const profile = async (seller) => ({ ...Seller.toPublic(seller), stores: Seller.storesOf(seller), commission: await rateOf(seller) });
+
+// "Kurinji Roots" / "Agro", for messages
+const SHOP_NAMES = { hills: 'Kurinji Roots', agro: 'Agro' };
+const notTheirs = (seller) => `You sell in the ${Seller.storesOf(seller).map((store) => SHOP_NAMES[store]).join(' and ')} shop only. Ask the store if you want to sell in another.`;
 
 exports.login = async (req, res) => {
   const body = req.body || {};
@@ -57,30 +63,61 @@ exports.setPickup = async (req, res) => {
 const pickupOwner = (req, store) => (req.seller.house ? Pickup.shopOf(store) : Pickup.sellerOf(req.seller.id));
 
 // The points the signed-in seller's products can ship from: { points, editable }. The house account
-// gets the shop's points in both shops (each with its `store`); they are set in the admin panel.
+// looks after the shop's points, which each shop has its own of: with ?store=hills|agro that shop's,
+// else both shops' (each with its `store`, for the product form).
 exports.pickups = async (req, res) => {
   if (req.seller.house) {
-    return res.json({ points: [...await Pickup.list(Pickup.shopOf('hills')), ...await Pickup.list(Pickup.shopOf('agro'))], editable: false });
+    const store = req.query.store;
+    if (store !== undefined && !isStore(store)) return res.status(404).json({ error: 'No such shop' });
+    const stores = store ? [store] : Seller.storesOf(req.seller);
+    const points = [];
+    for (const each of stores) points.push(...await Pickup.list(Pickup.shopOf(each)));
+    return res.json({ points, editable: true, ...(store ? { store } : {}) });
   }
   res.json({ points: await Pickup.list(Pickup.sellerOf(req.seller.id)), editable: true });
 };
 
+// Whose points a change is to: the seller's own, or for the house account the shop's in
+// ?store=hills|agro (with their name in Shiprocket, `location`, which couriers are booked with).
+// null when the house account has not said which shop.
+const pickupsChanged = (req) => {
+  if (!req.seller.house) return { owner: Pickup.sellerOf(req.seller.id), shop: false };
+  return isStore(req.query.store) ? { owner: Pickup.shopOf(req.query.store), shop: true } : null;
+};
+
 // POST /api/seller/pickups, PUT /api/seller/pickups/:id { name, address, pincode, city, state, is_default }
+// (and `location` for the shop's)
 exports.savePickup = async (req, res) => {
-  const owner = Pickup.sellerOf(req.seller.id);
+  const which = pickupsChanged(req);
+  if (!which) return res.status(422).json({ error: 'Choose the shop the pickup point is for' });
+  const { owner } = which;
   const id = req.params.id ? Number(req.params.id) : null;
   if (id && !(await Pickup.findOwned(id, owner))) return res.status(404).json({ error: 'Pickup point not found' });
   if (!id && (await Pickup.list(owner)).length >= 20) return res.status(422).json({ error: 'You can have up to 20 pickup points' });
-  const { values, errors } = Pickup.read(req.body || {});
+  const { values, errors } = Pickup.read(req.body || {}, { shop: which.shop });
   if (Object.keys(errors).length) return res.status(422).json({ error: 'Please check the pickup point', errors });
   res.status(id ? 200 : 201).json(await Pickup.save(owner, id, values));
 };
 
 // Its products ship from the main point from then on
 exports.removePickup = async (req, res) => {
-  const owner = Pickup.sellerOf(req.seller.id);
+  const which = pickupsChanged(req);
+  if (!which) return res.status(422).json({ error: 'Choose the shop the pickup point is for' });
+  const { owner } = which;
   if (!(await Pickup.findOwned(Number(req.params.id), owner))) return res.status(404).json({ error: 'Pickup point not found' });
   res.json({ ok: true, moved: await Pickup.remove(owner, Number(req.params.id)) });
+};
+
+// GET /api/seller/shipping/pickups: the pickup addresses saved in Shiprocket, to fill one of the
+// shop's points in from (house account only: sellers' parcels are not booked through Shiprocket)
+exports.shiprocketPickups = async (req, res) => {
+  const missing = shiprocket.TEST ? null : shiprocket.configError();
+  if (missing) return res.status(422).json({ error: missing });
+  try {
+    res.json(await shiprocket.pickupLocations());
+  } catch (err) {
+    res.status(502).json({ error: err.message });
+  }
 };
 
 exports.changePassword = async (req, res) => {
@@ -91,34 +128,56 @@ exports.changePassword = async (req, res) => {
   res.json({ ok: true });
 };
 
-// The house account sees only its products: the shop's orders and money are in the admin panel
+// The last CHART_DAYS days, oldest first, with what the seller sold on each (zeros on days without)
+const CHART_DAYS = 30;
+const dayKey = (date) => date.toISOString().slice(0, 10);
+async function salesChart(sellerId) {
+  const byDay = new Map((await Order.sellerDailySales(sellerId, CHART_DAYS)).map((row) => [row.day, row]));
+  const today = new Date();
+  const days = [];
+  for (let back = CHART_DAYS - 1; back >= 0; back--) {
+    const day = dayKey(new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - back)));
+    const row = byDay.get(day);
+    days.push({ day, orders: row ? row.orders : 0, revenue: row ? row.revenue : 0 });
+  }
+  return days;
+}
+
+// The house account's figures are the shop's own items (in both shops); its money is in the admin panel
 exports.dashboard = async (req, res) => {
+  const owner = Seller.ownerOf(req.seller);
   const counts = await Seller.counts(req.seller);
   const { currency } = await Setting.all();
-  if (req.seller.house) return res.json({ ...counts, currency, house: true });
-  res.json({
-    ...counts, money: await Seller.money(req.seller.id), commission: await rateOf(req.seller),
-    currency, recentOrders: (await Order.listForSeller(req.seller.id)).slice(0, 5),
-  });
+  const common = { ...counts, currency, chart: await salesChart(owner), recentOrders: (await Order.listForSeller(owner)).slice(0, 5) };
+  if (req.seller.house) return res.json({ ...common, house: true });
+  res.json({ ...common, money: await Seller.money(req.seller.id), commission: await rateOf(req.seller) });
 };
 
-// For the parts of the panel that are a seller's business only: orders, earnings, pickup address
+// For the parts of the panel that are a seller's business only: earnings and the old single pickup
+// address (the house account processes the shop's own orders and looks after its pickup points)
 exports.notHouse = (req, res, next) => {
-  if (req.seller.house) return res.status(403).json({ error: 'The shop’s own orders, delivery and money are in the admin panel' });
+  if (req.seller.house) return res.status(403).json({ error: 'The shop’s own money is in the admin panel' });
+  next();
+};
+
+// For the parts that are the shop's own account's only
+exports.houseOnly = (req, res, next) => {
+  if (!req.seller.house) return res.status(403).json({ error: 'Only the shop’s own account can do this' });
   next();
 };
 
 // ---- Products ----
 
-// Only ever finds a product that belongs to the signed-in seller (for the house account, one of the shop's own)
+// Only ever finds a product that belongs to the signed-in seller (for the house account, one of the
+// shop's own), in a shop they sell in
 const own = async (req) => {
   const product = await Product.findById(Number(req.params.id));
-  return product && (product.seller_id ?? null) === Seller.ownerOf(req.seller) ? product : null;
+  return product && (product.seller_id ?? null) === Seller.ownerOf(req.seller) && Seller.storesOf(req.seller).includes(product.store) ? product : null;
 };
 
-// The seller's own products, in either shop. ?q searches them; with ?page (and ?limit) one page of them.
-// Each says whether it has been `ordered` (then it cannot be deleted).
-exports.products = async (req, res) => res.json(await Product.search({ owner: Seller.ownerOf(req.seller) }, readList(req.query)));
+// The seller's own products in the shops they sell in. ?q searches them; with ?page (and ?limit)
+// one page of them. Each says whether it has been `ordered` (then it cannot be deleted).
+exports.products = async (req, res) => res.json(await Product.search({ owner: Seller.ownerOf(req.seller), stores: Seller.storesOf(req.seller) }, readList(req.query)));
 
 exports.product = async (req, res) => {
   const product = await own(req);
@@ -132,8 +191,9 @@ exports.product = async (req, res) => {
 exports.createProduct = async (req, res) => {
   const body = req.body || {};
   const added = uploaded(req);
-  const store = isStore(body.store) ? body.store : 'agro';
+  const store = isStore(body.store) ? body.store : Seller.storesOf(req.seller)[0];
   const { values, errors } = await readProduct(body, store);
+  if (!Seller.storesOf(req.seller).includes(store)) errors.store = notTheirs(req.seller);
   const choice = await Pickup.readChoice(body.pickup_id, pickupOwner(req, store));
   if (choice.error) errors.pickup_id = choice.error;
   else values.pickup_id = choice.pickupId;
@@ -157,6 +217,7 @@ exports.updateProduct = async (req, res) => {
   const store = isStore(body.store) ? body.store : product ? product.store : 'agro';
   const { values, errors } = await readProduct(body, store, product ? product.id : null);
   values.store = store;
+  if (!Seller.storesOf(req.seller).includes(store)) errors.store = notTheirs(req.seller);
   // Where it ships from: changing only that does not need the store's approval again
   if (body.pickup_id !== undefined) {
     const choice = await Pickup.readChoice(body.pickup_id, pickupOwner(req, store));
@@ -200,28 +261,41 @@ const SELLER_STATUSES = ['processing', 'shipped', 'delivered', 'cancelled'];
 
 // The seller's orders: ?status (how far the seller has got with them) and ?q (a search) pick
 // some. With ?page (and ?limit) the answer is one page: { rows, total, all, counts, page, limit },
-// `counts` saying how many of all their orders are at each status.
+// `counts` saying how many of all their orders are at each status, with `processingValue` (what
+// the items waiting to ship sold for) and `currency`.
 exports.orders = async (req, res) => {
   const list = readList(req.query);
   const status = SELLER_STATUSES.includes(req.query.status) ? req.query.status : null;
-  const every = await Order.listForSeller(req.seller.id);
-  const found = list.q ? await Order.listForSeller(req.seller.id, list.q) : every;
+  const owner = Seller.ownerOf(req.seller);
+  const every = await Order.listForSeller(owner);
+  const found = list.q ? await Order.listForSeller(owner, list.q) : every;
   const rows = status ? found.filter((order) => order.status === status) : found;
   if (!list.paged) return res.json(rows);
   const counts = { all: every.length };
   for (const name of SELLER_STATUSES) counts[name] = every.filter((order) => order.status === name).length;
+  counts.processingValue = every.filter((order) => order.status === 'processing').reduce((sum, order) => sum + order.total, 0);
+  counts.currency = (await Setting.all()).currency;
   res.json({ ...pageOfRows(rows, list), all: status ? counts[status] : counts.all, counts });
 };
 
-// The seller moves their own items of an order on: shipped, then delivered
+// One of the seller's orders, as in the list: their own items only (the shop's, for the house account)
+exports.order = async (req, res) => {
+  const order = (await Order.listForSeller(Seller.ownerOf(req.seller))).find((o) => o.id === Number(req.params.id));
+  if (!order) return res.status(404).json({ error: 'Order not found' });
+  res.json(order);
+};
+
+// The seller moves their own items of an order on: shipped, then delivered. The house account
+// moves the shop's own items; the order as a whole follows its items (orderModel).
 exports.setOrderStatus = async (req, res) => {
   const status = (req.body || {}).status;
   if (!['processing', 'shipped', 'delivered'].includes(status)) return res.status(422).json({ error: 'Choose a valid status' });
-  const order = (await Order.listForSeller(req.seller.id)).find((o) => o.id === Number(req.params.id));
+  const owner = Seller.ownerOf(req.seller);
+  const order = (await Order.listForSeller(owner)).find((o) => o.id === Number(req.params.id));
   if (!order) return res.status(404).json({ error: 'Order not found' });
   if (order.status === 'cancelled') return res.status(422).json({ error: 'This order was cancelled' });
-  await Order.setSellerItemsStatus(order.id, req.seller.id, status);
-  res.json((await Order.listForSeller(req.seller.id)).find((o) => o.id === order.id));
+  await Order.setSellerItemsStatus(order.id, owner, status);
+  res.json((await Order.listForSeller(owner)).find((o) => o.id === order.id));
 };
 
 // ---- Earnings ----

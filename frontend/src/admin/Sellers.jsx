@@ -11,6 +11,7 @@ import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
+import Checkbox from '@mui/material/Checkbox';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
@@ -40,12 +41,12 @@ import PickupPoints from '../components/PickupPoints.jsx';
 import { StatCard } from './Dashboard.jsx';
 import { BackLink } from './Products.jsx';
 import { AdminEmpty, NoMatches, Pager, TableToolbar, useServerTable, useTable } from './tableTools.jsx';
-import { currentStore, siteUrl, storeLabel, switchAdminStore } from '../site.js';
+import { currentStore, siteUrl, storeLabel, STORES, switchAdminStore } from '../site.js';
 import { brand } from '../brand.js';
 
 const initial = (name) => name.trim().charAt(0).toUpperCase();
 const formGrid = { display: 'grid', gap: 2.25, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, '& .wide': { gridColumn: { sm: '1 / -1' } } };
-const EMPTY = { name: '', contact_name: '', email: '', phone: '', address: '', gstin: '', fssai: '', pickup_pincode: '', pickup_city: '', pickup_state: '', commission_rate: '', password: '', active: true };
+const EMPTY = { name: '', contact_name: '', email: '', phone: '', address: '', gstin: '', fssai: '', pickup_pincode: '', pickup_city: '', pickup_state: '', commission_rate: '', password: '', active: true, stores: [] };
 
 // Add a seller, or change one. `seller` is the one being edited, or null for a new one.
 function SellerDialog({ open, seller, usual, onClose }) {
@@ -59,7 +60,7 @@ function SellerDialog({ open, seller, usual, onClose }) {
 function SellerForm({ seller, usual, onClose }) {
   const dispatch = useDispatch();
   const [form, setForm] = useState(() => (seller
-    ? { ...EMPTY, ...Object.fromEntries(Object.keys(EMPTY).map((key) => [key, seller[key] ?? EMPTY[key]])), commission_rate: seller.commission_rate === null ? '' : String(seller.commission_rate), password: '', active: !!seller.active }
+    ? { ...EMPTY, ...Object.fromEntries(Object.keys(EMPTY).map((key) => [key, seller[key] ?? EMPTY[key]])), commission_rate: seller.commission_rate === null ? '' : String(seller.commission_rate), password: '', active: !!seller.active, stores: seller.stores || STORES.map((store) => store.id) }
     : EMPTY));
   const [errors, setErrors] = useState({});
   const [error, setError] = useState(null);
@@ -116,6 +117,22 @@ function SellerForm({ seller, usual, onClose }) {
           {!seller && field('pickup_pincode', 'Pickup PIN code', { helperText: errors.pickup_pincode || 'Where couriers collect the parcels. More places can be added later.', slotProps: { htmlInput: { inputMode: 'numeric', maxLength: 6 } } })}
           {!seller && field('pickup_city', 'Pickup town or city')}
           {!seller && field('pickup_state', 'Pickup state', { className: 'wide' })}
+          {/* The shops the seller may sell in: they add products, and see them, only there */}
+          {!seller?.house && (
+            <Box className="wide" data-seller-stores={form.stores.join(',')}>
+              <Typography sx={{ fontWeight: 600 }}>Sells in</Typography>
+              <Stack direction="row" sx={{ flexWrap: 'wrap', columnGap: 2 }}>
+                {STORES.map((store) => (
+                  <FormControlLabel key={store.id} label={`${store.name} — ${store.description}`}
+                    control={<Checkbox name={`store_${store.id}`} checked={form.stores.includes(store.id)}
+                      onChange={(event) => setForm({ ...form, stores: STORES.map((s) => s.id).filter((id) => (id === store.id ? event.target.checked : form.stores.includes(id))) })} />} />
+                ))}
+              </Stack>
+              <Typography variant="body2" color={errors.stores ? 'error' : 'text.secondary'}>
+                {errors.stores || 'The seller adds and sees products only in these shops. Taking a shop away takes their products there off sale (orders already placed stay theirs to send).'}
+              </Typography>
+            </Box>
+          )}
           {field('commission_rate', 'Commission (%)', { placeholder: `Store's usual: ${usual}%`, helperText: errors.commission_rate || `Leave empty to use the store's usual ${usual}%`, slotProps: { htmlInput: { inputMode: 'decimal' } } })}
           {seller && (
             <FormControlLabel className="wide" label="May sell: products show in the store and the seller can sign in"
@@ -211,6 +228,7 @@ export function SellerList() {
                       <Box sx={{ minWidth: 0 }}>
                         <Link component={RouterLink} to={`/sellers/${s.id}`} underline="hover" sx={{ fontWeight: 600 }}>{s.name}</Link>
                         <Typography variant="body2" color="text.secondary" sx={{ wordBreak: 'break-all' }}>{s.email}</Typography>
+                        {!s.house && s.stores && <Typography variant="caption" color="text.secondary" data-seller-sells-in>Sells in {s.stores.map(storeLabel).join(' and ')}</Typography>}
                       </Box>
                     </Stack>
                   </TableCell>
@@ -336,10 +354,10 @@ export function SellerDetail() {
                 <SellerStatus seller={seller} />
               </Stack>
               <Typography color="text.secondary">
-                {[seller.contact_name, `Seller since ${formatDate(seller.created_at)}`, seller.gstin && `GSTIN ${seller.gstin}`].filter(Boolean).join(' · ')}
+                {[seller.contact_name, `Seller since ${formatDate(seller.created_at)}`, !seller.house && seller.stores && `Sells in ${seller.stores.map(storeLabel).join(' and ')}`, seller.gstin && `GSTIN ${seller.gstin}`].filter(Boolean).join(' · ')}
               </Typography>
               <Typography variant="body2" color={seller.house || (seller.pickups || []).length ? 'text.secondary' : 'warning.main'} data-seller-pickup sx={{ mt: 0.25 }}>
-                {seller.house ? 'The shop’s own products: added and edited in the seller panel with this account, shipped from the shop’s pickup points (Settings › Shipping)'
+                {seller.house ? 'The shop’s own products: added and edited in the seller panel with this account, shipped from the shop’s pickup points, which are set there too'
                   : pickupSummary(seller.pickups || [])}
               </Typography>
             </Box>
@@ -363,8 +381,8 @@ export function SellerDetail() {
 
       {seller.house && (
         <Alert severity="info" data-house-note>
-          This is the shop&rsquo;s own login to the seller panel ({seller.email}). Its products are the shop&rsquo;s own, so their orders, delivery and money stay in this admin panel.
-          Use Edit to change its email or password.
+          This is the shop&rsquo;s own login to the seller panel ({seller.email}). With it the shop&rsquo;s own products are added and edited, the shop&rsquo;s pickup points set
+          and their orders marked shipped. Booking couriers and the money stay in this admin panel. Use Edit to change its email or password.
         </Alert>
       )}
       {!seller.house && (<>

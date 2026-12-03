@@ -8,12 +8,15 @@ export const logout = () => post('/seller/logout');
 export const changePassword = (current, next) => put('/seller/password', { current, next });
 // Where the seller's parcels are picked up from: { pickup_pincode, pickup_city, pickup_state }
 export const setPickup = (pickup) => put('/seller/pickup', pickup);
-// Every place the seller's parcels are picked up from: { points, editable }. The house account gets
-// the shop's points in both shops, which are set in the admin panel (editable: false).
-export const listPickups = () => get('/seller/pickups');
-// values: { name, address, pincode, city, state, is_default }
-export const savePickup = (id, values) => (id ? put(`/seller/pickups/${id}`, values) : post('/seller/pickups', values));
-export const removePickup = (id) => del(`/seller/pickups/${id}`);
+// Every place the seller's parcels are picked up from: { points, editable }. The house account looks
+// after the shop's points: `store` (hills or agro) picks the shop; without it, both shops' points.
+export const listPickups = (store) => get(`/seller/pickups${queryOf({ store })}`);
+// values: { name, address, pincode, city, state, is_default } (and `location`, the name in
+// Shiprocket, for the shop's points)
+export const savePickup = (id, values, store) => (id ? put(`/seller/pickups/${id}${queryOf({ store })}`, values) : post(`/seller/pickups${queryOf({ store })}`, values));
+export const removePickup = (id, store) => del(`/seller/pickups/${id}${queryOf({ store })}`);
+// The pickup addresses saved in Shiprocket (the house account's), to fill one of the shop's points in from
+export const getPickupLocations = () => get('/seller/shipping/pickups');
 
 export const getDashboard = () => get('/seller/dashboard');
 
@@ -28,6 +31,8 @@ export const deleteProduct = (id) => del(`/seller/products/${id}`);
 // { status, q, page, limit } -> { rows, total, all, counts, page, limit }
 export const listOrders = (params) => get(`/seller/orders${queryOf(params)}`);
 // status: shipped, delivered, or processing to take a step back
+// One order, with only the seller's items (the shop's, for the house account)
+export const getOrder = (id) => get(`/seller/orders/${id}`);
 export const setOrderStatus = (id, status) => put(`/seller/orders/${id}/status`, { status });
 
 export const getEarnings = () => get('/seller/earnings');

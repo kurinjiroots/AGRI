@@ -6,7 +6,7 @@
 //
 // With live rates, an order travels as one parcel per pickup point (pickupModel): each product
 // ships from the point chosen for it, or its owner's main one; the shop's own products from the
-// shop's points (Settings › Shipping), a seller's from that seller's. Every parcel is priced by
+// shop's points (set with the house account in the seller panel), a seller's from that seller's. Every parcel is priced by
 // Shiprocket for its own route and weight, and the order's delivery charge is what its parcels
 // cost together. A seller without a pickup point yet has their products sent from the shop's main one.
 const shiprocket = require('./shiprocketService');

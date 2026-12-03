@@ -1,11 +1,12 @@
 // The places parcels are picked up from (backend/src/models/pickupModel.js). The shop has its own in
-// each shop (admin Settings › Shipping), each seller theirs (seller panel, or admin Sellers). One is
+// each shop (set in the seller panel with the shop's own account), each seller theirs (seller panel,
+// or admin Sellers). One is
 // the main point; every product ships from one of them, chosen in the product form, and an order
 // with products from several points travels as one parcel per point.
 //
 // `api` is { list(), save(id|null, values), remove(id) }. `shop` adds the field for the point's
 // name in Shiprocket, and `chooseFrom` (the Shiprocket pickup addresses) fills a point in from one.
-// Without `editable` the points are only listed.
+// Without `editable` the points are only listed, `readOnlyNote` saying where to add one.
 import { useEffect, useState } from 'react';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -137,7 +138,7 @@ function PointForm({ point, first, shop, chooseFrom, api, onClose, onSaved }) {
   );
 }
 
-export default function PickupPoints({ api, shop = false, chooseFrom, editable = true, title = 'Pickup points', intro, onChange, sx }) {
+export default function PickupPoints({ api, shop = false, chooseFrom, editable = true, readOnlyNote = null, title = 'Pickup points', intro, onChange, sx }) {
   const [points, setPoints] = useState(null);
   const [error, setError] = useState(null);
   const [editing, setEditing] = useState(undefined); // undefined: closed; null: a new point; else the point
@@ -196,7 +197,7 @@ export default function PickupPoints({ api, shop = false, chooseFrom, editable =
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
       {points && points.length === 0 && (
         <Alert severity="warning" data-no-pickup>
-          No pickup point yet. {editable ? 'Add the place couriers collect parcels from: delivery charges and times are worked out from its PIN code.' : 'It is added in the admin panel.'}
+          No pickup point yet. {editable ? 'Add the place couriers collect parcels from: delivery charges and times are worked out from its PIN code.' : readOnlyNote}
         </Alert>
       )}
       {points && points.length > 0 && (
@@ -209,7 +210,6 @@ export default function PickupPoints({ api, shop = false, chooseFrom, editable =
                 <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap', rowGap: 0.5 }}>
                   <Typography sx={{ fontWeight: 600 }}>{point.name}</Typography>
                   {point.is_default ? <Chip size="small" color="primary" label="Main" /> : null}
-                  {point.store && !editable ? <Chip size="small" variant="outlined" label={point.store === 'hills' ? 'Kurinji Roots' : 'Agro'} /> : null}
                 </Stack>
                 <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>{pointLine(point)}</Typography>
                 {shop && point.location && <Typography variant="caption" color="text.secondary">In Shiprocket: {point.location}</Typography>}

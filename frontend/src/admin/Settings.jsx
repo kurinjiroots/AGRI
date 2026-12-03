@@ -23,7 +23,7 @@ import { INDIAN_STATES } from '../components/Address.jsx';
 import * as adminService from '../services/adminService.js';
 import { ErrorAlert, Loading, PageHeader, Panel } from '../components/ui.jsx';
 import { formatWeight } from '../utils/format.js';
-import { currentStore, storeLabel } from '../site.js';
+import { currentStore, siteUrl, storeLabel } from '../site.js';
 import PasswordField from '../components/PasswordField.jsx';
 import PickupPoints from '../components/PickupPoints.jsx';
 
@@ -291,23 +291,23 @@ function StoreSettingsForm({ initial, section }) {
   );
 }
 
-// The shop's pickup points in the shop being managed, with the rate tester working from the main one
+// The shop's pickup points in the shop being managed, to see only: they are set in the seller panel
+// with the shop's own account, like a seller's. The rate tester works from the main one.
 function ShopPickups() {
   const [main, setMain] = useState('');
   const settings = useSelector((state) => state.adminSettings.values.data);
   const api = {
     list: async () => {
       const points = await adminService.listPickups();
-      setMain(points[0]?.pincode || '');
+      setMain((points.find((point) => point.is_default) || points[0])?.pincode || '');
       return points;
     },
-    save: (id, values) => adminService.savePickup(id, values),
-    remove: (id) => adminService.removePickup(id),
   };
   return (
     <Panel sx={{ mt: 2.5 }} data-shop-pickups>
-      <PickupPoints api={api} shop chooseFrom={adminService.getPickupLocations}
-        intro={<>Where couriers collect the <b>{SHOP}</b> shop&rsquo;s own parcels. Each product ships from the main point, or from the one chosen on its page in the seller panel, and its delivery is worked out from there. An order with products from more than one place travels as one parcel per place, each charged and booked on its own. Sellers&rsquo; products ship from the seller&rsquo;s own pickup points (seller panel, or under Sellers).</>} />
+      <PickupPoints api={api} shop editable={false}
+        readOnlyNote={<>Add one in the seller panel, signed in with the shop&rsquo;s own account.</>}
+        intro={<>Where couriers collect the <b>{SHOP}</b> shop&rsquo;s own parcels. These are set in the <Link href={siteUrl('seller')} target="_blank" rel="noopener">seller panel</Link>, signed in with the shop&rsquo;s own account (under Sellers), as sellers set theirs. Each product ships from the main point or the one chosen on its page, and an order with products from more than one place travels as one parcel per place.</>} />
       <RateTester start={main} weight={settings?.default_weight} />
     </Panel>
   );

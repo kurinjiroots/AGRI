@@ -1,5 +1,6 @@
-// Pickup points in the admin panel (pickupModel): the shop's own in the shop being managed
-// (req.store, under Settings › Shipping), or with ?seller=<id> one seller's (under Sellers).
+// Pickup points through the admin API (pickupModel): the shop's own in the shop being managed
+// (req.store; the panel shows them under Settings › Shipping, set in the seller panel with the shop's
+// own account), or with ?seller=<id> one seller's (under Sellers).
 const Pickup = require('../../models/pickupModel');
 const Seller = require('../../models/sellerModel');
 

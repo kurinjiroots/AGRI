@@ -130,7 +130,8 @@ async function setSellerItemsStatus(orderId, sellerId, status) {
   if (next !== 'processing') await markShipped(orderId);
 }
 
-// The paid orders that contain something of this seller's, newest first. Each carries only
+// The paid orders that contain something of this seller's (sellerId null: the shop's own items,
+// for the house account), newest first. Each carries only
 // the seller's own lines, what the seller needs to send them, and `status`: how far the
 // seller has got with their part of it. `q` keeps those found by a search: by the order number,
 // the customer and where it goes, or the name or code of one of the seller's own items.
@@ -143,7 +144,7 @@ async function listForSeller(sellerId, q = '') {
     projection: { _id: 0, id: 1, order_no: 1, store: 1, created_at: 1, paid_at: 1, currency: 1, status: 1, customer_name: 1, phone: 1, address: 1, city: 1, state: 1, pincode: 1, notes: 1, items: 1 },
   }).sort({ id: -1 }).limit(500).toArray();
   return orders.map(({ items: all, status: orderStatus, ...order }) => {
-    const lines = all.filter((line) => line.seller_id === sellerId).map((line) => ({ ...line, order_id: order.id }));
+    const lines = all.filter((line) => (line.seller_id ?? null) === sellerId).map((line) => ({ ...line, order_id: order.id }));
     const live = lines.filter((line) => line.status !== 'cancelled');
     let status = 'cancelled';
     if (orderStatus !== 'cancelled' && live.length) {
@@ -273,6 +274,17 @@ const dailySales = async (days, store) => (await O().aggregate([
   { $sort: { _id: 1 } },
 ]).toArray()).map((row) => ({ day: row._id, orders: row.orders, revenue: row.revenue }));
 
+// The seller panel's chart: per day, how many paid orders had something of this seller's (null:
+// the shop's own items, for the house account) and what those items sold for. Cancelled lines
+// and orders are left out.
+const sellerDailySales = async (sellerId, days) => (await O().aggregate([
+  { $match: { ...SOLD, paid_at: { $gt: `${dayBefore(days)} 23:59:59` }, 'items.seller_id': sellerId } },
+  { $unwind: '$items' },
+  { $match: { 'items.seller_id': sellerId, 'items.status': { $ne: 'cancelled' } } },
+  { $group: { _id: { $substrBytes: ['$paid_at', 0, 10] }, ids: { $addToSet: '$id' }, revenue: { $sum: { $multiply: ['$items.price', '$items.quantity'] } } } },
+  { $sort: { _id: 1 } },
+]).toArray()).map((row) => ({ day: row._id, orders: row.ids.length, revenue: row.revenue }));
+
 // How many orders are in each status, of those placed in the period
 const statusCounts = async (days, store) => (await O().aggregate([
   { $match: { ...within(days, 'created_at'), ...inStore(store) } },
@@ -358,5 +370,5 @@ const countToFulfil = (store) => O().countDocuments({ status: 'processing', ...i
 
 module.exports = {
   findById, findByToken, items, invoiceFor, setSellerItemsStatus, listForSeller, setShipment, setShipments, awbsOf, create, markPaid, setStatus, setPaymentRef, setMockPaid, listByCustomer,
-  list, search, filterCounts, listAllByCustomer, recentPaid, paidTotals, countToFulfil, todayTotals, moneySplit, salesByCategory, topCustomers, dailySales, statusCounts, topProducts,
+  list, search, filterCounts, listAllByCustomer, recentPaid, paidTotals, countToFulfil, todayTotals, moneySplit, salesByCategory, topCustomers, dailySales, sellerDailySales, statusCounts, topProducts,
 };

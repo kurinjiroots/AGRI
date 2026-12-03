@@ -30,6 +30,11 @@ async function readSeller(body, existing) {
   const pickup = Seller.readPickup(body, false);
   Object.assign(values, pickup.values);
   Object.assign(errors, pickup.errors);
+  // The shops the seller sells in: at least one. Left out (an older form), what was set stays.
+  if (body.stores !== undefined) {
+    values.stores = Seller.readStores(body.stores);
+    if (!values.stores.length) errors.stores = 'Choose the shop, or both shops, this seller sells in';
+  }
   if (values.name.length < 2) errors.name = 'Enter the business name';
   if (values.gstin && !isGstin(values.gstin)) errors.gstin = 'A GSTIN has 15 characters, like 33ABCDE1234F1Z5';
   if (values.fssai && !isFssai(values.fssai)) errors.fssai = 'An FSSAI licence number has 14 digits';
@@ -51,7 +56,7 @@ async function readSeller(body, existing) {
 }
 
 const detail = async (seller) => ({
-  ...Seller.toPublic(seller), ...await Seller.counts(seller), money: await Seller.money(seller.id), payouts: await Seller.payouts(seller.id),
+  ...Seller.toPublic(seller), stores: Seller.storesOf(seller), ...await Seller.counts(seller), money: await Seller.money(seller.id), payouts: await Seller.payouts(seller.id),
   commission: seller.commission_rate === null ? (await Setting.all()).commission_rate : seller.commission_rate,
   // The house account's products are the shop's own (see sellerModel)
   products: await Product.search({ owner: Seller.ownerOf(seller) }, readList({})),

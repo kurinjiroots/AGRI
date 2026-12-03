@@ -73,7 +73,13 @@ function Place({ title, place }) {
 // The couriers of a rate card (shiprocket.rateCard on the server), cheapest first, with tabs for
 // all / air / surface. `cod`: the card is for cash on delivery, so its COD charges show.
 // Used by the calculator and by an order's "Courier rates".
-export function CourierList({ card, cod = false }) {
+// Read out by screen readers, not shown
+const visuallyHidden = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap', border: 0, p: 0, m: '-1px' };
+
+// `onPick(courier)` adds a "Ship with this" button to each courier (an order's parcel, booked from
+// its page), `busy` turning them off while one is being booked. `bookedId` marks the courier a
+// parcel is already booked with.
+export function CourierList({ card, cod = false, onPick = null, busy = false, bookedId = null }) {
   const money = useMoney();
   const [mode, setMode] = useState('all');
   const couriers = card.couriers || [];
@@ -93,11 +99,12 @@ export function CourierList({ card, cod = false }) {
               <TableRow>
                 <TableCell>Courier</TableCell><TableCell>Delivery</TableCell><TableCell align="right">Charged for</TableCell>
                 <TableCell align="right">Freight</TableCell>{cod && <TableCell align="right">COD charges</TableCell>}<TableCell align="right">Total</TableCell>
+                {onPick && <TableCell align="right"><Box component="span" sx={visuallyHidden}>Book</Box></TableCell>}
               </TableRow>
             </TableHead>
             <TableBody>
               {shown.map((c) => (
-                <TableRow key={`${c.id}-${c.name}`} hover data-courier={c.name}>
+                <TableRow key={`${c.id}-${c.name}`} hover data-courier={c.name} selected={bookedId !== null && c.id === bookedId}>
                   <TableCell>
                     <Typography sx={{ fontWeight: 600 }}>{c.name}</Typography>
                     <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 0.5, mt: 0.5, alignItems: 'center' }}>
@@ -105,6 +112,7 @@ export function CourierList({ card, cod = false }) {
                       {c.id !== null && c.id === card.cheapest && <Chip size="small" color="success" label="Cheapest" />}
                       {c.id !== null && c.id === card.fastest && <Chip size="small" color="info" label="Fastest" />}
                       {c.id !== null && c.id === card.recommended && <Chip size="small" color="primary" variant="outlined" label="Recommended" />}
+                      {bookedId !== null && c.id === bookedId && <Chip size="small" color="success" label="Booked" data-courier-booked />}
                       {c.rating ? <Stack direction="row" sx={{ alignItems: 'center', color: 'warning.main' }}><StarRoundedIcon fontSize="small" /><Typography variant="body2" sx={{ fontWeight: 600, color: 'text.secondary' }}>{c.rating.toFixed(1)}</Typography></Stack> : null}
                     </Stack>
                   </TableCell>
@@ -116,6 +124,14 @@ export function CourierList({ card, cod = false }) {
                   <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{money(c.freight)}</TableCell>
                   {cod && <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{money(c.cod_charges)}</TableCell>}
                   <TableCell align="right" sx={{ whiteSpace: 'nowrap', fontWeight: 700, fontSize: '1.02rem' }}>{money(c.charge)}</TableCell>
+                  {onPick && (
+                    <TableCell align="right">
+                      {c.id !== null && (
+                        <Button size="small" variant={c.id === card.recommended ? 'contained' : 'outlined'} disabled={busy} onClick={() => onPick(c)}
+                          startIcon={<LocalShippingOutlinedIcon />} sx={{ whiteSpace: 'nowrap' }} data-ship-with={c.id}>Ship with this</Button>
+                      )}
+                    </TableCell>
+                  )}
                 </TableRow>
               ))}
             </TableBody>
@@ -148,7 +164,7 @@ export default function RateCalculator() {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
 
-  // Starts from the managed shop's pickup PIN code (Settings › Shipping)
+  // Starts from the managed shop's main pickup PIN code
   useEffect(() => {
     let live = true;
     adminService.getSettings().then((settings) => {

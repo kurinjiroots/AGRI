@@ -4,7 +4,8 @@
 //
 // One account is the "house" seller (`house`: 1, made in bootstrap.js): the store's own login to the
 // seller panel, where the shop's own products (those of no seller, `seller_id` null) are added and
-// edited like any seller's. The shop's orders, delivery and money stay in the admin panel.
+// edited like any seller's, their orders processed and the shop's pickup points set. Booking couriers
+// and the money stay in the admin panel.
 const { col, nextId, now, PUBLIC } = require('../config/db');
 
 const { matchWords, numberOf, pageOf } = require('../utils/listQuery');
@@ -17,6 +18,35 @@ const findHouse = () => S().findOne({ house: 1 }, PUBLIC);
 
 // The `seller_id` of the products this seller manages: their own id, or null (the shop's own) for the house account
 const ownerOf = (seller) => (seller.house ? null : seller.id);
+
+// The shops a seller sells in (asked for on 3 Dec 2026: a seller adds products, and works with
+// them, only in the shops the store assigns them). Set by the admin under Sellers; the house
+// account sells in both. A seller from before the choice existed has both until it is set
+// (bootstrap.js narrows them to the shops of their products).
+const STORES = ['hills', 'agro'];
+const storesOf = (seller) => {
+  if (seller.house) return [...STORES];
+  const chosen = Array.isArray(seller.stores) ? STORES.filter((store) => seller.stores.includes(store)) : [];
+  return chosen.length ? chosen : [...STORES];
+};
+// The shops from a form: an array or "hills,agro". Empty when none is chosen.
+const readStores = (value) => {
+  const given = Array.isArray(value) ? value : String(value ?? '').split(',');
+  return STORES.filter((store) => given.map((x) => String(x).trim()).includes(store));
+};
+
+// Each seller from before shops were assigned gets the shops their products are in (both when
+// they have none). Answers how many were given theirs. Runs at every start; changes nothing once all have them.
+async function giveStores() {
+  let given = 0;
+  for (const seller of await S().find({ house: { $ne: 1 }, stores: { $exists: false } }, { projection: { id: 1 } }).toArray()) {
+    const inUse = await col('products').distinct('store', { seller_id: seller.id });
+    const stores = STORES.filter((store) => inUse.includes(store));
+    await S().updateOne({ id: seller.id }, { $set: { stores: stores.length ? stores : [...STORES] } });
+    given += 1;
+  }
+  return given;
+}
 
 // What a seller, or the admin, may see of a seller: everything but the password
 const toPublic = ({ password_hash, ...seller }) => seller; // eslint-disable-line no-unused-vars
@@ -58,9 +88,9 @@ async function money(sellerId) {
 async function counts(seller) {
   const owner = ownerOf(seller);
   const [products, pendingProducts, toShip] = await Promise.all([
-    col('products').countDocuments({ seller_id: owner }),
-    col('products').countDocuments({ seller_id: owner, approval: 'pending' }),
-    seller.house ? 0 : col('orders').countDocuments({ ...SOLD_ORDER, items: { $elemMatch: { seller_id: seller.id, status: 'processing' } } }),
+    col('products').countDocuments({ seller_id: owner, store: { $in: storesOf(seller) } }),
+    col('products').countDocuments({ seller_id: owner, store: { $in: storesOf(seller) }, approval: 'pending' }),
+    col('orders').countDocuments({ ...SOLD_ORDER, items: { $elemMatch: { seller_id: owner, status: 'processing' } } }),
   ]);
   return { products, pendingProducts, toShip };
 }
@@ -75,7 +105,7 @@ async function list() {
   sellers.sort((a, b) => rankOf(a) - rankOf(b));
   return withFigures(sellers);
 }
-const withFigures = (sellers) => Promise.all(sellers.map(async (seller) => ({ ...toPublic(seller), ...(await counts(seller)), money: await money(seller.id) })));
+const withFigures = (sellers) => Promise.all(sellers.map(async (seller) => ({ ...toPublic(seller), stores: storesOf(seller), ...(await counts(seller)), money: await money(seller.id) })));
 
 // The admin's seller list, found by business or contact name, email, phone or GSTIN (`list`:
 // see utils/listQuery.js), in the order of RANK, newest first.
@@ -90,7 +120,7 @@ async function create(v, passwordHash) {
     id, name: v.name, contact_name: v.contact_name || '', email: v.email, phone: v.phone || '', address: v.address || '', gstin: v.gstin || '', fssai: v.fssai || '',
     pickup_pincode: v.pickup_pincode || '', pickup_city: v.pickup_city || '', pickup_state: v.pickup_state || '',
     commission_rate: v.commission_rate ?? null, password_hash: passwordHash, active: 1, approval: v.approval || 'approved', created_at: now(),
-    ...(v.house ? { house: 1 } : {}),
+    ...(v.house ? { house: 1 } : { stores: v.stores && v.stores.length ? v.stores : [...STORES] }),
   });
   return findById(id);
 }
@@ -99,6 +129,7 @@ async function update(id, v) {
   await S().updateOne({ id }, { $set: {
     name: v.name, contact_name: v.contact_name, email: v.email, phone: v.phone, address: v.address, gstin: v.gstin, fssai: v.fssai, commission_rate: v.commission_rate, active: v.active,
     pickup_pincode: v.pickup_pincode, pickup_city: v.pickup_city, pickup_state: v.pickup_state,
+    ...(v.stores && v.stores.length ? { stores: v.stores } : {}),
   } });
   return findById(id);
 }
@@ -134,4 +165,4 @@ async function addPayout(sellerId, amount, note) {
   await col('seller_payouts').insertOne({ id: await nextId('seller_payouts'), seller_id: sellerId, amount, note, created_at: now() });
 }
 
-module.exports = { findById, findByEmail, findHouse, ownerOf, toPublic, money, counts, list, search, create, update, readPickup, setPickup, setPassword, setApproval, countPending, payouts, addPayout };
+module.exports = { STORES, storesOf, readStores, giveStores, findById, findByEmail, findHouse, ownerOf, toPublic, money, counts, list, search, create, update, readPickup, setPickup, setPassword, setApproval, countPending, payouts, addPayout };
