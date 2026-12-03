@@ -4,6 +4,7 @@ const Pickup = require('../../models/pickupModel');
 const { toMinor, text } = require('../../utils/helpers');
 const shiprocket = require('../../services/shiprocketService');
 const { isGstin, isFssai } = require('../../services/invoiceService');
+const seo = require('../../seo');
 
 // A tax rate in percent, "" counting as 0. Returns null for anything that is not 0 to 100.
 function readRate(value) {
@@ -27,8 +28,23 @@ function readRates(list, label) {
 }
 
 // The settings of the shop being managed (req.store): its own name, contacts and delivery
-// charges, and the settings both shops share
-exports.show = async (req, res) => res.json({ ...await Setting.all(req.store), store: req.store, perStore: Setting.PER_STORE });
+// charges, and the settings both shops share. `search` is the home page's title and description
+// in Google, with those made for it when the admin has written none (Settings › Google search).
+exports.show = async (req, res) => {
+  const settings = await Setting.all(req.store);
+  res.json({ ...settings, store: req.store, perStore: Setting.PER_STORE, search: await seo.home(req.store, settings) });
+};
+
+// The code from Google Search Console's "HTML tag" way of verifying a site: typed alone, or the
+// whole tag it shows (<meta name="google-site-verification" content="…" />). Answers the code,
+// '' for nothing, or null for something else.
+function verificationCode(value) {
+  const typed = String(value ?? '').trim();
+  if (!typed) return '';
+  if (/</.test(typed) && !/google-site-verification/i.test(typed)) return null;
+  const code = (typed.match(/content\s*=\s*["']([^"']*)["']/i) || [null, typed])[1].trim();
+  return /^[\w-]{20,100}$/.test(code) ? code : null;
+}
 
 exports.update = async (req, res) => {
   const body = req.body || {};
@@ -83,6 +99,13 @@ exports.update = async (req, res) => {
   if (body.sales_email !== undefined) {
     values.sales_email = text(body.sales_email, 160);
     if (values.sales_email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.sales_email)) errors.sales_email = 'Enter a valid email address';
+  }
+  // Google search, when the form sends it: empty title and description are made automatically (seo.js)
+  if (body.seo_title !== undefined) values.seo_title = text(body.seo_title, 120).replace(/\s+/g, ' ');
+  if (body.seo_description !== undefined) values.seo_description = text(body.seo_description, 320).replace(/\s+/g, ' ');
+  if (body.google_verification !== undefined) {
+    values.google_verification = verificationCode(body.google_verification);
+    if (values.google_verification === null) errors.google_verification = 'Paste the tag from Google Search Console\'s "HTML tag" option, or the code inside it';
   }
   // Contact details set in .env are not changed from here (they win anyway)
   for (const key of Setting.fromEnv()) {

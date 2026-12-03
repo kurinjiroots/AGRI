@@ -4,7 +4,7 @@
 //   cd brand/source && npm install && npm run build
 //
 // Writes brand/<shop>/ (logo files), frontend/public/<shop>/ (favicons, app icon, the logo Google
-// shows, the share picture), frontend/src/components/logoArt.<shop>.js (the logo the sites draw)
+// shows, the share picture, the logo in emails), frontend/src/components/logoArt.<shop>.js (the logo the sites draw)
 // and icon-paths.json (the one-colour bloom and sprig). npm run build then runs pack.js, which makes
 // the logo packs to send out (brand/logo-pack/). Then rebuild the sites (npm run build in frontend/).
 const fs = require('fs');
@@ -164,6 +164,9 @@ function iconPaths() {
     fs.writeFileSync(path.join(pub, 'favicon-48.png'), p48);
     fs.writeFileSync(path.join(pub, 'favicon.ico'), ico(p48, 48));
     await png(appIcon, 180, 180).toFile(path.join(pub, 'apple-touch-icon.png'));
+    // The logo at the top of the shop's emails (backend/src/services/emailLayout.js): the full logo
+    // for dark backgrounds on the shop's colour, three times the size it is shown at (400 wide)
+    await png(files['logo-on-dark.svg'], 1200).flatten({ background: shop.ink }).toFile(path.join(pub, 'email-logo.png'));
     // The logo Google shows for the business: the solid monogram on white
     await sharp(await png(solid, 400, 400).toBuffer()).extend({ top: 56, bottom: 56, left: 56, right: 56, background: '#ffffff' }).flatten({ background: '#ffffff' }).png().toFile(path.join(pub, 'icon-512.png'));
     await sharp(Buffer.from(share), { density: 150 }).resize(1200, 630).png({ compressionLevel: 9 }).toFile(path.join(pub, 'og-image.png'));

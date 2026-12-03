@@ -43,9 +43,9 @@ const shopShield = shield([]);
 // The admin panel's sales inbox shows emails' pictures from the web, once asked to (admin/Inbox.jsx)
 const adminShield = shield(['https:']);
 app.use((req, res, next) => (siteForHost(req.hostname) === 'admin' ? adminShield : shopShield)(req, res, next));
-// The shop's icon is the logo at the top of its emails (services/emailLayout.js): mail apps show it
-// from another site, which the policy above would forbid
-app.use('/apple-touch-icon.png', (req, res, next) => {
+// The shop's logo at the top of its emails (services/emailLayout.js; emails sent before it, the
+// shop's icon): mail apps show it from another site, which the policy above would forbid
+app.use(['/email-logo.png', '/apple-touch-icon.png'], (req, res, next) => {
   res.set('Cross-Origin-Resource-Policy', 'cross-origin');
   next();
 });

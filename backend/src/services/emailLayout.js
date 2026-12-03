@@ -69,9 +69,10 @@ function render({ store, shop, preheader = '', parts, contact = {}, footer = [] 
     + `<div style="display:none;max-height:0;overflow:hidden;opacity:0">${esc(preheader)}</div>`
     + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f4f7;padding:24px 10px"><tr><td align="center">`
     + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#ffffff;border-radius:14px;overflow:hidden;border:1px solid #e6e8ee">`
-    + `<tr><td style="background:${colours.primary};padding:18px 26px"><table role="presentation" cellpadding="0" cellspacing="0"><tr>`
-    + `<td><img src="${esc(site)}/apple-touch-icon.png" width="40" height="40" alt="" style="display:block;border-radius:9px;border:0"></td>`
-    + `<td style="padding-left:12px;font-size:20px;font-weight:bold;color:#ffffff;letter-spacing:.02em">${esc(shop)}</td></tr></table></td></tr>`
+    // The shop's full logo (frontend/public/<shop>/email-logo.png, 1200 × 229 on the shop's colour,
+    // made by brand/source/build.js), narrower on a small phone; its name instead while pictures are off
+    + `<tr><td align="center" style="background:${colours.primary};padding:22px 26px">`
+    + `<img src="${esc(site)}/email-logo.png" width="400" height="76" alt="${esc(shop)}" style="display:block;margin:0 auto;width:400px;max-width:100%;height:auto;border:0;color:#ffffff;font-size:20px;font-weight:bold;letter-spacing:.02em"></td></tr>`
     + `<tr><td style="height:4px;background:${colours.accent};font-size:0;line-height:0">&nbsp;</td></tr>`
     + `<tr><td style="padding:28px 26px 12px">${parts.map((p) => p.html).join('')}</td></tr>`
     + `<tr><td style="padding:16px 26px 22px;background:#fafafc;border-top:1px solid #eef0f3;font-size:12px;line-height:1.7;color:#6b7280">${footHtml}</td></tr>`

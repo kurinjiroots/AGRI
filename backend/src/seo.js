@@ -40,6 +40,22 @@ function clip(text, max = 160) {
 const and = (names) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 const attr = (text) => String(text).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
+// The home page's title and description in search results: the admin's own (Settings › Google
+// search), else made from the tagline and the top categories (`auto`, shown there as the default)
+function homeText(settings, topNames) {
+  const name = settings.store_name;
+  const auto = {
+    title: topNames.length ? `${name} – ${topNames.slice(0, 3).join(', ')}` : name,
+    description: clip(`${clean(settings.tagline)}${topNames.length ? ` Shop ${and(topNames)} online.` : ''}`),
+  };
+  return { title: clean(settings.seo_title) || auto.title, description: clean(settings.seo_description) || auto.description, auto };
+}
+// The same for the admin panel, for one shop
+async function home(store, settings) {
+  const categories = await Category.allPublic(store);
+  return homeText(settings || await Setting.all(store), categories.filter((c) => !c.parent_id).map((c) => c.name));
+}
+
 // ---- Addresses ----
 
 const LOCAL = /(^|\.)localhost$|^127\.\d+\.\d+\.\d+$|^\[?::1\]?$/;
@@ -74,8 +90,10 @@ async function describe(req, store, url) {
   });
 
   if (pathOnly === '/') {
-    page.title = topNames.length ? `${name} – ${topNames.slice(0, 3).join(', ')}` : name;
-    page.description = clip(`${clean(settings.tagline)}${topNames.length ? ` Shop ${and(topNames)} online.` : ''}`);
+    const { title, description } = homeText(settings, topNames);
+    Object.assign(page, { title, description });
+    // Google Search Console looks for its code on the home page
+    page.verification = clean(settings.google_verification);
     const contact = {};
     if (settings.contact_email) contact.email = settings.contact_email;
     const phone = String(settings.contact_phone || '').replace(/\D/g, '');
@@ -193,6 +211,7 @@ function tagsFor(page) {
   return [
     meta('description', page.description),
     meta('robots', page.index ? 'index, follow, max-image-preview:large' : 'noindex, follow'),
+    meta('google-site-verification', page.verification),
     ['link', { rel: 'canonical', href: page.canonical }],
     meta('og:site_name', page.name, 'property'),
     meta('og:locale', 'en_IN', 'property'),
@@ -254,12 +273,34 @@ function robots(req, store) {
 
 const xml = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-// The shop's home page, its pages, categories (with products) and every product on sale
+// The day of a stored date ("2026-12-03"), kept as a date or as text
+function day(value) {
+  if (!value) return '';
+  const text = value instanceof Date ? value.toISOString() : String(value);
+  return /^\d{4}-\d{2}-\d{2}/.test(text) ? text.slice(0, 10) : '';
+}
+// The latest of some days, or undefined
+const latest = (days) => days.filter(Boolean).sort().pop();
+
+// The shop's home page (with its banner pictures), its pages, the categories with products (in
+// them or in those inside them) and every product on sale, each with the day it last changed
 async function sitemap(req, store) {
   const base = baseUrl(req, store);
-  const off = new Set(await Category.offIds());
-  const categories = (await Category.allWithProductCounts(store)).filter((c) => c.product_count > 0 && !off.has(c.id));
+  const categories = await Category.allPublic(store);
   const products = await Product.forSitemap(store);
+  const banners = (await Banner.listActive(store)).filter((b) => b.image);
+  const changed = (p) => day(p.updated_at || p.created_at);
+  // A category's own products and those of the categories inside it
+  const within = (category) => {
+    const ids = new Set([category.id]);
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const c of categories) if (!ids.has(c.id) && ids.has(c.parent_id)) { ids.add(c.id); grew = true; }
+    }
+    return products.filter((p) => ids.has(p.category_id));
+  };
+  const listed = categories.map((c) => ({ category: c, items: within(c) })).filter(({ items }) => items.length);
+  const newest = latest([...products.map(changed), ...banners.map((b) => day(b.updated_at || b.created_at))]);
   const entry = (loc, { lastmod, images = [], priority } = {}) => [
     '  <url>',
     `    <loc>${xml(loc)}</loc>`,
@@ -271,12 +312,12 @@ async function sitemap(req, store) {
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">',
-    entry(`${base}/`, { priority: '1.0' }),
-    entry(`${base}/shop`, { priority: '0.8' }),
+    entry(`${base}/`, { lastmod: newest, images: banners.map((b) => photo(base, b.image)), priority: '1.0' }),
+    entry(`${base}/shop`, { lastmod: latest(products.map(changed)), priority: '0.8' }),
     entry(`${base}/categories`),
-    ...categories.map((c) => entry(`${base}/shop?category=${encodeURIComponent(c.slug)}`, { priority: '0.8' })),
+    ...listed.map(({ category, items }) => entry(`${base}/shop?category=${encodeURIComponent(category.slug)}`, { lastmod: latest(items.map(changed)), priority: '0.8' })),
     ...products.map((p) => entry(`${base}/product/${encodeURIComponent(p.slug)}`, {
-      lastmod: String(p.updated_at || p.created_at || '').slice(0, 10) || undefined,
+      lastmod: changed(p) || undefined,
       images: (p.images && p.images.length ? p.images : [p.image]).filter(Boolean).map((image) => photo(base, image)),
       priority: '0.9',
     })),
@@ -287,4 +328,4 @@ async function sitemap(req, store) {
   ].join('\n');
 }
 
-module.exports = { describe, inject, shell, robots, sitemap, clip };
+module.exports = { describe, inject, shell, robots, sitemap, clip, home };

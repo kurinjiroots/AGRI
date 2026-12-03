@@ -26,6 +26,8 @@ import { formatWeight } from '../utils/format.js';
 import { currentStore, siteUrl, storeLabel } from '../site.js';
 import PasswordField from '../components/PasswordField.jsx';
 import PickupPoints from '../components/PickupPoints.jsx';
+import { LogoMark } from '../components/Logo.jsx';
+import { LOGO_MARKS } from '../components/logoMarks.js';
 
 // What in each section belongs to the shop being managed, and what both shops share
 // (see PER_STORE in backend/src/models/settingModel.js)
@@ -34,7 +36,32 @@ const SCOPE = {
   store: <>The store name, tagline, contact email and phone are for the <b>{SHOP}</b> shop only. Currency, seller commission and invoice details are shared by both shops.</>,
   delivery: <>The delivery fee, free delivery limit and pickup points are for the <b>{SHOP}</b> shop only. The way delivery is charged and the usual parcel weight are shared by both shops.</>,
   tax: <>Tax settings are shared by both shops.</>,
+  search: <>Everything here is for the <b>{SHOP}</b> shop only: to Google each shop is a site of its own.</>,
 };
+
+// Characters typed, as Google counts them (Tamil letters too)
+const length = (text) => [...String(text || '').trim()].length;
+
+// Roughly how Google lists the shop's home page: its icon, name and address, then the title and
+// the description (Google cuts off what does not fit)
+function SearchPreview({ name, url, title, description }) {
+  const plain = { fontFamily: 'Arial, Helvetica, sans-serif' };
+  return (
+    <Box data-search-preview sx={{ p: 2.25, border: 1, borderColor: 'divider', borderRadius: 2.5, bgcolor: '#fff' }}>
+      <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', mb: 1 }}>
+        <Box sx={{ width: 28, height: 28, borderRadius: '50%', border: '1px solid #dadce0', display: 'grid', placeItems: 'center', flexShrink: 0 }}>
+          <LogoMark size={17} art={LOGO_MARKS[currentStore()] || LOGO_MARKS.hills} label="" />
+        </Box>
+        <Box sx={{ minWidth: 0 }}>
+          <Typography sx={{ ...plain, fontSize: 14, color: '#202124', lineHeight: 1.35 }} noWrap>{name}</Typography>
+          <Typography sx={{ ...plain, fontSize: 12, color: '#4d5156', lineHeight: 1.35 }} noWrap>{url}</Typography>
+        </Box>
+      </Stack>
+      <Typography data-search-preview-title sx={{ ...plain, fontSize: 20, color: '#1a0dab', lineHeight: 1.3, mb: 0.5 }} noWrap>{title}</Typography>
+      <Typography data-search-preview-description sx={{ ...plain, fontSize: 14, color: '#4d5156', lineHeight: 1.58, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{description}</Typography>
+    </Box>
+  );
+}
 
 const formGrid = { display: 'grid', gap: 2.5, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, '& .wide': { gridColumn: { sm: '1 / -1' } } };
 
@@ -116,6 +143,7 @@ function StoreSettings({ section }) {
 
   const initial = {
     legal_name: '', store_address: '', gstin: '', fssai: '', store_state: '', tax_label: 'GST',
+    seo_title: '', seo_description: '', google_verification: '',
     ...settings,
     tax_enabled: !!settings.tax_enabled,
     tax_inclusive: settings.tax_inclusive === false ? '0' : '1',
@@ -156,7 +184,7 @@ function StoreSettingsForm({ initial, section }) {
       await dispatch(saveSettings(values)).unwrap();
       // The store reads these too (prices, tax lines), so it picks up the change at once
       dispatch(fetchStore());
-      setMessage({ type: 'success', text: 'Settings saved.' });
+      setMessage({ type: 'success', text: section === 'search' && form.google_verification.trim() ? 'Saved. The home page now carries Google’s code: press Verify in Search Console.' : 'Settings saved.' });
     } catch (err) {
       setErrors(err.data?.errors || {});
       setMessage({ type: 'error', text: err.message });
@@ -167,6 +195,11 @@ function StoreSettingsForm({ initial, section }) {
   const setRate = (index, change) => setForm({ ...form, tax_rates: form.tax_rates.map((row, i) => (i === index ? { ...row, ...change } : row)) });
 
   const live = form.delivery_mode === 'shiprocket';
+  // Google search: the shop's address, its domain, and the home page's title and description made
+  // for it when none are written (from the server, seo.js)
+  const shopUrl = siteUrl(currentStore());
+  const domain = new URL(shopUrl).hostname.split('.').slice(-2).join('.');
+  const auto = form.search?.auto || { title: '', description: '' };
 
   // Contact details set in the server's .env are used everywhere and cannot be changed here:
   // they show as read-only, with one note above them
@@ -240,6 +273,45 @@ function StoreSettingsForm({ initial, section }) {
           {errors.pickup && <Alert severity="warning" sx={{ mt: 2 }} data-settings-pickup-error>{errors.pickup}</Alert>}
         </Box>
       )}
+        </>
+      )}
+      {section === 'search' && (
+        <>
+          <Typography variant="h2" sx={{ mb: 0.5 }}>The home page in Google</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+            What Google shows for the shop: a title, and a line or two beneath it. Left empty, they are made from the tagline and the categories (the grey text in the boxes).
+            Products and categories have their own, from their names, descriptions and photos.
+          </Typography>
+          <SearchPreview name={form.store_name} url={shopUrl}
+            title={form.seo_title.trim() || auto.title} description={form.seo_description.trim() || auto.description} />
+          <Box sx={{ ...formGrid, mt: 2.5 }}>
+            <TextField name="seo_title" label="Title in Google" size="medium" className="wide" value={form.seo_title} onChange={update}
+              placeholder={auto.title} slotProps={{ inputLabel: { shrink: true }, htmlInput: { maxLength: 120 } }} error={!!errors.seo_title}
+              helperText={errors.seo_title || `${length(form.seo_title)} characters; Google shows about 60. Start with the shop’s name, then what it sells.`} />
+            <TextField name="seo_description" label="Description in Google" size="medium" className="wide" multiline minRows={3} value={form.seo_description} onChange={update}
+              placeholder={auto.description} slotProps={{ inputLabel: { shrink: true }, htmlInput: { maxLength: 320 } }} error={!!errors.seo_description}
+              helperText={errors.seo_description || `${length(form.seo_description)} characters; Google shows about 150 to 160. Say what the shop sells and why to buy it here.`} />
+          </Box>
+
+          <Typography variant="h2" sx={{ mt: 4, mb: 0.5 }}>Tell Google about the shop</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+            On its own Google can take weeks to find a new shop. Adding it to Google Search Console (free) has Google read it within days, and shows what Google has found. Once for each shop:
+          </Typography>
+          <Box component="ol" data-search-steps sx={{ pl: 2.5, my: 0, '& li': { mb: 1 } }}>
+            <Typography component="li" variant="body2">Open <Link href="https://search.google.com/search-console" target="_blank" rel="noopener">Google Search Console</Link>, choose <b>Add property</b>, then <b>URL prefix</b>, and enter <b>{shopUrl}</b></Typography>
+            <Typography component="li" variant="body2">Choose <b>HTML tag</b>, copy the tag, paste it below and save. Then press <b>Verify</b> in Search Console.</Typography>
+            <Typography component="li" variant="body2">Under <b>Sitemaps</b>, enter <b>sitemap.xml</b> and press <b>Submit</b>.</Typography>
+            <Typography component="li" variant="body2">Under <b>URL inspection</b>, enter <b>{shopUrl}/</b> and press <b>Request indexing</b>.</Typography>
+          </Box>
+          <Box sx={{ ...formGrid, mt: 2 }}>
+            {field('google_verification', 'Google verification code', 'The tag Search Console shows for “HTML tag”, or only the code inside it', 'wide')}
+          </Box>
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
+            Verified the whole of <b>{domain}</b> as a <b>Domain</b> property instead (with a DNS record where the domain was bought)? Then no code is needed here: submit each shop’s sitemap.xml there.
+          </Typography>
+          <Typography variant="body2" sx={{ mt: 1.5 }} data-search-files>
+            What Google reads: <Link href={`${shopUrl}/sitemap.xml`} target="_blank" rel="noopener">sitemap.xml</Link> (the home page, every category and every product on sale, with photos) and <Link href={`${shopUrl}/robots.txt`} target="_blank" rel="noopener">robots.txt</Link>.
+          </Typography>
         </>
       )}
       {section === 'tax' && (
@@ -352,6 +424,7 @@ const TITLES = {
   store: ['Store details', 'Your store name, contact details and what is printed on invoices'],
   tax: ['Taxes', 'Whether tax is charged, at what rate, and how it is shown'],
   delivery: ['Shipping', 'What customers pay for delivery, and booking parcels with Shiprocket'],
+  search: ['Google search', 'How the shop shows in Google, and telling Google about it'],
 };
 
 // One page per section of the settings (see the Settings group in the side menu)

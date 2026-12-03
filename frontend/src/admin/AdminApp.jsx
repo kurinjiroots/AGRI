@@ -41,6 +41,7 @@ import RateReviewOutlinedIcon from '@mui/icons-material/RateReviewOutlined';
 import CampaignOutlinedIcon from '@mui/icons-material/CampaignOutlined';
 import NotificationsActiveOutlinedIcon from '@mui/icons-material/NotificationsActiveOutlined';
 import MailOutlineIcon from '@mui/icons-material/MailOutlined';
+import TravelExploreOutlinedIcon from '@mui/icons-material/TravelExploreOutlined';
 import { adminLogin, adminLogout, fetchAdmin } from '../slices/adminAuthSlice.js';
 import { getInboxUnread } from '../services/adminService.js';
 import { fetchDashboard } from '../slices/adminDashboardSlice.js';
@@ -102,6 +103,7 @@ const NAV = [
     { to: '/settings/delivery', label: 'Shipping', icon: <LocalShippingOutlinedIcon /> },
     { to: '/rate-calculator', label: 'Rate calculator', icon: <CalculateOutlinedIcon /> },
     { to: '/settings/notifications', label: 'Notifications', icon: <NotificationsActiveOutlinedIcon /> },
+    { to: '/settings/search', label: 'Google search', icon: <TravelExploreOutlinedIcon /> },
   ] },
 ];
 const isActive = (item, pathname) => (item.exact ? pathname === item.to : pathname.startsWith(item.to));
@@ -372,6 +374,7 @@ function Shell() {
               <Route path="settings/delivery" element={<Settings section="delivery" />} />
               <Route path="settings/password" element={<ChangePassword />} />
               <Route path="settings/notifications" element={<Notifications />} />
+              <Route path="settings/search" element={<Settings section="search" />} />
               <Route path="inbox" element={<Inbox />} />
               <Route path="rate-calculator" element={<RateCalculator />} />
               {/* Any other address (one typed by hand, or /login or /register signed in from) opens the dashboard, as in the seller panel */}

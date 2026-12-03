@@ -1062,7 +1062,9 @@ async function run() {
   r = await call('hills', 'POST', `/api/unsubscribe/one-click?c=${fan.id}&t=${unsubscribeToken}`, undefined, { 'X-Requested-With': '' });
   check("the email program's one-click unsubscribe works too", r.status === 200 && (await call(FAN, 'GET', '/api/account')).json.customer.offers === false, `${r.status} ${JSON.stringify(r.json)}`);
   check('…but only with a signed link', (await call('hills', 'POST', `/api/unsubscribe/one-click?c=${fan.id}&t=nope`, undefined, { 'X-Requested-With': '' })).status === 400);
-  check("mail apps may show the shop's icon, the logo at the top of its emails", (await call('hills', 'GET', '/apple-touch-icon.png')).headers['cross-origin-resource-policy'] === 'cross-origin'
+  check("mail apps may show the shop's logo at the top of its emails (and the icon older emails show)", (await call('hills', 'GET', '/email-logo.png')).headers['cross-origin-resource-policy'] === 'cross-origin'
+    && (await call('agro', 'GET', '/email-logo.png')).headers['cross-origin-resource-policy'] === 'cross-origin'
+    && (await call('hills', 'GET', '/apple-touch-icon.png')).headers['cross-origin-resource-policy'] === 'cross-origin'
     && (await call('hills', 'GET', '/api/store')).headers['cross-origin-resource-policy'] === 'same-origin');
 
   // ---- Contact details ----
@@ -1096,6 +1098,56 @@ async function run() {
   check('the Kurinji Roots sitemap lists its products and not Agro\'s', r.status === 200 && r.text.includes(`<loc>${URLS.hills}/product/${honeyProduct.slug}</loc>`)
     && r.text.includes('<image:loc>') && !agroSlugs.some((slug) => r.text.includes(`/product/${slug}<`)), r.status);
   check('only the shops have a sitemap', (await call('admin', 'GET', '/sitemap.xml')).status === 404);
+  r = await call('hills', 'GET', '/sitemap.xml');
+  const sitemapEntry = (loc) => (r.text.split('<url>').find((part) => part.includes(`<loc>${loc}</loc>`)) || '');
+  check('the sitemap says when the home page, the shop and each category last changed', /<lastmod>\d{4}-\d{2}-\d{2}<\/lastmod>/.test(sitemapEntry(`${URLS.hills}/`))
+    && /<lastmod>\d{4}-\d{2}-\d{2}<\/lastmod>/.test(sitemapEntry(`${URLS.hills}/shop`))
+    && [...r.text.matchAll(/<loc>[^<]*\/shop\?category=[^<]*<\/loc>\s*<lastmod>\d{4}-\d{2}-\d{2}<\/lastmod>/g)].length > 0, sitemapEntry(`${URLS.hills}/`));
+  // A category whose products are all in a category inside it still has them on its page
+  await inDb(async () => {
+    const { col } = require('../src/config/db');
+    await col('categories').insertMany([
+      { id: 990001, name: 'Sitemap Gifts', slug: 'sitemap-gifts', sort: 99, parent_id: null, store: 'hills', active: 1 },
+      { id: 990002, name: 'Sitemap Gift Tins', slug: 'sitemap-gift-tins', sort: 0, parent_id: 990001, store: 'hills', active: 1 },
+    ]);
+    await col('products').updateOne({ id: honeyProduct.id }, { $set: { sitemap_was: (await col('products').findOne({ id: honeyProduct.id })).category_id, category_id: 990002 } });
+  });
+  r = await call('hills', 'GET', '/sitemap.xml');
+  check('…so the sitemap lists a category with products only inside it', r.text.includes(`<loc>${URLS.hills}/shop?category=sitemap-gifts</loc>`) && r.text.includes(`<loc>${URLS.hills}/shop?category=sitemap-gift-tins</loc>`));
+  await inDb(async () => {
+    const { col } = require('../src/config/db');
+    const moved = await col('products').findOne({ id: honeyProduct.id });
+    await col('products').updateOne({ id: honeyProduct.id }, { $set: { category_id: moved.sitemap_was }, $unset: { sitemap_was: '' } });
+    await col('categories').deleteMany({ id: { $in: [990001, 990002] } });
+  });
+  r = await call('hills', 'GET', '/sitemap.xml');
+  check('…and leaves out categories with no products', !r.text.includes('sitemap-gift'));
+
+  // Google search (Settings › Google search): the home page's title and description, and Search Console's code
+  const seoTag = (key) => (r.json.tags || []).find(([, attrs]) => attrs.name === key || attrs.property === key || attrs.rel === key);
+  const searchSettings = (await call('admin', 'GET', '/api/admin/settings', undefined, HILLS)).json;
+  const searchMoney = { shipping_fee: (searchSettings.shipping_fee / 100).toFixed(2), free_shipping_over: (searchSettings.free_shipping_over / 100).toFixed(2) };
+  check('the admin sees the title and description made for the home page in Google', searchSettings.search && searchSettings.search.auto.title.startsWith('Kurinji Roots Test')
+    && searchSettings.search.title === searchSettings.search.auto.title && searchSettings.search.auto.description.length > 20, JSON.stringify(searchSettings.search));
+  r = await call('admin', 'PUT', '/api/admin/settings', { ...searchSettings, ...searchMoney, google_verification: '<meta name="msvalidate.01" content="ABCDEF0123456789ABCDEF0123456789" />' }, HILLS);
+  check("another search engine's tag is not taken for Google's", r.status === 422 && !!r.json.errors.google_verification, JSON.stringify(r.json));
+  r = await call('admin', 'PUT', '/api/admin/settings', { ...searchSettings, ...searchMoney, google_verification: 'my code' }, HILLS);
+  check('…nor something that is not a code', r.status === 422 && !!r.json.errors.google_verification);
+  const GOOGLE_CODE = 'Ab3dEf6hIj9kLm2nOp5qRs8tUv1wXy4z_-AbCdEfGh';
+  r = await call('admin', 'PUT', '/api/admin/settings', { ...searchSettings, ...searchMoney, seo_title: '  Kurinji Roots Test – Nilgiri Tea,   Coffee & Spices ', seo_description: 'Tea, coffee and spices from the Nilgiri hills, packed fresh.',
+    google_verification: `<meta name="google-site-verification" content="${GOOGLE_CODE}" />` }, HILLS);
+  check("the admin writes the home page's title and description for Google and pastes Search Console's tag", r.status === 200, JSON.stringify(r.json));
+  r = await call('hills', 'GET', '/api/meta?path=%2F');
+  check('the home page carries them, and the code from the tag', r.json.title === 'Kurinji Roots Test – Nilgiri Tea, Coffee & Spices' && seoTag('description')[1].content === 'Tea, coffee and spices from the Nilgiri hills, packed fresh.'
+    && seoTag('og:title')[1].content === r.json.title && (seoTag('google-site-verification') || [])[1]?.content === GOOGLE_CODE, JSON.stringify([r.json.title, seoTag('google-site-verification')]));
+  r = await call('hills', 'GET', `/api/meta?path=${encodeURIComponent(`/product/${honeyProduct.slug}`)}`);
+  check('…only the home page carries the code', r.json.status === 200 && !seoTag('google-site-verification'));
+  r = await call('agro', 'GET', '/api/meta?path=%2F');
+  check("…and Agro's home page has neither: each shop is its own site to Google", !seoTag('google-site-verification') && !r.json.title.includes('Nilgiri'), r.json.title);
+  check('the admin sees the code alone', (await call('admin', 'GET', '/api/admin/settings', undefined, HILLS)).json.google_verification === GOOGLE_CODE);
+  r = await call('admin', 'PUT', '/api/admin/settings', { ...searchSettings, ...searchMoney, seo_title: '', seo_description: '', google_verification: '' }, HILLS);
+  r = await call('hills', 'GET', '/api/meta?path=%2F');
+  check('emptied, the home page goes back to the title made for it, without a code', r.json.title === searchSettings.search.auto.title && !seoTag('google-site-verification'), r.json.title);
   r = await call('hills', 'GET', `/api/meta?path=${encodeURIComponent(`/product/${honeyProduct.slug}`)}`);
   const tag = (key) => (r.json.tags || []).find(([, attrs]) => attrs.name === key || attrs.property === key || attrs.rel === key);
   const productData = (r.json.tags || []).filter(([name]) => name === 'script').map(([, , text]) => JSON.parse(text)).find((d) => d['@type'] === 'Product');
@@ -1598,6 +1650,12 @@ async function checkMailServer() {
       && /^Reply-To: <info@example\.test>$/m.test(head) && /^List-Unsubscribe: <https:\/\/kurinjiroots\.com\/u>$/m.test(head), JSON.stringify(head.slice(0, 300)));
     check('…its subject in any language, with a plain text and an HTML version', /^Subject: =\?UTF-8\?B\?/m.test(head) && /multipart\/alternative/.test(head)
       && plain.startsWith('Your order is confirmed') && plain.includes('.A line that starts with a dot') && /text\/html/.test(message), JSON.stringify(plain.slice(0, 80)));
+    const agroHtml = L.render({ store: 'agro', shop: 'Kurinji Roots Agro', parts: [] }).html;
+    const logoOf = (page) => (page.match(/<img src="([^"]+\/email-logo\.png)"[^>]*alt="([^"]*)"/) || []).slice(1).join(' ');
+    check("each shop's emails open with its full logo from its own site, its name in its place while pictures are off",
+      logoOf(html) === `${URLS.hills}/email-logo.png Kurinji Roots`
+      && logoOf(agroHtml) === `${URLS.agro}/email-logo.png Kurinji Roots Agro`
+      && ['hills', 'agro'].every((shop) => fs.existsSync(path.join(__dirname, '..', '..', 'frontend', 'public', shop, 'email-logo.png'))), `${logoOf(html)} | ${logoOf(agroHtml)}`);
     let refused = '';
     try { await mail.send({ to: 'nobody@example.test', subject: 'x', html: 'x', text: 'x' }); } catch (err) { refused = err.message; }
     check("an address the mail server refuses is reported with the server's reason", /refused the address nobody@example\.test: 550/.test(refused), refused);

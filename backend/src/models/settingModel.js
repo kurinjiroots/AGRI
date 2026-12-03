@@ -43,6 +43,12 @@ const DEFAULTS = {
   default_weight: '500',
   // The store's share of what a seller sells, in percent, unless the seller has their own rate
   commission_rate: '10',
+  // Google search (Settings › Google search): the home page's own title and description in search
+  // results (empty: made from the tagline and the categories, src/seo.js), and the code Google
+  // Search Console gives to show the shop is ours (its "HTML tag" way of verifying)
+  seo_title: '',
+  seo_description: '',
+  google_verification: '',
 };
 
 // The business's own contact details. Set in .env (CONTACT_PHONE, CONTACT_EMAIL, SALES_EMAIL,
@@ -62,12 +68,17 @@ const fromEnv = () => Object.keys(CONTACT).filter((key) => String(process.env[CO
 // The rest (currency, tax, invoice details, delivery mode, commission) is shared by both.
 // Agro's own values stay under the plain key, as before there were two shops; another shop's
 // are kept under "<shop>:<key>", e.g. "hills:store_name".
-const PER_STORE = ['store_name', 'tagline', 'contact_email', 'contact_phone', 'whatsapp', 'sales_email', 'shipping_fee', 'free_shipping_over', 'pickup_pincode', 'pickup_location', 'pickup_city', 'pickup_state'];
+const PER_STORE = ['store_name', 'tagline', 'contact_email', 'contact_phone', 'whatsapp', 'sales_email', 'shipping_fee', 'free_shipping_over', 'pickup_pincode', 'pickup_location', 'pickup_city', 'pickup_state',
+  'seo_title', 'seo_description', 'google_verification'];
 // What a shop other than Agro starts with, where it should not simply copy Agro
 const STORE_DEFAULTS = {
   hills: {
     store_name: 'Kurinji Roots',
     tagline: 'Fresh produce and goods from the hills, delivered to your door.',
+    // Each shop is its own site to Google
+    seo_title: '',
+    seo_description: '',
+    google_verification: '',
   },
 };
 

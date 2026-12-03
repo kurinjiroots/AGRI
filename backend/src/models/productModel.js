@@ -100,7 +100,7 @@ const findPublicBySlug = async (slug, store = 'agro') => {
 const findActiveById = async (id, store = 'agro') => P().findOne({ $and: [{ id, store }, await onSale()] }, PUBLIC);
 
 // For search engines (seo.js): every product on sale in a shop, and one with a photo
-const forSitemap = async (store) => P().find({ $and: [{ store }, await onSale()] }, { projection: { _id: 0, slug: 1, image: 1, images: 1, created_at: 1, updated_at: 1 } })
+const forSitemap = async (store) => P().find({ $and: [{ store }, await onSale()] }, { projection: { _id: 0, slug: 1, category_id: 1, image: 1, images: 1, created_at: 1, updated_at: 1 } })
   .sort({ id: 1 }).toArray();
 const anyWithPhoto = async (store) => P().findOne({ $and: [{ store, image: { $ne: null } }, await onSale()] }, { projection: { _id: 0, name: 1, image: 1 }, sort: { featured: -1, id: 1 } });
 
