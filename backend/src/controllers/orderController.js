@@ -65,6 +65,8 @@ exports.checkout = async (req, res) => {
   const order = await Order.create({
     store: req.store, customer: req.customer, delivery, billing, notes: text(body.notes, 500), cart: await orderService.addCommission(cart),
     currency: (await Setting.all(req.store)).currency, provider: payments.PROVIDER,
+    // Order updates on WhatsApp too, unless they untick it at checkout
+    whatsappUpdates: body.whatsapp_updates !== false,
   });
   try {
     // The customer comes back to the shop the order was placed in

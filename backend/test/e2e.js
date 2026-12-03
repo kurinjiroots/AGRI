@@ -46,6 +46,8 @@ async function startServer() {
       ADMIN_EMAIL: ADMIN.email, ADMIN_PASSWORD: ADMIN.password, PAYMENT_PROVIDER: 'mock', SHIPROCKET_MODE: 'test',
       // No Shiprocket login, whatever the developer's .env holds
       SHIPROCKET_EMAIL: '', SHIPROCKET_PASSWORD: '',
+      // Emails and WhatsApp messages are only written to the notifications log, never sent
+      MAIL_MODE: 'log', WHATSAPP_MODE: 'log', SMTP_USER: '', SMTP_PASSWORD: '', WHATSAPP_TOKEN: '', WHATSAPP_PHONE_NUMBER_ID: '',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -116,6 +118,22 @@ async function inDb(work) {
   } finally {
     await close();
   }
+}
+
+// The emails and WhatsApp messages logged so far that match `filter` (notificationModel)
+async function messagesWhere(filter) {
+  let found = [];
+  await inDb(async () => { found = await require('../src/config/db').col('notifications').find(filter).sort({ id: 1 }).toArray(); });
+  return found;
+}
+// They go out just after the request that caused them is answered: waits for at least `count`
+async function waitForMessages(filter, count = 1) {
+  for (let i = 0; i < 50; i++) {
+    const found = await messagesWhere(filter);
+    if (found.length >= count) return found;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return messagesWhere(filter);
 }
 
 async function run() {
@@ -862,6 +880,108 @@ async function run() {
   r = await call('admin', 'PUT', `/api/admin/reviews/${review.id}`, { status: 'hidden' }, HILLS);
   check('admin hides a review and the stars follow', r.status === 200 && (await call('hills', 'GET', `/api/products/${sized.slug}`)).json.rating_count === 0);
 
+  // ---- Emails and WhatsApp messages (written to the log only: MAIL_MODE=log, WHATSAPP_MODE=log) ----
+  const welcomed = await waitForMessages({ event: 'customer_welcome', store: 'hills', to: email, channel: 'email' });
+  check('a shopper who registers is welcomed by email', welcomed.length === 1 && welcomed[0].status === 'logged' && /^Welcome to /.test(welcomed[0].subject), JSON.stringify(welcomed));
+  check('…but not on WhatsApp, as they did not ask for messages', (await messagesWhere({ event: 'customer_welcome', channel: 'whatsapp', to: '919876543210' })).length === 0);
+  const firstOrder = ((await call('admin', 'GET', '/api/admin/orders?filter=all', undefined, HILLS)).json || []).find((o) => o.token === token);
+  const told = await messagesWhere({ order_id: firstOrder.id });
+  const toldOf = (event, channel) => told.filter((m) => m.event === event && m.channel === channel);
+  check('paying confirms the order to the customer by email and WhatsApp', toldOf('order_confirmed', 'email').length === 1 && toldOf('order_confirmed', 'email')[0].to === email
+    && toldOf('order_confirmed', 'email')[0].subject.includes(firstOrder.order_no) && toldOf('order_confirmed', 'whatsapp').length === 1
+    && toldOf('order_confirmed', 'whatsapp')[0].to === '919876543210' && toldOf('order_confirmed', 'whatsapp')[0].template === 'order_confirmed', JSON.stringify(told.map((m) => [m.event, m.channel, m.to])));
+  check('the store hears of the new order by email', toldOf('store_new_order', 'email').length === 1 && /@/.test(toldOf('store_new_order', 'email')[0].to));
+  check('shipping and cancelling tell the customer, once each', toldOf('order_shipped', 'email').length === 1 && toldOf('order_shipped', 'whatsapp').length === 1
+    && toldOf('order_cancelled', 'email').length === 1 && toldOf('order_cancelled', 'whatsapp').length === 1, JSON.stringify(told.map((m) => [m.event, m.channel])));
+
+  r = await call('admin', 'GET', '/api/admin/notifications', undefined, HILLS);
+  check('the admin sees what the store sends, the templates and the log', r.status === 200 && r.json.events.length === 8 && r.json.email.mode === 'log' && r.json.whatsapp.mode === 'log'
+    && r.json.templates.some((t) => t.name === 'offer_message') && r.json.log.length > 0, JSON.stringify({ events: (r.json.events || []).length, email: r.json.email, log: (r.json.log || []).length }));
+  r = await call('admin', 'PUT', '/api/admin/notifications', { on: {}, alerts: { hills: 'not an email' } }, HILLS);
+  check('an order alert address must be an email address', r.status === 422 && !!r.json.errors.alert_hills, JSON.stringify(r.json));
+  r = await call('admin', 'PUT', '/api/admin/notifications', { on: { order_delivered: { email: false } }, alerts: { hills: 'Orders@Example.test', agro: '' } }, HILLS);
+  const deliveredSwitch = r.json.events && r.json.events.find((e) => e.key === 'order_delivered');
+  check('the admin turns a message off, and sends new order alerts to another address', r.status === 200 && deliveredSwitch.on.email === false && deliveredSwitch.on.whatsapp === true
+    && r.json.alerts.hills === 'orders@example.test', JSON.stringify(r.json.alerts));
+
+  // A second shopper, in their own browser, who asks for offers
+  const FAN = local(HOSTS.hills);
+  r = await call(FAN, 'POST', '/api/account/register', { name: 'Offer Fan', email: 'fan@example.test', password: 'fan-password', phone: '12345' });
+  check('a mobile number given when registering must be a real one', r.status === 422 && !!(r.json.errors || {}).phone, JSON.stringify(r.json));
+  r = await call(FAN, 'POST', '/api/account/register', { name: 'Offer Fan', email: 'fan@example.test', password: 'fan-password', phone: '98400 12345', offers: true });
+  const fan = r.json.customer || {};
+  check('a shopper registers asking for offers', r.status === 201 && fan.offers === true && fan.phone === '98400 12345', JSON.stringify(r.json));
+  const fanWelcome = await waitForMessages({ event: 'customer_welcome', customer_id: fan.id }, 2);
+  check('…and is welcomed by email and on WhatsApp', fanWelcome.some((m) => m.channel === 'email' && m.to === 'fan@example.test')
+    && fanWelcome.some((m) => m.channel === 'whatsapp' && m.to === '919840012345' && m.template === 'welcome_customer'), JSON.stringify(fanWelcome.map((m) => [m.channel, m.to])));
+  await call(FAN, 'POST', '/api/account/addresses', { label: 'Home', name: 'Offer Fan', phone: '9840012345', address: '3 Lake View', address2: 'Charring Cross', city: 'Ooty', state: 'Tamil Nadu', pincode: '643001', billing_same: true, is_default_delivery: true });
+  const fanAddress = ((await call(FAN, 'GET', '/api/account/addresses')).json || [])[0];
+  r = await call(FAN, 'POST', '/api/checkout', { address_id: fanAddress && fanAddress.id, items: [{ id: sized.id, variant: small.id, qty: 1 }, { id: pepper.id, qty: 1 }], whatsapp_updates: false }, { Origin: URLS.hills });
+  check('they check out without WhatsApp updates', r.status === 200 && !!r.json.token, `${r.status} ${JSON.stringify(r.json).slice(0, 160)}`);
+  const fanOrder = (await call(FAN, 'POST', `/api/pay/mock/${r.json.token}`)).json || {};
+  // (a missing id would match every message that is not about an order)
+  fanOrder.id = fanOrder.id || -1;
+  const fanTold = await waitForMessages({ order_id: fanOrder.id }, 3);
+  check('their order is confirmed by email only, as they asked', fanTold.some((m) => m.event === 'order_confirmed' && m.channel === 'email' && m.to === 'fan@example.test')
+    && !fanTold.some((m) => m.channel === 'whatsapp'), JSON.stringify(fanTold.map((m) => [m.event, m.channel, m.to])));
+  check('the new order alert goes to the address the admin chose', fanTold.some((m) => m.event === 'store_new_order' && m.to === 'orders@example.test'));
+  check('the seller hears of the order with their product', fanTold.some((m) => m.event === 'seller_new_order' && m.to === SELLER.email && m.seller_id === seller.id));
+  await call('admin', 'PUT', `/api/admin/orders/${fanOrder.id}/status`, { status: 'delivered' }, HILLS);
+  await new Promise((resolve) => { setTimeout(resolve, 500); });
+  check('a message the admin turned off is not sent', (await messagesWhere({ order_id: fanOrder.id, event: 'order_delivered' })).length === 0);
+  await call('admin', 'PUT', '/api/admin/notifications', { on: { order_delivered: { email: true } }, alerts: { hills: '', agro: '' } }, HILLS);
+
+  r = await call('admin', 'POST', '/api/admin/notifications/test-email', {}, HILLS);
+  check('a test email goes to the admin', r.status === 200 && r.json.ok === true && /logged only/.test(r.json.message)
+    && (await messagesWhere({ event: 'test', channel: 'email' })).some((m) => m.to === ADMIN.email), JSON.stringify(r.json));
+  check('a WhatsApp test needs a mobile number', (await call('admin', 'POST', '/api/admin/notifications/test-whatsapp', { phone: '123' }, HILLS)).status === 422);
+  r = await call('admin', 'POST', '/api/admin/notifications/test-whatsapp', { phone: '9840012345' }, HILLS);
+  check("…and uses Meta's own hello_world template", r.status === 200 && (await messagesWhere({ event: 'test', channel: 'whatsapp' })).some((m) => m.template === 'hello_world'), JSON.stringify(r.json));
+
+  // Offers: written by the admin, sent to the shop's customers who asked for them
+  r = await call('admin', 'GET', '/api/admin/offers', undefined, HILLS);
+  check('Offers counts the customers who asked for them', r.status === 200 && r.json.audience.customers === 1 && r.json.audience.email === 1 && r.json.audience.whatsapp === 1 && r.json.offers.length === 0,
+    JSON.stringify(r.json.audience));
+  check('…in that shop only', (await call('admin', 'GET', '/api/admin/offers', undefined, AGRO)).json.audience.customers === 0);
+  const offer = { title: 'Monsoon sale', message: 'Twenty percent off all spices this week.', code: 'hills10', link: '', email: true, whatsapp: true };
+  r = await call('admin', 'POST', '/api/admin/offers', { ...offer, code: 'NOSUCH' }, HILLS);
+  check("an offer's code must be one of the shop's discount codes", r.status === 422 && !!r.json.errors.code, JSON.stringify(r.json));
+  r = await call('admin', 'POST', '/api/admin/offers', { ...offer, email: false, whatsapp: false }, HILLS);
+  check('…and it goes by email, WhatsApp or both', r.status === 422 && !!r.json.errors.channels, JSON.stringify(r.json));
+  r = await call('admin', 'POST', '/api/admin/offers/test', { ...offer, test_phone: '9840012345' }, HILLS);
+  check('the admin sends themselves a test of the offer, both ways', r.status === 200 && r.json.results.length === 2 && r.json.results.every((x) => x.ok)
+    && r.json.results[0].to === ADMIN.email, JSON.stringify(r.json));
+  r = await call('admin', 'POST', '/api/admin/offers', offer, HILLS);
+  let sentOffer = r.json;
+  check('the offer goes out', r.status === 201 && sentOffer.status === 'sending' && sentOffer.code === 'HILLS10', `${r.status} ${JSON.stringify(r.json).slice(0, 160)}`);
+  for (let i = 0; i < 50 && sentOffer.status === 'sending'; i++) {
+    await new Promise((resolve) => { setTimeout(resolve, 100); });
+    sentOffer = (await call('admin', 'GET', `/api/admin/offers/${sentOffer.id}`, undefined, HILLS)).json;
+  }
+  check('…to the customer who asked, by email and WhatsApp', sentOffer.status === 'sent' && sentOffer.audience === 1 && sentOffer.email.sent === 1 && sentOffer.whatsapp.sent === 1, JSON.stringify(sentOffer));
+  const offerMails = await messagesWhere({ campaign_id: sentOffer.id });
+  check('…the email under the offer\'s title, the WhatsApp message on the offer template', offerMails.some((m) => m.channel === 'email' && m.to === 'fan@example.test' && m.subject === 'Monsoon sale')
+    && offerMails.some((m) => m.channel === 'whatsapp' && m.template === 'offer_message'), JSON.stringify(offerMails.map((m) => [m.channel, m.to])));
+  check('the other shop cannot open it', (await call('admin', 'GET', `/api/admin/offers/${sentOffer.id}`, undefined, AGRO)).status === 404);
+
+  // Every offer email has an unsubscribe link, signed for that customer
+  const unsubscribeToken = require('crypto').createHmac('sha256', 'test-only-secret').update(`unsubscribe:${fan.id}`).digest('hex').slice(0, 32);
+  r = await call(FAN, 'POST', '/api/unsubscribe', { c: fan.id, t: 'not-the-token' });
+  check('an unsubscribe link the store did not sign does nothing', r.status === 400 && (await call(FAN, 'GET', '/api/account')).json.customer.offers === true, r.status);
+  r = await call(local(HOSTS.agro), 'POST', '/api/unsubscribe', { c: fan.id, t: unsubscribeToken });
+  check('the unsubscribe link turns offers off, without signing in', r.status === 200 && (await call(FAN, 'GET', '/api/account')).json.customer.offers === false, r.status);
+  check('…so the next offer has nobody to go to', (await call('admin', 'GET', '/api/admin/offers', undefined, HILLS)).json.audience.customers === 0);
+  r = await call(FAN, 'PUT', '/api/account', { name: 'Offer Fan', phone: '98400 12345', offers: true });
+  check('the customer switches offers back on in their account', r.status === 200 && r.json.customer.offers === true, JSON.stringify(r.json));
+  r = await call(FAN, 'PUT', '/api/account', { name: 'Offer Fan', phone: '98400 12345' });
+  check('…and saving the profile without it leaves it as it was', r.json.customer.offers === true);
+  // An email program's own unsubscribe button: a plain POST to the link, without the header the API asks for
+  r = await call('hills', 'POST', `/api/unsubscribe/one-click?c=${fan.id}&t=${unsubscribeToken}`, undefined, { 'X-Requested-With': '' });
+  check("the email program's one-click unsubscribe works too", r.status === 200 && (await call(FAN, 'GET', '/api/account')).json.customer.offers === false, `${r.status} ${JSON.stringify(r.json)}`);
+  check('…but only with a signed link', (await call('hills', 'POST', `/api/unsubscribe/one-click?c=${fan.id}&t=nope`, undefined, { 'X-Requested-With': '' })).status === 400);
+  check("mail apps may show the shop's icon, the logo at the top of its emails", (await call('hills', 'GET', '/apple-touch-icon.png')).headers['cross-origin-resource-policy'] === 'cross-origin'
+    && (await call('hills', 'GET', '/api/store')).headers['cross-origin-resource-policy'] === 'same-origin');
+
   // ---- Contact details ----
   r = await call('agro', 'GET', '/api/store');
   check("without contact details anywhere, the business's own are shown", r.json.settings.contact_phone === '9487617625'
@@ -932,6 +1052,8 @@ async function run() {
   await checkHillsCleared();
   await checkFreshStart();
   await checkPasswordReset();
+  await checkMailServer();
+  checkSetEnv();
   checkInvoiceSheets();
 }
 
@@ -1242,6 +1364,90 @@ async function checkAgroRefresh() {
     else process.env.NODE_ENV = saved;
     await close();
   }
+}
+
+// Sending email for real (services/mailService.js): to a stand-in mail server on this computer
+// that answers as Titan's does, signs the mailbox in, and keeps what it is given
+async function checkMailServer() {
+  const net = require('net');
+  const received = [];
+  const stand = net.createServer((socket) => {
+    let buffer = '';
+    let inData = false;
+    socket.write('220 stand-in ESMTP\r\n');
+    socket.on('data', (chunk) => {
+      buffer += chunk.toString();
+      for (;;) {
+        if (inData) {
+          const end = buffer.indexOf('\r\n.\r\n');
+          if (end < 0) return;
+          received.push(buffer.slice(0, end));
+          buffer = buffer.slice(end + 5);
+          inData = false;
+          socket.write('250 2.0.0 queued\r\n');
+          continue;
+        }
+        const at = buffer.indexOf('\r\n');
+        if (at < 0) return;
+        const line = buffer.slice(0, at);
+        buffer = buffer.slice(at + 2);
+        if (/^EHLO/i.test(line)) socket.write('250-stand-in\r\n250-AUTH PLAIN LOGIN\r\n250 8BITMIME\r\n');
+        else if (/^AUTH PLAIN /i.test(line)) socket.write(Buffer.from(line.slice(11), 'base64').toString() === '\0orders@example.test\0mail-password' ? '235 2.7.0 ok\r\n' : '535 5.7.8 bad login\r\n');
+        else if (/^(MAIL FROM|RCPT TO):/i.test(line)) socket.write(/nobody@/.test(line) ? '550 5.1.1 no such mailbox\r\n' : '250 ok\r\n');
+        else if (/^DATA/i.test(line)) { inData = true; socket.write('354 go on\r\n'); }
+        else if (/^QUIT/i.test(line)) { socket.write('221 bye\r\n'); socket.end(); return; }
+        else socket.write('502 not here\r\n');
+      }
+    });
+  });
+  await new Promise((resolve) => { stand.listen(0, '127.0.0.1', resolve); });
+  const keys = ['MAIL_MODE', 'SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASSWORD', 'MAIL_FROM'];
+  const saved = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  Object.assign(process.env, { MAIL_MODE: '', SMTP_HOST: '127.0.0.1', SMTP_PORT: String(stand.address().port), SMTP_USER: 'orders@example.test', SMTP_PASSWORD: 'mail-password', MAIL_FROM: '' });
+  try {
+    const mail = require('../src/services/mailService');
+    const L = require('../src/services/emailLayout');
+    const { html, text } = L.render({ store: 'hills', shop: 'Kurinji Roots', parts: [L.heading('Your order is confirmed'), L.para('.A line that starts with a dot')] });
+    const result = await mail.send({ to: 'Buyer@Example.test', subject: 'Order AR1 confirmed — நன்றி', html, text, fromName: 'Kurinji Roots', replyTo: 'info@example.test', headers: { 'List-Unsubscribe': '<https://kurinjiroots.com/u>' } });
+    const message = received[0] || '';
+    const head = message.split('\r\n\r\n')[0];
+    const plain = Buffer.from((message.split(/--kr_[0-9a-f]+/)[1] || '').split('\r\n\r\n')[1].replace(/\s+/g, ''), 'base64').toString('utf8');
+    check('an email is signed in and sent through the mail server, from the mailbox', !!result.messageId && /^From: "Kurinji Roots" <orders@example\.test>$/m.test(head) && /^To: <buyer@example\.test>$/m.test(head)
+      && /^Reply-To: <info@example\.test>$/m.test(head) && /^List-Unsubscribe: <https:\/\/kurinjiroots\.com\/u>$/m.test(head), JSON.stringify(head.slice(0, 300)));
+    check('…its subject in any language, with a plain text and an HTML version', /^Subject: =\?UTF-8\?B\?/m.test(head) && /multipart\/alternative/.test(head)
+      && plain.startsWith('Your order is confirmed') && plain.includes('.A line that starts with a dot') && /text\/html/.test(message), JSON.stringify(plain.slice(0, 80)));
+    let refused = '';
+    try { await mail.send({ to: 'nobody@example.test', subject: 'x', html: 'x', text: 'x' }); } catch (err) { refused = err.message; }
+    check("an address the mail server refuses is reported with the server's reason", /refused the address nobody@example\.test: 550/.test(refused), refused);
+    process.env.SMTP_PASSWORD = 'wrong';
+    refused = '';
+    try { await mail.send({ to: 'buyer@example.test', subject: 'x', html: 'x', text: 'x' }); } catch (err) { refused = err.message; }
+    check('a wrong mailbox password says to check it', /mailbox login \(check SMTP_USER and SMTP_PASSWORD\): 535/.test(refused), refused);
+  } finally {
+    for (const key of keys) {
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+    }
+    stand.close();
+  }
+}
+
+// The deploy writes settings kept as GitHub secrets into the server's .env (scripts/set-env.js)
+function checkSetEnv() {
+  const { spawnSync } = require('child_process');
+  const file = path.join(DATA_DIR, 'set-env-test.env');
+  fs.writeFileSync(file, 'PORT=3000\n# the mailbox\nSMTP_USER=old@example.test\nexport SHIPROCKET_MODE=test\n\n');
+  const lines = (pairs) => pairs.map(([key, value]) => `${key} ${Buffer.from(value).toString('base64')}`).join('\n');
+  const run = (pairs) => spawnSync(process.execPath, [path.join(BACKEND, 'scripts', 'set-env.js')], { input: lines(pairs), env: { ...process.env, ENV_FILE: file }, encoding: 'utf8' });
+  let result = run([['SMTP_USER', 'orders@example.test'], ['SMTP_PASSWORD', "pa#ss'word\n"], ['SHIPROCKET_MODE', 'live']]);
+  const written = require('dotenv').parse(fs.readFileSync(file));
+  check('the deploy writes secrets into .env, replacing their lines and keeping the rest', result.status === 0 && written.PORT === '3000' && written.SMTP_USER === 'orders@example.test'
+    && written.SMTP_PASSWORD === "pa#ss'word" && written.SHIPROCKET_MODE === 'live' && fs.readFileSync(file, 'utf8').split('SMTP_USER=').length === 2 && fs.readFileSync(file, 'utf8').includes('# the mailbox'),
+  JSON.stringify(written));
+  check('…and names them without their values', /Set in backend\/\.env: SMTP_USER, SMTP_PASSWORD, SHIPROCKET_MODE/.test(result.stdout) && !result.stdout.includes('pa#ss'), result.stdout.trim());
+  check('…the same again changes nothing', /already has/.test(run([['SMTP_USER', 'orders@example.test'], ['SMTP_PASSWORD', "pa#ss'word"], ['SHIPROCKET_MODE', 'live']]).stdout));
+  result = run([['SESSION_SECRET', 'x']]);
+  check('…and writes only the settings it is meant for', result.status === 1 && require('dotenv').parse(fs.readFileSync(file)).SESSION_SECRET === undefined, result.stderr.trim());
 }
 
 run()

@@ -103,6 +103,23 @@ export const createCoupon = (values) => post('/admin/coupons', values);
 export const updateCoupon = (id, values) => put(`/admin/coupons/${id}`, values);
 export const deleteCoupon = (id) => del(`/admin/coupons/${id}`);
 
+// Emails and WhatsApp messages the store sends by itself (Settings › Notifications):
+// { email, whatsapp (each { ready, mode, error, … }), events [{ key, label, when, to, channels, on }],
+//   alerts { agro, hills }, templates, log }
+export const getNotifications = () => get('/admin/notifications');
+// { on: { <event>: { email, whatsapp } }, alerts: { agro, hills } }
+export const saveNotifications = (values) => put('/admin/notifications', values);
+export const testEmail = (to) => post('/admin/notifications/test-email', { to });
+export const testWhatsApp = (phone) => post('/admin/notifications/test-whatsapp', { phone });
+
+// Offers sent to the customers of the shop being managed who asked for them:
+// { offers, audience: { customers, email, whatsapp }, channels: { email, whatsapp } }
+export const getOffers = () => get('/admin/offers');
+export const getOffer = (id) => get(`/admin/offers/${id}`);
+// offer: { title, message, code, link, email, whatsapp } (+ test_email, test_phone for a test)
+export const testOffer = (offer) => post('/admin/offers/test', offer);
+export const sendOffer = (offer) => post('/admin/offers', offer);
+
 // Product reviews of the shop being managed; `status`: pending (waiting for approval), published,
 // hidden or '' for all. The answer also has `counts`: { pending, published, hidden }
 // { status, q, page, limit } -> { rows, total, all, page, limit }

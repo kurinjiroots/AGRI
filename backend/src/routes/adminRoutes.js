@@ -15,6 +15,7 @@ const banners = require('../controllers/admin/bannerController');
 const settings = require('../controllers/admin/settingsController');
 const coupons = require('../controllers/admin/couponController');
 const pickups = require('../controllers/admin/pickupController');
+const notifications = require('../controllers/admin/notificationController');
 const reviews = require('../controllers/reviewController');
 
 const router = express.Router();
@@ -82,6 +83,17 @@ router.get('/coupons', coupons.list);
 router.post('/coupons', coupons.create);
 router.put('/coupons/:id', coupons.update);
 router.delete('/coupons/:id', coupons.remove);
+
+// Emails and WhatsApp messages: which go out, tests, and the log
+router.get('/notifications', notifications.show);
+router.put('/notifications', notifications.save);
+router.post('/notifications/test-email', notifications.testEmail);
+router.post('/notifications/test-whatsapp', notifications.testWhatsApp);
+// Offers sent to the customers who asked for them
+router.get('/offers', notifications.offers);
+router.post('/offers', notifications.sendOffer);
+router.post('/offers/test', notifications.testOffer);
+router.get('/offers/:id', notifications.offer);
 
 router.get('/reviews', reviews.adminList);
 router.put('/reviews/:id', reviews.adminSetStatus);

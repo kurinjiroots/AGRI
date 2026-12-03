@@ -16,6 +16,8 @@ router.get('/products/:slug/reviews', reviews.list);
 router.get('/reviews', reviews.latest);
 router.post('/cart', store.priceCart);
 router.get('/shipping/check', store.checkPincode);
+// The unsubscribe link of offer emails (no sign-in: the link is signed)
+router.post('/unsubscribe', require('../controllers/accountController').unsubscribe);
 
 // Paying requires a signed-in customer
 router.post('/checkout', requireCustomer, orders.checkout);

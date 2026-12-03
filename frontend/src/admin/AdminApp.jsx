@@ -38,6 +38,8 @@ import SupportAgentOutlinedIcon from '@mui/icons-material/SupportAgentOutlined';
 import LocalOfferOutlinedIcon from '@mui/icons-material/LocalOfferOutlined';
 import CalculateOutlinedIcon from '@mui/icons-material/CalculateOutlined';
 import RateReviewOutlinedIcon from '@mui/icons-material/RateReviewOutlined';
+import CampaignOutlinedIcon from '@mui/icons-material/CampaignOutlined';
+import NotificationsActiveOutlinedIcon from '@mui/icons-material/NotificationsActiveOutlined';
 import { adminLogin, adminLogout, fetchAdmin } from '../slices/adminAuthSlice.js';
 import { fetchDashboard } from '../slices/adminDashboardSlice.js';
 import { Enter } from '../components/motion.jsx';
@@ -58,6 +60,8 @@ import Coupons from './Coupons.jsx';
 import Reviews from './Reviews.jsx';
 import Settings, { ChangePassword } from './Settings.jsx';
 import RateCalculator from './RateCalculator.jsx';
+import Offers from './Offers.jsx';
+import Notifications from './Notifications.jsx';
 import { brand } from '../brand.js';
 import PasswordField from '../components/PasswordField.jsx';
 
@@ -86,12 +90,14 @@ const NAV = [
   { group: 'Marketing', items: [
     { to: '/banner', label: 'Home banners', icon: <ImageOutlinedIcon /> },
     { to: '/coupons', label: 'Discount codes', icon: <LocalOfferOutlinedIcon /> },
+    { to: '/offers', label: 'Offers', icon: <CampaignOutlinedIcon /> },
   ] },
   { group: 'Settings', items: [
     { to: '/settings/store', label: 'Store details', icon: <StorefrontOutlinedIcon /> },
     { to: '/settings/tax', label: 'Taxes', icon: <PercentOutlinedIcon /> },
     { to: '/settings/delivery', label: 'Shipping', icon: <LocalShippingOutlinedIcon /> },
     { to: '/rate-calculator', label: 'Rate calculator', icon: <CalculateOutlinedIcon /> },
+    { to: '/settings/notifications', label: 'Notifications', icon: <NotificationsActiveOutlinedIcon /> },
   ] },
 ];
 const isActive = (item, pathname) => (item.exact ? pathname === item.to : pathname.startsWith(item.to));
@@ -344,12 +350,14 @@ function Shell() {
               <Route path="support/:id" element={<SupportDetail />} />
               <Route path="banner" element={<Banner />} />
               <Route path="coupons" element={<Coupons />} />
+              <Route path="offers" element={<Offers />} />
               <Route path="reviews" element={<Reviews />} />
               <Route path="settings" element={<Navigate to="/settings/store" replace />} />
               <Route path="settings/store" element={<Settings section="store" />} />
               <Route path="settings/tax" element={<Settings section="tax" />} />
               <Route path="settings/delivery" element={<Settings section="delivery" />} />
               <Route path="settings/password" element={<ChangePassword />} />
+              <Route path="settings/notifications" element={<Notifications />} />
               <Route path="rate-calculator" element={<RateCalculator />} />
               {/* Any other address (one typed by hand, or /login or /register signed in from) opens the dashboard, as in the seller panel */}
               <Route path="*" element={<Navigate to="/" replace />} />

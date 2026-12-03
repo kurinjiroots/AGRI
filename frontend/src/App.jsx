@@ -23,6 +23,7 @@ import MockPay from './pages/MockPay.jsx';
 import About from './pages/About.jsx';
 import Terms from './pages/Terms.jsx';
 import Invoice from './pages/Invoice.jsx';
+import Unsubscribe from './pages/Unsubscribe.jsx';
 import NotFound from './pages/NotFound.jsx';
 import PageMeta from './components/PageMeta.jsx';
 import WhatsAppButton from './components/WhatsAppButton.jsx';
@@ -62,6 +63,7 @@ function ShopRoutes() {
           <Route path="review/:slug" element={<Review />} />
           <Route path="about" element={<AboutPage />} />
           <Route path="terms" element={<Terms />} />
+          <Route path="unsubscribe" element={<Unsubscribe />} />
           <Route path="order/:token" element={<Order />} />
           <Route path="pay/mock/:token" element={<MockPay />} />
           <Route path="*" element={<NotFound />} />

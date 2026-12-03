@@ -5,6 +5,8 @@ import Alert from '@mui/material/Alert';
 import Avatar from '@mui/material/Avatar';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import Checkbox from '@mui/material/Checkbox';
+import FormControlLabel from '@mui/material/FormControlLabel';
 import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
@@ -25,7 +27,7 @@ export default function Login({ register = false }) {
   const dispatch = useDispatch();
   const { customer, checked } = useSelector((state) => state.account);
   const [params] = useSearchParams();
-  const [form, setForm] = useState({ name: '', email: '', password: '' });
+  const [form, setForm] = useState({ name: '', email: '', password: '', phone: '', offers: false });
   const [errors, setErrors] = useState({});
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -67,6 +69,15 @@ export default function Login({ register = false }) {
           value={form.email} onChange={update} error={!!errors.email} helperText={errors.email} />
         <PasswordField name="password" label="Password" autoComplete={register ? 'new-password' : 'current-password'} required size="medium"
           value={form.password} onChange={update} error={!!errors.password} helperText={errors.password || (register ? 'At least 8 characters' : '')} />
+        {register && (
+          <>
+            <TextField name="phone" label="Mobile number (optional)" type="tel" autoComplete="tel" size="medium" inputProps={{ inputMode: 'tel' }}
+              value={form.phone} onChange={update} error={!!errors.phone} helperText={errors.phone || 'For order updates on WhatsApp'} />
+            <FormControlLabel sx={{ alignItems: 'flex-start', mr: 0, '& .MuiCheckbox-root': { pt: 0.25 } }}
+              control={<Checkbox name="offers" checked={form.offers} onChange={(e) => setForm({ ...form, offers: e.target.checked })} />}
+              label={<Typography variant="body2" color="text.secondary">Send me offers and sale news by email and WhatsApp. You can stop them at any time.</Typography>} />
+          </>
+        )}
         <Button type="submit" variant="contained" size="large" disabled={busy}>{register ? 'Create account' : 'Sign in'}</Button>
         <Typography variant="body2" sx={{ textAlign: 'center' }}>
           {register

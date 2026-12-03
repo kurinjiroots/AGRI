@@ -5,6 +5,7 @@ const Seller = require('../../models/sellerModel');
 const Product = require('../../models/productModel');
 const Setting = require('../../models/settingModel');
 const Pickup = require('../../models/pickupModel');
+const notify = require('../../services/notifyService');
 const { text, toMinor, EMAIL } = require('../../utils/helpers');
 const { readList } = require('../../utils/listQuery');
 const { isGstin, isFssai } = require('../../services/invoiceService');
@@ -89,7 +90,10 @@ exports.create = async (req, res) => {
   if (Object.keys(errors).length) return res.status(422).json({ error: 'Please check the form', errors });
   const seller = await Seller.create(values, bcrypt.hashSync(password, 12));
   await keepMainPickup(seller, values);
-  res.status(201).json(Seller.toPublic(await Seller.findById(seller.id)));
+  const saved = await Seller.findById(seller.id);
+  // They hear where to sign in (the password stays with the admin, who tells them)
+  notify.sellerWelcome(saved);
+  res.status(201).json(Seller.toPublic(saved));
 };
 
 exports.update = async (req, res) => {

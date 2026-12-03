@@ -4,7 +4,11 @@ const bcrypt = require('bcryptjs');
 const Address = require('../models/addressModel');
 const Customer = require('../models/customerModel');
 const Order = require('../models/orderModel');
+const notify = require('../services/notifyService');
 const { text, EMAIL } = require('../utils/helpers');
+
+// A mobile number is optional; one that is given must look like one
+const badPhone = (phone) => !!phone && phone.replace(/\D/g, '').length < 10;
 
 exports.me = async (req, res) => {
   res.json({ customer: req.customer ? Customer.toPublic(req.customer) : null });
@@ -15,19 +19,24 @@ exports.register = async (req, res) => {
   const name = text(body.name, 120);
   const email = text(body.email, 160).toLowerCase();
   const password = String(body.password || '');
+  const phone = text(body.phone, 40);
+  // They tick a box to hear about offers and sales (never ticked for them)
+  const offers = body.offers === true;
 
   const errors = {};
   if (name.length < 2) errors.name = 'Enter your full name';
   if (!EMAIL.test(email)) errors.email = 'Enter a valid email address';
   if (password.length < 8) errors.password = 'Password must be at least 8 characters';
   else if (password.length > 200) errors.password = 'Password is too long';
+  if (badPhone(phone)) errors.phone = 'Enter a 10-digit mobile number, or leave it empty';
   if (!errors.email && await Customer.findByEmail(email, req.store)) {
     errors.email = 'An account with this email already exists in this shop. Sign in instead.';
   }
   if (Object.keys(errors).length) return res.status(422).json({ error: 'Please check the form', errors });
 
-  const customer = await Customer.create({ name, email, passwordHash: await bcrypt.hash(password, 12), store: req.store });
+  const customer = await Customer.create({ name, email, passwordHash: await bcrypt.hash(password, 12), store: req.store, phone, offers });
   req.session.customerId = customer.id;
+  notify.customerWelcome(customer);
   res.status(201).json({ customer: Customer.toPublic(customer) });
 };
 
@@ -48,11 +57,11 @@ exports.logout = async (req, res) => {
 
 const SIGN_IN = { error: 'Please sign in' };
 
-// Name and phone. The email identifies the account and cannot be changed here.
+// Name, phone and whether they get offers. The email identifies the account and cannot be changed here.
 exports.updateProfile = async (req, res) => {
   if (!req.customer) return res.status(401).json(SIGN_IN);
   const body = req.body || {};
-  const values = { name: text(body.name, 120), phone: text(body.phone, 40) };
+  const values = { name: text(body.name, 120), phone: text(body.phone, 40), ...(typeof body.offers === 'boolean' ? { offers: body.offers } : {}) };
 
   const errors = {};
   if (values.name.length < 2) errors.name = 'Enter your full name';
@@ -155,4 +164,26 @@ exports.changePassword = async (req, res) => {
 exports.orders = async (req, res) => {
   if (!req.customer) return res.status(401).json(SIGN_IN);
   res.json(await Order.listByCustomer(req.customer.id, req.store));
+};
+
+// ---- Offers: the unsubscribe link in offer emails (services/notifyService.js) ----
+
+// The page the link opens asks first, then sends { c, t } here: no sign-in needed, the token
+// proves the link was ours for that customer
+exports.unsubscribe = async (req, res) => {
+  const body = req.body || {};
+  const id = Number(body.c);
+  if (!Number.isInteger(id) || !notify.checkUnsubscribe(id, body.t)) return res.status(400).json({ error: 'This unsubscribe link is not valid. You can turn offers off in your account instead.' });
+  const customer = await Customer.findById(id);
+  if (!customer) return res.status(404).json({ error: 'That account no longer exists.' });
+  await Customer.setOffers(id, false);
+  res.json({ ok: true });
+};
+
+// Email programs' own "Unsubscribe" button (List-Unsubscribe-Post): a POST to the link itself
+exports.unsubscribeOneClick = async (req, res) => {
+  const id = Number(req.query.c);
+  if (!Number.isInteger(id) || !notify.checkUnsubscribe(id, req.query.t)) return res.status(400).json({ error: 'Not a valid unsubscribe link' });
+  await Customer.setOffers(id, false);
+  res.json({ ok: true });
 };

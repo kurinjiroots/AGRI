@@ -10,16 +10,27 @@ const C = () => col('customers');
 const findById = (id) => C().findOne({ id }, PUBLIC);
 const findByEmail = (email, store) => C().findOne({ email, store }, PUBLIC);
 
-async function create({ name, email, passwordHash, store }) {
+// `offers`: they agreed to hear about offers and sales, by email and WhatsApp (admin › Offers)
+async function create({ name, email, passwordHash, store, phone = '', offers = false }) {
   const id = await nextId('customers');
-  await C().insertOne({ id, store, name, email, password_hash: passwordHash, phone: '', created_at: now() });
+  await C().insertOne({
+    id, store, name, email, password_hash: passwordHash, phone, created_at: now(),
+    marketing_opt_in: !!offers, marketing_opt_in_at: offers ? now() : null,
+  });
   return findById(id);
 }
 
-// Addresses are kept separately, in the address book (addressModel)
-async function updateProfile(id, { name, phone }) {
+// Addresses are kept separately, in the address book (addressModel). `offers` is left as it is
+// unless given (true or false).
+async function updateProfile(id, { name, phone, offers }) {
   await C().updateOne({ id }, { $set: { name, phone } });
+  if (typeof offers === 'boolean') await setOffers(id, offers);
   return findById(id);
+}
+
+// Whether they get offers and sales news (from their account, or the unsubscribe link)
+async function setOffers(id, on) {
+  await C().updateOne({ id, marketing_opt_in: { $ne: !!on } }, { $set: { marketing_opt_in: !!on, marketing_opt_in_at: now() } });
 }
 
 async function setPassword(id, passwordHash) {
@@ -46,8 +57,8 @@ async function withFigures(customers) {
     } },
   ]).toArray();
   const byCustomer = new Map(figures.map((f) => [f._id, f]));
-  return customers.map(({ id, store, name, email, phone, created_at: createdAt }) => ({
-    id, store, name, email, phone, created_at: createdAt, city: city.get(id) ?? null,
+  return customers.map(({ id, store, name, email, phone, created_at: createdAt, marketing_opt_in: offers }) => ({
+    id, store, name, email, phone, created_at: createdAt, offers: !!offers, city: city.get(id) ?? null,
     order_count: byCustomer.get(id)?.order_count || 0, total_spent: byCustomer.get(id)?.total_spent || 0,
   }));
 }
@@ -74,7 +85,7 @@ async function findForAdmin(id) {
 }
 
 // The fields that are safe to send to the browser
-const toPublic = ({ id, store, name, email, phone }) => ({ id, store, name, email, phone });
+const toPublic = ({ id, store, name, email, phone, marketing_opt_in: offers }) => ({ id, store, name, email, phone, offers: !!offers });
 
 // Accounts from before each shop had its own customers belong to the shop they ordered in last,
 // else to Agro, the first shop. Runs at every start; finds nothing once all have a shop.
@@ -87,4 +98,4 @@ async function giveEachAShop() {
   return without.length;
 }
 
-module.exports = { findById, findByEmail, create, updateProfile, setPassword, count, countNew, listForAdmin, search, findForAdmin, toPublic, giveEachAShop };
+module.exports = { findById, findByEmail, create, updateProfile, setOffers, setPassword, count, countNew, listForAdmin, search, findForAdmin, toPublic, giveEachAShop };

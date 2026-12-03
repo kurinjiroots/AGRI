@@ -4,7 +4,7 @@ export const getAccount = () => get('/account');
 export const login = (credentials) => post('/account/login', credentials);
 export const register = (details) => post('/account/register', details);
 export const logout = () => post('/account/logout');
-// profile: { name, phone }
+// profile: { name, phone, offers } (offers: they get offers and sale news; left as it is when missing)
 export const updateProfile = (profile) => put('/account', profile);
 
 // Address book. Each entry is a delivery address (name, phone, pincode, address, address2, landmark, city, state),
@@ -15,6 +15,8 @@ export const updateAddress = (id, address) => put(`/account/addresses/${id}`, ad
 export const deleteAddress = (id) => del(`/account/addresses/${id}`);
 export const changePassword = (current, next) => put('/account/password', { current, next });
 export const getMyOrders = () => get('/account/orders');
+// The unsubscribe link of an offer email: c is the customer, t the token that signs the link
+export const unsubscribe = (c, t) => post('/unsubscribe', { c, t });
 
 // Customer support. request: { topic, subject, body, order_id }
 export const getSupportTickets = () => get('/account/support');

@@ -36,6 +36,15 @@ Every site calls the API at its own address (`/api/...`), so each site has its o
   courier in one step (charged to the Shiprocket wallet), giving the tracking number.
   "Create shipment only" and "Let Shiprocket choose" still work as before.
 - **Admin panel:** the **Kurinji Roots | Agro** switch at the top picks the shop you are working on.
+- **Emails and WhatsApp messages:** each shop sends its own, in its own colours and name:
+  a welcome when a customer registers; order confirmed, shipped (with tracking numbers),
+  delivered and cancelled to the customer; a new order alert to the shop; a new order email to
+  each seller with products in it; and a welcome to a seller the admin adds. Admin › Settings ›
+  Notifications turns each on or off, sets where new order alerts go and lists what was sent.
+  Admin › Offers writes an offer and sends it to the shop's customers who asked for offers
+  (a box when they register, a switch in their account); every offer email has an unsubscribe
+  link. WhatsApp order messages go only to customers who leave "updates on WhatsApp" ticked at
+  checkout. See "Emails and WhatsApp" below to set them up.
 - **Seller panel:** each seller sells only in the shops the admin assigns them (Sellers ›
   Edit › Sells in): they add, see and edit products only there, and taking a shop away takes
   their products there off sale. The admin approves each product under that shop's Products.
@@ -351,6 +360,47 @@ https://kurinjiroots.com, https://agro.kurinjiroots.com and so on.
   with the shop's own account to add the pickup points, each with its Shiprocket pickup name.
 - **Agro:** the shop is called "Kurinji Roots Agro" (the old names "Agrinanban" and "Green
   Harvest" are replaced once at start-up). Change it under Store details with Agro selected.
+
+### Emails and WhatsApp
+
+Until these are set up the shops work as before and simply send nothing. Everything below can
+be set as **repository secrets** on GitHub (**Settings › Secrets and variables › Actions**): the
+next deploy (a push, or **Run workflow** in the Actions tab) writes them into the server's
+`backend/.env` and restarts the app. They can also be written into that file by hand.
+
+**Email (Titan, the kurinjiroots.com mailboxes).** The DNS records Titan gave (MX, SPF, DKIM)
+must be in place, so mail from the shop is not taken for spam. In Titan, make a mailbox to send
+from, for example `orders@kurinjiroots.com`, then add the secrets:
+
+| Secret          | Value                                                              |
+|-----------------|--------------------------------------------------------------------|
+| `SMTP_USER`     | the mailbox, e.g. `orders@kurinjiroots.com`                        |
+| `SMTP_PASSWORD` | its password                                                       |
+| `MAIL_FROM`     | only if the emails should show another address of the same domain |
+
+The server sends through `smtp.titan.email` on port 465 (SSL). Replies go to each shop's
+contact email. In the admin panel, **Settings › Notifications › Email › Send test** shows whether
+it works, or the mail server's reason why not. Titan limits how many emails a mailbox sends a
+day (see your plan): a large offer counts against it.
+
+**WhatsApp (Meta's WhatsApp Cloud API).** It sends from a WhatsApp Business number of your own:
+
+1. At business.facebook.com, open **WhatsApp Manager** and add the number to send from (one
+   not used in the WhatsApp app, or moved over from it), verify the business, and add a
+   payment method: Meta charges for each conversation the business starts.
+2. **Business settings › Users › System users:** add an admin system user, give it the WhatsApp
+   account, and generate a token that does not expire with the permissions
+   `whatsapp_business_messaging` and `whatsapp_business_management`.
+3. Add the secrets `WHATSAPP_TOKEN` (that token) and `WHATSAPP_PHONE_NUMBER_ID` (the number's
+   **Phone number ID**, under WhatsApp Manager › API setup).
+4. In **WhatsApp Manager › Message templates**, create the six templates listed in the admin
+   panel under **Settings › Notifications** (with copy buttons): exactly those names, categories
+   and texts, language **English**. Meta approves most within minutes; until then those messages
+   fail and say so in the panel's list.
+5. **Settings › Notifications › WhatsApp › Send test** sends Meta's own `hello_world` message.
+
+**Shiprocket** can be set the same way: the secrets `SHIPROCKET_EMAIL` and
+`SHIPROCKET_PASSWORD` (the API user), and `SHIPROCKET_MODE` set to `live` to end test mode.
 
 ### A forgotten admin password
 

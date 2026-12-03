@@ -60,6 +60,9 @@ const ADMIN_STORE_KEY = 'adminStore';
 
 function savedAdminStore() {
   try {
+    // A link that names the shop (?shop=hills, in the store's new order emails) opens the panel on it
+    const asked = new URLSearchParams(window.location.search).get('shop');
+    if (STORES.some((store) => store.id === asked)) localStorage.setItem(ADMIN_STORE_KEY, asked);
     const saved = localStorage.getItem(ADMIN_STORE_KEY);
     return STORES.some((store) => store.id === saved) ? saved : 'hills';
   } catch {

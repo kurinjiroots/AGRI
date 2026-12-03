@@ -39,6 +39,12 @@ app.use(helmet({
     directives: { 'img-src': ["'self'", 'data:', 'blob:'], 'upgrade-insecure-requests': null },
   },
 }));
+// The shop's icon is the logo at the top of its emails (services/emailLayout.js): mail apps show it
+// from another site, which the policy above would forbid
+app.use('/apple-touch-icon.png', (req, res, next) => {
+  res.set('Cross-Origin-Resource-Policy', 'cross-origin');
+  next();
+});
 // Pages and scripts are sent compressed (the app's script shrinks to about a third)
 app.use(compression());
 // Sets req.site (which domain) and req.store (which shop's catalogue)

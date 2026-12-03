@@ -4,6 +4,8 @@ import { Link as RouterLink, Navigate, useNavigate } from 'react-router';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import Checkbox from '@mui/material/Checkbox';
+import FormControlLabel from '@mui/material/FormControlLabel';
 import Link from '@mui/material/Link';
 import Radio from '@mui/material/Radio';
 import Stack from '@mui/material/Stack';
@@ -62,6 +64,8 @@ function CheckoutForm({ account }) {
 
   const [addressId, setAddressId] = useState(null);
   const [notes, setNotes] = useState('');
+  // Updates about this order on WhatsApp too (to the delivery address's mobile number)
+  const [whatsappUpdates, setWhatsappUpdates] = useState(true);
   const [dialog, setDialog] = useState(undefined); // undefined = closed, otherwise the entry to edit, or null for a new one
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -84,7 +88,7 @@ function CheckoutForm({ account }) {
     setBusy(true);
     setError(null);
     try {
-      const { token, url } = await dispatch(checkout({ address_id: addressId, notes })).unwrap();
+      const { token, url } = await dispatch(checkout({ address_id: addressId, notes, whatsapp_updates: whatsappUpdates })).unwrap();
       // The cart is emptied once the order page confirms this order was paid
       try { localStorage.setItem(PENDING_ORDER_KEY, token); } catch { /* ignore */ }
       window.location.assign(url);
@@ -149,6 +153,9 @@ function CheckoutForm({ account }) {
           <Panel>
             <Typography variant="h2" sx={{ mb: 2 }}>2. Order notes</Typography>
             <TextField name="notes" label="Anything we should know? (optional)" multiline rows={3} size="medium" value={notes} onChange={(event) => setNotes(event.target.value)} />
+            <FormControlLabel sx={{ mt: 1.5, mr: 0 }}
+              control={<Checkbox name="whatsapp_updates" checked={whatsappUpdates} onChange={(event) => setWhatsappUpdates(event.target.checked)} />}
+              label={<Typography variant="body2">Send me updates about this order on WhatsApp{chosen?.phone ? ` (${chosen.phone})` : ''}, as well as by email</Typography>} />
           </Panel>
         </Stack>
 

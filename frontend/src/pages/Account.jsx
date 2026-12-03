@@ -7,11 +7,13 @@ import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
 import Divider from '@mui/material/Divider';
+import FormControlLabel from '@mui/material/FormControlLabel';
 import List from '@mui/material/List';
 import ListItemButton from '@mui/material/ListItemButton';
 import ListItemIcon from '@mui/material/ListItemIcon';
 import ListItemText from '@mui/material/ListItemText';
 import Stack from '@mui/material/Stack';
+import Switch from '@mui/material/Switch';
 import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
 import TextField from '@mui/material/TextField';
@@ -130,6 +132,40 @@ function Detail({ icon, label, children }) {
   );
 }
 
+// Whether they get offers and sale news, by email and WhatsApp: saved as soon as it is switched
+function OffersSwitch({ customer }) {
+  const dispatch = useDispatch();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  async function change(event) {
+    const offers = event.target.checked;
+    setBusy(true);
+    setError(null);
+    try {
+      await dispatch(updateProfile({ name: customer.name, phone: customer.phone || '', offers })).unwrap();
+      notifySuccess(offers ? 'You will hear about our offers' : 'No more offers: you will still get messages about your orders');
+    } catch (err) {
+      setError(err.message);
+    }
+    setBusy(false);
+  }
+  return (
+    <Box data-offers sx={{ mt: 2, p: 2, borderRadius: 3, border: `1px solid ${brand.tintLine}` }}>
+      <FormControlLabel sx={{ m: 0, alignItems: 'flex-start', gap: 1 }}
+        control={<Switch checked={!!customer.offers} onChange={change} disabled={busy} inputProps={{ 'aria-label': 'Offers and sale news' }} />}
+        label={(
+          <Box sx={{ pt: 0.75 }}>
+            <Typography sx={{ fontWeight: 600 }}>Offers and sale news</Typography>
+            <Typography variant="body2" color="text.secondary">
+              By email{customer.phone ? ' and WhatsApp' : ' (add a mobile number to get them on WhatsApp too)'}. Messages about your orders come either way.
+            </Typography>
+          </Box>
+        )} />
+      {error && <ErrorAlert sx={{ mt: 1.5, mb: 0 }}>{error}</ErrorAlert>}
+    </Box>
+  );
+}
+
 // Shows the profile as text. "Edit profile" turns it into a form; saving or cancelling turns it back.
 function ProfileForm({ customer }) {
   const dispatch = useDispatch();
@@ -179,6 +215,7 @@ function ProfileForm({ customer }) {
           <Detail icon={<EmailOutlinedIcon />} label="Email">{customer.email}</Detail>
           <Detail icon={<PhoneOutlinedIcon />} label="Phone">{customer.phone || <Box component="span" sx={{ color: 'text.secondary', fontWeight: 400 }}>Not added yet</Box>}</Detail>
         </Box>
+        <OffersSwitch customer={customer} />
       </Panel>
     );
   }
