@@ -22,7 +22,11 @@ Every site calls the API at its own address (`/api/...`), so each site has its o
 - **Shared by both:** sellers, admins, currency, tax, invoice details, seller commission.
 - **Pickup points:** the shop (in each shop) and every seller can have several places
   parcels are picked up from, one of them the main one. Each product ships from the main
-  point or the one chosen on its page in the seller panel. An order with products from
+  point or the one chosen on its page in the seller panel. Every seller, and the shop's own
+  account in each shop, must add a pickup point before adding products, and the last one
+  cannot be deleted while there are products: delivery is always worked out with Shiprocket
+  from the pickup PIN code to the customer's. A product with no pickup PIN code (older data)
+  shows "cannot be delivered yet" instead of a made-up fee. An order with products from
   several points travels as one parcel per point: each is charged for its own route, and
   in the admin panel each is sent to Shiprocket and booked with a courier on its own. The
   shop's pickup points are set in the seller panel with the shop's own (house) account, a tab

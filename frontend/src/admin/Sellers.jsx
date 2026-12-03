@@ -313,7 +313,7 @@ const APPROVAL = { approved: ['In the store', 'success'], pending: ['Waiting for
 
 // "Parcels picked up from Coimbatore, Tamil Nadu 641001 and 1 more place"
 function pickupSummary(points) {
-  if (!points.length) return 'No pickup point yet: delivery for this seller’s products is worked out from the shop’s address';
+  if (!points.length) return 'No pickup point yet: this seller’s products cannot be delivered or added until one is set';
   const main = points.find((point) => point.is_default) || points[0];
   const more = points.length - 1;
   return `Parcels picked up from ${placeOf(main)}${more ? ` and ${more} more place${more === 1 ? '' : 's'}` : ''}`;

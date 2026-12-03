@@ -7,8 +7,10 @@
 // With live rates, an order travels as one parcel per pickup point (pickupModel): each product
 // ships from the point chosen for it, or its owner's main one; the shop's own products from the
 // shop's points (set with the house account in the seller panel), a seller's from that seller's. Every parcel is priced by
-// Shiprocket for its own route and weight, and the order's delivery charge is what its parcels
-// cost together. A seller without a pickup point yet has their products sent from the shop's main one.
+// Shiprocket for its own route and weight, from its pickup PIN code to the customer's, and the
+// order's delivery charge is what its parcels cost together. A parcel with no pickup PIN code (an
+// owner who has not added a pickup point yet) is never given a made-up price: it cannot be
+// delivered until one is added (asked for on 3 Dec 2026: "all need to check with Shiprocket").
 const shiprocket = require('./shiprocketService');
 const Seller = require('../models/sellerModel');
 const Pickup = require('../models/pickupModel');
@@ -38,15 +40,14 @@ const shopOrigin = (settings) => ({
 // the points and sellers already looked up.
 async function fromOf(product, settings, cache) {
   const sellerId = product.seller_id || null;
-  const shopPoint = async () => Pickup.forProduct({ seller_id: null, store: product.store, pickup_id: null }, cache.points);
   if (sellerId) {
     if (!cache.sellers.has(sellerId)) cache.sellers.set(sellerId, await Seller.findById(sellerId));
     const seller = cache.sellers.get(sellerId);
     const point = await Pickup.forProduct(product, cache.points);
     if (seller && point && PINCODE.test(point.pincode)) return originOf(point, seller.id, seller.name);
-    // A seller without a pickup point yet: from the shop's main one
-    const main = await shopPoint();
-    return main ? originOf(main, null, settings.store_name) : shopOrigin(settings);
+    // A seller without a pickup point yet: no PIN code to work delivery out from, so their
+    // products cannot be delivered until they add one (never priced from somewhere else)
+    return { key: `seller-${sellerId}`, pickup_id: null, seller_id: sellerId, name: seller ? seller.name : '', point: '', location: '', pincode: '', city: '', state: '' };
   }
   const point = await Pickup.forProduct(product, cache.points);
   return point ? originOf(point, null, settings.store_name) : shopOrigin(settings);
@@ -89,17 +90,18 @@ async function quote({ subtotal, lines, pincode }, settings) {
   const to = String(pincode || '').trim();
   if (!to) return { ...rule, charge: null, pending: true };
   if (!PINCODE.test(to)) return { ...rule, charge: null, serviceable: false, pincode: to, message: 'Enter a valid 6-digit PIN code' };
-  if (!PINCODE.test(settings.pickup_pincode)) return { ...flat, pincode: to, fallback: true };
 
   try {
     const parcels = [];
     for (const { from, lines: held } of await parcelsOf(lines, settings)) {
       const grams = weightOf(held, settings);
-      const live = await shiprocket.serviceability(from.pincode, to, grams);
+      // No pickup PIN code to price this parcel from: it cannot be delivered yet (`unset`)
+      const live = PINCODE.test(from.pincode || '') ? await shiprocket.serviceability(from.pincode, to, grams) : { serviceable: false, unset: true };
       parcels.push({
         from: { name: from.name, point: from.point, pickup_id: from.pickup_id, pincode: from.pincode, city: from.city, state: from.state, seller_id: from.seller_id },
         items: contents(held), weight: grams, serviceable: live.serviceable,
         ...(live.serviceable ? { charge: live.charge, courier: live.courier, etd: live.etd, days: live.days, options: live.options || 1 } : {}),
+        ...(live.unset ? { unset: true } : {}),
         _city: live.city, _state: live.state,
       });
     }
@@ -107,6 +109,11 @@ async function quote({ subtotal, lines, pincode }, settings) {
     const destination = { pincode: to, city: where._city || '', state: where._state || '' };
     for (const parcel of parcels) { delete parcel._city; delete parcel._state; }
 
+    const unset = parcels.filter((p) => p.unset);
+    if (unset.length) {
+      const names = unset.flatMap((p) => p.items.map((i) => i.name)).join(', ');
+      return { ...rule, charge: null, serviceable: false, pincode: to, to: destination, parcels, unset: true, message: `Sorry, ${names} cannot be delivered yet. Please check again soon.` };
+    }
     const refused = parcels.filter((p) => !p.serviceable);
     if (refused.length) {
       // Only part of the order cannot go there: say which products, and from where

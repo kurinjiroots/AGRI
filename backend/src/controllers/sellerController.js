@@ -26,6 +26,12 @@ const profile = async (seller) => ({ ...Seller.toPublic(seller), stores: Seller.
 // "Kurinji Roots" / "Agro", for messages
 const SHOP_NAMES = { hills: 'Kurinji Roots', agro: 'Agro' };
 const notTheirs = (seller) => `You sell in the ${Seller.storesOf(seller).map((store) => SHOP_NAMES[store]).join(' and ')} shop only. Ask the store if you want to sell in another.`;
+// Every product is sent from a pickup point, and its delivery is worked out from that point's PIN
+// code to the customer's: a product cannot be saved until its owner has one (in that shop, for the
+// house account)
+const noPickup = (seller, store) => (seller.house
+  ? `Add a pickup point for the ${SHOP_NAMES[store]} shop on the Dashboard first: delivery is worked out from its PIN code`
+  : 'Add your pickup point on the Dashboard first: delivery is worked out from its PIN code');
 
 exports.login = async (req, res) => {
   const body = req.body || {};
@@ -105,6 +111,8 @@ exports.removePickup = async (req, res) => {
   if (!which) return res.status(422).json({ error: 'Choose the shop the pickup point is for' });
   const { owner } = which;
   if (!(await Pickup.findOwned(Number(req.params.id), owner))) return res.status(404).json({ error: 'Pickup point not found' });
+  const kept = await Pickup.keepLast(owner);
+  if (kept) return res.status(422).json({ error: kept });
   res.json({ ok: true, moved: await Pickup.remove(owner, Number(req.params.id)) });
 };
 
@@ -197,6 +205,7 @@ exports.createProduct = async (req, res) => {
   const choice = await Pickup.readChoice(body.pickup_id, pickupOwner(req, store));
   if (choice.error) errors.pickup_id = choice.error;
   else values.pickup_id = choice.pickupId;
+  if (!(await Pickup.hasAny(pickupOwner(req, store)))) errors.pickup_id = noPickup(req.seller, store);
   if (Object.keys(errors).length) {
     discard(added);
     return res.status(422).json({ error: 'Please check the form', errors });
@@ -224,6 +233,7 @@ exports.updateProduct = async (req, res) => {
     if (choice.error) errors.pickup_id = choice.error;
     else values.pickup_id = choice.pickupId;
   }
+  if (!(await Pickup.hasAny(pickupOwner(req, store)))) errors.pickup_id = noPickup(req.seller, store);
   const photos = product ? readPhotos(body, product.images, added) : [];
   if (photos.length > MAX_PHOTOS) errors.images = `A product can have up to ${MAX_PHOTOS} photos`;
   if (!product || Object.keys(errors).length) {

@@ -107,6 +107,17 @@ async function addApprovedSeller() {
   await close();
 }
 
+// Runs `work` on the test database directly, for states the panels no longer allow
+async function inDb(work) {
+  const { connect, close } = require('../src/config/db');
+  await connect(mongo.getUri());
+  try {
+    await work();
+  } finally {
+    await close();
+  }
+}
+
 async function run() {
   await startServer();
   await waitForServer();
@@ -170,6 +181,13 @@ async function run() {
   const HOUSE = local(HOSTS.seller);
   r = await call(HOUSE, 'POST', '/api/seller/login', ADMIN);
   check('the house account signs in to the seller panel with the admin email and password', r.status === 200 && r.json.house === 1, `${r.status} ${JSON.stringify(r.json).slice(0, 120)}`);
+  // Every product is sent from a pickup point, its delivery worked out from that point's PIN code
+  r = await call(HOUSE, 'POST', '/api/seller/products', { store: 'hills', name: 'Nowhere Yet', category_id: honey.id, unit: '500 g', price: '450', stock: '20', tax_rate: '5' });
+  check('a product cannot be added before the shop has a pickup point in that shop', r.status === 422 && /pickup point for the Kurinji Roots shop/.test((r.json.errors || {}).pickup_id || ''), JSON.stringify(r.json));
+  r = await call(HOUSE, 'POST', '/api/seller/pickups?store=hills', { name: 'Main', address: 'Charing Cross', pincode: '643001', city: 'Ooty', state: 'Tamil Nadu', location: 'Primary' });
+  check('the house account adds the shop\'s first pickup point, the main one', r.status === 201 && r.json.is_default === 1 && r.json.store === 'hills', JSON.stringify(r.json));
+  r = await call(HOUSE, 'POST', '/api/seller/pickups?store=agro', { name: 'Main', address: 'Market Road', pincode: '625001', city: 'Madurai', state: 'Tamil Nadu', location: 'Agro' });
+  check('…and one for Agro', r.status === 201 && r.json.store === 'agro', JSON.stringify(r.json));
   r = await call(HOUSE, 'POST', '/api/seller/products', { store: 'hills', name: 'No Codes', category_id: honey.id, unit: '500 g', price: '450', stock: '20' });
   check('a product needs its own tax rate, but not a SKU or barcode', r.status === 422 && !!(r.json.errors && r.json.errors.tax_rate && !r.json.errors.sku && !r.json.errors.barcode), JSON.stringify(r.json.errors));
   r = await call(HOUSE, 'POST', '/api/seller/products', { store: 'hills', name: 'Wild Hill Honey', category_id: honey.id, unit: '500 g', price: '450', stock: '20', active: '0', featured: '1', sku: 'kr-hon-500 ', barcode: '890 1234 500002', tax_rate: '5' });
@@ -297,6 +315,9 @@ async function run() {
   r = await call('seller', 'POST', '/api/seller/login', SELLER);
   check('a seller signs in on the seller domain', r.status === 200, r.status);
   const TEA_CODES = { sku: 'SL-TEA-1', barcode: '8901234509991', tax_rate: '5' };
+  r = await call('seller', 'POST', '/api/seller/products', { store: 'hills', name: 'Hill Tea', category_id: honey.id, price: '200', stock: '5', ...TEA_CODES });
+  check('a seller cannot add a product before setting their pickup point', r.status === 422 && /Add your pickup point/.test((r.json.errors || {}).pickup_id || ''), JSON.stringify(r.json));
+  r = await call('seller', 'PUT', '/api/seller/pickup', { pickup_pincode: '641001', pickup_city: 'Coimbatore', pickup_state: 'Tamil Nadu' });
   r = await call('seller', 'POST', '/api/seller/products', { store: 'hills', name: 'Hill Tea', category_id: honey.id, price: '200', stock: '5', ...TEA_CODES });
   check('the seller adds a Kurinji Roots product, waiting for approval', r.status === 201 && r.json.store === 'hills' && r.json.approval === 'pending', `${r.status}`);
   const sellerProduct = r.json;
@@ -737,15 +758,40 @@ async function run() {
   // ---- Courier rates for an order, worked out from its products' weights ----
   const sizedOrderId = r.json.id;
   check('courier rates for an order that does not exist', (await call('admin', 'GET', '/api/admin/orders/999999/rates', undefined, HILLS)).status === 404);
-  // Without any pickup point (the shop's are deleted; its address in the settings goes with them)
-  const removeShopPoints = async () => {
-    for (const point of (await call('admin', 'GET', '/api/admin/pickups', undefined, HILLS)).json) await call('admin', 'DELETE', `/api/admin/pickups/${point.id}`, undefined, HILLS);
-  };
+  // The panels keep the last pickup point while there are products. Without any (as older data may
+  // be), the shop's points are deleted in the database; its address in the settings goes with them.
+  const shopPoints = async () => (await call('admin', 'GET', '/api/admin/pickups', undefined, HILLS)).json;
+  const lastPoint = (await shopPoints())[0];
+  check('the shop\'s last pickup point cannot be deleted while it has products', (await shopPoints()).length === 1
+    && (await call('admin', 'DELETE', `/api/admin/pickups/${lastPoint.id}`, undefined, HILLS)).status === 422
+    && (await call(HOUSE, 'DELETE', `/api/seller/pickups/${lastPoint.id}?store=hills`)).status === 422);
+  const removeShopPoints = () => inDb(async () => {
+    const Pickup = require('../src/models/pickupModel');
+    for (const point of await Pickup.list(Pickup.shopOf('hills'))) await Pickup.remove(Pickup.shopOf('hills'), point.id);
+  });
   await removeShopPoints();
   r = await call('admin', 'GET', `/api/admin/orders/${sizedOrderId}/rates`, undefined, HILLS);
   check("without a pickup point, an order's courier rates say what to add", r.status === 200 && r.json.parcels.length === 1 && /pickup point/.test(r.json.parcels[0].error || ''), JSON.stringify(r.json).slice(0, 200));
   const beforeRates = (await call('admin', 'GET', '/api/admin/settings', undefined, HILLS)).json;
   const ratesMoney = { shipping_fee: (beforeRates.shipping_fee / 100).toFixed(2), free_shipping_over: (beforeRates.free_shipping_over / 100).toFixed(2) };
+  // Every delivery is checked with Shiprocket from where it is sent: nothing gets the fixed fee
+  // for want of a pickup point
+  // for want of a pickup point. (The settings only switch live rates on with a pickup point; a shop
+  // can still be left without one, as the live shop was, so that state is set in the database.)
+  await inDb(async () => {
+    const Setting = require('../src/models/settingModel');
+    await Setting.set('delivery_mode', 'shiprocket', 'hills');
+    await Setting.set('free_shipping_over', 0, 'hills');
+  });
+  r = await call('hills', 'GET', `/api/shipping/check?pincode=600001&product=${honeyProduct.id}`);
+  check('a product whose shop has no pickup point is not given the fixed fee: it cannot be delivered yet', r.status === 200 && r.json.serviceable === false && r.json.charge === null && r.json.unset === true && !r.json.fallback
+    && /cannot be delivered yet/.test(r.json.message || ''), JSON.stringify(r.json).slice(0, 240));
+  const pepper = (await call('seller', 'POST', '/api/seller/products', { store: 'hills', name: 'Seller Pepper', category_id: honey.id, price: '120', stock: '10', weight: '200', tax_rate: '5' })).json;
+  await call('admin', 'PUT', `/api/admin/products/${pepper.id}/approval`, { approval: 'approved' }, HILLS);
+  r = await call('hills', 'POST', '/api/cart', { items: [{ id: honeyProduct.id, qty: 1 }, { id: pepper.id, qty: 1 }], pincode: '600001' });
+  const sellerParcel = ((r.json.delivery || {}).parcels || []).find((p) => p.from.seller_id === seller.id);
+  check('…while a seller\'s parcel is still priced from the seller\'s own PIN code', r.json.delivery.serviceable === false && !!sellerParcel && sellerParcel.from.pincode === '636001' && sellerParcel.charge > 0,
+    JSON.stringify({ lines: (r.json.lines || []).map((l) => l.name), parcels: ((r.json.delivery || {}).parcels || []).map((p) => [p.from.seller_id, p.from.pincode, p.charge]) }));
   await call('admin', 'PUT', '/api/admin/settings', { ...beforeRates, ...ratesMoney, delivery_mode: 'flat', pickup_pincode: '643001', pickup_location: 'Primary', pickup_city: 'Ooty', pickup_state: 'Tamil Nadu', default_weight: '500' }, HILLS);
   r = await call('admin', 'GET', `/api/admin/orders/${sizedOrderId}/rates`, undefined, HILLS);
   const rateParcel = r.json.parcels && r.json.parcels[0];
@@ -756,8 +802,7 @@ async function run() {
     && rateParcel.value === 28000 - 2800 && rateParcel.card.weight.applicable === 1000 && rateParcel.card.couriers.length === 3 && r.json.charged === 6000,
   JSON.stringify(rateParcel && rateParcel.card && { value: rateParcel.value, applicable: rateParcel.card.weight.applicable, couriers: rateParcel.card.couriers.length, charged: r.json.charged }));
   await call('admin', 'PUT', '/api/admin/settings', { ...beforeRates, ...ratesMoney }, HILLS);
-  await removeShopPoints();
-  check('the shop\'s pickup address is put back as it was', (await call('admin', 'GET', '/api/admin/settings', undefined, HILLS)).json.pickup_pincode === beforeRates.pickup_pincode);
+  check('the shop keeps the pickup point its address made', (await shopPoints()).some((point) => point.pincode === '643001' && point.is_default === 1), JSON.stringify(await shopPoints()));
   r = await call('admin', 'GET', `/api/admin/products/${sized.id}`, undefined, HILLS);
   const sizesAfter = Object.fromEntries((r.json.variants || []).map((s) => [s.label, s.stock]));
   check('paying takes each size\'s stock', sizesAfter['100 g'] === 1 && sizesAfter['50 g'] === 4 && r.json.stock === 5, JSON.stringify(sizesAfter));

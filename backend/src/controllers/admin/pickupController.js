@@ -40,5 +40,7 @@ exports.remove = async (req, res) => {
   const found = await ownerOf(req);
   if (!found) return res.status(404).json({ error: 'Seller not found' });
   if (!(await Pickup.findOwned(Number(req.params.id), found.owner))) return res.status(404).json({ error: 'Pickup point not found' });
+  const kept = await Pickup.keepLast(found.owner);
+  if (kept) return res.status(422).json({ error: kept });
   res.json({ ok: true, moved: await Pickup.remove(found.owner, Number(req.params.id)) });
 };

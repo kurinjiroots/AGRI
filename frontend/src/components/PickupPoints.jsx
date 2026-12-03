@@ -197,7 +197,7 @@ export default function PickupPoints({ api, shop = false, chooseFrom, editable =
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
       {points && points.length === 0 && (
         <Alert severity="warning" data-no-pickup>
-          No pickup point yet. {editable ? 'Add the place couriers collect parcels from: delivery charges and times are worked out from its PIN code.' : readOnlyNote}
+          No pickup point yet. {editable ? 'Add the place couriers collect parcels from: delivery charges are worked out with Shiprocket from its PIN code, and products cannot be added or delivered without one.' : readOnlyNote}
         </Alert>
       )}
       {points && points.length > 0 && (

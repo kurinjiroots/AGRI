@@ -306,7 +306,7 @@ function ShopPickups() {
   return (
     <Panel sx={{ mt: 2.5 }} data-shop-pickups>
       <PickupPoints api={api} shop editable={false}
-        readOnlyNote={<>Add one in the seller panel, signed in with the shop&rsquo;s own account.</>}
+        readOnlyNote={<>Until one is added the shop&rsquo;s products cannot be delivered, as delivery is worked out with Shiprocket from its PIN code. Add one in the seller panel, signed in with the shop&rsquo;s own account.</>}
         intro={<>Where couriers collect the <b>{SHOP}</b> shop&rsquo;s own parcels. These are set in the <Link href={siteUrl('seller')} target="_blank" rel="noopener">seller panel</Link>, signed in with the shop&rsquo;s own account (under Sellers), as sellers set theirs. Each product ships from the main point or the one chosen on its page, and an order with products from more than one place travels as one parcel per place.</>} />
       <RateTester start={main} weight={settings?.default_weight} />
     </Panel>

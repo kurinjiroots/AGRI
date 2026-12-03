@@ -132,6 +132,8 @@ export function ProductForm({ id, initial, save, listPath = '/products' }) {
   const mainPoint = points.find((point) => point.is_default) || points[0];
   // A point that is not in the list (deleted, or of the other shop) leaves the product on the main one
   const pickupValue = points.some((point) => String(point.id) === form.pickup_id) ? form.pickup_id : '';
+  // No pickup point (in the shop chosen, for the house account): the product cannot be saved yet
+  const noPoint = !!pickups && points.length === 0;
   // The product's photos in the order they will be shown; the first is the main one.
   // A saved photo has a `name`, one just chosen has its `file`. `url` is what to show.
   const [photos, setPhotos] = useState(() => (initial.images || []).map((name) => ({ key: name, name, url: `/uploads/${name}` })));
@@ -205,6 +207,14 @@ export function ProductForm({ id, initial, save, listPath = '/products' }) {
       <PageHeader title={id ? 'Edit product' : 'Add product'} />
       <Panel component="form" onSubmit={submit} noValidate sx={{ maxWidth: 760 }}>
         {error && <ErrorAlert>{error}</ErrorAlert>}
+        {/* Delivery is worked out with Shiprocket from the pickup point's PIN code, so a product needs one */}
+        {noPoint && (
+          <Alert severity="warning" sx={{ mb: 2.5 }} data-needs-pickup
+            action={<Button component={RouterLink} to="/" color="inherit" size="small" sx={{ whiteSpace: 'nowrap' }}>Go to Dashboard</Button>}>
+            Add {house ? `a pickup point for the ${storeLabel(shopStore)} shop` : 'your pickup point'} on the Dashboard first.
+            Delivery charges are worked out with Shiprocket from its PIN code to the customer&rsquo;s, so products cannot be saved without one.
+          </Alert>
+        )}
         <Box sx={{ display: 'grid', gap: 2.5, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, '& .wide': { gridColumn: { sm: '1 / -1' } } }}>
           {field('store', 'Shop', {
             select: true, className: 'wide', 'data-product-store': true,
@@ -265,7 +275,7 @@ export function ProductForm({ id, initial, save, listPath = '/products' }) {
               error={!!errors.pickup_id} disabled={points.length === 0}
               slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}
               helperText={errors.pickup_id || (points.length === 0
-                ? `Add ${house ? `the ${storeLabel(shopStore)} shop’s` : 'your'} pickup points on the Dashboard first. Until then delivery is worked out from the store’s address.`
+                ? `Add ${house ? `a pickup point for the ${storeLabel(shopStore)} shop` : 'your pickup point'} on the Dashboard first: delivery is worked out from its PIN code.`
                 : 'Where couriers collect this product. An order with products from different places travels as one parcel from each.')}>
               <MenuItem value="">{mainPoint ? `The main pickup point: ${mainPoint.name} (${[mainPoint.city, mainPoint.pincode].filter(Boolean).join(' ')})` : 'The main pickup point'}</MenuItem>
               {points.filter((point) => point !== mainPoint).map((point) => (
@@ -327,7 +337,7 @@ export function ProductForm({ id, initial, save, listPath = '/products' }) {
           </Alert>
         </Box>
         <Stack direction="row" spacing={1.5} sx={{ mt: 3 }}>
-          <Button type="submit" variant="contained" size="large" disabled={busy}>{id ? 'Save changes' : 'Add product'}</Button>
+          <Button type="submit" variant="contained" size="large" disabled={busy || noPoint}>{id ? 'Save changes' : 'Add product'}</Button>
           <Button component={RouterLink} to={listPath} size="large">Cancel</Button>
         </Stack>
       </Panel>

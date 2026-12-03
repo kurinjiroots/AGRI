@@ -102,6 +102,17 @@ async function remove(owner, id) {
   return moved;
 }
 
+// Every product needs a pickup point to be sent from, as its delivery is worked out from that
+// point's PIN code to the customer's (asked for on 3 Dec 2026)
+const hasAny = async (owner) => (await P().countDocuments(filterOf(owner))) > 0;
+
+// Why the owner's point cannot be deleted, or null: the last one stays while the owner has products
+async function keepLast(owner) {
+  if ((await P().countDocuments(filterOf(owner))) > 1) return null;
+  const products = await col('products').countDocuments(filterOf(owner));
+  return products ? 'Keep at least one pickup point while there are products: their delivery is worked out from its PIN code. Add the new place first, then delete this one.' : null;
+}
+
 // A pickup point chosen in a product form: null for the main one, the point's id when it is one of
 // the owner's, or an error
 async function readChoice(value, owner) {
@@ -149,4 +160,4 @@ async function fromSingleAddresses() {
   return made;
 }
 
-module.exports = { PINCODE, shopOf, sellerOf, ownerOfProduct, list, findOwned, mainOf, read, save, remove, readChoice, forProduct, setMainFromFields, fromSingleAddresses, mirror };
+module.exports = { PINCODE, shopOf, sellerOf, ownerOfProduct, list, findOwned, mainOf, read, save, remove, hasAny, keepLast, readChoice, forProduct, setMainFromFields, fromSingleAddresses, mirror };
