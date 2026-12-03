@@ -3,9 +3,14 @@ const orderService = require('../../services/orderService');
 const { ORDER_STATUSES } = require('../../utils/helpers');
 const { readList } = require('../../utils/listQuery');
 const Setting = require('../../models/settingModel');
+const Product = require('../../models/productModel');
 const shiprocket = require('../../services/shiprocketService');
+const shipping = require('../../services/shippingService');
 
-const detail = async (order) => ({ ...order, items: await Order.items(order.id), invoice: Order.invoiceOf(order) });
+const detail = async ({ invoice_suppliers, ...order }) => {
+  const items = await Order.items(order.id);
+  return { ...order, items, invoice: await Order.invoiceFor({ ...order, invoice_suppliers }, items) };
+};
 
 // The orders of the shop being managed (req.store) under ?filter (see Order.FILTERS), or with
 // ?customer=<id> all of one customer's orders. ?q searches them; with ?page (and ?limit) the
@@ -80,6 +85,52 @@ exports.createShipment = async (req, res) => {
     console.error('Shiprocket:', err.message);
     res.status(502).json({ error: err.message });
   }
+};
+
+// What each courier would charge to send this order, worked out from the order itself: one parcel
+// per place it is sent from (the shop's pickup address, or a seller's), its weight from the
+// products' own weights as they are now (the store's usual weight for a product without one), its
+// value from what was paid for the goods, prepaid, to the order's PIN code. Answers { test, to,
+// charged (what the customer paid for delivery), parcels: [{ from, items, weight, value, card }] },
+// `card` as the rate calculator's (shiprocket.rateCard), or `error` when that parcel cannot be priced.
+exports.rates = async (req, res) => {
+  const order = await Order.findById(Number(req.params.id));
+  if (!order) return res.status(404).json({ error: 'Order not found' });
+  if (!shipping.PINCODE.test(order.pincode || '')) return res.status(422).json({ error: 'This order\'s delivery address has no 6-digit PIN code' });
+  const missing = shiprocket.configError();
+  if (missing) return res.status(422).json({ error: missing });
+  const settings = await Setting.all(order.store);
+  const items = (await Order.items(order.id)).filter((item) => item.status !== 'cancelled');
+  if (!items.length) return res.status(422).json({ error: 'This order has no items left to send' });
+
+  // Each line with its product's weight now (the size bought, for a product with sizes)
+  const lines = [];
+  for (const item of items) {
+    const found = item.product_id ? await Product.findById(item.product_id) : null;
+    const sized = found ? Product.inSize(found, item.variant_id) || found : null;
+    const weight = sized && sized.weight ? sized.weight : null;
+    lines.push({ item, qty: item.quantity, product: { name: item.name, unit: item.unit, seller_id: item.seller_id || null, weight } });
+  }
+  const parcels = [];
+  for (const { from, lines: held } of await shipping.parcelsOf(lines, settings)) {
+    const grams = shipping.weightOf(held, settings);
+    const value = held.reduce((sum, line) => sum + line.item.price * line.qty - (line.item.discount || 0), 0);
+    const parcel = {
+      from: { name: from.name, pincode: from.pincode, city: from.city, state: from.state, seller_id: from.seller_id },
+      items: held.map((line) => ({ name: line.item.name, unit: line.item.unit || '', qty: line.qty, weight: (line.product.weight || settings.default_weight) * line.qty, guessed: !line.product.weight })),
+      weight: grams, value,
+    };
+    if (!shipping.PINCODE.test(from.pincode || '')) parcel.error = from.seller_id ? 'This seller has no pickup PIN code yet' : 'The shop has no pickup PIN code yet: add it under Settings › Shipping';
+    else {
+      try {
+        parcel.card = await shiprocket.rateCard({ from: from.pincode, to: order.pincode, grams, cod: false, value });
+      } catch (err) {
+        parcel.error = err.message;
+      }
+    }
+    parcels.push(parcel);
+  }
+  res.json({ test: shiprocket.TEST, to: { pincode: order.pincode, city: order.city || '', state: order.state || '' }, charged: order.shipping || 0, parcels });
 };
 
 // Step 2: book a courier (Shiprocket charges for this) and ask for the pickup. The order

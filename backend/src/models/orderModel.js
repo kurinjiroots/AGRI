@@ -89,8 +89,12 @@ async function markPaid(orderId) {
   if (order && order.coupon_code) await col('coupons').updateOne({ code: order.coupon_code }, { $inc: { used: 1 } });
 }
 
-// The first time it is shipped (or marked delivered straight away) fixes the invoice date
-const markShipped = (orderId) => O().updateOne({ id: orderId, shipped_at: null }, { $set: { shipped_at: now() } });
+// The first time it is shipped (or marked delivered straight away) fixes the invoice date, and the
+// details of the suppliers the invoice names (services/invoiceService.js)
+async function markShipped(orderId) {
+  const first = await O().updateOne({ id: orderId, shipped_at: null }, { $set: { shipped_at: now() } });
+  if (first.modifiedCount) await require('../services/invoiceService').freeze(orderId);
+}
 
 // Admin status change. Cancelling a paid order puts its items back in stock.
 async function setStatus(order, status) {
@@ -146,14 +150,9 @@ async function listForSeller(sellerId, q = '') {
   });
 }
 
-// The invoice of an order: issued once a paid order has been shipped, not before.
-// Returns { number, date }, or null while there is none.
-function invoiceOf(order) {
-  const shipped = order.status === 'shipped' || order.status === 'delivered';
-  if (!shipped || order.payment_status !== 'paid') return null;
-  const date = order.shipped_at || order.paid_at || order.created_at;
-  return { number: `INV-${date.slice(0, 4)}-${String(order.id).padStart(5, '0')}`, date };
-}
+// The invoice of an order (services/invoiceService.js): issued once a paid order has been shipped,
+// one sheet per supplier. Null while there is none. `lines` are its lines (items), if already read.
+const invoiceFor = async (order, lines) => require('../services/invoiceService').invoiceFor(order, lines || await items(order.id));
 
 // The shipment booked with Shiprocket for this order. Only the fields given are changed.
 async function setShipment(id, fields) {
@@ -334,6 +333,6 @@ async function topCustomers(limit, days, store) {
 const countToFulfil = (store) => O().countDocuments({ status: 'processing', ...inStore(store) });
 
 module.exports = {
-  findById, findByToken, items, invoiceOf, setSellerItemsStatus, listForSeller, setShipment, create, markPaid, setStatus, setPaymentRef, setMockPaid, listByCustomer,
+  findById, findByToken, items, invoiceFor, setSellerItemsStatus, listForSeller, setShipment, create, markPaid, setStatus, setPaymentRef, setMockPaid, listByCustomer,
   list, search, filterCounts, listAllByCustomer, recentPaid, paidTotals, countToFulfil, todayTotals, moneySplit, salesByCategory, topCustomers, dailySales, statusCounts, topProducts,
 };

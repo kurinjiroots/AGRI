@@ -3,6 +3,7 @@
 // (the heavier of the actual and the volumetric weight, rounded up to the next half kilogram).
 import { useEffect, useMemo, useState } from 'react';
 import { useSelector } from 'react-redux';
+import { useSearchParams } from 'react-router';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -69,16 +70,83 @@ function Place({ title, place }) {
   );
 }
 
+// The couriers of a rate card (shiprocket.rateCard on the server), cheapest first, with tabs for
+// all / air / surface. `cod`: the card is for cash on delivery, so its COD charges show.
+// Used by the calculator and by an order's "Courier rates".
+export function CourierList({ card, cod = false }) {
+  const money = useMoney();
+  const [mode, setMode] = useState('all');
+  const couriers = card.couriers || [];
+  const count = (m) => couriers.filter((c) => c.mode === m).length;
+  const shown = mode === 'all' ? couriers : couriers.filter((c) => c.mode === mode);
+  return (
+    <>
+      <Tabs value={mode} onChange={(event, value) => setMode(value)} sx={{ px: 1, borderBottom: 1, borderColor: 'divider' }}>
+        <Tab value="all" label={`All (${couriers.length})`} />
+        <Tab value="air" label={`Air (${count('air')})`} />
+        <Tab value="surface" label={`Surface (${count('surface')})`} />
+      </Tabs>
+      {shown.length === 0 ? <Typography color="text.secondary" sx={{ p: 2 }}>No {MODES[mode].label.toLowerCase()} courier serves this route.</Typography> : (
+        <Box sx={{ overflowX: 'auto' }}>
+          <Table>
+            <TableHead>
+              <TableRow>
+                <TableCell>Courier</TableCell><TableCell>Delivery</TableCell><TableCell align="right">Charged for</TableCell>
+                <TableCell align="right">Freight</TableCell>{cod && <TableCell align="right">COD charges</TableCell>}<TableCell align="right">Total</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {shown.map((c) => (
+                <TableRow key={`${c.id}-${c.name}`} hover data-courier={c.name}>
+                  <TableCell>
+                    <Typography sx={{ fontWeight: 600 }}>{c.name}</Typography>
+                    <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 0.5, mt: 0.5, alignItems: 'center' }}>
+                      <Chip size="small" variant="outlined" icon={MODES[c.mode].icon} label={MODES[c.mode].label} />
+                      {c.id !== null && c.id === card.cheapest && <Chip size="small" color="success" label="Cheapest" />}
+                      {c.id !== null && c.id === card.fastest && <Chip size="small" color="info" label="Fastest" />}
+                      {c.id !== null && c.id === card.recommended && <Chip size="small" color="primary" variant="outlined" label="Recommended" />}
+                      {c.rating ? <Stack direction="row" sx={{ alignItems: 'center', color: 'warning.main' }}><StarRoundedIcon fontSize="small" /><Typography variant="body2" sx={{ fontWeight: 600, color: 'text.secondary' }}>{c.rating.toFixed(1)}</Typography></Stack> : null}
+                    </Stack>
+                  </TableCell>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                    {c.etd || '—'}
+                    {c.days ? <Typography variant="body2" color="text.secondary">{c.days} day{c.days === 1 ? '' : 's'}</Typography> : null}
+                  </TableCell>
+                  <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{kg(c.chargeable)}</TableCell>
+                  <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{money(c.freight)}</TableCell>
+                  {cod && <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{money(c.cod_charges)}</TableCell>}
+                  <TableCell align="right" sx={{ whiteSpace: 'nowrap', fontWeight: 700, fontSize: '1.02rem' }}>{money(c.charge)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </Box>
+      )}
+    </>
+  );
+}
+
+// The calculator's address for a parcel: /rate-calculator?from=…&to=…&weight=…&value=… fills the
+// form and works the rates out at once (an order's "Open in rate calculator")
+export const calculatorLink = ({ from, to, grams, value }) => `/rate-calculator?${new URLSearchParams({
+  from, to, weight: String(Math.max(grams, 1) / 1000), ...(value ? { value: (value / 100).toFixed(2) } : {}),
+})}`;
+
 export default function RateCalculator() {
   const money = useMoney();
   const currency = useSelector((state) => state.store.settings.currency) || 'INR';
-  const [form, setForm] = useState(EMPTY);
+  const [params] = useSearchParams();
+  // Filled from the address when it comes from an order
+  const given = useMemo(() => {
+    const values = Object.fromEntries(['from', 'to', 'weight', 'value', 'length', 'breadth', 'height'].map((key) => [key, (params.get(key) || '').trim()]).filter(([, value]) => value));
+    return values.from && values.to && values.weight ? values : null;
+  }, [params]);
+  const [form, setForm] = useState(() => (given ? { ...EMPTY, ...given } : EMPTY));
   const [shopPickup, setShopPickup] = useState('');
   const [errors, setErrors] = useState({});
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
-  const [mode, setMode] = useState('all');
 
   // Starts from the managed shop's pickup PIN code (Settings › Shipping)
   useEffect(() => {
@@ -90,6 +158,19 @@ export default function RateCalculator() {
     }).catch(() => {});
     return () => { live = false; };
   }, []);
+
+  // Come from an order: the details are filled in, so the rates show straight away
+  useEffect(() => {
+    if (!given) return undefined;
+    let live = true;
+    setForm({ ...EMPTY, ...given });
+    setBusy(true);
+    adminService.calculateShipping({ ...given, cod: '0' })
+      .then((card) => { if (live) setResult(card); })
+      .catch((err) => { if (live) { setErrors(err.data?.errors || {}); setError(err.message); } })
+      .finally(() => { if (live) setBusy(false); });
+    return () => { live = false; };
+  }, [given]);
 
   const weights = useMemo(() => weightsOf(form), [form]);
   const update = (event) => {
@@ -107,7 +188,6 @@ export default function RateCalculator() {
     try {
       const { cod, ...rest } = form;
       setResult(await adminService.calculateShipping({ ...rest, cod: cod ? '1' : '0' }));
-      setMode('all');
     } catch (err) {
       setErrors(err.data?.errors || {});
       setError(err.message);
@@ -132,8 +212,6 @@ export default function RateCalculator() {
   });
 
   const couriers = result && result.couriers ? result.couriers : [];
-  const count = (m) => couriers.filter((c) => c.mode === m).length;
-  const shown = mode === 'all' ? couriers : couriers.filter((c) => c.mode === mode);
 
   return (
     <>
@@ -225,51 +303,7 @@ export default function RateCalculator() {
             </Box>
             {!result.serviceable ? (
               <Alert severity="error" sx={{ m: 2 }} data-unserviceable>No courier delivers from {result.from.pincode} to {result.to.pincode}{result.message ? `: ${result.message}` : ''}. Check the PIN codes, or try another pickup address.</Alert>
-            ) : (
-              <>
-                <Tabs value={mode} onChange={(event, value) => setMode(value)} sx={{ px: 1, borderBottom: 1, borderColor: 'divider' }}>
-                  <Tab value="all" label={`All (${couriers.length})`} />
-                  <Tab value="air" label={`Air (${count('air')})`} />
-                  <Tab value="surface" label={`Surface (${count('surface')})`} />
-                </Tabs>
-                {shown.length === 0 ? <Typography color="text.secondary" sx={{ p: 2 }}>No {MODES[mode].label.toLowerCase()} courier serves this route.</Typography> : (
-                  <Box sx={{ overflowX: 'auto' }}>
-                    <Table>
-                      <TableHead>
-                        <TableRow>
-                          <TableCell>Courier</TableCell><TableCell>Delivery</TableCell><TableCell align="right">Charged for</TableCell>
-                          <TableCell align="right">Freight</TableCell>{result.cod && <TableCell align="right">COD charges</TableCell>}<TableCell align="right">Total</TableCell>
-                        </TableRow>
-                      </TableHead>
-                      <TableBody>
-                        {shown.map((c) => (
-                          <TableRow key={`${c.id}-${c.name}`} hover data-courier={c.name}>
-                            <TableCell>
-                              <Typography sx={{ fontWeight: 600 }}>{c.name}</Typography>
-                              <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 0.5, mt: 0.5, alignItems: 'center' }}>
-                                <Chip size="small" variant="outlined" icon={MODES[c.mode].icon} label={MODES[c.mode].label} />
-                                {c.id !== null && c.id === result.cheapest && <Chip size="small" color="success" label="Cheapest" />}
-                                {c.id !== null && c.id === result.fastest && <Chip size="small" color="info" label="Fastest" />}
-                                {c.id !== null && c.id === result.recommended && <Chip size="small" color="primary" variant="outlined" label="Recommended" />}
-                                {c.rating ? <Stack direction="row" sx={{ alignItems: 'center', color: 'warning.main' }}><StarRoundedIcon fontSize="small" /><Typography variant="body2" sx={{ fontWeight: 600, color: 'text.secondary' }}>{c.rating.toFixed(1)}</Typography></Stack> : null}
-                              </Stack>
-                            </TableCell>
-                            <TableCell sx={{ whiteSpace: 'nowrap' }}>
-                              {c.etd || '—'}
-                              {c.days ? <Typography variant="body2" color="text.secondary">{c.days} day{c.days === 1 ? '' : 's'}</Typography> : null}
-                            </TableCell>
-                            <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{kg(c.chargeable)}</TableCell>
-                            <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{money(c.freight)}</TableCell>
-                            {result.cod && <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{money(c.cod_charges)}</TableCell>}
-                            <TableCell align="right" sx={{ whiteSpace: 'nowrap', fontWeight: 700, fontSize: '1.02rem' }}>{money(c.charge)}</TableCell>
-                          </TableRow>
-                        ))}
-                      </TableBody>
-                    </Table>
-                  </Box>
-                )}
-              </>
-            )}
+            ) : <CourierList key={JSON.stringify([result.from, result.to, result.weight, result.cod])} card={result} cod={result.cod} />}
           </TablePanel>
         </Box>
       )}

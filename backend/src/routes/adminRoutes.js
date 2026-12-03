@@ -55,6 +55,7 @@ router.post('/orders/:id/verify', orders.verifyPayment);
 router.post('/orders/:id/shipment', orders.createShipment);
 router.post('/orders/:id/shipment/awb', orders.assignAwb);
 router.get('/orders/:id/shipment/track', orders.trackShipment);
+router.get('/orders/:id/rates', orders.rates);
 
 router.get('/customers', customers.list);
 router.get('/customers/:id', customers.show);

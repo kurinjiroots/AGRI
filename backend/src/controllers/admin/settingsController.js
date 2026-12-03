@@ -2,6 +2,7 @@ const { col } = require('../../config/db');
 const Setting = require('../../models/settingModel');
 const { toMinor, text } = require('../../utils/helpers');
 const shiprocket = require('../../services/shiprocketService');
+const { isGstin, isFssai } = require('../../services/invoiceService');
 
 // A tax rate in percent, "" counting as 0. Returns null for anything that is not 0 to 100.
 function readRate(value) {
@@ -39,13 +40,20 @@ exports.update = async (req, res) => {
     free_shipping_over: toMinor(body.free_shipping_over || '0'),
     contact_email: text(body.contact_email, 160),
     contact_phone: text(body.contact_phone, 40),
+    legal_name: text(body.legal_name, 120),
     store_address: text(body.store_address, 300),
-    gstin: text(body.gstin, 20).toUpperCase(),
+    gstin: text(body.gstin, 20).toUpperCase().replace(/\s+/g, ''),
+    fssai: String(body.fssai ?? '').replace(/\D/g, '').slice(0, 14),
     tax_enabled: body.tax_enabled === true || body.tax_enabled === '1' ? '1' : '0',
     tax_label: text(body.tax_label, 20) || 'GST',
     tax_inclusive: body.tax_inclusive === false || body.tax_inclusive === '0' ? '0' : '1',
     store_state: text(body.store_state, 80),
   };
+  if (values.gstin && !isGstin(values.gstin)) errors.gstin = 'A GSTIN has 15 characters, like 33ABCDE1234F1Z5';
+  if (values.fssai && !isFssai(values.fssai)) errors.fssai = 'An FSSAI licence number has 14 digits';
+  // Left out of the request (an older form): the saved business name and FSSAI number stay
+  if (body.legal_name === undefined) delete values.legal_name;
+  if (body.fssai === undefined) delete values.fssai;
   // Delivery by Shiprocket, when the form sends it
   if (body.delivery_mode !== undefined) {
     values.delivery_mode = body.delivery_mode === 'shiprocket' ? 'shiprocket' : 'flat';

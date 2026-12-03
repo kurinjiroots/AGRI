@@ -14,12 +14,22 @@ const HILLS_CLEARED_BEFORE = '2026-12-03 07:40:00';
 
 module.exports = async function bootstrap() {
   await Setting.ensureDefaults();
-
-  // The admin account named in .env is created if it does not exist yet. An account that
-  // already exists is left alone, so a password changed in the admin panel is never reset.
   const email = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+
+  // The fresh start before opening (freshStart.js): everything but the banners and settings goes,
+  // and the store gets its own admin and seller-panel logins. Once, on the live server and on a
+  // computer the store is developed on alike. (An earlier, live-only plan used `fresh_start_done`.)
+  if (!(await Setting.get('store_emptied'))) {
+    const gone = await require('./freshStart').freshStart(email);
+    if (gone) console.log(`Fresh start: deleted ${Object.entries(gone).map(([name, count]) => `${count} ${name}`).join(', ')}; admin and seller-panel logins made`);
+    await Setting.set('store_emptied', '1');
+  }
+
+  // The admin account named in .env is created if it does not exist yet, except the one the fresh
+  // start replaced (its email is kept as `admin_replaced`). An account that already exists is left
+  // alone, so a password changed in the admin panel is never reset.
   if (email && process.env.ADMIN_PASSWORD) {
-    if (!(await Admin.findByEmail(email))) {
+    if (!(await Admin.findByEmail(email)) && (await Setting.get('admin_replaced')) !== email) {
       await Admin.create(email, bcrypt.hashSync(process.env.ADMIN_PASSWORD, 12));
       console.log(`Admin account created for ${email}`);
     }

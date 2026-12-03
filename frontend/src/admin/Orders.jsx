@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useDispatch } from 'react-redux';
 import { Link as RouterLink, useParams, useSearchParams } from 'react-router';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import Chip from '@mui/material/Chip';
 import Divider from '@mui/material/Divider';
 import IconButton from '@mui/material/IconButton';
 import Link from '@mui/material/Link';
@@ -29,16 +30,18 @@ import LocalShippingOutlinedIcon from '@mui/icons-material/LocalShippingOutlined
 import TaskAltOutlinedIcon from '@mui/icons-material/TaskAltOutlined';
 import ReceiptLongOutlinedIcon from '@mui/icons-material/ReceiptLongOutlined';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
+import CalculateOutlinedIcon from '@mui/icons-material/CalculateOutlined';
 import { useLoad } from '../hooks.js';
 import { fetchDashboard } from '../slices/adminDashboardSlice.js';
 import { assignAwb, createShipment, fetchAdminOrder, setOrderStatus, verifyOrderPayment } from '../slices/adminOrderSlice.js';
-import { formatDate, formatMoney, STATUS_LABELS } from '../utils/format.js';
+import { formatDate, formatMoney, formatWeight, STATUS_LABELS } from '../utils/format.js';
 import { AddressLines, billingOf, deliveryOf } from '../components/Address.jsx';
 import { Parcels, Tracking } from '../components/Delivery.jsx';
 import * as adminService from '../services/adminService.js';
 import { ErrorAlert, Loading, OrderItems, PageHeader, Panel, PaymentChip, Row, StatusChip, TablePanel } from '../components/ui.jsx';
 import { confirmAction, notifyError, notifyInfo, notifySuccess } from '../utils/alerts.js';
 import { BackLink } from './Products.jsx';
+import { CourierList, calculatorLink } from './RateCalculator.jsx';
 import { AdminEmpty, NoMatches, Pager, TableToolbar, useServerTable } from './tableTools.jsx';
 import { admin as look, ease, panel } from '../theme.js';
 import { currentStore, siteUrl, storeLabel } from '../site.js';
@@ -287,6 +290,98 @@ const PartLabel = ({ icon, children }) => (
   </Stack>
 );
 
+const placeLine = (place) => [place.pincode, [place.city, place.state].filter(Boolean).join(', ')].filter(Boolean).join(' · ');
+
+// What each courier would charge to send this order, worked out on the server from the order
+// itself: its products' weights, the pickup PIN code (the shop's, or a seller's) and the delivery
+// PIN code. One rate card per parcel. `auto`: work it out as soon as the page opens.
+function OrderRates({ order, auto }) {
+  const money = (minor) => formatMoney(minor, order.currency);
+  const [rates, setRates] = useState(null);
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setRates(await adminService.orderRates(order.id));
+    } catch (err) {
+      setError(err.message);
+    }
+    setBusy(false);
+  }, [order.id]);
+  useEffect(() => { if (auto) load(); }, [auto, load]);
+
+  const parcels = rates ? rates.parcels : [];
+  const priced = parcels.filter((p) => p.card && p.card.serviceable && p.card.couriers.length);
+  const cheapest = priced.length === parcels.length && parcels.length ? priced.reduce((sum, p) => sum + p.card.couriers[0].charge, 0) : null;
+
+  return (
+    <Panel data-order-panel="rates">
+      <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} sx={{ alignItems: { md: 'center' }, justifyContent: 'space-between', mb: rates || error ? 2 : 0 }}>
+        <Box>
+          <Typography variant="h2">Courier rates</Typography>
+          <Typography variant="body2" color="text.secondary">
+            What each courier charges to send this order, from its products' weights and the pickup and delivery PIN codes. Prepaid.
+          </Typography>
+        </Box>
+        <Button variant={rates ? 'text' : 'outlined'} disabled={busy} onClick={load} startIcon={<CalculateOutlinedIcon />} sx={{ flexShrink: 0 }} data-order-rates-load>
+          {busy ? 'Working out…' : rates ? 'Check again' : 'Check courier rates'}
+        </Button>
+      </Stack>
+      {error && <Alert severity="error">{error}</Alert>}
+      {rates && (
+        <Stack spacing={2.5} data-order-rates={parcels.length}>
+          {rates.test && <Alert severity="warning" data-test-mode>Shiprocket test mode: these couriers and rates are made up. Live rates show once the store runs with its Shiprocket login.</Alert>}
+          <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 1 }} data-order-rates-summary>
+            <Chip variant="outlined" label={<>Customer paid for delivery: <b>{rates.charged ? money(rates.charged) : 'Free'}</b></>} />
+            {cheapest !== null && <Chip color="success" variant="outlined" label={<>Cheapest courier{parcels.length > 1 ? 's' : ''} now: <b>{money(cheapest)}</b></>} data-cheapest={cheapest} />}
+            {parcels.length > 1 && <Chip variant="outlined" label={`${parcels.length} parcels: the shop and each seller send their own`} />}
+          </Stack>
+          {parcels.map((parcel) => (
+            <Box key={`${parcel.from.seller_id || 'shop'}`} data-order-rate-parcel={parcel.from.seller_id || 'shop'} sx={{ border: 1, borderColor: 'divider', borderRadius: 2.5, overflow: 'hidden' }}>
+              <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} sx={{ p: 2, bgcolor: 'action.hover', justifyContent: 'space-between', alignItems: { md: 'flex-start' } }}>
+                <Box sx={{ minWidth: 0 }}>
+                  <Typography sx={{ fontWeight: 700 }}>
+                    From {parcel.from.name || 'the shop'}{parcel.from.seller_id ? ' (seller)' : ''}
+                  </Typography>
+                  <Typography variant="body2" color="text.secondary">
+                    {placeLine(parcel.from) || 'No pickup PIN code'} → {placeLine(rates.to)}
+                  </Typography>
+                  <Box component="ul" sx={{ m: 0, mt: 1, pl: 2.25, '& li': { fontSize: '.88rem' } }}>
+                    {parcel.items.map((item) => (
+                      <li key={`${item.name}-${item.unit}`}>
+                        {item.qty} × {item.name}{item.unit ? ` (${item.unit})` : ''}: {formatWeight(item.weight)}
+                        {item.guessed && <Typography component="span" variant="body2" color="warning.main"> (no weight on the product: the store's usual weight is used)</Typography>}
+                      </li>
+                    ))}
+                  </Box>
+                  <Typography variant="body2" sx={{ mt: 1 }}>
+                    Parcel weight <b>{formatWeight(parcel.weight)}</b>
+                    {parcel.card ? <> · charged as <b>{(parcel.card.weight.applicable / 1000).toFixed(2)} kg</b></> : null}
+                    {' '}· value <b>{money(parcel.value)}</b>
+                  </Typography>
+                </Box>
+                {/^\d{6}$/.test(parcel.from.pincode || '') && (
+                  <Button component={RouterLink} to={calculatorLink({ from: parcel.from.pincode, to: rates.to.pincode, grams: parcel.weight, value: parcel.value })}
+                    size="small" variant="outlined" sx={{ flexShrink: 0 }} data-open-calculator>Open in rate calculator</Button>
+                )}
+              </Stack>
+              {parcel.error ? <Alert severity="warning" sx={{ m: 2 }}>{parcel.error}</Alert>
+                : !parcel.card.serviceable ? <Alert severity="error" sx={{ m: 2 }}>No courier delivers from {parcel.from.pincode} to {rates.to.pincode}{parcel.card.message ? `: ${parcel.card.message}` : ''}.</Alert>
+                  : <CourierList card={parcel.card} />}
+            </Box>
+          ))}
+          <Typography variant="body2" color="text.secondary">
+            The weights are the products' weights as they are now. Packing in a bigger box? Open the rate calculator and add the box size: couriers charge for the volumetric weight when it is more.
+          </Typography>
+        </Stack>
+      )}
+    </Panel>
+  );
+}
+
 export function OrderDetail() {
   const { id } = useParams();
   const dispatch = useDispatch();
@@ -427,6 +522,9 @@ export function OrderDetail() {
             )}
           </Panel>
         )}
+
+        {/* Worked out at once while the order waits to be sent; on request after that */}
+        {!cancelled && <OrderRates order={order} auto={paid && order.status === 'processing'} />}
 
         <Panel data-order-panel="customer">
           <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mb: 2 }}>

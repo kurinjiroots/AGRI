@@ -14,9 +14,12 @@ const DEFAULTS = {
   whatsapp: '',
   // Where businesses write for bulk and trade orders (shown beside the contact email)
   sales_email: '',
-  // Printed on invoices
+  // Printed on invoices: the registered business name (empty uses the shop's name), its address,
+  // GSTIN and FSSAI licence number (for food), as the supplier of the store's own products
+  legal_name: '',
   store_address: '',
   gstin: '',
+  fssai: '',
   // Tax: whether it is charged, what it is called, the usual rate in percent, whether listed
   // prices already include it, and the state the store sells from (decides CGST+SGST or IGST)
   tax_enabled: '0',

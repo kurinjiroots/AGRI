@@ -41,6 +41,8 @@ export const verifyOrderPayment = (id) => post(`/admin/orders/${id}/verify`);
 export const createShipment = (id) => post(`/admin/orders/${id}/shipment`);
 export const assignAwb = (id) => post(`/admin/orders/${id}/shipment/awb`);
 export const trackShipment = (id) => get(`/admin/orders/${id}/shipment/track`);
+// What each courier would charge to send the order: one rate card per parcel (place it is sent from)
+export const orderRates = (id) => get(`/admin/orders/${id}/rates`);
 // { ok, message }: is Shiprocket set up and does its login work?
 export const getShippingStatus = () => get('/admin/shipping/status');
 // The pickup addresses saved in the Shiprocket account: [{ name, pincode, city, state, address }]

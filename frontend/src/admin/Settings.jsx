@@ -24,6 +24,7 @@ import * as adminService from '../services/adminService.js';
 import { ErrorAlert, Loading, PageHeader, Panel } from '../components/ui.jsx';
 import { formatWeight } from '../utils/format.js';
 import { currentStore, storeLabel } from '../site.js';
+import PasswordField from '../components/PasswordField.jsx';
 
 // What in each section belongs to the shop being managed, and what both shops share
 // (see PER_STORE in backend/src/models/settingModel.js)
@@ -145,7 +146,7 @@ function StoreSettings({ section }) {
   if (!settings || loading) return <Loading />;
 
   const initial = {
-    store_address: '', gstin: '', store_state: '', tax_label: 'GST',
+    legal_name: '', store_address: '', gstin: '', fssai: '', store_state: '', tax_label: 'GST',
     ...settings,
     tax_enabled: !!settings.tax_enabled,
     tax_inclusive: settings.tax_inclusive === false ? '0' : '1',
@@ -232,11 +233,16 @@ function StoreSettingsForm({ initial, section }) {
         {field('commission_rate', 'Seller commission (%)', "The store's share of what a seller sells, unless the seller has their own rate")}
       </Box>
       <Typography variant="h2" sx={{ mt: 4, mb: 0.5 }}>Invoice details</Typography>
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>Printed at the top of every invoice, together with the store name, phone and email above.</Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+        The store is the seller of its own products, so these are printed as "Sold by" on their invoices, with the phone and email above.
+        Sellers' invoices carry the details given in Admin → Sellers. An invoice keeps the details it was issued with.
+      </Typography>
       <Box sx={formGrid}>
+        {field('legal_name', 'Registered business name', 'As on your GST registration. Empty uses the store name', 'wide')}
         <TextField name="store_address" label="Business address" size="medium" className="wide" multiline minRows={2} value={form.store_address || ''} onChange={update}
           error={!!errors.store_address} helperText={errors.store_address || 'Street, town, state and PIN code'} />
-        {field('gstin', 'GSTIN', 'Leave empty if you do not have one')}
+        {field('gstin', 'GSTIN', 'The 15-character GST number. Leave empty if you are not registered')}
+        {field('fssai', 'FSSAI licence number', 'The 14-digit number, needed on invoices for food')}
       </Box>
         </>
       )}
@@ -351,9 +357,9 @@ function PasswordForm() {
     <Panel component="form" onSubmit={submit}>
       <Message message={message} />
       <Box sx={formGrid}>
-        <TextField name="current" label="Current password" type="password" autoComplete="current-password" required size="medium"
+        <PasswordField name="current" label="Current password" autoComplete="current-password" required size="medium"
           value={current} onChange={(e) => setCurrent(e.target.value)} />
-        <TextField name="next" label="New password" type="password" autoComplete="new-password" required size="medium" helperText="At least 8 characters"
+        <PasswordField name="next" label="New password" autoComplete="new-password" required size="medium" helperText="At least 8 characters"
           value={next} onChange={(e) => setNext(e.target.value)} slotProps={{ htmlInput: { minLength: 8 } }} />
       </Box>
       <Button type="submit" variant="contained" size="large" disabled={busy} sx={{ mt: 3 }}>Change password</Button>

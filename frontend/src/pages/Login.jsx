@@ -15,6 +15,7 @@ import { ErrorAlert, Loading, Panel } from '../components/ui.jsx';
 import { ArchArt, eyebrowSx } from '../components/boutique/parts.jsx';
 import { displayFont } from '../theme.js';
 import { brand } from '../brand.js';
+import PasswordField from '../components/PasswordField.jsx';
 
 // Kurinji Roots' boutique look (brand.js) sets the form beside a picture instead of in a box
 const boutique = brand.style === 'boutique';
@@ -64,7 +65,7 @@ export default function Login({ register = false }) {
         )}
         <TextField name="email" label="Email" type="email" autoComplete="email" required size="medium"
           value={form.email} onChange={update} error={!!errors.email} helperText={errors.email} />
-        <TextField name="password" label="Password" type="password" autoComplete={register ? 'new-password' : 'current-password'} required size="medium"
+        <PasswordField name="password" label="Password" autoComplete={register ? 'new-password' : 'current-password'} required size="medium"
           value={form.password} onChange={update} error={!!errors.password} helperText={errors.password || (register ? 'At least 8 characters' : '')} />
         <Button type="submit" variant="contained" size="large" disabled={busy}>{register ? 'Create account' : 'Sign in'}</Button>
         <Typography variant="body2" sx={{ textAlign: 'center' }}>

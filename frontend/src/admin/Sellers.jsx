@@ -44,7 +44,7 @@ import { brand } from '../brand.js';
 
 const initial = (name) => name.trim().charAt(0).toUpperCase();
 const formGrid = { display: 'grid', gap: 2.25, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, '& .wide': { gridColumn: { sm: '1 / -1' } } };
-const EMPTY = { name: '', contact_name: '', email: '', phone: '', address: '', gstin: '', pickup_pincode: '', pickup_city: '', pickup_state: '', commission_rate: '', password: '', active: true };
+const EMPTY = { name: '', contact_name: '', email: '', phone: '', address: '', gstin: '', fssai: '', pickup_pincode: '', pickup_city: '', pickup_state: '', commission_rate: '', password: '', active: true };
 
 // Add a seller, or change one. `seller` is the one being edited, or null for a new one.
 function SellerDialog({ open, seller, usual, onClose }) {
@@ -104,7 +104,9 @@ function SellerForm({ seller, usual, onClose }) {
             helperText: errors.password || (seller ? 'Leave empty to keep the current password' : 'At least 8 characters. Pass it on to the seller.'),
           })}
           {field('address', 'Business address', { className: 'wide', multiline: true, minRows: 2 })}
-          {field('gstin', 'GSTIN')}
+          {/* Printed as "Sold by" on the invoices of the seller's goods */}
+          {field('gstin', 'GSTIN', { helperText: errors.gstin || 'The 15-character GST number, printed on their invoices' })}
+          {field('fssai', 'FSSAI licence number', { helperText: errors.fssai || '14 digits, for a seller of food', slotProps: { htmlInput: { inputMode: 'numeric', maxLength: 14 } } })}
           {/* Delivery to shoppers is worked out from this PIN code to theirs */}
           {field('pickup_pincode', 'Pickup PIN code', { helperText: errors.pickup_pincode || 'Where couriers collect the parcels', slotProps: { htmlInput: { inputMode: 'numeric', maxLength: 6 } } })}
           {field('pickup_city', 'Pickup town or city')}

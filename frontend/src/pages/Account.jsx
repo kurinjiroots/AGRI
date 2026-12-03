@@ -44,6 +44,7 @@ import { Enter } from '../components/motion.jsx';
 import { EmptyState, ErrorAlert, Loading, Panel, PaymentChip, SectionHead, StatusChip } from '../components/ui.jsx';
 import { displayFont, ease, shadows } from '../theme.js';
 import { brand } from '../brand.js';
+import PasswordField from '../components/PasswordField.jsx';
 
 // The first section is the one shown when the page is opened without ?tab=
 const SECTIONS = [
@@ -314,7 +315,7 @@ function PasswordForm() {
   }
 
   const field = (name, label, autoComplete, hint) => (
-    <TextField name={name} label={label} type="password" autoComplete={autoComplete} required size="medium"
+    <PasswordField name={name} label={label} autoComplete={autoComplete} required size="medium"
       value={form[name]} onChange={update} error={!!errors[name]} helperText={errors[name] || hint} />
   );
 

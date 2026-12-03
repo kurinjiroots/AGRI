@@ -12,13 +12,14 @@ async function publicOrder(order) {
   const { id, order_no, token, customer_name, email, phone, address, city, state, pincode,
     billing_name, billing_phone, billing_address, billing_city, billing_state, billing_pincode,
     notes, subtotal, shipping, total, tax, tax_inclusive, tax_label, currency, status, payment_status, payment_provider, created_at, paid_at, awb, courier, discount = 0, coupon_code = '', parcels = [] } = order;
+  // The store's commission on a line is between the store and the seller
+  const items = (await Order.items(order.id)).map(({ commission, ...line }) => line);
   return { id, order_no, token, customer_name, email, phone, address, city, state, pincode,
     billing_name, billing_phone, billing_address, billing_city, billing_state, billing_pincode,
     notes, subtotal, shipping, total, tax, tax_inclusive, tax_label, currency, status, payment_status, payment_provider, created_at, paid_at, awb, courier, discount, coupon_code,
     // How delivery was worked out: one parcel per place it is sent from
     parcels,
-    // The store's commission on a line is between the store and the seller
-    items: (await Order.items(order.id)).map(({ commission, ...line }) => line), invoice: Order.invoiceOf(order) };
+    items, invoice: await Order.invoiceFor(order, items) };
 }
 
 const PAYMENT_START_FAILED = { error: 'We could not start the card payment. Please try again.' };

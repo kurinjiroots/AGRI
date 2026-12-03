@@ -53,6 +53,7 @@ import * as sellerService from '../services/sellerService.js';
 import { EMPTY, formValues, ProductForm } from './ProductForm.jsx';
 import { BUSINESS_NAME, siteUrl, storeLabel, STORES } from '../site.js';
 import { brand } from '../brand.js';
+import PasswordField from '../components/PasswordField.jsx';
 
 // Links to the two shops, opened in a new tab
 function ShopLinks({ label = 'Visit the shops:' }) {
@@ -115,7 +116,7 @@ function Login() {
         <Stack spacing={2.25}>
           {error && <ErrorAlert sx={{ mb: 0 }}>{error}</ErrorAlert>}
           <TextField name="email" label="Email" type="email" autoComplete="username" required size="medium" value={email} onChange={(e) => setEmail(e.target.value)} />
-          <TextField name="password" label="Password" type="password" autoComplete="current-password" required size="medium" value={password} onChange={(e) => setPassword(e.target.value)} />
+          <PasswordField name="password" label="Password" autoComplete="current-password" required size="medium" value={password} onChange={(e) => setPassword(e.target.value)} />
           <Button type="submit" variant="contained" size="large" disabled={busy} sx={{ py: 1.4 }}>Sign in</Button>
           {/* There is no signing up: the store opens seller accounts */}
           <Typography variant="body2" color="text.secondary" sx={{ textAlign: 'center' }} data-seller-accounts-note>

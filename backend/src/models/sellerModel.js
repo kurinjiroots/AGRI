@@ -87,7 +87,7 @@ async function search(list) {
 async function create(v, passwordHash) {
   const id = await nextId('sellers');
   await S().insertOne({
-    id, name: v.name, contact_name: v.contact_name || '', email: v.email, phone: v.phone || '', address: v.address || '', gstin: v.gstin || '',
+    id, name: v.name, contact_name: v.contact_name || '', email: v.email, phone: v.phone || '', address: v.address || '', gstin: v.gstin || '', fssai: v.fssai || '',
     pickup_pincode: v.pickup_pincode || '', pickup_city: v.pickup_city || '', pickup_state: v.pickup_state || '',
     commission_rate: v.commission_rate ?? null, password_hash: passwordHash, active: 1, approval: v.approval || 'approved', created_at: now(),
     ...(v.house ? { house: 1 } : {}),
@@ -97,7 +97,7 @@ async function create(v, passwordHash) {
 
 async function update(id, v) {
   await S().updateOne({ id }, { $set: {
-    name: v.name, contact_name: v.contact_name, email: v.email, phone: v.phone, address: v.address, gstin: v.gstin, commission_rate: v.commission_rate, active: v.active,
+    name: v.name, contact_name: v.contact_name, email: v.email, phone: v.phone, address: v.address, gstin: v.gstin, fssai: v.fssai, commission_rate: v.commission_rate, active: v.active,
     pickup_pincode: v.pickup_pincode, pickup_city: v.pickup_city, pickup_state: v.pickup_state,
   } });
   return findById(id);

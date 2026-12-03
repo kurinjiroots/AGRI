@@ -308,6 +308,20 @@ async function run() {
   r = await call('admin', 'GET', `/api/admin/orders/${order.id}`, undefined, HILLS);
   check('one order with its lines', r.status === 200 && r.json.items.length === 1 && r.json.items[0].quantity === 2 && r.json.invoice === null);
   check('each order line keeps the SKU and barcode it was sold under', r.json.items[0].sku === 'KR-HON-500' && r.json.items[0].barcode === '8901234500002', JSON.stringify(r.json.items[0]).slice(0, 200));
+
+  // ---- The business details printed on invoices ("Sold by") ----
+  const invoiceSettings = (await call('admin', 'GET', '/api/admin/settings', undefined, HILLS)).json;
+  const sameMoney = { shipping_fee: (invoiceSettings.shipping_fee / 100).toFixed(2), free_shipping_over: (invoiceSettings.free_shipping_over / 100).toFixed(2) };
+  r = await call('admin', 'PUT', '/api/admin/settings', { ...invoiceSettings, ...sameMoney, gstin: '33ABCDE1234F1Z' }, HILLS);
+  check('a GSTIN that is not 15 characters is refused', r.status === 422 && !!r.json.errors.gstin, r.status);
+  r = await call('admin', 'PUT', '/api/admin/settings', { ...invoiceSettings, ...sameMoney, fssai: '1234' }, HILLS);
+  check('an FSSAI number that is not 14 digits is refused', r.status === 422 && !!r.json.errors.fssai, r.status);
+  const LEGAL_NAME = 'Kurinji Roots Agro Private Limited';
+  r = await call('admin', 'PUT', '/api/admin/settings', { ...invoiceSettings, ...sameMoney, legal_name: LEGAL_NAME, store_address: '1 Main Road\nGudalur 643212', gstin: '33abcde1234f1z5', fssai: '1234 5678 9012 34', store_state: 'Tamil Nadu' }, HILLS);
+  const savedInvoiceSettings = (await call('admin', 'GET', '/api/admin/settings', undefined, HILLS)).json;
+  check('the business details for invoices are saved, the GSTIN and FSSAI number tidied', r.status === 200 && savedInvoiceSettings.legal_name === LEGAL_NAME
+    && savedInvoiceSettings.gstin === '33ABCDE1234F1Z5' && savedInvoiceSettings.fssai === '12345678901234', JSON.stringify([r.json, savedInvoiceSettings.gstin, savedInvoiceSettings.fssai]).slice(0, 200));
+  check('saving the invoice details leaves the delivery fee as it was', savedInvoiceSettings.shipping_fee === invoiceSettings.shipping_fee, savedInvoiceSettings.shipping_fee);
   r = await call('admin', 'GET', '/api/admin/shipping/status', undefined, HILLS);
   check('Shiprocket test mode without a login says what to add', r.status === 200 && r.json.test === true && r.json.ok === true && /No Shiprocket API login/.test(r.json.message), JSON.stringify(r.json).slice(0, 160));
   const stockAfterSale = (await call('admin', 'GET', `/api/admin/products/${honeyProduct.id}`, undefined, HILLS)).json.stock;
@@ -316,8 +330,20 @@ async function run() {
   check('a shipment is entered (Shiprocket test mode)', r.status === 200 && !!r.json.shiprocket_shipment_id, `${r.status} ${JSON.stringify(r.json).slice(0, 120)}`);
   r = await call('admin', 'POST', `/api/admin/orders/${order.id}/shipment/awb`, undefined, HILLS);
   check('a courier is booked and the order is shipped, with an invoice', r.status === 200 && r.json.status === 'shipped' && !!r.json.awb && !!r.json.invoice, `${r.status} ${r.json.status}`);
+  const invoice = r.json.invoice;
+  const sheet = invoice && invoice.sheets && invoice.sheets[0];
+  check('the invoice is sold by the store: its registered name, GSTIN, FSSAI number and state', !!sheet && invoice.sheets.length === 1 && sheet.number === invoice.number
+    && sheet.supplier.name === LEGAL_NAME && sheet.supplier.gstin === '33ABCDE1234F1Z5' && sheet.supplier.fssai === '12345678901234' && sheet.supplier.state_code === '33' && sheet.kind === (r.json.tax ? 'tax_invoice' : 'bill_of_supply'),
+  JSON.stringify(sheet && { ...sheet.supplier, kind: sheet.kind }).slice(0, 240));
+  // With tax charged, a shopper in the store's state pays CGST + SGST (the shop here charges none)
+  check('the invoice adds up to the order, its tax split for a shopper in the same state', !!sheet && sheet.total === r.json.total && sheet.tax === r.json.tax && sheet.delivery === r.json.shipping
+    && invoice.place_of_supply.code === '33' && sheet.split === (r.json.tax ? 'cgst_sgst' : 'none') && sheet.cgst + sheet.sgst === sheet.tax && sheet.igst === 0 && sheet.taxes.length === 1,
+  JSON.stringify(sheet && { total: sheet.total, order: r.json.total, tax: sheet.tax, orderTax: r.json.tax, split: sheet.split, cgst: sheet.cgst, sgst: sheet.sgst }));
+  // An issued invoice keeps the details it was issued with
+  r = await call('admin', 'PUT', '/api/admin/settings', { ...savedInvoiceSettings, ...sameMoney, legal_name: 'Renamed Later Ltd' }, HILLS);
   r = await call('hills', 'GET', `/api/orders/${token}`);
   check('the shopper sees the order shipped, with its invoice', r.status === 200 && r.json.status === 'shipped' && !!r.json.invoice && r.json.items.every((l) => l.commission === undefined));
+  check('an issued invoice keeps the business details it was issued with', !!r.json.invoice && r.json.invoice.sheets[0].supplier.name === LEGAL_NAME, r.json.invoice && r.json.invoice.sheets[0].supplier.name);
   r = await call('admin', 'PUT', `/api/admin/orders/${order.id}/status`, { status: 'cancelled' }, HILLS);
   const stockAfterCancel = (await call('admin', 'GET', `/api/admin/products/${honeyProduct.id}`, undefined, HILLS)).json.stock;
   check('cancelling a paid order puts the stock back', r.status === 200 && r.json.status === 'cancelled' && stockAfterCancel === 20, `${r.json.status} stock ${stockAfterCancel}`);
@@ -436,6 +462,11 @@ async function run() {
   check('admin cannot pay a seller more than they are owed', r.status === 422, r.status);
   r = await call('admin', 'GET', `/api/admin/sellers/${seller.id}`);
   check('one seller with their products and payouts', r.status === 200 && r.json.products.length === 1 && Array.isArray(r.json.payouts), r.status);
+  const sellerForm = { ...r.json, password: '' };
+  r = await call('admin', 'PUT', `/api/admin/sellers/${seller.id}`, { ...sellerForm, gstin: '32ABCDE1234F1Z', fssai: '123' });
+  check("a seller's GSTIN and FSSAI number are checked", r.status === 422 && !!r.json.errors.gstin && !!r.json.errors.fssai, JSON.stringify(r.json.errors));
+  r = await call('admin', 'PUT', `/api/admin/sellers/${seller.id}`, { ...sellerForm, gstin: '32 abcde1234f1z5', fssai: '12345678901234' });
+  check("a seller's GSTIN and FSSAI number are saved, for their invoices", r.status === 200 && r.json.gstin === '32ABCDE1234F1Z5' && r.json.fssai === '12345678901234', `${r.status} ${r.json.gstin} ${r.json.fssai}`);
   const shopOwn = (await call(HOUSE, 'GET', '/api/seller/products')).json;
   check("the house account manages the shop's own products, in both shops", Array.isArray(shopOwn) && shopOwn.length > 0 && shopOwn.every((p) => p.seller_id === null)
     && shopOwn.some((p) => p.store === 'hills') && shopOwn.some((p) => p.store === 'agro'), Array.isArray(shopOwn) ? shopOwn.length : JSON.stringify(shopOwn));
@@ -568,6 +599,25 @@ async function run() {
   r = await call('hills', 'POST', `/api/pay/mock/${sizedToken}`);
   check('the order is paid with its discount and sizes', r.json.payment_status === 'paid' && r.json.discount === 2800 && r.json.coupon_code === 'HILLS10'
     && r.json.total === 31200 && r.json.items.some((l) => l.variant_id === large.id && l.unit === '100 g' && l.quantity === 2), `${r.json.total} ${r.json.discount}`);
+
+  // ---- Courier rates for an order, worked out from its products' weights ----
+  const sizedOrderId = r.json.id;
+  check('courier rates for an order that does not exist', (await call('admin', 'GET', '/api/admin/orders/999999/rates', undefined, HILLS)).status === 404);
+  r = await call('admin', 'GET', `/api/admin/orders/${sizedOrderId}/rates`, undefined, HILLS);
+  check("without the shop's pickup PIN code, an order's courier rates say what to add", r.status === 200 && r.json.parcels.length === 1 && /pickup PIN code/.test(r.json.parcels[0].error || ''), JSON.stringify(r.json).slice(0, 200));
+  const beforeRates = (await call('admin', 'GET', '/api/admin/settings', undefined, HILLS)).json;
+  const ratesMoney = { shipping_fee: (beforeRates.shipping_fee / 100).toFixed(2), free_shipping_over: (beforeRates.free_shipping_over / 100).toFixed(2) };
+  await call('admin', 'PUT', '/api/admin/settings', { ...beforeRates, ...ratesMoney, delivery_mode: 'flat', pickup_pincode: '643001', pickup_location: 'Primary', pickup_city: 'Ooty', pickup_state: 'Tamil Nadu', default_weight: '500' }, HILLS);
+  r = await call('admin', 'GET', `/api/admin/orders/${sizedOrderId}/rates`, undefined, HILLS);
+  const rateParcel = r.json.parcels && r.json.parcels[0];
+  check("an order's courier rates weigh its products: 2 × the 100 g size (120 g) and the store's usual 500 g for the size with no weight", r.status === 200 && r.json.test === true && !!rateParcel
+    && rateParcel.weight === 740 && rateParcel.items.some((i) => i.guessed && i.weight === 500) && rateParcel.items.some((i) => !i.guessed && i.weight === 240),
+  JSON.stringify(rateParcel && { weight: rateParcel.weight, items: rateParcel.items, error: rateParcel.error }));
+  check("…from the shop's pickup PIN code to the order's, for what the goods cost, with every courier", !!rateParcel && !!rateParcel.card && rateParcel.from.pincode === '643001' && /^\d{6}$/.test(r.json.to.pincode)
+    && rateParcel.value === 28000 - 2800 && rateParcel.card.weight.applicable === 1000 && rateParcel.card.couriers.length === 3 && r.json.charged === 6000,
+  JSON.stringify(rateParcel && rateParcel.card && { value: rateParcel.value, applicable: rateParcel.card.weight.applicable, couriers: rateParcel.card.couriers.length, charged: r.json.charged }));
+  await call('admin', 'PUT', '/api/admin/settings', { ...beforeRates, ...ratesMoney }, HILLS);
+  check('the shop\'s pickup address is put back as it was', (await call('admin', 'GET', '/api/admin/settings', undefined, HILLS)).json.pickup_pincode === beforeRates.pickup_pincode);
   r = await call('admin', 'GET', `/api/admin/products/${sized.id}`, undefined, HILLS);
   const sizesAfter = Object.fromEntries((r.json.variants || []).map((s) => [s.label, s.stock]));
   check('paying takes each size\'s stock', sizesAfter['100 g'] === 1 && sizesAfter['50 g'] === 4 && r.json.stock === 5, JSON.stringify(sizesAfter));
@@ -695,6 +745,38 @@ async function run() {
   await checkLiveStart();
   await checkAgroRefresh();
   await checkHillsCleared();
+  await checkFreshStart();
+  checkInvoiceSheets();
+}
+
+// An order with goods from the store (in Tamil Nadu) and from a seller in Kerala, to a shopper in
+// Tamil Nadu: two invoices, the store's with CGST + SGST and the delivery charge, the seller's with
+// IGST. A discount lowers the taxable value. Together they come to the order's total.
+function checkInvoiceSheets() {
+  const { build, stateCode, isGstin } = require('../src/services/invoiceService');
+  check('GST state codes are found from the state name', stateCode('Tamil Nadu ') === '33' && stateCode('kerala') === '32' && stateCode('Pondicherry') === '34' && stateCode('Nowhere') === '');
+  check('a GSTIN is checked for its shape', isGstin('33ABCDE1234F1Z5') && !isGstin('33ABCDE1234F1Z') && !isGstin('33abcde1234f1z5'));
+  const order = { state: 'Tamil Nadu', tax: 6000, tax_inclusive: 1, tax_label: 'GST', shipping: 6000, total: 107000 };
+  const items = [
+    { seller_id: 7, name: 'Cardamom', hsn: '0908', price: 20000, quantity: 1, discount: 0, tax_rate: 12, tax: 2143 },
+    { seller_id: null, name: 'Honey', hsn: '0409', price: 45000, quantity: 2, discount: 9000, tax_rate: 5, tax: 3857 },
+  ];
+  const suppliers = [
+    { seller_id: null, name: 'Store Ltd', gstin: '33ABCDE1234F1Z5', state: 'Tamil Nadu' },
+    { seller_id: 7, name: 'Hill Spices', gstin: '', state: 'Kerala' },
+  ];
+  const [store, seller] = build(order, items, suppliers, { number: 'INV-2026-00001' });
+  check('the store\'s invoice comes first, with CGST + SGST, the delivery charge and the discount taken off the taxable value', store.number === 'INV-2026-00001' && store.supplier.name === 'Store Ltd'
+    && store.kind === 'tax_invoice' && store.split === 'cgst_sgst' && store.cgst === 1928 && store.sgst === 1929 && store.igst === 0
+    && store.discount === 9000 && store.taxable === 77143 && store.delivery === 6000 && store.total === 87000, JSON.stringify({ ...store, lines: undefined, supplier: undefined }));
+  check("the seller's invoice is numbered after it, with IGST from another state", seller.number === 'INV-2026-00001-2' && seller.supplier.name === 'Hill Spices' && seller.kind === 'invoice'
+    && seller.split === 'igst' && seller.igst === 2143 && seller.cgst === 0 && seller.taxable === 17857 && seller.delivery === 0 && seller.total === 20000, JSON.stringify({ ...seller, lines: undefined, supplier: undefined }));
+  check('the invoices together come to the order total', store.total + seller.total === order.total);
+  const [untaxed] = build({ ...order, tax: 0, shipping: 0 }, [{ ...items[1], tax: 0 }], suppliers, { number: 'INV-2026-00002' });
+  check('an order without tax from a registered store is a bill of supply', untaxed.kind === 'bill_of_supply' && untaxed.split === 'none' && untaxed.tax === 0 && untaxed.total === 81000, `${untaxed.kind} ${untaxed.split} ${untaxed.total}`);
+  // A taxed order where only the seller's goods carry tax: the store's own sheet is still a bill of supply
+  const [storeUntaxed, sellerTaxed] = build(order, [items[0], { ...items[1], tax: 0 }], suppliers, { number: 'INV-2026-00003' });
+  check("each supplier's own goods decide between a tax invoice and a bill of supply", storeUntaxed.kind === 'bill_of_supply' && storeUntaxed.split === 'none' && sellerTaxed.split === 'igst', `${storeUntaxed.kind} ${storeUntaxed.split} ${sellerTaxed.split}`);
 }
 
 // The live Kurinji Roots shop, given the sample range when it opened. On the next start every product
@@ -739,6 +821,91 @@ async function checkHillsCleared() {
       && (await col('products').findOne({ id: ordered })).active === 1 && (await col('banners').countDocuments({ store: 'hills' })) === 2);
   } finally {
     process.env.NODE_ENV = saved;
+    await close();
+  }
+}
+
+// The fresh start before opening (freshStart.js), on a live store that was tried out: every product
+// (with its photos), order, customer, review, support request, seller and admin goes from both shops,
+// with Kurinji Roots' categories; settings, banners, discount codes and Agro's categories stay. One
+// admin (admin@kurinjiroots.com) and the house seller login (sales@kurinjiroots.com) are made with
+// the .env admin's password; the .env admin is not made again. Starting again changes nothing.
+async function checkFreshStart() {
+  const bcrypt = require('bcryptjs');
+  const { connect, close, col, nextId, UPLOAD_DIR } = require('../src/config/db');
+  const saved = { NODE_ENV: process.env.NODE_ENV, ADMIN_EMAIL: process.env.ADMIN_EMAIL, ADMIN_PASSWORD: process.env.ADMIN_PASSWORD };
+  Object.assign(process.env, { NODE_ENV: 'production', ADMIN_EMAIL: 'owner@example.test', ADMIN_PASSWORD: 'owner-password-from-env' });
+  try {
+    await connect(mongo.getUri('fresh-start'));
+    const bootstrap = require('../src/config/bootstrap');
+    // A store that has been running: every other start-up step already done
+    for (const key of ['hills_seeded', 'hills_photos_added', 'hills_banners_ready', 'banners_ready', 'seeded', 'agro_sample_refreshed', 'hills_products_cleared', 'hills_banner_design',
+      'hills_named_kurinji', 'agro_named_kurinji']) await col('settings').insertOne({ _id: key, value: '1' });
+    await col('settings').insertOne({ _id: 'hills:store_name', value: 'Kurinji Roots' });
+    // The owner changed the admin password in the panel, so it is no longer the one in .env
+    await col('admins').insertOne({ id: await nextId('admins'), email: 'owner@example.test', password_hash: bcrypt.hashSync('owner-current-password', 4), created_at: '2026-11-20 10:00:00' });
+    await col('admins').insertOne({ id: await nextId('admins'), email: 'helper@example.test', password_hash: bcrypt.hashSync('helper-password', 4), created_at: '2026-11-21 10:00:00' });
+    const photo = 'e2e-fresh-start.jpg';
+    fs.writeFileSync(path.join(UPLOAD_DIR, photo), 'not really a photo');
+    for (const [store, name, images] of [['hills', 'Old Tea', [photo]], ['agro', 'Old Seeds', []]]) {
+      const id = await nextId('products');
+      await col('products').insertOne({ id, store, name, slug: `old-${id}`, price: 10000, stock: 5, active: 1, approval: 'approved', seller_id: null, images, image: images[0] || null, created_at: '2026-11-30 10:00:00' });
+    }
+    for (let i = 0; i < 14; i++) await nextId('orders');
+    await col('orders').insertOne({ id: 14, store: 'hills', items: [{ id: await nextId('order_items'), name: 'Old Tea', price: 10000, quantity: 1 }], created_at: '2026-12-01 08:00:00' });
+    const customerId = await nextId('customers');
+    await col('customers').insertOne({ id: customerId, email: 'shopper@example.test', name: 'Shopper' });
+    await col('addresses').insertOne({ id: await nextId('addresses'), customer_id: customerId, name: 'Shopper' });
+    await col('reviews').insertOne({ id: await nextId('reviews'), product_id: 1, customer_id: customerId, rating: 5 });
+    await col('support_tickets').insertOne({ id: await nextId('support_tickets'), customer_id: customerId, subject: 'Hello' });
+    await col('sellers').insertOne({ id: await nextId('sellers'), name: 'Kurinji Roots', email: 'owner@example.test', house: 1, approval: 'approved', active: 1 });
+    await col('sellers').insertOne({ id: await nextId('sellers'), name: 'Test Seller', email: 'test.seller@example.com', house: 0, approval: 'approved', active: 1 });
+    await col('seller_payouts').insertOne({ id: await nextId('seller_payouts'), seller_id: 2, amount: 100 });
+    await col('coupons').insertOne({ id: await nextId('coupons'), code: 'WELCOME10', used: 3 });
+    await col('categories').insertMany([{ id: await nextId('categories'), name: 'Honey', slug: 'honey', store: 'hills' }, { id: await nextId('categories'), name: 'Seeds', slug: 'seeds', store: 'agro' }]);
+    await col('banners').insertOne({ id: await nextId('banners'), store: 'hills', sort: 0, active: 1, image: '', title: 'Kurinji Roots' });
+
+    await bootstrap();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const count = (name, filter = {}) => col(name).countDocuments(filter);
+    const left = {};
+    for (const name of ['products', 'orders', 'customers', 'addresses', 'reviews', 'support_tickets', 'seller_payouts']) left[name] = await count(name);
+    check('the fresh start deletes every product, order, customer, address, review, support request and payout, in both shops', Object.values(left).every((n) => n === 0), JSON.stringify(left));
+    check('...the products\' photos too', !fs.existsSync(path.join(UPLOAD_DIR, photo)));
+    check('...and every category, in both shops, and every discount code, while the banners and the settings stay', (await count('categories')) === 0 && (await count('coupons')) === 0
+      && (await count('banners')) === 1 && (await col('settings').findOne({ _id: 'hills:store_name' })).value === 'Kurinji Roots');
+    const admins = await col('admins').find({}).toArray();
+    check('one admin is left, admin@kurinjiroots.com, with the password the .env admin had', admins.length === 1 && admins[0].email === 'admin@kurinjiroots.com'
+      && bcrypt.compareSync('owner-current-password', admins[0].password_hash) && admins[0].id > 2, JSON.stringify(admins.map((a) => [a.id, a.email])));
+    const sellers = await col('sellers').find({}).toArray();
+    check('one seller is left: the shop\'s own login to the seller panel, sales@kurinjiroots.com, with the same password', sellers.length === 1 && sellers[0].email === 'sales@kurinjiroots.com'
+      && !!sellers[0].house && bcrypt.compareSync('owner-current-password', sellers[0].password_hash) && sellers[0].id > 2, JSON.stringify(sellers.map((s) => [s.id, s.email, s.house])));
+    check('order numbers (and so invoice numbers) start again from 1; customer numbers carry on', (await nextId('orders')) === 1 && (await nextId('customers')) === customerId + 1);
+    await col('products').insertOne({ id: await nextId('products'), store: 'hills', name: 'New Tea', slug: 'new-tea', price: 28000, stock: 50, active: 1, approval: 'approved', seller_id: null, images: [], created_at: '2026-12-05 10:00:00' });
+    await bootstrap();
+    check('starting again deletes nothing and does not bring the .env admin back', (await count('products')) === 1 && (await count('admins')) === 1 && (await count('sellers')) === 1);
+    await close();
+
+    // A computer the store is developed on (not production), already marked by the earlier live-only
+    // plan (`fresh_start_done`) and whose .env already names admin@kurinjiroots.com, is cleared too
+    process.env.NODE_ENV = 'development';
+    process.env.ADMIN_EMAIL = 'admin@kurinjiroots.com';
+    await connect(mongo.getUri('fresh-start-dev'));
+    for (const key of ['hills_seeded', 'hills_photos_added', 'hills_banners_ready', 'banners_ready', 'seeded', 'agro_sample_refreshed', 'hills_products_cleared', 'hills_banner_design',
+      'hills_named_kurinji', 'agro_named_kurinji', 'fresh_start_done']) await col('settings').insertOne({ _id: key, value: '1' });
+    await col('admins').insertOne({ id: await nextId('admins'), email: 'admin@kurinjiroots.com', password_hash: bcrypt.hashSync('local-password', 4), created_at: '2026-12-03 10:00:00' });
+    await col('products').insertOne({ id: await nextId('products'), store: 'agro', name: 'Local Seeds', slug: 'local-seeds', price: 5000, stock: 5, active: 1, approval: 'approved', seller_id: null, images: [], created_at: '2026-12-01 10:00:00' });
+    await col('categories').insertOne({ id: await nextId('categories'), name: 'Seeds', slug: 'seeds', store: 'agro' });
+    await col('coupons').insertOne({ id: await nextId('coupons'), code: 'LOCAL5', used: 0 });
+    await col('banners').insertOne({ id: await nextId('banners'), store: 'agro', sort: 0, active: 1, image: '', title: 'Kurinji Roots Agro' });
+    await bootstrap();
+    const localAdmins = await col('admins').find({}).toArray();
+    check('a development copy is cleared the same way, keeping its banner and its admin\'s password', (await count('products')) === 0 && (await count('categories')) === 0 && (await count('coupons')) === 0
+      && (await count('banners')) === 1 && localAdmins.length === 1 && bcrypt.compareSync('local-password', localAdmins[0].password_hash)
+      && (await col('sellers').findOne({ house: 1 }))?.email === 'sales@kurinjiroots.com' && !(await col('settings').findOne({ _id: 'admin_replaced' })));
+  } finally {
+    Object.assign(process.env, saved);
+    for (const [key, value] of Object.entries(saved)) if (value === undefined) delete process.env[key];
     await close();
   }
 }

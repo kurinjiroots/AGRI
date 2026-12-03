@@ -6,6 +6,7 @@ const Product = require('../../models/productModel');
 const Setting = require('../../models/settingModel');
 const { text, toMinor, EMAIL } = require('../../utils/helpers');
 const { readList } = require('../../utils/listQuery');
+const { isGstin, isFssai } = require('../../services/invoiceService');
 
 // Reads the seller form. `existing` is the seller being edited, if any.
 async function readSeller(body, existing) {
@@ -17,7 +18,9 @@ async function readSeller(body, existing) {
     email: text(body.email, 160).toLowerCase(),
     phone: text(body.phone, 40),
     address: text(body.address, 300),
-    gstin: text(body.gstin, 20).toUpperCase(),
+    gstin: text(body.gstin, 20).toUpperCase().replace(/\s+/g, ''),
+    // FSSAI licence number, for a seller of food (printed on their invoices)
+    fssai: String(body.fssai ?? '').replace(/\D/g, '').slice(0, 14),
     // Empty means "the store's usual commission"
     commission_rate: typedRate === '' ? null : Number(typedRate),
     active: body.active === false || body.active === '0' ? 0 : 1,
@@ -27,6 +30,10 @@ async function readSeller(body, existing) {
   Object.assign(values, pickup.values);
   Object.assign(errors, pickup.errors);
   if (values.name.length < 2) errors.name = 'Enter the business name';
+  if (values.gstin && !isGstin(values.gstin)) errors.gstin = 'A GSTIN has 15 characters, like 33ABCDE1234F1Z5';
+  if (values.fssai && !isFssai(values.fssai)) errors.fssai = 'An FSSAI licence number has 14 digits';
+  // Left out of the request (an older form): the saved FSSAI number stays
+  if (body.fssai === undefined) values.fssai = existing ? existing.fssai || '' : '';
   if (!EMAIL.test(values.email)) errors.email = 'Enter a valid email address';
   else {
     const taken = await Seller.findByEmail(values.email);

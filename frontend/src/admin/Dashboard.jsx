@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { useSelector } from 'react-redux';
 import { Link as RouterLink } from 'react-router';
 import Alert from '@mui/material/Alert';
-import Avatar from '@mui/material/Avatar';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
@@ -19,16 +18,14 @@ import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import DateRangeOutlinedIcon from '@mui/icons-material/DateRangeOutlined';
 import PaymentsOutlinedIcon from '@mui/icons-material/PaymentsOutlined';
 import PeopleAltOutlinedIcon from '@mui/icons-material/PeopleAltOutlined';
-import PercentOutlinedIcon from '@mui/icons-material/PercentOutlined';
 import ReceiptLongOutlinedIcon from '@mui/icons-material/ReceiptLongOutlined';
-import SavingsOutlinedIcon from '@mui/icons-material/SavingsOutlined';
 import ShoppingBagOutlinedIcon from '@mui/icons-material/ShoppingBagOutlined';
 import TaskAltOutlinedIcon from '@mui/icons-material/TaskAltOutlined';
 import { useLoad } from '../hooks.js';
 import { fetchDashboard } from '../slices/adminDashboardSlice.js';
 import * as adminService from '../services/adminService.js';
 import { ErrorAlert, Loading } from '../components/ui.jsx';
-import { admin as look, ease, panel } from '../theme.js';
+import { admin as look, panel } from '../theme.js';
 import { formatMoney, STATUS_LABELS } from '../utils/format.js';
 import { AreaChart, Donut, Sparkline } from './charts.jsx';
 import { OrderTable } from './Orders.jsx';
@@ -126,27 +123,8 @@ const PERIODS = [
 ];
 const PERIOD_KEY = 'adminDashboardPeriod';
 
-// A list of named amounts, each with a bar showing its share of `max`
-function Bars({ rows, max, money, ...props }) {
-  return (
-    <Stack spacing={1.5} {...props}>
-      {rows.map((row, i) => (
-        <Box key={row.label}>
-          <Stack direction="row" spacing={1} sx={{ justifyContent: 'space-between', alignItems: 'baseline', mb: 0.5 }}>
-            <Typography noWrap sx={{ fontWeight: 500, minWidth: 0 }}>{row.rank && <Box component="span" sx={{ color: 'text.secondary', mr: 1 }}>{i + 1}.</Box>}{row.label}</Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>{row.note ? `${row.note} · ` : ''}<Box component="span" sx={{ color: 'text.primary', fontWeight: 600 }}>{money(row.value)}</Box></Typography>
-          </Stack>
-          <Box sx={{ height: 6, borderRadius: 99, bgcolor: '#eef1f6', overflow: 'hidden' }}>
-            <Box sx={{ height: '100%', width: `${max ? (row.share ?? row.value) / max * 100 : 0}%`, borderRadius: 99, bgcolor: row.color, transition: `width .5s ${ease}` }} />
-          </Box>
-        </Box>
-      ))}
-    </Stack>
-  );
-}
-
-const Empty = ({ children }) => <Typography color="text.secondary" sx={{ py: 1 }}>{children}</Typography>;
-
+// The admin's home page, kept to what is looked at every day (asked for on 3 Dec 2026): the sales
+// period's four figures, the sales graph and orders by status, the latest orders and what is waiting.
 export default function Dashboard() {
   const storeName = useSelector((state) => state.store.settings.store_name);
   // What is true right now, whatever period is chosen: what is waiting, stock, recent orders
@@ -191,18 +169,6 @@ export default function Dashboard() {
   ].filter((item) => item.count > 0);
   // Jobs to do, plus products to restock
   const waiting = todo.length + data.lowStock.length;
-  // One colour for every bar: the length is what tells them apart
-  const bar = brand.primary.main;
-  const moneyRows = [
-    { label: "The store's own products", value: sales.money.ownSales },
-    { label: "Sellers' products", value: sales.money.sellerSales },
-    { label: 'Delivery charges', value: sales.money.delivery },
-    { label: 'Tax added on top', value: sales.money.taxAdded },
-  ].filter((row) => row.value > 0).map((row) => ({ ...row, color: bar }));
-  const categoryRows = sales.salesByCategory.map((c) => ({ label: c.name, value: c.revenue, note: `${c.quantity} sold`, color: bar }));
-  const productRows = sales.topProducts.map((p) => ({ label: p.name, value: p.revenue, share: p.quantity, note: `${p.quantity} sold`, color: bar, rank: true }));
-  // The sellers' figures only matter once there are sellers
-  const hasSellers = data.sellers > 0 || sales.money.sellerSales > 0;
   const trend = (now, before) => (sales.before ? <Trend now={now} before={before} than={than} /> : <Typography variant="caption" color="text.secondary">Since the store opened</Typography>);
   // Everything that follows the period fades while another period is being fetched
   const live = { transition: 'opacity .2s', opacity: switching ? 0.5 : 1 };
@@ -250,9 +216,8 @@ export default function Dashboard() {
         </Typography>
       </Paper>
 
-      {/* The period's figures. "Waiting to ship" is under Needs your attention and today's sales
-          are the Today period, so neither repeats here; the sellers' figures join once there are sellers. */}
-      <Box sx={{ ...statGrid, ...live, ...(hasSellers && { gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(3, minmax(0, 1fr))' } }) }} data-dashboard-row="period">
+      {/* The period's four figures. "Waiting to ship" is under Needs your attention and today's sales are the Today period, so neither repeats here. */}
+      <Box sx={{ ...statGrid, ...live }} data-dashboard-row="period">
         <StatCard icon={<PaymentsOutlinedIcon />} label="Revenue" value={money(sales.revenue)} spark={spark.map((d) => d.revenue)}>
           {trend(sales.revenue, sales.before?.revenue)}
         </StatCard>
@@ -265,20 +230,11 @@ export default function Dashboard() {
         <StatCard icon={<PeopleAltOutlinedIcon />} label={period === 'all' ? 'Customers' : 'New customers'} value={sales.newCustomers} to="/customers">
           <Typography variant="caption" color="text.secondary">{data.customers} registered in all</Typography>
         </StatCard>
-        {hasSellers && (
-          <StatCard icon={<PercentOutlinedIcon />} label="Commission earned" value={money(sales.money.commission)} to="/sellers">
-            <Typography variant="caption" color="text.secondary">On {money(sales.money.sellerSales)} sold by {data.sellers} seller{data.sellers === 1 ? '' : 's'}</Typography>
-          </StatCard>
-        )}
-        {hasSellers && (
-          <StatCard icon={<SavingsOutlinedIcon />} label="Owed to sellers now" value={money(data.money.owedToSellers)} to="/sellers">
-            <Typography variant="caption" color="text.secondary">{data.money.pendingToSellers > 0 ? `${money(data.money.pendingToSellers)} more once delivered` : `${money(data.money.paidToSellers)} paid out so far`}</Typography>
-          </StatCard>
-        )}
       </Box>
 
-      <Box sx={{ ...twoToOne, alignItems: 'stretch' }}>
-        <Card title={`Sales, last ${sales.chartDays} days`} subtitle={`${money(sales.series.reduce((sum, d) => sum + d.revenue, 0))} from ${sales.series.reduce((sum, d) => sum + d.orders, 0)} orders, a point per day`} sx={live}
+      {/* The period's sales by day, and its orders by where they are now */}
+      <Box sx={{ ...twoToOne, alignItems: 'stretch' }} data-dashboard-row="charts">
+        <Card title={`Sales, last ${sales.chartDays} days`} subtitle={`${money(sales.series.reduce((sum, d) => sum + d.revenue, 0))} from ${sales.series.reduce((sum, d) => sum + d.orders, 0)} orders, a point per day`} sx={live} data-card="sales-chart"
           action={(
             <ToggleButtonGroup size="small" exclusive value={metric} onChange={(event, next) => next && setMetric(next)} aria-label="What the chart shows">
               <ToggleButton value="revenue" sx={{ px: 1.5, textTransform: 'none' }}>Revenue</ToggleButton>
@@ -290,33 +246,23 @@ export default function Dashboard() {
             axisFormat={metric === 'revenue' ? (n) => compactMoney(n, data.currency) : (n) => (Number.isInteger(n) ? String(n) : '')} />
         </Card>
 
-        <Card title="Orders by status" subtitle={`${placed} order${placed === 1 ? '' : 's'} placed ${inWords}`} sx={live}>
-          {placed ? <Donut segments={statuses} centerLabel="orders" /> : <Empty>No orders were placed {inWords}.</Empty>}
+        <Card title="Orders by status" subtitle={`${placed} order${placed === 1 ? '' : 's'} placed ${inWords}`} sx={live} data-card="status-chart">
+          {placed ? <Donut segments={statuses} centerLabel="orders" /> : <Typography color="text.secondary" sx={{ py: 1 }}>No orders were placed {inWords}.</Typography>}
         </Card>
       </Box>
 
-      {/* The cards in rows of their own, then the recent orders across the whole width */}
-      <Box sx={{ display: 'grid', gap: 2.5, gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(3, minmax(0, 1fr))' }, alignItems: 'stretch' }} data-dashboard-row="detail">
-        <Card sx={live} title="Where the money comes from" subtitle={`Paid orders ${inWords}`} data-card="money">
-          {moneyRows.length === 0 ? <Empty>No sales {inWords}.</Empty> : (
-            <>
-              <Bars rows={moneyRows} max={sales.money.total} money={money} data-money-split />
-              <Stack direction="row" sx={{ justifyContent: 'space-between', pt: 1.5, mt: 1.5, borderTop: 1, borderColor: 'divider', fontWeight: 700 }}>
-                <span>Total received</span><span>{money(sales.money.total)}</span>
-              </Stack>
-              {sales.money.sellerSales > 0 && (
-                <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-                  Of the sellers' {money(sales.money.sellerSales)}, the store keeps {money(sales.money.commission)} as commission.
-                </Typography>
-              )}
-            </>
-          )}
-        </Card>
-        <Card sx={live} title="Sales by category" subtitle="Main categories, by value sold" data-card="categories">
-          {categoryRows.length === 0 ? <Empty>Nothing sold {inWords}.</Empty> : <Bars rows={categoryRows} max={categoryRows[0].value} money={money} data-category-sales />}
-        </Card>
-        {/* Everything waiting for the admin in one place: the jobs to do, then the products to restock */}
-        <Card title="Needs your attention" data-card="todo"
+      {/* The latest orders, and beside them everything waiting for the admin */}
+      <Box sx={{ ...twoToOne, alignItems: 'start' }} data-dashboard-row="today">
+        <Box sx={{ minWidth: 0 }} data-dashboard-row="recent">
+          <Stack direction="row" sx={{ alignItems: 'baseline', justifyContent: 'space-between', mb: 1.5 }}>
+            <Typography variant="h2">Recent orders</Typography>
+            <Link component={RouterLink} to="/orders" sx={{ fontWeight: 600 }}>All orders</Link>
+          </Stack>
+          {data.recentOrders.length ? <OrderTable compact orders={recent.visible} footer={<Pager {...recent.pager} />} /> : <Paper sx={{ ...panel, p: 3 }}><Typography color="text.secondary">No paid orders yet.</Typography></Paper>}
+        </Box>
+
+        {/* The jobs to do, then the products to restock. On a phone, where the two stack, this comes first. */}
+        <Card title="Needs your attention" data-card="todo" sx={{ order: { xs: -1, lg: 0 } }}
           subtitle={waiting ? `${waiting} thing${waiting === 1 ? '' : 's'} to look at` : 'Nothing is waiting'}>
           {waiting === 0 && (
             <Stack direction="row" spacing={1.25} sx={{ alignItems: 'center', color: 'success.main' }}>
@@ -355,37 +301,6 @@ export default function Dashboard() {
             </Box>
           )}
         </Card>
-      </Box>
-
-      <Box sx={{ display: 'grid', gap: 2.5, gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'repeat(2, minmax(0, 1fr))' }, alignItems: 'stretch' }} data-dashboard-row="ranked">
-        <Card title="Best sellers" subtitle={`By items sold ${inWords}`} sx={live} data-card="products">
-          {productRows.length === 0 ? <Empty>Nothing sold {inWords}.</Empty> : <Bars rows={productRows} max={Math.max(...sales.topProducts.map((p) => p.quantity), 1)} money={money} />}
-        </Card>
-
-        <Card title="Top customers" subtitle={`By what they spent ${inWords}`} sx={live} action={<Link component={RouterLink} to="/customers" sx={{ fontWeight: 600 }}>Customers</Link>} data-card="customers">
-          {sales.topCustomers.length === 0 ? <Empty>No paid orders {inWords}.</Empty> : (
-            <Stack divider={<Box sx={{ borderTop: 1, borderColor: 'divider' }} />} spacing={1.25} data-top-customers>
-              {sales.topCustomers.map((c) => (
-                <Stack key={c.id} direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
-                  <Avatar sx={{ width: 36, height: 36, bgcolor: 'primary.main', fontSize: '1rem' }}>{c.name.trim().charAt(0).toUpperCase()}</Avatar>
-                  <Box sx={{ flex: 1, minWidth: 0 }}>
-                    <Link component={RouterLink} to={`/customers/${c.id}`} underline="hover" sx={{ fontWeight: 500, display: 'block' }} noWrap>{c.name}</Link>
-                    <Typography variant="caption" color="text.secondary">{c.orders} order{c.orders === 1 ? '' : 's'}</Typography>
-                  </Box>
-                  <Typography sx={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{money(c.spent)}</Typography>
-                </Stack>
-              ))}
-            </Stack>
-          )}
-        </Card>
-      </Box>
-
-      <Box sx={{ minWidth: 0 }} data-dashboard-row="recent">
-        <Stack direction="row" sx={{ alignItems: 'baseline', justifyContent: 'space-between', mb: 1.5 }}>
-          <Typography variant="h2">Recent orders</Typography>
-          <Link component={RouterLink} to="/orders" sx={{ fontWeight: 600 }}>All orders</Link>
-        </Stack>
-        {data.recentOrders.length ? <OrderTable compact orders={recent.visible} footer={<Pager {...recent.pager} />} /> : <Paper sx={{ ...panel, p: 3 }}><Typography color="text.secondary">No paid orders yet.</Typography></Paper>}
       </Box>
     </Stack>
   );

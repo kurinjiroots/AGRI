@@ -59,6 +59,7 @@ import Reviews from './Reviews.jsx';
 import Settings, { ChangePassword } from './Settings.jsx';
 import RateCalculator from './RateCalculator.jsx';
 import { brand } from '../brand.js';
+import PasswordField from '../components/PasswordField.jsx';
 
 const WIDE = 264;
 const NARROW = 78;
@@ -175,7 +176,7 @@ function Login() {
           <Stack spacing={2}>
             {error && <ErrorAlert sx={{ mb: 0 }}>{error}</ErrorAlert>}
             <TextField name="email" label="Email" type="email" autoComplete="username" required size="medium" value={email} onChange={(e) => setEmail(e.target.value)} />
-            <TextField name="password" label="Password" type="password" autoComplete="current-password" required size="medium" value={password} onChange={(e) => setPassword(e.target.value)} />
+            <PasswordField name="password" label="Password" autoComplete="current-password" required size="medium" value={password} onChange={(e) => setPassword(e.target.value)} />
             <Button type="submit" variant="contained" size="large" disabled={busy} sx={{ py: 1.2 }}>Sign in</Button>
           </Stack>
         </Box>
@@ -350,7 +351,8 @@ function Shell() {
               <Route path="settings/delivery" element={<Settings section="delivery" />} />
               <Route path="settings/password" element={<ChangePassword />} />
               <Route path="rate-calculator" element={<RateCalculator />} />
-              <Route path="*" element={<Typography>Page not found. <Link component={RouterLink} to="/">Back to dashboard</Link></Typography>} />
+              {/* Any other address (one typed by hand, or /login or /register signed in from) opens the dashboard, as in the seller panel */}
+              <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </Enter>
         </Box>
