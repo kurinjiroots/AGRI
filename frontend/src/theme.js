@@ -118,7 +118,7 @@ export const admin = {
   line: '#e5e9f0',
   canvas: '#f3f5f9',
   soft: '#f8fafc',
-  shadow: '0 1px 2px rgba(15,23,42,.05), 0 6px 20px rgba(15,23,42,.05)',
+  shadow: '0 1px 2px rgba(15,23,42,.04)',
   shadowLifted: '0 4px 10px rgba(15,23,42,.06), 0 18px 40px rgba(15,23,42,.12)',
 };
 
@@ -132,6 +132,10 @@ export const adminTheme = createTheme(theme, {
     h1: { fontSize: '1.55rem', letterSpacing: '-.02em' },
     h2: { fontSize: '1.12rem', letterSpacing: '-.01em' },
     h3: { fontSize: '1rem' },
+  },
+  components: {
+    // Delete and remove icons stay grey until pointed at, so lists aren't a column of red
+    MuiIconButton: { styleOverrides: { colorError: { color: admin.muted, '&:hover': { color: '#d32f2f', backgroundColor: 'rgba(211,47,47,.06)' } } } },
   },
 });
 

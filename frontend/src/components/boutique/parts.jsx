@@ -4,7 +4,7 @@ import Box from '@mui/material/Box';
 import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
-import BrandIcon from '../BrandIcon.jsx';
+import { LogoLine } from '../Logo.jsx';
 import Logo from '../Logo.jsx';
 import { categoryIcon } from '../CategoryGrid.jsx';
 import { Reveal } from '../motion.jsx';
@@ -27,7 +27,7 @@ export function ArchArt({ image, children, sx }) {
           <>
             <Box aria-hidden sx={{ position: 'absolute', width: '70%', aspectRatio: '1', left: '15%', top: '12%', borderRadius: '50%', background: `radial-gradient(circle, rgba(${brand.rgb.glow},.55), transparent 65%)` }} />
             <HillRanges colour="#fff" strength={1.3} sx={{ height: '62%' }} />
-            <BrandIcon aria-hidden sx={{ position: 'absolute', left: '50%', top: '27%', ml: '-30px', fontSize: 60, color: '#fff', opacity: 0.85, animation: 'float 8s ease-in-out infinite' }} />
+            <LogoLine size={72} sx={{ position: 'absolute', left: '50%', top: '24%', ml: '-30px', color: '#fff', opacity: 0.85, animation: 'float 8s ease-in-out infinite' }} />
           </>
         )}
         {children}
@@ -131,7 +131,7 @@ export function Seal({ text = 'Grown in the hills • Picked by hand • ', size
           <textPath href="#seal-path">{text.toUpperCase()}</textPath>
         </text>
       </Box>
-      <BrandIcon sx={{ fontSize: size * 0.3 }} />
+      <LogoLine size={Math.round(size * 0.36)} />
     </Box>
   );
 }

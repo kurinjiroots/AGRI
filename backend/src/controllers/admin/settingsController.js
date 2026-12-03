@@ -42,7 +42,6 @@ exports.update = async (req, res) => {
     gstin: text(body.gstin, 20).toUpperCase(),
     tax_enabled: body.tax_enabled === true || body.tax_enabled === '1' ? '1' : '0',
     tax_label: text(body.tax_label, 20) || 'GST',
-    tax_rate: readRate(body.tax_rate),
     tax_inclusive: body.tax_inclusive === false || body.tax_inclusive === '0' ? '0' : '1',
     store_state: text(body.store_state, 80),
   };
@@ -80,19 +79,17 @@ exports.update = async (req, res) => {
   if (!/^[A-Z]{3}$/.test(values.currency)) errors.currency = 'Use a 3-letter currency code, e.g. INR';
   if (values.shipping_fee === null) errors.shipping_fee = 'Enter a valid amount';
   if (values.free_shipping_over === null) errors.free_shipping_over = 'Enter a valid amount';
-  if (values.tax_rate === null) errors.tax_rate = 'Enter a rate between 0 and 100';
+  // The rate for products that have none of their own (saved before every product needed one).
+  // The panel no longer shows it; it is only changed when sent.
+  if (body.tax_rate !== undefined && body.tax_rate !== null && String(body.tax_rate).trim() !== '') {
+    values.tax_rate = readRate(body.tax_rate);
+    if (values.tax_rate === null) errors.tax_rate = 'Enter a rate between 0 and 100';
+  }
   // Left out of the request (an older form): the saved list stays as it is
   if (body.tax_rates !== undefined) {
     const rates = readRates(body.tax_rates, values.tax_label);
     if (rates === null) errors.tax_rates = 'Every rate must be a number between 0 and 100';
-    else {
-      // The usual rate is always one of the rates on offer
-      if (values.tax_rate !== null && !rates.some((entry) => entry.rate === values.tax_rate)) {
-        rates.push({ name: `${values.tax_label} ${values.tax_rate}%`, rate: values.tax_rate });
-        rates.sort((a, b) => a.rate - b.rate);
-      }
-      values.tax_rates = JSON.stringify(rates);
-    }
+    else values.tax_rates = JSON.stringify(rates);
   }
   if (Object.keys(errors).length) return res.status(422).json({ error: 'Please check the form', errors });
 
@@ -101,9 +98,19 @@ exports.update = async (req, res) => {
 };
 
 // Is Shiprocket set up, and does its API login work? For the "Test connection" button.
+// In test mode the login in .env (if any) is still tried, so it is known to work before going live.
 exports.shippingStatus = async (req, res) => {
   if (shiprocket.TEST) {
-    return res.json({ ok: true, test: true, message: 'Shiprocket test mode is on (SHIPROCKET_MODE=test in backend/.env). Rates, tracking numbers and tracking are made up and nothing is sent to Shiprocket. Remove that line to use your real account.' });
+    const intro = 'Shiprocket test mode is on (SHIPROCKET_MODE=test in backend/.env): rates, tracking numbers and tracking are made up and nothing is sent to Shiprocket.';
+    if (!shiprocket.hasLogin()) {
+      return res.json({ ok: true, test: true, message: `${intro} No Shiprocket API login is set yet: add SHIPROCKET_EMAIL and SHIPROCKET_PASSWORD, then remove SHIPROCKET_MODE=test and restart the server.` });
+    }
+    try {
+      await shiprocket.check();
+      return res.json({ ok: true, test: true, message: `${intro} Your Shiprocket API login works: remove SHIPROCKET_MODE=test and restart the server to use your real account.` });
+    } catch (err) {
+      return res.json({ ok: false, test: true, message: `${intro} Your Shiprocket API login did not work: ${err.message}` });
+    }
   }
   const missing = shiprocket.configError();
   if (missing) return res.json({ ok: false, message: missing });

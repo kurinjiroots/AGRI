@@ -19,13 +19,14 @@ import PhoneOutlinedIcon from '@mui/icons-material/PhoneOutlined';
 import ReplayIcon from '@mui/icons-material/Replay';
 import { useLoad } from '../hooks.js';
 import { fetchDashboard } from '../slices/adminDashboardSlice.js';
-import { fetchAdminSupportTicket, fetchAdminSupportTickets, replyAdminSupportTicket, setSupportStatus } from '../slices/adminSupportSlice.js';
+import { fetchAdminSupportTicket, replyAdminSupportTicket, setSupportStatus } from '../slices/adminSupportSlice.js';
+import * as adminService from '../services/adminService.js';
 import { notifyError, notifySuccess } from '../utils/alerts.js';
 import { formatDate } from '../utils/format.js';
 import { ReplyBox, SupportStatusChip, Thread } from '../components/Support.jsx';
 import { ErrorAlert, Loading, PageHeader, Panel, Row, TablePanel } from '../components/ui.jsx';
 import { BackLink } from './Products.jsx';
-import { AdminEmpty, NoMatches, Pager, TableToolbar, useTable } from './tableTools.jsx';
+import { AdminEmpty, NoMatches, Pager, TableToolbar, useServerTable } from './tableTools.jsx';
 
 const FILTERS = [['open', 'Needs reply'], ['answered', 'Answered'], ['closed', 'Closed'], ['all', 'All requests']];
 const initial = (name) => name.trim().charAt(0).toUpperCase();
@@ -34,8 +35,10 @@ export function SupportList() {
   const [params] = useSearchParams();
   const requested = params.get('status');
   const filter = FILTERS.some(([value]) => value === requested) ? requested : 'open';
-  const { data: tickets, error, loading } = useLoad(fetchAdminSupportTickets, (state) => state.adminSupport.list, filter === 'all' ? '' : filter);
-  const table = useTable(tickets, { text: (t) => `#${t.id} ${t.subject} ${t.topic} ${t.customer_name} ${t.customer_email} ${t.last_message}`, resetOn: filter });
+  // The server searches the requests under the tab and sends one page of them at a time
+  const table = useServerTable(adminService.listSupportTickets, { filters: { status: filter === 'all' ? '' : filter } });
+  const tickets = table.rows;
+  const { error } = table;
 
   return (
     <>
@@ -44,17 +47,17 @@ export function SupportList() {
         {FILTERS.map(([value, label]) => <Tab key={value} value={value} label={label} component={RouterLink} to={`/support?status=${value}`} />)}
       </Tabs>
       {error && <ErrorAlert>{error.message}</ErrorAlert>}
-      {loading && !tickets && <Loading />}
-      {tickets && tickets.length === 0 && (
+      {!tickets && !error && <Loading />}
+      {tickets && table.all === 0 && (
         filter === 'open'
           ? <AdminEmpty tone="good" title="All caught up" text="No support request is waiting for a reply." action={<Button component={RouterLink} to="/support?status=all" variant="outlined">See all requests</Button>} />
           : <AdminEmpty title="No requests here" text="Requests customers send from their account show up in this list." />
       )}
-      {tickets && tickets.length > 0 && (
+      {tickets && table.all > 0 && (
         <TablePanel>
-          <TableToolbar {...table.search} placeholder="Search by subject, customer or message…" />
-          {table.filtered.length === 0 && <NoMatches onClear={() => table.setQuery('')} />}
-          <Table sx={{ display: table.filtered.length === 0 ? 'none' : 'table' }}>
+          <TableToolbar {...table.search} placeholder="Search by subject, customer, order number or message…" />
+          {table.total === 0 && <NoMatches onClear={() => table.setQuery('')} />}
+          <Table sx={{ display: table.total === 0 ? 'none' : 'table' }}>
             <TableHead>
               <TableRow>
                 <TableCell>Request</TableCell><TableCell>Customer</TableCell><TableCell>Topic</TableCell>
@@ -62,7 +65,7 @@ export function SupportList() {
               </TableRow>
             </TableHead>
             <TableBody>
-              {table.visible.map((t) => (
+              {tickets.map((t) => (
                 <TableRow key={t.id} hover data-support-row={t.id}>
                   <TableCell sx={{ maxWidth: 380 }}>
                     <Link component={RouterLink} to={`/support/${t.id}`} underline="hover" sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>#{t.id} · {t.subject}</Link>

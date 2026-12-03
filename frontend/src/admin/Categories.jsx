@@ -23,7 +23,8 @@ import { createCategory, deleteCategory, fetchAdminCategories, renameCategory } 
 import { categoryTree, flatCategories } from '../utils/format.js';
 import { ErrorAlert, Loading, PageHeader, Panel, TablePanel } from '../components/ui.jsx';
 import { confirmAction, notifySuccess } from '../utils/alerts.js';
-import { AdminEmpty, NoMatches, Pager, TableToolbar, useTable } from './tableTools.jsx';
+import { AdminEmpty, NoMatches, Pager, TableToolbar, useServerTable } from './tableTools.jsx';
+import * as adminService from '../services/adminService.js';
 
 // What a category is called at each depth, and what can be added inside it
 const LEVELS = [
@@ -31,9 +32,6 @@ const LEVELS = [
   { name: 'Group', add: 'Sub-category', chip: { color: 'primary', variant: 'outlined' } },
   { name: 'Sub-category', add: null, chip: { variant: 'outlined' } },
 ];
-
-// Everything below a category, at any depth
-const below = (node) => node.children.flatMap((child) => [child, ...below(child)]);
 
 export default function Categories() {
   const dispatch = useDispatch();
@@ -44,8 +42,10 @@ export default function Categories() {
   const [actionError, setActionError] = useState(null);
 
   const rows = categories ? flatCategories(categoryTree(categories)) : [];
+  // The table: the server searches the categories and sends one page of them at a time, each
+  // with its depth, its path and the products in it and everything inside it
+  const table = useServerTable(adminService.listCategories, { pageSize: 25 });
   // A new one can go inside a category or a group, but not inside a sub-category
-  const table = useTable(rows, { pageSize: 25 });
   const parents = rows.filter((c) => c.depth < 2);
   const parent = parents.find((c) => String(c.id) === parentId);
   const adding = parent ? LEVELS[parent.depth].add : 'Category';
@@ -55,6 +55,7 @@ export default function Categories() {
     setActionError(null);
     try {
       await dispatch(action).unwrap();
+      table.reload();
       return true;
     } catch (err) {
       setActionError(err.message);
@@ -73,10 +74,9 @@ export default function Categories() {
   }
 
   async function remove(category) {
-    const inside = below(category);
-    const products = category.product_count + inside.reduce((sum, c) => sum + c.product_count, 0);
+    const { inside, total_products: products } = category;
     const parts = [];
-    if (inside.length) parts.push(`The ${inside.length} categor${inside.length === 1 ? 'y' : 'ies'} inside it will be deleted too.`);
+    if (inside) parts.push(`The ${inside} categor${inside === 1 ? 'y' : 'ies'} inside it will be deleted too.`);
     if (products) parts.push(`${products} product(s) will be kept without a category.`);
     if (!parts.length) parts.push('This cannot be undone.');
     if (!(await confirmAction({ title: `Delete "${category.name}"?`, text: parts.join(' ') }))) return;
@@ -93,7 +93,7 @@ export default function Categories() {
   return (
     <>
       <PageHeader title="Categories" subtitle="Three levels: a category, the groups inside it, and the sub-categories inside a group. These build the store's menu." />
-      {(error || actionError) && <ErrorAlert>{error?.message || actionError}</ErrorAlert>}
+      {(error || table.error || actionError) && <ErrorAlert>{error?.message || table.error?.message || actionError}</ErrorAlert>}
 
       <Panel component="form" onSubmit={add} sx={{ mb: 2.5 }} data-category-form>
         <Typography variant="h3" sx={{ mb: 0.5 }}>Add a {adding.toLowerCase()}</Typography>
@@ -112,19 +112,19 @@ export default function Categories() {
 
       {!categories && !error && <Loading />}
       {categories && categories.length === 0 && <AdminEmpty title="No categories yet" text="Add a main category above. It becomes an entry in the store's menu bar." />}
-      {rows.length > 0 && (
+      {rows.length > 0 && table.rows && (
         <TablePanel>
           <TableToolbar {...table.search} placeholder="Search categories…" />
-          {table.filtered.length === 0 && <NoMatches onClear={() => table.setQuery('')} />}
-          <Table sx={{ display: table.filtered.length === 0 ? 'none' : 'table' }}>
+          {table.total === 0 && <NoMatches onClear={() => table.setQuery('')} />}
+          <Table sx={{ display: table.total === 0 ? 'none' : 'table' }}>
             <TableHead>
               <TableRow><TableCell>Name</TableCell><TableCell>Level</TableCell><TableCell align="right">Products</TableCell><TableCell /></TableRow>
             </TableHead>
             <TableBody>
-              {table.visible.map((c) => {
+              {table.rows.map((c) => {
                 const level = LEVELS[c.depth];
                 // Products filed here and in everything inside it
-                const total = c.product_count + below(c).reduce((sum, child) => sum + child.product_count, 0);
+                const total = c.total_products;
                 return (
                   <TableRow key={c.id} hover data-category-row={c.name} data-depth={c.depth}>
                     <TableCell sx={{ pl: 2 + c.depth * 3.5 }}>

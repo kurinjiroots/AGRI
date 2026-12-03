@@ -2,6 +2,7 @@
 // `images` (the main one first, and also in `image`, which is what lists and cards show).
 const { col, nextId, now, PUBLIC } = require('../config/db');
 const { uniqueSlug, exactly, containing } = require('../utils/helpers');
+const { matchWords, numberOf, allOf, pageOf } = require('../utils/listQuery');
 
 const P = () => col('products');
 
@@ -96,6 +97,69 @@ const anyWithPhoto = async (store) => P().findOne({ $and: [{ store, image: { $ne
 // Every product of one shop, or of both when no shop is named (a seller's own list)
 const listAll = async (store) => decorateAll(await P().find(store ? { store } : {}, PUBLIC).sort({ id: -1 }).toArray());
 
+const BLANK = { $in: ['', null] };
+const YES = { $in: [1, true] };
+// The "Show" filters of the admin's product list
+const SHOWN = {
+  // No tax rate yet, or a SKU or barcode missing (on the product, or on one of its sizes)
+  incomplete: { $or: [
+    { tax_rate: null },
+    { 'variants.0': { $exists: false }, $or: [{ sku: BLANK }, { barcode: BLANK }] },
+    { variants: { $elemMatch: { $or: [{ sku: BLANK }, { barcode: BLANK }] } } },
+  ] },
+  active: { active: YES },
+  hidden: { active: { $nin: [1, true] } },
+  featured: { featured: YES },
+  low: { stock: { $lte: 5 } },
+  pending: { approval: 'pending' },
+  rejected: { approval: 'rejected' },
+  sellers: { seller_id: { $ne: null } },
+  own: { seller_id: null },
+};
+
+// What a product can be found by in the panels: its name, codes and details, the codes and
+// names of its sizes, its seller, and its category or any category above that
+const SEARCHED = ['name', 'unit', 'brand', 'sku', 'barcode', 'hsn', 'slug', 'variants.label', 'variants.sku', 'variants.barcode'];
+const searchMore = (found) => (word) => {
+  const more = [];
+  const n = numberOf(word);
+  if (n !== null) more.push({ id: n }, { price: Math.round(n * 100) });
+  const has = (name) => String(name || '').toLowerCase().includes(word.toLowerCase());
+  const sellers = [...found.sellers].filter(([, name]) => has(name)).map(([id]) => id);
+  if (sellers.length) more.push({ seller_id: { $in: sellers } });
+  // A category that matches, with every category below it
+  const ids = new Set([...found.categories.values()].filter((c) => has(c.name)).map((c) => c.id));
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const c of found.categories.values()) if (ids.has(c.parent_id) && !ids.has(c.id)) { ids.add(c.id); grew = true; }
+  }
+  if (ids.size) more.push({ category_id: { $in: [...ids] } });
+  return more;
+};
+
+// One page of the panels' product list (or, without paging, every product that matches).
+//   store     one shop's products; seller: one seller's, in either shop
+//   category  a category's id (only products right in it), or 'none' for those without one
+//   show      one of the SHOWN filters
+// The page also says how many of all the products are on sale (`on_sale`).
+async function search({ store, seller, category, show }, list) {
+  const found = await lookups();
+  const scope = seller ? { seller_id: seller } : store ? { store } : {};
+  let inCategory = {};
+  if (category === 'none') {
+    const ids = [...found.categories.values()].map((c) => c.id);
+    inCategory = { category_id: { $nin: ids } };
+  } else if (Number(category)) {
+    inCategory = { category_id: Number(category) };
+  }
+  const where = allOf(inCategory, SHOWN[show] || {}, await matchWords(list.q, SEARCHED, searchMore(found)));
+  const shape = (rows) => rows.map((p) => decorate(p, found));
+  const result = await pageOf(P(), { scope, where, list, cap: 5000, shape });
+  if (!list.paged) return result;
+  // (A seller's product is on sale once the store has approved it too)
+  return { ...result, on_sale: await P().countDocuments({ ...scope, active: YES, ...(seller ? { approval: 'approved' } : {}) }) };
+}
+
 // The brands on sale in a shop, with the main category each sells in: [{ name, category_id, products }].
 // A brand that sells in several main categories has a row for each.
 async function brands(store = 'agro') {
@@ -121,10 +185,11 @@ const findById = (id) => P().findOne({ id }, PUBLIC);
 // Replaces the product's photos with `filenames`, in that order. The first becomes the main photo.
 const setImages = (id, filenames) => P().updateOne({ id }, { $set: { images: filenames, image: filenames[0] || null } });
 
-const FIELDS = ['category_id', 'name', 'description', 'unit', 'price', 'stock', 'featured', 'active', 'tax_rate', 'hsn', 'brand', 'mrp'];
+const FIELDS = ['category_id', 'name', 'description', 'unit', 'price', 'stock', 'featured', 'active', 'tax_rate', 'hsn', 'brand', 'mrp', 'sku', 'barcode'];
+const TEXT_FIELDS = ['description', 'unit', 'hsn', 'brand', 'sku', 'barcode'];
 
 // ---- Pack sizes ----
-// A product can come in sizes (`variants`: [{ id, label, price, mrp, stock, weight }], e.g.
+// A product can come in sizes (`variants`: [{ id, label, price, mrp, stock, weight, sku, barcode }], e.g.
 // 50 g / 100 g / 250 g). Its own price, MRP, stock, unit and weight then follow from them: the
 // lowest price ("from ₹…") with that size's MRP, unit and weight, and the stock of every size
 // together. So lists, filters, search engines and the stock warnings need not know about sizes.
@@ -149,17 +214,100 @@ function inSize(product, variantId) {
   return {
     ...product, price: size.price, mrp: size.mrp ?? null, stock: size.stock, unit: size.label,
     weight: size.weight ?? product.weight ?? null, variant_id: size.id, variant_label: size.label,
+    sku: size.sku || '', barcode: size.barcode || '',
   };
+}
+
+// ---- SKU and barcode ----
+// Every product has a SKU and a barcode; one with pack sizes has them on each size instead. Codes
+// typed in the form are kept as they are. Left empty, they are made here, and once given they stay:
+//   SKU      the shop's letters and the product's number, with the size for a size: KRA-0012-10G
+//   barcode  an EAN-13 number starting 20, the range GS1 leaves to each business for its own codes,
+//            so it never clashes with the barcode of a product made by someone else
+const SKU_PREFIX = { hills: 'KR', agro: 'KRA' };
+
+// The digit that ends a GTIN (EAN-13, EAN-8, UPC-A…), worked out from the digits before it
+function gtinCheckDigit(body) {
+  const sum = [...body].reverse().reduce((total, digit, i) => total + Number(digit) * (i % 2 === 0 ? 3 : 1), 0);
+  return String((10 - (sum % 10)) % 10);
+}
+// A real product barcode (GTIN) with a correct last digit, and not a business's own in-store code
+// (EAN-13 starting 2, UPC-A starting 2). Only these are given to search engines.
+const isGtin = (code) => /^(\d{8}|\d{12,14})$/.test(code || '') && code.slice(-1) === gtinCheckDigit(code.slice(0, -1))
+  && !((code.length === 13 || code.length === 12) && code.startsWith('2'));
+
+// "10G" for "10 g packet", "25KG" for "25 kg bag"; the name squeezed for a size with no number first
+function sizeCode(label) {
+  const match = /^\s*(\d+(?:\.\d+)?)\s*([a-z]+)?/i.exec(label || '');
+  const code = match ? match[1] + (match[2] || '').slice(0, 4) : String(label || '').replace(/[^a-z0-9]/gi, '').slice(0, 8);
+  return code.toUpperCase() || 'SIZE';
+}
+
+// `wanted`, or wanted-2, wanted-3… if another product (not `selfId`) or this one already uses it
+async function freeSku(wanted, selfId, taken) {
+  for (let n = 1; ; n += 1) {
+    const sku = n === 1 ? wanted : `${wanted}-${n}`;
+    if (!taken.sku.has(sku) && !(await usingCodes([sku], [], selfId))) {
+      taken.sku.add(sku);
+      return sku;
+    }
+  }
+}
+async function freeBarcode(selfId, taken) {
+  for (;;) {
+    const body = `20${String(await nextId('barcodes')).padStart(10, '0')}`;
+    const code = body + gtinCheckDigit(body);
+    if (!taken.barcode.has(code) && !(await usingCodes([], [code], selfId))) {
+      taken.barcode.add(code);
+      return code;
+    }
+  }
+}
+
+// `v` with every code it needs: the ones typed, else the ones it had (`before`, the saved product),
+// else new ones. Product `id` in the shop `store`.
+async function withCodes(v, id, store, before = null) {
+  const sizes = Array.isArray(v.variants) ? v.variants : [];
+  const taken = { sku: new Set(), barcode: new Set() };
+  const base = `${SKU_PREFIX[store] || 'KR'}-${String(id).padStart(4, '0')}`;
+  if (!sizes.length) {
+    const own = before && !(before.variants || []).length ? before : {};
+    return { ...v, sku: v.sku || own.sku || await freeSku(base, id, taken), barcode: v.barcode || own.barcode || await freeBarcode(id, taken) };
+  }
+  const old = new Map(((before && before.variants) || []).map((size) => [size.id, size]));
+  const next = sizes.map((size) => ({ ...size, sku: size.sku || old.get(size.id)?.sku || '', barcode: size.barcode || old.get(size.id)?.barcode || '' }));
+  // Codes the sizes keep come first, so the new ones keep clear of them
+  for (const size of next) {
+    if (size.sku) taken.sku.add(size.sku);
+    if (size.barcode) taken.barcode.add(size.barcode);
+  }
+  for (const size of next) {
+    if (!size.sku) size.sku = await freeSku(`${base}-${sizeCode(size.label)}`, id, taken);
+    if (!size.barcode) size.barcode = await freeBarcode(id, taken);
+  }
+  return { ...v, sku: '', barcode: '', variants: next };
+}
+
+// Gives every product (and size) still without a SKU or barcode its own. Run when the server
+// starts, so products from before codes were asked for, and sample products, have them too.
+async function fillMissingCodes() {
+  const all = await P().find({}, { projection: { _id: 0, id: 1, store: 1, sku: 1, barcode: 1, variants: 1 } }).toArray();
+  const lacking = all.filter((p) => ((p.variants || []).length ? p.variants : [p]).some((c) => !c.sku || !c.barcode));
+  for (const p of lacking) {
+    const coded = await withCodes({ ...p, variants: p.variants || [] }, p.id, p.store, p);
+    await P().updateOne({ id: p.id }, { $set: { sku: coded.sku, barcode: coded.barcode, variants: coded.variants } });
+  }
+  return lacking.length;
 }
 
 // `photos` is the product's photo filenames, the main one first. `v.store` is the shop it is sold in.
 async function create(values, photos) {
-  const v = withSizeTotals(values);
   const id = await nextId('products');
+  const v = await withCodes(withSizeTotals(values), id, values.store || 'agro');
   const slug = await uniqueSlug(v.name, async (s) => !!(await P().findOne({ slug: s })));
   await P().insertOne({
     id, slug, ...Object.fromEntries(FIELDS.map((field) => [field, v[field] ?? null])),
-    description: v.description || '', unit: v.unit || '', hsn: v.hsn || '', brand: v.brand || '',
+    ...Object.fromEntries(TEXT_FIELDS.map((field) => [field, v[field] || ''])),
     seller_id: v.seller_id || null, approval: v.approval || 'approved', approval_note: '', weight: v.weight ?? null,
     variants: v.variants, rating: null, rating_count: 0,
     store: v.store || 'agro', images: photos, image: photos[0] || null, created_at: now(),
@@ -167,17 +315,25 @@ async function create(values, photos) {
   return findById(id);
 }
 
-// Without `v.store` the product stays in the shop it is in
+// Without `v.store` the product stays in the shop it is in. Codes left empty keep the ones it had.
 async function update(id, values, photos) {
-  const v = withSizeTotals(values);
+  const before = await P().findOne({ id }, { projection: { _id: 0, store: 1, sku: 1, barcode: 1, variants: 1 } });
+  const v = await withCodes(withSizeTotals(values), id, values.store || (before && before.store) || 'agro', before);
   const set = { ...Object.fromEntries(FIELDS.map((field) => [field, v[field] ?? null])), weight: v.weight ?? null, variants: v.variants, images: photos, image: photos[0] || null, updated_at: now() };
-  for (const field of ['description', 'unit', 'hsn', 'brand']) set[field] = v[field] || '';
+  for (const field of TEXT_FIELDS) set[field] = v[field] || '';
   if (v.store) set.store = v.store;
   await P().updateOne({ id }, { $set: set });
   return findById(id);
 }
 
 const remove = (id) => P().deleteOne({ id });
+
+// A product other than `exceptId` whose own SKU or barcode, or one of whose sizes', is among
+// these (both shops: the codes are the business's). Null when they are all free.
+const usingCodes = (skus, barcodes, exceptId = null) => P().findOne({
+  ...(exceptId ? { id: { $ne: exceptId } } : {}),
+  $or: [{ sku: { $in: skus } }, { 'variants.sku': { $in: skus } }, { barcode: { $in: barcodes } }, { 'variants.barcode': { $in: barcodes } }],
+}, { projection: { _id: 0, id: 1, name: 1, sku: 1, barcode: 1, variants: 1 } });
 
 // The store's verdict on a seller's product: approved, rejected (with the reason), or pending again
 const setApproval = (id, approval, note) => P().updateOne({ id }, { $set: { approval, approval_note: note } });
@@ -217,6 +373,6 @@ const lowStock = (store) => P().find({ active: 1, stock: { $lte: 5 }, store }, {
   .sort({ stock: 1, name: 1 }).limit(10).toArray();
 
 module.exports = {
-  listPublic, findPublicBySlug, findActiveById, forSitemap, anyWithPhoto, listAll, brands, setApproval, countPending, stockCounts, findById, create, update, remove, adjustStock, countActive, lowStock,
+  listPublic, findPublicBySlug, findActiveById, forSitemap, anyWithPhoto, listAll, search, brands, setApproval, countPending, stockCounts, findById, create, update, remove, usingCodes, fillMissingCodes, isGtin, gtinCheckDigit, adjustStock, countActive, lowStock,
   inSize, withSizeTotals, setRating,
 };

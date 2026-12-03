@@ -4,7 +4,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import Box from '@mui/material/Box';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
-import BrandIcon from './BrandIcon.jsx';
+import { LogoMark } from './Logo.jsx';
 import { isBusy, onActivity } from '../services/http.js';
 import { brand } from '../brand.js';
 
@@ -64,7 +64,7 @@ export function Spinner({ size = 56 }) {
           </linearGradient>
         </defs>
       </Box>
-      <BrandIcon sx={{ position: 'absolute', inset: 0, m: 'auto', fontSize: size * 0.42, color: 'primary.main', animation: 'breathe 1.6s ease-in-out infinite' }} />
+      <LogoMark size={Math.round(size * 0.46)} sx={{ position: 'absolute', inset: 0, m: 'auto', animation: 'breathe 1.6s ease-in-out infinite' }} />
     </Box>
   );
 }

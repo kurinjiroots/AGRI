@@ -36,21 +36,25 @@ const formGrid = { display: 'grid', gap: 2.5, gridTemplateColumns: { xs: '1fr', 
 const Message = ({ message }) => message && <Alert severity={message.type} sx={{ mb: 2 }}>{message.text}</Alert>;
 
 // Says whether the Shiprocket login in .env works, with a button to try it again
+// (in test mode too, so the login is known to work before test mode is switched off)
 function ShiprocketStatus() {
-  const [state, setState] = useState(null); // null while checking, then { ok, message }
+  const [state, setState] = useState(null); // null while checking, then { ok, test, message, at }
   const check = async () => {
     setState(null);
+    let answer;
     try {
-      setState(await adminService.getShippingStatus());
+      answer = await adminService.getShippingStatus();
     } catch (err) {
-      setState({ ok: false, message: err.message });
+      answer = { ok: false, message: err.message };
     }
+    setState({ ...answer, at: new Date() });
   };
   useEffect(() => { check(); }, []);
   return (
-    <Alert severity={!state || state.test ? 'info' : state.ok ? 'success' : 'warning'} data-shiprocket-status={!state ? 'checking' : state.test ? 'test' : state.ok ? 'ok' : 'error'}
-      action={<Button color="inherit" size="small" disabled={!state} onClick={check}>Test connection</Button>}>
-      {!state ? 'Checking the Shiprocket connection…' : state.ok ? state.message : `${state.message}. Until this is fixed the fallback delivery fee is charged and PIN codes are not checked.`}
+    <Alert severity={!state ? 'info' : !state.ok ? 'warning' : state.test ? 'info' : 'success'} data-shiprocket-status={!state ? 'checking' : !state.ok ? 'error' : state.test ? 'test' : 'ok'}
+      action={<Button color="inherit" size="small" disabled={!state} onClick={check} sx={{ whiteSpace: 'nowrap' }}>{state ? 'Test connection' : 'Checking…'}</Button>}>
+      {!state ? 'Checking the Shiprocket connection…' : state.ok || state.test ? state.message : `${state.message}. Until this is fixed the fallback delivery fee is charged and PIN codes are not checked.`}
+      {state && <Typography variant="caption" sx={{ display: 'block', mt: 0.5, opacity: 0.75 }}>Checked at {state.at.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</Typography>}
     </Alert>
   );
 }
@@ -67,7 +71,6 @@ function StoreSettings({ section }) {
     ...settings,
     tax_enabled: !!settings.tax_enabled,
     tax_inclusive: settings.tax_inclusive === false ? '0' : '1',
-    tax_rate: String(settings.tax_rate ?? 0),
     commission_rate: String(settings.commission_rate ?? 0),
     delivery_mode: settings.delivery_mode || 'flat',
     pickup_pincode: settings.pickup_pincode || '',
@@ -99,7 +102,10 @@ function StoreSettingsForm({ initial, section }) {
     setBusy(true);
     setErrors({});
     try {
-      await dispatch(saveSettings(form)).unwrap();
+      // The old store-wide rate is no longer set here: each product has its own
+      const values = { ...form };
+      delete values.tax_rate;
+      await dispatch(saveSettings(values)).unwrap();
       // The store reads these too (prices, tax lines), so it picks up the change at once
       dispatch(fetchStore());
       setMessage({ type: 'success', text: 'Settings saved.' });
@@ -111,30 +117,30 @@ function StoreSettingsForm({ initial, section }) {
   }
 
   const setRate = (index, change) => setForm({ ...form, tax_rates: form.tax_rates.map((row, i) => (i === index ? { ...row, ...change } : row)) });
-  // The rates that are filled in, for the "Usual rate" choice. The saved usual rate stays
-  // on offer even if its row was just removed, until another is chosen.
-  const typedRates = form.tax_rates.filter((row) => row.rate.trim() !== '' && Number.isFinite(Number(row.rate))).map((row) => ({ name: row.name.trim(), rate: String(Number(row.rate)) }));
-  const usualRate = String(Number(form.tax_rate) || 0);
-  const rateOptions = typedRates.some((row) => row.rate === usualRate) ? typedRates : [{ name: '', rate: usualRate }, ...typedRates];
 
   const live = form.delivery_mode === 'shiprocket';
 
-  // Contact details set in the server's .env are used everywhere and cannot be changed here
-  const ENV_NAMES = { contact_phone: 'CONTACT_PHONE', contact_email: 'CONTACT_EMAIL', sales_email: 'SALES_EMAIL', whatsapp: 'WHATSAPP_NUMBER' };
+  // Contact details set in the server's .env are used everywhere and cannot be changed here:
+  // they show as read-only, with one note above them
   const fromEnv = (name) => (form.contact_from_env || []).includes(name);
+  const anyFromEnv = (form.contact_from_env || []).length > 0;
   const field = (name, label, hint, className) => (
     <TextField name={name} label={label} size="medium" className={className} value={form[name] ?? ''} onChange={update}
-      disabled={fromEnv(name)} error={!!errors[name]}
-      helperText={errors[name] || (fromEnv(name) ? `Set in the server's .env (${ENV_NAMES[name]}), used in both shops` : hint)} />
+      disabled={fromEnv(name)} error={!!errors[name]} helperText={errors[name] || (fromEnv(name) ? null : hint)} />
   );
 
   return (
     <Panel component="form" onSubmit={submit} noValidate>
       <Message message={message} />
-      <Alert severity="info" variant="outlined" sx={{ mb: 3 }} data-settings-scope>{SCOPE[section]}</Alert>
+      <Typography variant="body2" color="text.secondary" data-settings-scope sx={{ mb: 3, pb: 2.5, borderBottom: 1, borderColor: 'divider' }}>{SCOPE[section]}</Typography>
       {section === 'store' && (
         <>
-      <Typography variant="h2" sx={{ mb: 2 }}>Store</Typography>
+      <Typography variant="h2" sx={{ mb: anyFromEnv ? 0.5 : 2 }}>Store</Typography>
+      {anyFromEnv && (
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          The greyed-out contact details are set on the server (in its .env file) and used by both shops.
+        </Typography>
+      )}
       <Box sx={formGrid}>
         {field('store_name', 'Store name', null, 'wide')}
         {field('tagline', 'Tagline', 'Shown on the home page', 'wide')}
@@ -193,16 +199,12 @@ function StoreSettingsForm({ initial, section }) {
       <FormControlLabel label="Charge tax on orders" sx={{ mb: 1.5 }} control={<Switch name="tax_enabled" checked={form.tax_enabled} onChange={update} />} />
       <Box data-tax-settings sx={{ ...formGrid, opacity: form.tax_enabled ? 1 : 0.55, transition: 'opacity .2s' }}>
         {field('tax_label', 'Tax name', 'Shown to customers, e.g. GST')}
-        <TextField select name="tax_rate" label="Usual rate" size="medium" value={usualRate} onChange={update} error={!!errors.tax_rate}
-          helperText={errors.tax_rate || 'Used by every product that has no rate chosen on it'}>
-          {rateOptions.map((entry) => <MenuItem key={entry.rate} value={entry.rate}>{entry.name || `${entry.rate}%`} ({entry.rate}%)</MenuItem>)}
-        </TextField>
 
         {/* The rates that can be chosen on a product */}
         <Box className="wide" data-tax-rates={form.tax_rates.length}>
           <Typography sx={{ fontWeight: 600 }}>Tax rates</Typography>
           <Typography variant="body2" color={errors.tax_rates ? 'error' : 'text.secondary'} sx={{ mb: 1.5 }}>
-            {errors.tax_rates || 'Add every rate you sell at. On a product you then choose one of these.'}
+            {errors.tax_rates || 'Add every rate you sell at. Each product is given one of these on its own page, as products have different slabs.'}
           </Typography>
           <Stack spacing={1.25}>
             {form.tax_rates.map((entry, index) => (
@@ -273,9 +275,9 @@ function PasswordForm() {
 }
 
 const TITLES = {
-  store: ['Store config', 'Your store name, contact details and what is printed on invoices'],
-  tax: ['Tax config', 'Whether tax is charged, at what rate, and how it is shown'],
-  delivery: ['Delivery config', 'What customers pay for delivery'],
+  store: ['Store details', 'Your store name, contact details and what is printed on invoices'],
+  tax: ['Taxes', 'Whether tax is charged, at what rate, and how it is shown'],
+  delivery: ['Shipping', 'What customers pay for delivery, and booking parcels with Shiprocket'],
 };
 
 // One page per section of the settings (see the Settings group in the side menu)

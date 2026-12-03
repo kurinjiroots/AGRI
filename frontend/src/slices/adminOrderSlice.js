@@ -2,7 +2,6 @@ import { createSlice } from '@reduxjs/toolkit';
 import * as adminService from '../services/adminService.js';
 import { addLoad, idle, thunk } from './helpers.js';
 
-export const fetchAdminOrders = thunk('adminOrders/fetchList', (filter) => adminService.listOrders(filter));
 export const fetchAdminOrder = thunk('adminOrders/fetchOne', (id) => adminService.getOrder(id));
 export const setOrderStatus = thunk('adminOrders/setStatus', ({ id, status }) => adminService.setOrderStatus(id, status));
 // Asks the payment provider again whether the order has been paid
@@ -12,6 +11,7 @@ export const verifyOrderPayment = thunk('adminOrders/verifyPayment', (id) => adm
 export const createShipment = thunk('adminOrders/createShipment', (id) => adminService.createShipment(id));
 export const assignAwb = thunk('adminOrders/assignAwb', (id) => adminService.assignAwb(id));
 
+// The list of orders is not kept here: the page asks the server for each page of it (admin/tableTools.jsx).
 // All of these answer with the updated order
 const orderUpdated = (state, { payload }) => {
   if (state.detail.data && state.detail.data.id === payload.id) state.detail.data = payload;
@@ -19,10 +19,9 @@ const orderUpdated = (state, { payload }) => {
 
 const adminOrderSlice = createSlice({
   name: 'adminOrders',
-  initialState: { list: idle(), detail: idle() },
+  initialState: { detail: idle() },
   reducers: {},
   extraReducers: (builder) => {
-    addLoad(builder, fetchAdminOrders, 'list');
     addLoad(builder, fetchAdminOrder, 'detail');
     builder.addCase(setOrderStatus.fulfilled, orderUpdated).addCase(verifyOrderPayment.fulfilled, orderUpdated)
       .addCase(createShipment.fulfilled, orderUpdated).addCase(assignAwb.fulfilled, orderUpdated);

@@ -5,6 +5,8 @@
 // can hide a review. The product keeps its average and count (rating, rating_count) for lists.
 const { col, nextId, now, PUBLIC } = require('../config/db');
 const Product = require('./productModel');
+const { containing } = require('../utils/helpers');
+const { matchWords, pageOf } = require('../utils/listQuery');
 
 const R = () => col('reviews');
 
@@ -82,6 +84,22 @@ async function listForStore(store, status) {
   return reviews.map((r) => ({ ...r, product_name: (byId.get(r.product_id) || {}).name || '(deleted product)', product_slug: (byId.get(r.product_id) || {}).slug || '' }));
 }
 
+// One page of the admin's list of a shop's reviews (`list`: see utils/listQuery.js), newest
+// first, found by what the review says, who wrote it, or the product's name
+async function search(store, status, list) {
+  const where = await matchWords(list.q, ['name', 'title', 'body'], async (word) => {
+    const products = await col('products').distinct('id', { store, name: containing(word) });
+    return [...(products.length ? [{ product_id: { $in: products } }] : []), ...(/^[1-5]$/.test(word) ? [{ rating: Number(word) }] : [])];
+  });
+  const shape = async (reviews) => {
+    const ids = [...new Set(reviews.map((r) => r.product_id))];
+    const products = ids.length ? await col('products').find({ id: { $in: ids } }, { projection: { _id: 0, id: 1, name: 1, slug: 1 } }).toArray() : [];
+    const byId = new Map(products.map((p) => [p.id, p]));
+    return reviews.map((r) => ({ ...r, product_name: (byId.get(r.product_id) || {}).name || '(deleted product)', product_slug: (byId.get(r.product_id) || {}).slug || '' }));
+  };
+  return pageOf(R(), { scope: { store, ...(status ? { status } : {}) }, where, sort: { created_at: -1, id: -1 }, list, cap: 500, shape });
+}
+
 const findById = (id) => R().findOne({ id }, PUBLIC);
 
 async function setStatus(id, status) {
@@ -92,4 +110,4 @@ async function setStatus(id, status) {
   return findById(id);
 }
 
-module.exports = { hasBought, forProduct, summary, findMine, save, latestForStore, listForStore, findById, setStatus, shownName };
+module.exports = { hasBought, forProduct, summary, findMine, save, latestForStore, listForStore, search, findById, setStatus, shownName };

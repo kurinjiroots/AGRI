@@ -1,6 +1,7 @@
 // Card payment providers. Each one exposes:
 //   create(order, items, baseUrl) -> { ref, url }   start a hosted payment page
-//   verify(order)                 -> boolean        ask the provider whether the order is paid
+//   check(order)                  -> { paid, note } ask the provider whether the order is paid;
+//                                                    `note` says why not, for the admin
 // Payment status is always confirmed by asking the provider directly, never from data the
 // browser or a webhook sends us.
 
@@ -23,6 +24,11 @@ async function api(url, options) {
 // The order page re-checks the payment with the provider when it loads.
 const returnUrl = (order, baseUrl) => `${baseUrl}/order/${order.token}`;
 
+// Why an order is not paid, in the admin's words
+const NOT_STARTED = { paid: false, note: 'The customer has not started paying for this order' };
+const EXPIRED = 'The payment link expired without being paid. The customer can pay again from their order page.';
+const WRONG_AMOUNT = (name) => ({ paid: false, note: `${name} shows a payment, but not for this order's full amount. Look it up in the ${name} dashboard.` });
+
 const providers = {
   // Test mode: a local page with a "pay" button. No real money moves.
   mock: {
@@ -30,8 +36,9 @@ const providers = {
     async create(order, items, baseUrl) {
       return { ref: 'mock-pending', url: `${baseUrl}/pay/mock/${order.token}` };
     },
-    async verify(order) {
-      return order.payment_ref === 'mock-paid';
+    async check(order) {
+      const paid = order.payment_ref === 'mock-paid';
+      return { paid, note: paid ? '' : 'The customer has not paid yet (test payments)' };
     },
   },
 
@@ -70,12 +77,14 @@ const providers = {
       });
       return { ref: session.id, url: session.url };
     },
-    async verify(order) {
-      if (!order.payment_ref) return false;
+    async check(order) {
+      if (!order.payment_ref) return NOT_STARTED;
       const session = await api(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(order.payment_ref)}`, {
         headers: this.headers(),
       });
-      return session.payment_status === 'paid' && session.amount_total === order.total;
+      if (session.payment_status === 'paid' && session.amount_total === order.total) return { paid: true, note: '' };
+      if (session.payment_status === 'paid') return WRONG_AMOUNT('Stripe');
+      return { paid: false, note: session.status === 'expired' ? EXPIRED : `The customer has not paid yet (Stripe shows the payment as "${session.status}")` };
     },
   },
 
@@ -115,12 +124,19 @@ const providers = {
       });
       return { ref: link.id, url: link.short_url };
     },
-    async verify(order) {
-      if (!order.payment_ref) return false;
+    async check(order) {
+      if (!order.payment_ref) return NOT_STARTED;
       const link = await api(`${this.base}/payment_links/${encodeURIComponent(order.payment_ref)}`, { headers: this.headers() });
       // Paid in full, for this order's amount and currency
-      return link.status === 'paid' && link.amount === order.total && link.amount_paid >= order.total
-        && String(link.currency).toUpperCase() === String(order.currency).toUpperCase();
+      if (link.status === 'paid' && link.amount === order.total && link.amount_paid >= order.total
+        && String(link.currency).toUpperCase() === String(order.currency).toUpperCase()) return { paid: true, note: '' };
+      const notes = {
+        paid: WRONG_AMOUNT('Razorpay').note,
+        partially_paid: 'Only part of the amount has been paid. See this payment in the Razorpay dashboard.',
+        expired: EXPIRED,
+        cancelled: 'The payment link was cancelled, so nothing was paid. The customer can pay again from their order page.',
+      };
+      return { paid: false, note: notes[link.status] || 'The customer has not paid yet: Razorpay shows the payment link as unpaid.' };
     },
   },
 
@@ -145,12 +161,14 @@ const providers = {
       });
       return { ref: invoice.id, url: invoice.url };
     },
-    async verify(order) {
-      if (!order.payment_ref) return false;
+    async check(order) {
+      if (!order.payment_ref) return NOT_STARTED;
       const invoice = await api(`https://api.moyasar.com/v1/invoices/${encodeURIComponent(order.payment_ref)}`, {
         headers: this.headers(),
       });
-      return invoice.status === 'paid' && invoice.amount === order.total;
+      if (invoice.status === 'paid' && invoice.amount === order.total) return { paid: true, note: '' };
+      if (invoice.status === 'paid') return WRONG_AMOUNT('Moyasar');
+      return { paid: false, note: `The customer has not paid yet (Moyasar shows the payment as "${invoice.status}")` };
     },
   },
 };
@@ -181,6 +199,7 @@ module.exports = {
   // True while no real money can move: the mock provider, or a gateway's test keys
   testMode: () => PROVIDER === 'mock' || (typeof provider.testMode === 'function' && provider.testMode()),
   create: (order, items, baseUrl) => provider.create(order, items, baseUrl),
-  verify: (order) => provider.verify(order),
+  check: (order) => provider.check(order),
+  verify: async (order) => (await provider.check(order)).paid,
   tokenFromWebhook,
 };

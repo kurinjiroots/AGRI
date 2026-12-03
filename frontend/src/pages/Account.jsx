@@ -29,7 +29,7 @@ import PersonOutlinedIcon from '@mui/icons-material/PersonOutlined';
 import PhoneOutlinedIcon from '@mui/icons-material/PhoneOutlined';
 import ReceiptLongOutlinedIcon from '@mui/icons-material/ReceiptLongOutlined';
 import ShoppingBagOutlinedIcon from '@mui/icons-material/ShoppingBagOutlined';
-import BrandIcon from '../components/BrandIcon.jsx';
+import { LogoLine } from '../components/Logo.jsx';
 import SupportAgentOutlinedIcon from '@mui/icons-material/SupportAgentOutlined';
 import AccountSupport from './AccountSupport.jsx';
 import { useLoad } from '../hooks.js';
@@ -356,7 +356,7 @@ export default function Account() {
         position: 'relative', overflow: 'hidden', mb: 3, p: { xs: 2.5, md: 3.5 }, borderRadius: 5, color: '#fff',
         background: `linear-gradient(120deg, ${brand.deepest} 0%, ${brand.primary.main} 55%, ${brand.primary.light} 100%)`, boxShadow: `0 20px 44px rgba(${brand.rgb.primaryDark},.24)`,
       }}>
-        <BrandIcon aria-hidden sx={{ position: 'absolute', right: { xs: -40, md: 30 }, top: -40, fontSize: { xs: 180, md: 230 }, opacity: 0.1, animation: 'float 9s ease-in-out infinite' }} />
+        <LogoLine size={{ xs: 190, md: 240 }} sx={{ position: 'absolute', right: { xs: -30, md: 40 }, top: -36, opacity: 0.1, animation: 'float 9s ease-in-out infinite' }} />
         <Stack direction="row" spacing={{ xs: 2, md: 2.5 }} sx={{ position: 'relative', alignItems: 'center' }}>
           <Avatar sx={{ width: { xs: 60, md: 76 }, height: { xs: 60, md: 76 }, fontFamily: displayFont, fontSize: { xs: '1.6rem', md: '2rem' }, fontWeight: 800, color: 'primary.dark', bgcolor: '#fff', border: '3px solid rgba(255,255,255,.45)', boxShadow: '0 10px 24px rgba(0,0,0,.2)' }}>{initial}</Avatar>
           <Box sx={{ minWidth: 0 }}>

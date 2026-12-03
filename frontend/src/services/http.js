@@ -51,6 +51,14 @@ async function send(path, { method = 'GET', body, store = currentStore() } = {})
   return data;
 }
 
+// "?q=seed&page=0&limit=10": what a list asks for (search, filters, page), the empty ones left out
+export function queryOf(params = {}) {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params || {})) if (value !== undefined && value !== null && value !== '') query.set(key, String(value));
+  const text = query.toString();
+  return text ? `?${text}` : '';
+}
+
 export const get = (path) => request(path);
 export const post = (path, body) => request(path, { method: 'POST', body });
 export const put = (path, body) => request(path, { method: 'PUT', body });

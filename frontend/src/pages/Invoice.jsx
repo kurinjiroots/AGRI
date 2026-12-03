@@ -15,7 +15,7 @@ import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import PrintOutlinedIcon from '@mui/icons-material/PrintOutlined';
-import BrandIcon from '../components/BrandIcon.jsx';
+import Logo from '../components/Logo.jsx';
 import { useLoad } from '../hooks.js';
 import { fetchOrder } from '../slices/orderSlice.js';
 import { formatMoney } from '../utils/format.js';
@@ -99,10 +99,11 @@ export default function Invoice() {
 
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={3} sx={{ justifyContent: 'space-between', pb: 3, borderBottom: `3px solid ${brand.primary.main}` }}>
           <Box data-invoice-seller sx={{ minWidth: 0 }}>
-            <Stack direction="row" spacing={1.25} sx={{ alignItems: 'center', mb: 1 }}>
-              <Box sx={{ display: 'grid', placeItems: 'center', width: 40, height: 40, borderRadius: 2.5, color: '#fff', bgcolor: brand.primary.main, printColorAdjust: 'exact', WebkitPrintColorAdjust: 'exact' }}><BrandIcon /></Box>
-              <Typography sx={{ fontFamily: displayFont, fontWeight: 800, fontSize: '1.5rem', letterSpacing: '-.02em', color: brand.primary.dark }}>{settings.store_name}</Typography>
-            </Stack>
+            {/* The shop's logo, as in its header; the seller's name follows if it reads differently */}
+            <Box data-invoice-logo sx={{ mb: 1.5, '& svg': { height: { xs: 40, sm: 48 } } }}><Logo /></Box>
+            {settings.store_name && settings.store_name.toLowerCase() !== brand.logo.name.toLowerCase() && (
+              <Typography sx={{ fontFamily: displayFont, fontWeight: 700, fontSize: '1.1rem', color: brand.primary.dark }}>{settings.store_name}</Typography>
+            )}
             {settings.store_address && <Typography variant="body2" sx={{ whiteSpace: 'pre-line', maxWidth: 320 }}>{settings.store_address}</Typography>}
             {settings.contact_phone && <Typography variant="body2">Phone: {settings.contact_phone}</Typography>}
             {settings.contact_email && <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>Email: {settings.contact_email}</Typography>}

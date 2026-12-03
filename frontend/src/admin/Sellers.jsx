@@ -31,13 +31,14 @@ import PhoneOutlinedIcon from '@mui/icons-material/PhoneOutlined';
 import SavingsOutlinedIcon from '@mui/icons-material/SavingsOutlined';
 import ShoppingBagOutlinedIcon from '@mui/icons-material/ShoppingBagOutlined';
 import { useLoad, useMoney } from '../hooks.js';
-import { fetchSellerDetail, fetchSellers, recordPayout, saveSeller, setSellerApproval } from '../slices/adminSellerSlice.js';
+import { fetchSellerDetail, recordPayout, saveSeller, setSellerApproval } from '../slices/adminSellerSlice.js';
+import * as adminService from '../services/adminService.js';
 import { confirmAction, notifyError, notifySuccess } from '../utils/alerts.js';
 import { formatDate } from '../utils/format.js';
 import { ErrorAlert, Loading, PageHeader, Panel, TablePanel } from '../components/ui.jsx';
 import { StatCard } from './Dashboard.jsx';
 import { BackLink } from './Products.jsx';
-import { AdminEmpty, NoMatches, Pager, TableToolbar, useTable } from './tableTools.jsx';
+import { AdminEmpty, NoMatches, Pager, TableToolbar, useServerTable, useTable } from './tableTools.jsx';
 import { currentStore, siteUrl, storeLabel, switchAdminStore } from '../site.js';
 import { brand } from '../brand.js';
 
@@ -128,13 +129,14 @@ function SellerStatus({ seller }) {
     : <Chip size="small" label="Switched off" data-seller-status="off" />;
 }
 
-// Approve or reject a seller who signed up on the site
-function useSellerApproval() {
+// Approve or reject a seller who signed up on the site; `done` runs once it is saved
+function useSellerApproval(done) {
   const dispatch = useDispatch();
   return async (seller, approval) => {
     if (approval === 'rejected' && !(await confirmAction({ title: `Reject "${seller.name}"?`, text: 'They will not be able to sign in or sell. You can approve them later if you change your mind.', confirmText: 'Reject seller' }))) return;
     try {
       await dispatch(setSellerApproval({ id: seller.id, approval })).unwrap();
+      if (done) done();
       notifySuccess(approval === 'approved' ? `${seller.name} can now sign in and sell` : 'Seller rejected');
     } catch (err) {
       notifyError(err.message);
@@ -142,14 +144,21 @@ function useSellerApproval() {
   };
 }
 
+// One page of sellers ({ rows, total, all, page, limit }) with the usual commission and how many wait
+const loadSellers = async (params) => {
+  const { sellers, ...rest } = await adminService.listSellers(params);
+  return { ...sellers, ...rest };
+};
+
 export function SellerList() {
   const money = useMoney();
-  const { data, error } = useLoad(fetchSellers, (state) => state.adminSellers.list);
+  // The server searches the sellers and sends one page of them at a time
+  const table = useServerTable(loadSellers);
+  const { data, error } = table;
+  const sellers = table.rows;
   const [editing, setEditing] = useState(undefined); // undefined = closed, null = a new seller
-  const decide = useSellerApproval();
-  const sellers = data?.sellers;
-  const waiting = (sellers || []).filter((s) => s.approval === 'pending').length;
-  const table = useTable(sellers, { text: (s) => `${s.name} ${s.contact_name} ${s.email} ${s.phone}` });
+  const decide = useSellerApproval(table.reload);
+  const waiting = data?.waiting || 0;
 
   return (
     <>
@@ -162,12 +171,12 @@ export function SellerList() {
       {waiting > 0 && <Alert severity="warning" sx={{ mb: 2.5 }} data-sellers-waiting>{waiting} seller{waiting === 1 ? ' has' : 's have'} applied and {waiting === 1 ? 'is' : 'are'} waiting for your approval.</Alert>}
       {error && <ErrorAlert>{error.message}</ErrorAlert>}
       {!sellers && !error && <Loading />}
-      {sellers && sellers.length === 0 && <AdminEmpty title="No sellers yet" text="Add the first one, or wait for a business to apply through Sell with us." />}
-      {sellers && sellers.length > 0 && (
+      {sellers && table.all === 0 && <AdminEmpty title="No sellers yet" text="Add the first one, or wait for a business to apply through Sell with us." />}
+      {sellers && table.all > 0 && (
         <TablePanel>
-          <TableToolbar {...table.search} placeholder="Search by business, contact, email or phone…" />
-          {table.filtered.length === 0 && <NoMatches onClear={() => table.setQuery('')} />}
-          <Table sx={{ display: table.filtered.length === 0 ? 'none' : 'table' }}>
+          <TableToolbar {...table.search} placeholder="Search by business, contact, email, phone or GSTIN…" />
+          {table.total === 0 && <NoMatches onClear={() => table.setQuery('')} />}
+          <Table sx={{ display: table.total === 0 ? 'none' : 'table' }}>
             <TableHead>
               <TableRow>
                 <TableCell>Seller</TableCell><TableCell align="right">Products</TableCell><TableCell align="right">Sales</TableCell>
@@ -175,7 +184,7 @@ export function SellerList() {
               </TableRow>
             </TableHead>
             <TableBody>
-              {table.visible.map((s) => (
+              {sellers.map((s) => (
                 <TableRow key={s.id} hover data-seller-row={s.id}>
                   <TableCell>
                     <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', minWidth: 220 }}>
@@ -214,7 +223,7 @@ export function SellerList() {
           <Pager {...table.pager} />
         </TablePanel>
       )}
-      <SellerDialog open={editing !== undefined} seller={editing || null} usual={data?.commission ?? 0} onClose={() => setEditing(undefined)} />
+      <SellerDialog open={editing !== undefined} seller={editing || null} usual={data?.commission ?? 0} onClose={() => { setEditing(undefined); table.reload(); }} />
     </>
   );
 }
@@ -266,7 +275,8 @@ export function SellerDetail() {
   const { data: seller, error, reload } = useLoad(fetchSellerDetail, (state) => state.adminSellers.detail, id);
   const [editing, setEditing] = useState(false);
   const decide = useSellerApproval();
-  const productTable = useTable(seller?.products);
+  // Their products in both shops, searched and paged by the server
+  const productTable = useServerTable(adminService.listProducts, { filters: { seller: id } });
   const payoutTable = useTable(seller?.payouts, { pageSize: 5 });
   const usual = useSelector((state) => state.store.settings.commission_rate) ?? 0;
 
@@ -302,9 +312,9 @@ export function SellerDetail() {
       </Panel>
 
       <Box sx={{ display: 'grid', gap: 2.5, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(4, minmax(0, 1fr))' } }}>
-        <StatCard icon={<ShoppingBagOutlinedIcon />} label="Sales" value={money(seller.money.sales)} color="#2563eb" />
-        <StatCard icon={<PercentOutlinedIcon />} label={`Store commission (${seller.commission}%)`} value={money(seller.money.commission)} color="#7c3aed" />
-        <StatCard icon={<SavingsOutlinedIcon />} label="Owed now" value={money(seller.money.due)} color="#d97706" />
+        <StatCard icon={<ShoppingBagOutlinedIcon />} label="Sales" value={money(seller.money.sales)} />
+        <StatCard icon={<PercentOutlinedIcon />} label={`Store commission (${seller.commission}%)`} value={money(seller.money.commission)} />
+        <StatCard icon={<SavingsOutlinedIcon />} label="Owed now" value={money(seller.money.due)} />
         <StatCard icon={<PaymentsOutlinedIcon />} label="Paid out so far" value={money(seller.money.paid)} />
       </Box>
 
@@ -336,15 +346,17 @@ export function SellerDetail() {
       </Box>
 
       <Box>
-        <Typography variant="h2" sx={{ mb: 1.5 }}>Products {seller.products.length > 0 && <Box component="span" sx={{ color: 'text.secondary', fontWeight: 400 }}>({seller.products.length})</Box>}</Typography>
-        {seller.products.length === 0 ? <Panel><Typography color="text.secondary">This seller has not added a product yet.</Typography></Panel> : (
+        <Typography variant="h2" sx={{ mb: 1.5 }}>Products {productTable.all > 0 && <Box component="span" sx={{ color: 'text.secondary', fontWeight: 400 }}>({productTable.all})</Box>}</Typography>
+        {productTable.error && <ErrorAlert>{productTable.error.message}</ErrorAlert>}
+        {!productTable.rows && !productTable.error && <Loading />}
+        {productTable.rows && (productTable.all === 0 ? <Panel><Typography color="text.secondary">This seller has not added a product yet.</Typography></Panel> : (
           <TablePanel>
             <TableToolbar {...productTable.search} placeholder="Search this seller's products…" />
-            {productTable.filtered.length === 0 && <NoMatches onClear={() => productTable.setQuery('')} />}
-            <Table sx={{ display: productTable.filtered.length === 0 ? 'none' : 'table' }}>
+            {productTable.total === 0 && <NoMatches onClear={() => productTable.setQuery('')} />}
+            <Table sx={{ display: productTable.total === 0 ? 'none' : 'table' }}>
               <TableHead><TableRow><TableCell>Product</TableCell><TableCell>Shop</TableCell><TableCell>Status</TableCell><TableCell align="right">Price</TableCell><TableCell align="right">Stock</TableCell></TableRow></TableHead>
               <TableBody>
-                {productTable.visible.map((p) => {
+                {productTable.rows.map((p) => {
                   const [label, color] = APPROVAL[p.approval] || [p.approval, 'default'];
                   // A product of the other shop is edited with the panel switched to that shop
                   const link = p.store && p.store !== currentStore()
@@ -364,7 +376,7 @@ export function SellerDetail() {
             </Table>
             <Pager {...productTable.pager} />
           </TablePanel>
-        )}
+        ))}
       </Box>
 
       <SellerDialog open={editing} seller={seller} usual={usual} onClose={() => { setEditing(false); reload(); }} />

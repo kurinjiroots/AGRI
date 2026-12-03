@@ -32,11 +32,11 @@ import PaymentsOutlinedIcon from '@mui/icons-material/PaymentsOutlined';
 import ReceiptLongOutlinedIcon from '@mui/icons-material/ReceiptLongOutlined';
 import SavingsOutlinedIcon from '@mui/icons-material/SavingsOutlined';
 import ScheduleOutlinedIcon from '@mui/icons-material/ScheduleOutlined';
-import BrandIcon from '../components/BrandIcon.jsx';
+import { LogoMark } from '../components/Logo.jsx';
 import SpaceDashboardOutlinedIcon from '@mui/icons-material/SpaceDashboardOutlined';
 import { useLoad } from '../hooks.js';
 import {
-  deleteSellerProduct, fetchSeller, fetchSellerDashboard, fetchSellerEarnings, fetchSellerOrders, fetchSellerProduct, fetchSellerProducts,
+  deleteSellerProduct, fetchSeller, fetchSellerDashboard, fetchSellerEarnings, fetchSellerProduct,
   saveSellerProduct, sellerLogin, sellerLogout, sellerRegister, setSellerOrderStatus,
 } from '../slices/sellerSlice.js';
 import { confirmAction, notifyError, notifySuccess } from '../utils/alerts.js';
@@ -46,7 +46,8 @@ import { Enter } from '../components/motion.jsx';
 import { ErrorAlert, Loading, PageHeader, Panel, StatusChip, TablePanel } from '../components/ui.jsx';
 import { admin as look, adminTheme, ease } from '../theme.js';
 import { StatCard } from '../admin/Dashboard.jsx';
-import { NoMatches, Pager, TableToolbar, useTable } from '../admin/tableTools.jsx';
+import { NoMatches, Pager, TableToolbar, useServerTable, useTable } from '../admin/tableTools.jsx';
+import * as sellerService from '../services/sellerService.js';
 import { EMPTY, formValues, ProductForm } from '../admin/Products.jsx';
 import { BUSINESS_NAME, siteUrl, storeLabel, STORES } from '../site.js';
 import { brand } from '../brand.js';
@@ -97,7 +98,7 @@ function Login() {
       background: `radial-gradient(circle at 85% 10%, rgba(${brand.rgb.primaryLight},.18), transparent 40%), radial-gradient(circle at 8% 92%, rgba(${brand.rgb.secondary},.14), transparent 38%), ${look.canvas}` }}>
       <Panel component="form" onSubmit={submit} data-seller-login sx={{ width: '100%', maxWidth: 420, p: { xs: 3, sm: 4.5 }, borderRadius: 4, animation: `fadeUp .6s ${ease} both` }}>
         <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', mb: 3 }}>
-          <Box sx={{ display: 'grid', placeItems: 'center', width: 44, height: 44, borderRadius: 2.5, color: '#fff', background: `linear-gradient(135deg, ${brand.primary.main}, ${brand.primary.light})` }}><BrandIcon /></Box>
+          <LogoMark size={44} />
           <Box>
             <Typography sx={{ fontWeight: 700, lineHeight: 1.2 }}>{storeName}</Typography>
             <Typography variant="caption" sx={{ color: 'text.secondary', letterSpacing: '.12em' }}>SELLER PANEL</Typography>
@@ -179,7 +180,7 @@ function Register() {
     <Box sx={frame}>
       <Panel component="form" onSubmit={submit} noValidate data-seller-register sx={{ width: '100%', maxWidth: 640, p: { xs: 3, sm: 4.5 }, borderRadius: 4, animation: `fadeUp .6s ${ease} both` }}>
         <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', mb: 3 }}>
-          <Box sx={{ display: 'grid', placeItems: 'center', width: 44, height: 44, borderRadius: 2.5, color: '#fff', background: `linear-gradient(135deg, ${brand.primary.main}, ${brand.primary.light})` }}><BrandIcon /></Box>
+          <LogoMark size={44} />
           <Box>
             <Typography sx={{ fontWeight: 700, lineHeight: 1.2 }}>{storeName}</Typography>
             <Typography variant="caption" sx={{ color: 'text.secondary', letterSpacing: '.12em' }}>SELL WITH US</Typography>
@@ -211,7 +212,7 @@ function Register() {
 // ---- Dashboard ----
 
 function Dashboard() {
-  const { data, error } = useLoad(fetchSellerDashboard, (state) => state.seller.dashboard);
+  const { data, error, reload } = useLoad(fetchSellerDashboard, (state) => state.seller.dashboard);
   const seller = useSelector((state) => state.seller.seller);
   if (error) return <ErrorAlert>{error.message}</ErrorAlert>;
   if (!data) return <Loading />;
@@ -224,19 +225,19 @@ function Dashboard() {
       )} />
       {data.products === 0 && <Alert severity="info" sx={{ mb: 2.5 }}>Add your first product to start selling. The store checks each product before it shows to shoppers.</Alert>}
       <Box sx={{ display: 'grid', gap: 2.5, mb: 3, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(4, minmax(0, 1fr))' } }}>
-        <StatCard icon={<LocalShippingOutlinedIcon />} label="Orders to ship" value={data.toShip} to="/orders" color="#d97706" />
-        <StatCard icon={<Inventory2OutlinedIcon />} label="Products" value={data.products} to="/products" color="#2563eb">
+        <StatCard icon={<LocalShippingOutlinedIcon />} label="Orders to ship" value={data.toShip} to="/orders" />
+        <StatCard icon={<Inventory2OutlinedIcon />} label="Products" value={data.products} to="/products">
           {data.pendingProducts > 0 && <Typography variant="body2" color="text.secondary">{data.pendingProducts} waiting for approval</Typography>}
         </StatCard>
         <StatCard icon={<SavingsOutlinedIcon />} label="Owed to you now" value={money(data.money.due)} to="/earnings" />
-        <StatCard icon={<ScheduleOutlinedIcon />} label="On the way to you" value={money(data.money.pending)} to="/earnings" color="#7c3aed">
+        <StatCard icon={<ScheduleOutlinedIcon />} label="On the way to you" value={money(data.money.pending)} to="/earnings">
           <Typography variant="body2" color="text.secondary">Becomes yours on delivery</Typography>
         </StatCard>
       </Box>
       <Typography variant="h2" sx={{ mb: 1.5 }}>Latest orders</Typography>
       {data.recentOrders.length === 0
         ? <Panel><Typography color="text.secondary">No orders yet. They appear here as soon as a customer pays for one of your products.</Typography></Panel>
-        : <Stack spacing={2}>{data.recentOrders.map((order) => <OrderCard key={order.id} order={order} />)}</Stack>}
+        : <Stack spacing={2}>{data.recentOrders.map((order) => <OrderCard key={order.id} order={order} onChanged={reload} />)}</Stack>}
     </>
   );
 }
@@ -252,14 +253,17 @@ const APPROVAL = {
 function Products() {
   const dispatch = useDispatch();
   const currency = useCurrency();
-  const { data: products, error } = useLoad(fetchSellerProducts, (state) => state.seller.products);
-  const table = useTable(products);
+  // The server searches the seller's products and sends one page of them at a time
+  const table = useServerTable(sellerService.listProducts);
+  const products = table.rows;
+  const { error } = table;
   const money = (minor) => formatMoney(minor, currency);
 
   async function remove(product) {
     if (!(await confirmAction({ title: 'Delete this product?', text: `"${product.name}" will be removed from the store. This cannot be undone.` }))) return;
     try {
       await dispatch(deleteSellerProduct(product.id)).unwrap();
+      table.reload();
       notifySuccess('Product deleted');
     } catch (err) {
       notifyError(err.message);
@@ -268,22 +272,22 @@ function Products() {
 
   return (
     <>
-      <PageHeader title="My products" subtitle={products ? `${products.length} product${products.length === 1 ? '' : 's'}, ${products.filter((p) => p.approval === 'approved' && p.active).length} on sale` : undefined} action={(
+      <PageHeader title="My products" subtitle={products ? `${table.all} product${table.all === 1 ? '' : 's'}, ${table.data.on_sale} on sale` : undefined} action={(
         <Button component={RouterLink} to="/products/new" variant="contained" startIcon={<AddIcon />}>Add product</Button>
       )} />
       {error && <ErrorAlert>{error.message}</ErrorAlert>}
       {!products && !error && <Loading />}
-      {products && products.length === 0 && <Panel><Typography color="text.secondary">You have not added a product yet.</Typography></Panel>}
-      {products && products.length > 0 && (
+      {products && table.all === 0 && <Panel><Typography color="text.secondary">You have not added a product yet.</Typography></Panel>}
+      {products && table.all > 0 && (
         <TablePanel>
-          <TableToolbar {...table.search} placeholder="Search your products…" />
-          {table.filtered.length === 0 && <NoMatches onClear={() => table.setQuery('')} />}
-          <Table sx={{ display: table.filtered.length === 0 ? 'none' : 'table' }}>
+          <TableToolbar {...table.search} placeholder="Search by name, SKU, barcode or category…" />
+          {table.total === 0 && <NoMatches onClear={() => table.setQuery('')} />}
+          <Table sx={{ display: table.total === 0 ? 'none' : 'table' }}>
             <TableHead>
               <TableRow><TableCell>Product</TableCell><TableCell>Shop</TableCell><TableCell>Status</TableCell><TableCell align="right">Price</TableCell><TableCell align="right">Stock</TableCell><TableCell /></TableRow>
             </TableHead>
             <TableBody>
-              {table.visible.map((p) => {
+              {products.map((p) => {
                 const approval = APPROVAL[p.approval] || APPROVAL.pending;
                 return (
                   <TableRow key={p.id} hover data-seller-product={p.id} data-approval={p.approval}>
@@ -356,7 +360,7 @@ function EditProduct() {
 const NEXT = { processing: ['shipped', 'Mark shipped'], shipped: ['delivered', 'Mark delivered'] };
 
 // One order as the seller sees it: only their own items, where to send them, and what they earn
-function OrderCard({ order }) {
+function OrderCard({ order, onChanged }) {
   const dispatch = useDispatch();
   const [busy, setBusy] = useState(false);
   const money = (minor) => formatMoney(minor, order.currency);
@@ -366,6 +370,7 @@ function OrderCard({ order }) {
     setBusy(true);
     try {
       await dispatch(setSellerOrderStatus({ id: order.id, status })).unwrap();
+      if (onChanged) onChanged();
       notifySuccess(`Order ${order.order_no}: ${STATUS_LABELS[status].toLowerCase()}`);
     } catch (err) {
       notifyError(err.message);
@@ -416,27 +421,31 @@ function OrderCard({ order }) {
 const ORDER_FILTERS = [['processing', 'To ship'], ['shipped', 'Shipped'], ['delivered', 'Delivered'], ['all', 'All']];
 
 function Orders() {
-  const { data: orders, error } = useLoad(fetchSellerOrders, (state) => state.seller.orders);
   const [filter, setFilter] = useState('processing');
-  const table = useTable(orders, { text: (order) => order.items.map((item) => item.name).join(' '), keep: (order) => filter === 'all' || order.status === filter, resetOn: filter, pageSize: 10 });
-  const shown = table.visible;
+  // The server searches the seller's orders under the chosen status and sends one page at a time
+  const table = useServerTable(sellerService.listOrders, { filters: { status: filter === 'all' ? '' : filter } });
+  const orders = table.rows;
+  const { error } = table;
+  const shown = orders || [];
+  // How many of all their orders are at each status (whatever is searched)
+  const counts = table.data?.counts;
 
   return (
     <>
       <PageHeader title="Orders" subtitle="Paid orders that include your products. You see and ship only your own items." />
       <Stack direction="row" role="tablist" sx={{ flexWrap: 'wrap', gap: 1, mb: 2.5 }}>
         {ORDER_FILTERS.map(([value, label]) => {
-          const count = value === 'all' ? (orders || []).length : (orders || []).filter((o) => o.status === value).length;
-          return <Chip key={value} role="tab" aria-selected={filter === value} clickable label={`${label} (${count})`} color={filter === value ? 'primary' : 'default'} variant={filter === value ? 'filled' : 'outlined'} onClick={() => setFilter(value)} sx={{ bgcolor: filter === value ? undefined : '#fff' }} />;
+          const count = counts ? counts[value] : null;
+          return <Chip key={value} role="tab" aria-selected={filter === value} clickable label={count === null ? label : `${label} (${count})`} color={filter === value ? 'primary' : 'default'} variant={filter === value ? 'filled' : 'outlined'} onClick={() => setFilter(value)} sx={{ bgcolor: filter === value ? undefined : '#fff' }} />;
         })}
       </Stack>
-      {orders && orders.length > 0 && <Panel sx={{ p: 0, mb: 2, overflow: 'hidden', '& [data-table-toolbar]': { borderBottom: 0 } }}><TableToolbar {...table.search} total={(orders || []).filter((order) => filter === 'all' || order.status === filter).length} placeholder="Search by order number, customer, town or product…" /></Panel>}
+      {counts && counts.all > 0 && <Panel sx={{ p: 0, mb: 2, overflow: 'hidden', '& [data-table-toolbar]': { borderBottom: 0 } }}><TableToolbar {...table.search} placeholder="Search by order number, customer, town, product or SKU…" /></Panel>}
       {error && <ErrorAlert>{error.message}</ErrorAlert>}
       {!orders && !error && <Loading />}
-      {orders && shown.length === 0 && table.query && <Panel sx={{ p: 0 }}><NoMatches onClear={() => table.setQuery('')} /></Panel>}
-      {orders && shown.length === 0 && !table.query && <Panel><Typography color="text.secondary">{filter === 'processing' ? 'Nothing is waiting to be shipped.' : 'No orders here.'}</Typography></Panel>}
-      <Stack spacing={2}>{shown.map((order) => <OrderCard key={order.id} order={order} />)}</Stack>
-      {table.filtered.length > 0 && <Panel sx={{ p: 0, mt: 2, overflow: 'hidden', '& .MuiTablePagination-root': { borderTop: 0 } }}><Pager {...table.pager} /></Panel>}
+      {orders && shown.length === 0 && table.query.trim() && <Panel sx={{ p: 0 }}><NoMatches onClear={() => table.setQuery('')} /></Panel>}
+      {orders && shown.length === 0 && !table.query.trim() && <Panel><Typography color="text.secondary">{filter === 'processing' ? 'Nothing is waiting to be shipped.' : 'No orders here.'}</Typography></Panel>}
+      <Stack spacing={2}>{shown.map((order) => <OrderCard key={order.id} order={order} onChanged={table.reload} />)}</Stack>
+      {table.total > 0 && <Panel sx={{ p: 0, mt: 2, overflow: 'hidden', '& .MuiTablePagination-root': { borderTop: 0 } }}><Pager {...table.pager} /></Panel>}
     </>
   );
 }
@@ -454,11 +463,11 @@ function Earnings() {
     <>
       <PageHeader title="Earnings" subtitle={`The store keeps ${data.commission}% of what you sell as commission. The rest is yours once the items are delivered.`} />
       <Box sx={{ display: 'grid', gap: 2.5, mb: 3, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(4, minmax(0, 1fr))' } }}>
-        <StatCard icon={<ReceiptLongOutlinedIcon />} label="Sales" value={money(data.money.sales)} color="#2563eb">
+        <StatCard icon={<ReceiptLongOutlinedIcon />} label="Sales" value={money(data.money.sales)}>
           <Typography variant="body2" color="text.secondary">Commission {money(data.money.commission)}</Typography>
         </StatCard>
-        <StatCard icon={<SavingsOutlinedIcon />} label="Owed to you now" value={money(data.money.due)} color="#d97706" />
-        <StatCard icon={<ScheduleOutlinedIcon />} label="On the way to you" value={money(data.money.pending)} color="#7c3aed">
+        <StatCard icon={<SavingsOutlinedIcon />} label="Owed to you now" value={money(data.money.due)} />
+        <StatCard icon={<ScheduleOutlinedIcon />} label="On the way to you" value={money(data.money.pending)}>
           <Typography variant="body2" color="text.secondary">Becomes yours on delivery</Typography>
         </StatCard>
         <StatCard icon={<PaymentsOutlinedIcon />} label="Paid to you so far" value={money(data.money.paid)} />
@@ -521,7 +530,7 @@ function Shell() {
       <Box sx={{ display: { xs: 'none', md: 'block' }, width: 250, flexShrink: 0 }}>
         <Stack data-seller-sidebar sx={{ position: 'fixed', top: 0, bottom: 0, left: 0, width: 250, p: 1.5, color: '#cbd5e1', background: `linear-gradient(180deg, ${look.ink} 0%, #111c30 100%)` }}>
           <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', px: 1, height: 56, mb: 1.5 }}>
-            <Box sx={{ display: 'grid', placeItems: 'center', width: 40, height: 40, borderRadius: 2.5, color: '#fff', background: `linear-gradient(135deg, ${brand.primary.main}, ${brand.primary.light})` }}><BrandIcon /></Box>
+            <LogoMark size={40} />
             <Box sx={{ minWidth: 0 }}>
               <Typography noWrap sx={{ fontWeight: 700, lineHeight: 1.2, color: '#fff' }}>{storeName}</Typography>
               <Typography variant="caption" sx={{ color: '#94a3b8', letterSpacing: '.12em' }}>SELLER PANEL</Typography>

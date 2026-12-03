@@ -4,6 +4,7 @@ const Seller = require('../../models/sellerModel');
 const Product = require('../../models/productModel');
 const Setting = require('../../models/settingModel');
 const { text, toMinor, EMAIL } = require('../../utils/helpers');
+const { readList } = require('../../utils/listQuery');
 
 // Reads the seller form. `existing` is the seller being edited, if any.
 async function readSeller(body, existing) {
@@ -39,10 +40,14 @@ async function readSeller(body, existing) {
 const detail = async (seller) => ({
   ...Seller.toPublic(seller), ...await Seller.counts(seller.id), money: await Seller.money(seller.id), payouts: await Seller.payouts(seller.id),
   commission: seller.commission_rate === null ? (await Setting.all()).commission_rate : seller.commission_rate,
-  products: (await Product.listAll()).filter((p) => p.seller_id === seller.id),
+  products: await Product.search({ seller: seller.id }, readList({})),
 });
 
-exports.list = async (req, res) => res.json({ sellers: await Seller.list(), commission: (await Setting.all()).commission_rate });
+// Every seller, with the store's usual commission and how many are waiting for approval.
+// ?q searches them; with ?page (and ?limit) `sellers` is one page: { rows, total, all, page, limit }.
+exports.list = async (req, res) => res.json({
+  sellers: await Seller.search(readList(req.query)), commission: (await Setting.all()).commission_rate, waiting: await Seller.countPending(),
+});
 
 exports.show = async (req, res) => {
   const seller = await Seller.findById(Number(req.params.id));

@@ -1,6 +1,8 @@
-// Search, filters and paging shared by the admin lists
+// Search, filters and pages for the admin and seller lists. Lists of data are searched by the
+// server (useServerTable); useTable only cuts a short list that is already loaded into pages.
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import Box from '@mui/material/Box';
+import CircularProgress from '@mui/material/CircularProgress';
 import IconButton from '@mui/material/IconButton';
 import InputBase from '@mui/material/InputBase';
 import Paper from '@mui/material/Paper';
@@ -74,10 +76,72 @@ export function useTable(rows, { text, keep, resetOn = '', pageSize = 10 } = {})
   };
 }
 
+// A list whose search, filters and pages are all done by the server. `load` is a service call
+// (a function that stays the same, e.g. adminService.listOrders) that is given
+// { ...filters, q, page, limit } and answers with one page: { rows, total, all, page, limit },
+// where `total` is how many match the search and filters and `all` how many there are without
+// the search (and the filters the server counts as a search). The page is asked for again when
+// the search changes (once typing pauses), when a filter, the page or the page size changes,
+// and on reload(). A new search or filter starts again at the first page.
+export function useServerTable(load, { filters = {}, pageSize = 10 } = {}) {
+  const [query, setQuery] = useState('');
+  const [typed, setTyped] = useState('');
+  const [page, setPage] = useState(0);
+  const [rowsPerPage, setRowsPerPage] = useState(pageSize);
+  const [result, setResult] = useState({ data: null, error: null, loading: true });
+  const [version, setVersion] = useState(0);
+
+  // Asks once the typing pauses, not at every key; clearing the box asks at once
+  useEffect(() => {
+    const searched = query.trim();
+    const wait = setTimeout(() => setTyped(searched), searched ? 300 : 0);
+    return () => clearTimeout(wait);
+  }, [query]);
+
+  const asked = `${JSON.stringify(filters)}|${typed}|${rowsPerPage}`;
+  const [lastAsked, setLastAsked] = useState(asked);
+  if (asked !== lastAsked) {
+    setLastAsked(asked);
+    setPage(0);
+  }
+
+  useEffect(() => {
+    let current = true;
+    setResult((before) => ({ ...before, loading: true }));
+    load({ ...filters, q: typed, page, limit: rowsPerPage })
+      .then((data) => { if (current) setResult({ data, error: null, loading: false }); })
+      .catch((error) => { if (current) setResult((before) => ({ ...before, error, loading: false })); });
+    return () => { current = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [load, asked, page, version]);
+
+  // The server gives the last page there is when asked for one past the end (after a delete)
+  const { data, error, loading } = result;
+  useEffect(() => {
+    if (data && data.page !== undefined && data.page !== page) setPage(data.page);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data]);
+
+  const total = data ? data.total : 0;
+  const all = data ? data.all ?? data.total : 0;
+  const busy = loading || query.trim() !== typed;
+  return {
+    data, error, busy, query, setQuery,
+    // null until the first page has come
+    rows: data ? data.rows : null,
+    total, all,
+    reload: () => setVersion((n) => n + 1),
+    pager: { count: total, page: data && data.page !== undefined ? data.page : page, rowsPerPage, onPage: setPage, onRowsPerPage: setRowsPerPage },
+    // Everything the search box needs, in one piece: <TableToolbar {...table.search} />
+    search: { query, onQuery: setQuery, shown: total, total: all, busy },
+  };
+}
+
 // The strip above a table: a search box across the full width, with any filters (children)
-// after it. `shown` and `total` say how many rows the search has left.
-export function TableToolbar({ query, onQuery, shown, total, placeholder = 'Search this list…', children }) {
-  const counted = query.trim() !== '' && shown !== undefined && total !== undefined;
+// after it. `shown` and `total` say how many rows the search has left; `busy` that the
+// server is being asked.
+export function TableToolbar({ query, onQuery, shown, total, busy = false, placeholder = 'Search this list…', children }) {
+  const counted = query.trim() !== '' && shown !== undefined && total !== undefined && !busy;
   return (
     <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} data-table-toolbar
       sx={{ p: 2, alignItems: { md: 'center' }, borderBottom: 1, borderColor: 'divider' }}>
@@ -87,6 +151,7 @@ export function TableToolbar({ query, onQuery, shown, total, placeholder = 'Sear
         <InputBase value={query} onChange={(event) => onQuery(event.target.value)} placeholder={placeholder} sx={{ flex: 1, minWidth: 0, fontSize: '.95rem' }}
           onKeyDown={(event) => { if (event.key === 'Escape') onQuery(''); }}
           inputProps={{ 'aria-label': placeholder, name: 'table_search', autoComplete: 'off' }} />
+        {busy && query.trim() !== '' && <CircularProgress size={16} thickness={5} aria-label="Searching" data-searching sx={{ mx: 1, flexShrink: 0 }} />}
         {counted && (
           <Typography variant="body2" data-search-count aria-live="polite" sx={{ whiteSpace: 'nowrap', color: shown ? 'text.secondary' : 'error.main', fontWeight: 600, mx: 1 }}>
             {shown} of {total}

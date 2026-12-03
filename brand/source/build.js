@@ -5,8 +5,8 @@
 //
 // Writes brand/<shop>/ (logo files), frontend/public/<shop>/ (favicons, app icon, the logo Google
 // shows, the share picture), frontend/src/components/logoArt.<shop>.js (the logo the sites draw)
-// and icon-paths.json (the one-colour bloom and sprig used in frontend/src/components/BrandIcon.jsx).
-// Then rebuild the sites (npm run build in the project folder).
+// and icon-paths.json (the one-colour bloom and sprig). npm run build then runs pack.js, which makes
+// the logo packs to send out (brand/logo-pack/). Then rebuild the sites (npm run build in frontend/).
 const fs = require('fs');
 const path = require('path');
 const sharp = require('sharp');
@@ -16,19 +16,8 @@ const ROOT = path.join(__dirname, '..', '..');
 // The name in the logo, and the two letters of the monogram
 const NAME = 'KURINJI ROOTS';
 const MONOGRAM = ['K', 'R'];
-// The sites' own colours (frontend/src/brand.js)
-const SHOPS = {
-  hills: {
-    folder: 'kurinji-roots', title: 'Kurinji Roots', tag: 'FROM THE HILLS', sprig: false,
-    ink: '#5b3d8f', deep: '#3e2866', accent: '#d9a441', tagInk: '#9a6a12', bg: '#f8f4ec',
-    dark: { bg: '#2b1d47', ink: '#f8f4ec', tag: '#ecc56f' },
-  },
-  agro: {
-    folder: 'kurinji-roots-agro', title: 'Kurinji Roots Agro', tag: 'AGRO  ·  FARM SUPPLIES', sprig: true,
-    ink: '#0f766e', deep: '#134e4a', accent: '#84cc16', tagInk: '#4d7c0f', bg: '#f3f7f6',
-    dark: { bg: '#0b3b38', ink: '#f3f7f6', tag: '#a3e635' },
-  },
-};
+// The two shops: names, colours and the line beneath (shops.js)
+const { SHOPS } = require('./shops');
 
 const g = (body, x, y, s = 1) => `<g transform="translate(${n(x)} ${n(y)}) scale(${n(s)})">${body}</g>`;
 const svgDoc = (body, w, h, { bg } = {}) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${n(w)} ${n(h)}">${bg ? `<rect width="${n(w)}" height="${n(h)}" fill="${bg}"/>` : ''}${body}</svg>\n`;
@@ -181,7 +170,9 @@ function iconPaths() {
 
     // For the sites (the letters are outlines, so no font is needed)
     const inner = (doc) => ({ viewBox: doc.match(/viewBox="([^"]+)"/)[1], body: doc.replace(/^<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '') });
-    art[key] = { name: inner(files['logo-name.svg']), fullDark: inner(files['logo-on-dark.svg']), mark: inner(solid) };
+    // The monogram in one colour: the colour of the text around it (watermarks, empty photos)
+    const line = inner(files['monogram.svg'].replace(/#[0-9a-fA-F]{6}/g, 'currentColor'));
+    art[key] = { name: inner(files['logo-name.svg']), fullDark: inner(files['logo-on-dark.svg']), mark: inner(solid), line };
     console.log(key, 'done');
   }
   for (const [key, a] of Object.entries(art)) {
@@ -193,10 +184,18 @@ function iconPaths() {
       '//   name      the monogram and the name, for headers on light backgrounds',
       '//   fullDark  with the line beneath ("From the hills"), for dark footers',
       '//   mark      the solid monogram, for small places',
+      '//   line      the monogram in one colour (the colour of the text around it), for watermarks',
       `export const LOGO_ART = ${JSON.stringify(a)};`,
       '',
     ].join('\n'));
   }
+  // The admin and seller panels manage both shops, so they get both solid monograms (small)
+  fs.writeFileSync(path.join(ROOT, 'frontend', 'src', 'components', 'logoMarks.js'), [
+    "// Both shops' solid KR monograms, for the admin and seller panels, which manage both shops.",
+    '// Generated with the logo files (brand/source/build.js); change those, not this.',
+    `export const LOGO_MARKS = ${JSON.stringify(Object.fromEntries(Object.entries(art).map(([key, a]) => [key, a.mark])))};`,
+    '',
+  ].join('\n'));
   fs.writeFileSync(path.join(__dirname, 'icon-paths.json'), `${JSON.stringify(iconPaths(), null, 2)}
 `);
 })();

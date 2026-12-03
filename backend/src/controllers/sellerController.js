@@ -9,6 +9,7 @@ const { removeImage, MAX_PHOTOS } = require('../middleware/upload');
 const { readProduct, readPhotos } = require('./admin/productController');
 const { isStore } = require('../config/sites');
 const { text, EMAIL } = require('../utils/helpers');
+const { readList, pageOfRows } = require('../utils/listQuery');
 
 const uploaded = (req) => (req.files || []).map((file) => file.filename);
 const discard = (filenames) => filenames.forEach(removeImage);
@@ -90,7 +91,8 @@ const own = async (req) => {
 };
 
 // The seller's products in both shops
-exports.products = async (req, res) => res.json((await Product.listAll()).filter((p) => p.seller_id === req.seller.id));
+// The seller's own products, in either shop. ?q searches them; with ?page (and ?limit) one page of them.
+exports.products = async (req, res) => res.json(await Product.search({ seller: req.seller.id }, readList(req.query)));
 
 exports.product = async (req, res) => {
   const product = await own(req);
@@ -124,7 +126,7 @@ exports.updateProduct = async (req, res) => {
   const body = req.body || {};
   const added = uploaded(req);
   const store = isStore(body.store) ? body.store : product ? product.store : 'agro';
-  const { values, errors } = await readProduct(body, store);
+  const { values, errors } = await readProduct(body, store, product ? product.id : null);
   values.store = store;
   const photos = product ? readPhotos(body, product.images, added) : [];
   if (photos.length > MAX_PHOTOS) errors.images = `A product can have up to ${MAX_PHOTOS} photos`;
@@ -155,7 +157,22 @@ exports.removeProduct = async (req, res) => {
 
 // ---- Orders ----
 
-exports.orders = async (req, res) => res.json(await Order.listForSeller(req.seller.id));
+const SELLER_STATUSES = ['processing', 'shipped', 'delivered', 'cancelled'];
+
+// The seller's orders: ?status (how far the seller has got with them) and ?q (a search) pick
+// some. With ?page (and ?limit) the answer is one page: { rows, total, all, counts, page, limit },
+// `counts` saying how many of all their orders are at each status.
+exports.orders = async (req, res) => {
+  const list = readList(req.query);
+  const status = SELLER_STATUSES.includes(req.query.status) ? req.query.status : null;
+  const every = await Order.listForSeller(req.seller.id);
+  const found = list.q ? await Order.listForSeller(req.seller.id, list.q) : every;
+  const rows = status ? found.filter((order) => order.status === status) : found;
+  if (!list.paged) return res.json(rows);
+  const counts = { all: every.length };
+  for (const name of SELLER_STATUSES) counts[name] = every.filter((order) => order.status === name).length;
+  res.json({ ...pageOfRows(rows, list), all: status ? counts[status] : counts.all, counts });
+};
 
 // The seller moves their own items of an order on: shipped, then delivered
 exports.setOrderStatus = async (req, res) => {

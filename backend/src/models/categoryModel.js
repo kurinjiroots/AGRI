@@ -19,6 +19,27 @@ async function allWithProductCounts(store) {
   return categories.map((c) => ({ ...c, product_count: byCategory.get(c.id) || 0 }));
 }
 
+// The categories as the admin's table shows them: each followed by those inside it, with its
+// `depth` (0 to 2), `path` ("Seeds › Vegetable Seeds"), how many categories are inside it
+// (`inside`) and how many products are filed in it and everything inside it (`total_products`)
+function flat(categories) {
+  const under = (parentId) => categories.filter((c) => (c.parent_id || null) === parentId);
+  const rows = [];
+  const walk = (parentId, depth, above) => {
+    for (const c of under(parentId)) {
+      const row = { ...c, depth, path: [...above, c.name].join(' › ') };
+      rows.push(row);
+      const start = rows.length;
+      walk(c.id, depth + 1, [...above, c.name]);
+      const below = rows.slice(start);
+      row.inside = below.length;
+      row.total_products = (c.product_count || 0) + below.reduce((sum, b) => sum + (b.product_count || 0), 0);
+    }
+  };
+  walk(null, 0, []);
+  return rows;
+}
+
 const findById = (id) => C().findOne({ id }, PUBLIC);
 
 // Only finds a category of that shop
@@ -46,4 +67,4 @@ async function remove(id) {
   await col('products').updateMany({ category_id: { $in: ids } }, { $set: { category_id: null } });
 }
 
-module.exports = { all, allWithProductCounts, findById, findInStore, create, rename, remove };
+module.exports = { all, allWithProductCounts, flat, findById, findInStore, create, rename, remove };

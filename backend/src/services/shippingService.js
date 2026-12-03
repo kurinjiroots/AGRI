@@ -1,5 +1,5 @@
 // What delivery costs, and whether an order can be delivered at all.
-// Two ways, chosen under Delivery config in the admin panel:
+// Two ways, chosen under Settings › Shipping in the admin panel:
 //   flat        the fixed fee from the settings, everywhere
 //   shiprocket  Shiprocket's live rate to the customer's pincode; pincodes no courier serves are refused
 // "Free delivery over" applies either way.

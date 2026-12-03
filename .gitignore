@@ -19,6 +19,8 @@ data/
 
 # Build output
 frontend/dist/
+# The logo packs to send out: made from brand/ by brand/source/pack.js (npm run build there)
+brand/logo-pack/
 dist/
 build/
 

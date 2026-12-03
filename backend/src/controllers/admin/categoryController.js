@@ -1,10 +1,21 @@
 const Category = require('../../models/categoryModel');
 const { text } = require('../../utils/helpers');
+const { readList, wordsOf, pageOfRows } = require('../../utils/listQuery');
 
 const readName = (req) => text((req.body || {}).name, 80);
 
-// The categories of the shop being managed (req.store)
-exports.list = async (req, res) => res.json(await Category.allWithProductCounts(req.store));
+// The categories of the shop being managed (req.store). With ?q or ?page they come as the
+// admin's table shows them (see Category.flat), those whose name, or the name of one above
+// them, has every word of ?q; with ?page (and ?limit) one page: { rows, total, all, page, limit }.
+exports.list = async (req, res) => {
+  const list = readList(req.query);
+  const categories = await Category.allWithProductCounts(req.store);
+  if (!list.paged && !list.q) return res.json(categories);
+  const words = wordsOf(list.q).map((word) => word.toLowerCase());
+  const rows = Category.flat(categories).filter((c) => words.every((word) => c.path.toLowerCase().includes(word)));
+  if (!list.paged) return res.json(rows);
+  res.json({ ...pageOfRows(rows, list), all: categories.length });
+};
 
 // Send `parent_id` to add a subcategory
 exports.create = async (req, res) => {

@@ -65,3 +65,5 @@ const toast = Swal.mixin({
 
 export const notifySuccess = (title) => toast.fire({ icon: 'success', title });
 export const notifyError = (title) => toast.fire({ icon: 'error', title, timer: 4500 });
+// Something to know, with a line of detail, left up long enough to read
+export const notifyInfo = (title, text) => toast.fire({ icon: 'info', title, text, timer: 7000 });

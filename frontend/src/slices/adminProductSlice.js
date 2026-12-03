@@ -3,6 +3,8 @@ import * as adminService from '../services/adminService.js';
 import { addLoad, idle, thunk } from './helpers.js';
 import { fetchStore } from './storeSlice.js';
 
+// Every product of the shop, for choosing from (the banner form). The product list page asks the
+// server for each page of its list instead (admin/tableTools.jsx).
 export const fetchAdminProducts = thunk('adminProducts/fetchList', () => adminService.listProducts());
 export const fetchAdminProduct = thunk('adminProducts/fetchOne', (id) => adminService.getProduct(id));
 // `form` is a FormData. Without an id a new product is created.
@@ -12,10 +14,9 @@ export const saveProduct = thunk('adminProducts/save', async ({ id, form }, { di
   dispatch(fetchStore());
   return saved;
 });
-// The store's verdict on a seller's product. The list is loaded again afterwards.
+// The store's verdict on a seller's product
 export const setProductApproval = thunk('adminProducts/setApproval', async ({ id, approval, note }, { dispatch }) => {
   const saved = await adminService.setProductApproval(id, approval, note);
-  await dispatch(fetchAdminProducts());
   dispatch(fetchStore());
   return saved;
 });

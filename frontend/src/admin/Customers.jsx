@@ -15,14 +15,15 @@ import PhoneOutlinedIcon from '@mui/icons-material/PhoneOutlined';
 import ReceiptLongOutlinedIcon from '@mui/icons-material/ReceiptLongOutlined';
 import ShoppingBagOutlinedIcon from '@mui/icons-material/ShoppingBagOutlined';
 import { useLoad, useMoney } from '../hooks.js';
-import { fetchCustomer, fetchCustomers } from '../slices/adminCustomerSlice.js';
+import { fetchCustomer } from '../slices/adminCustomerSlice.js';
+import * as adminService from '../services/adminService.js';
 import { formatDate } from '../utils/format.js';
 import { AddressEntry, AddressHeading } from '../components/Address.jsx';
 import { ErrorAlert, Loading, PageHeader, Panel, TablePanel } from '../components/ui.jsx';
 import { StatCard } from './Dashboard.jsx';
 import { OrderTable } from './Orders.jsx';
 import { BackLink } from './Products.jsx';
-import { AdminEmpty, NoMatches, Pager, TableToolbar, useTable } from './tableTools.jsx';
+import { AdminEmpty, NoMatches, Pager, TableToolbar, useServerTable } from './tableTools.jsx';
 import { brand } from '../brand.js';
 
 const initial = (name) => name.trim().charAt(0).toUpperCase();
@@ -30,20 +31,22 @@ const dash = <Typography component="span" color="text.secondary">—</Typography
 
 export function CustomerList() {
   const money = useMoney();
-  const { data: customers, error } = useLoad(fetchCustomers, (state) => state.adminCustomers.list);
-  const table = useTable(customers, { text: (c) => `${c.name} ${c.email} ${c.phone} ${c.city || ''}` });
+  // The server searches the customers and sends one page of them at a time
+  const table = useServerTable(adminService.listCustomers);
+  const customers = table.rows;
+  const { error } = table;
 
   return (
     <>
-      <PageHeader title="Customers" subtitle={customers ? `${customers.length} registered` : undefined} />
+      <PageHeader title="Customers" subtitle={customers ? `${table.all} registered` : undefined} />
       {error && <ErrorAlert>{error.message}</ErrorAlert>}
       {!customers && !error && <Loading />}
-      {customers && customers.length === 0 && <AdminEmpty title="No customers yet" text="Customers appear here when they create an account in the store." />}
-      {customers && customers.length > 0 && (
+      {customers && table.all === 0 && <AdminEmpty title="No customers yet" text="Customers appear here when they create an account in the store." />}
+      {customers && table.all > 0 && (
         <TablePanel>
-          <TableToolbar {...table.search} placeholder="Search by name, email, phone or city…" />
-          {table.filtered.length === 0 && <NoMatches onClear={() => table.setQuery('')} />}
-          <Table sx={{ display: table.filtered.length === 0 ? 'none' : 'table' }}>
+          <TableToolbar {...table.search} placeholder="Search by name, email, phone, town or PIN code…" />
+          {table.total === 0 && <NoMatches onClear={() => table.setQuery('')} />}
+          <Table sx={{ display: table.total === 0 ? 'none' : 'table' }}>
             <TableHead>
               <TableRow>
                 <TableCell>Customer</TableCell><TableCell>Phone</TableCell><TableCell>City</TableCell><TableCell>Joined</TableCell>
@@ -51,7 +54,7 @@ export function CustomerList() {
               </TableRow>
             </TableHead>
             <TableBody>
-              {table.visible.map((c) => (
+              {customers.map((c) => (
                 <TableRow key={c.id} hover>
                   <TableCell>
                     <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', minWidth: 220 }}>
@@ -82,7 +85,8 @@ export function CustomerDetail() {
   const { id } = useParams();
   const money = useMoney();
   const { data: customer, error } = useLoad(fetchCustomer, (state) => state.adminCustomers.detail, id);
-  const orderTable = useTable(customer?.orders);
+  // Their orders in both shops, searched and paged by the server
+  const orderTable = useServerTable(adminService.listOrders, { filters: { filter: 'all', customer: id } });
 
   if (error) return <ErrorAlert>{error.message}</ErrorAlert>;
   if (!customer) return <Loading />;
@@ -116,9 +120,9 @@ export function CustomerDetail() {
       </Panel>
 
       <Box sx={{ display: 'grid', gap: 2.5, gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, minmax(0, 1fr))' } }}>
-        <StatCard icon={<ReceiptLongOutlinedIcon />} label="Orders" value={customer.order_count} color="#2563eb" />
+        <StatCard icon={<ReceiptLongOutlinedIcon />} label="Orders" value={customer.order_count} />
         <StatCard icon={<PaymentsOutlinedIcon />} label="Total paid" value={money(customer.total_spent)} />
-        <StatCard icon={<ShoppingBagOutlinedIcon />} label="Average order" value={money(average)} color="#7c3aed" />
+        <StatCard icon={<ShoppingBagOutlinedIcon />} label="Average order" value={money(average)} />
       </Box>
 
       <Box>
@@ -137,11 +141,13 @@ export function CustomerDetail() {
       </Box>
 
       <Box>
-        <Typography variant="h2" sx={{ mb: 1.5 }}>Orders {customer.orders.length > 0 && <Box component="span" sx={{ color: 'text.secondary', fontWeight: 400 }}>({customer.orders.length})</Box>}</Typography>
-        {customer.orders.length ? (
-          <OrderTable orders={orderTable.visible} toolbar={<TableToolbar {...orderTable.search} placeholder="Search this customer's orders…" />} footer={<Pager {...orderTable.pager} />}
-            empty={orderTable.filtered.length === 0 && <NoMatches onClear={() => orderTable.setQuery('')} />} />
-        ) : <Panel><Typography color="text.secondary">This customer has not placed an order yet.</Typography></Panel>}
+        <Typography variant="h2" sx={{ mb: 1.5 }}>Orders {orderTable.all > 0 && <Box component="span" sx={{ color: 'text.secondary', fontWeight: 400 }}>({orderTable.all})</Box>}</Typography>
+        {orderTable.error && <ErrorAlert>{orderTable.error.message}</ErrorAlert>}
+        {!orderTable.rows && !orderTable.error && <Loading />}
+        {orderTable.rows && (orderTable.all > 0 ? (
+          <OrderTable orders={orderTable.rows} toolbar={<TableToolbar {...orderTable.search} placeholder="Search this customer's orders…" />} footer={<Pager {...orderTable.pager} />}
+            empty={orderTable.total === 0 && <NoMatches onClear={() => orderTable.setQuery('')} />} />
+        ) : <Panel><Typography color="text.secondary">This customer has not placed an order yet.</Typography></Panel>)}
       </Box>
     </Stack>
   );

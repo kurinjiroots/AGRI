@@ -93,9 +93,15 @@ async function addCommission(cart) {
 
 // Asks the payment provider about an unpaid order and records the payment if it went through.
 async function refreshPayment(order) {
-  if (order.payment_status === 'paid') return order;
-  if (await payments.verify(order)) await Order.markPaid(order.id);
-  return await Order.findById(order.id);
+  return (await checkPayment(order)).order;
+}
+
+// The same, also saying why the order is still not paid: { order, note }
+async function checkPayment(order) {
+  if (order.payment_status === 'paid') return { order, note: '' };
+  const { paid, note } = await payments.check(order);
+  if (paid) await Order.markPaid(order.id);
+  return { order: await Order.findById(order.id), note };
 }
 
 // Starts a new hosted payment for an order and returns the URL to send the customer to.
@@ -106,4 +112,4 @@ async function startPayment(order, baseUrl) {
   return payment.url;
 }
 
-module.exports = { priceCart, addCommission, refreshPayment, startPayment };
+module.exports = { priceCart, addCommission, refreshPayment, checkPayment, startPayment };

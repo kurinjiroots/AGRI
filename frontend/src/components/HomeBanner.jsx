@@ -11,7 +11,7 @@ import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import GrassOutlinedIcon from '@mui/icons-material/GrassOutlined';
-import BrandIcon from './BrandIcon.jsx';
+import { LogoLine } from './Logo.jsx';
 import VerifiedOutlinedIcon from '@mui/icons-material/VerifiedOutlined';
 import { ease } from '../theme.js';
 import { brand } from '../brand.js';
@@ -55,7 +55,7 @@ function Hills() {
           </g>
         ))}
       </Box>
-      <BrandIcon sx={{ position: 'absolute', right: { xs: 24, md: 120 }, top: { xs: 20, md: 48 }, fontSize: { xs: 40, md: 60 }, opacity: 0.3, animation: 'float 8s ease-in-out infinite' }} />
+      <LogoLine size={{ xs: 44, md: 66 }} sx={{ position: 'absolute', right: { xs: 24, md: 120 }, top: { xs: 20, md: 48 }, opacity: 0.3, animation: 'float 8s ease-in-out infinite' }} />
     </>
   );
 }
@@ -88,7 +88,7 @@ export function BannerSlide({ banner, image, animate = true }) {
           {brand.mark === 'hills' ? <Hills /> : (
             <>
               <GrassOutlinedIcon sx={{ position: 'absolute', right: { xs: -50, md: 60 }, bottom: -34, fontSize: { xs: 230, md: 360 }, opacity: 0.13 }} />
-              <BrandIcon sx={{ position: 'absolute', right: { xs: 24, md: 330 }, top: { xs: 20, md: 56 }, fontSize: { xs: 40, md: 64 }, opacity: 0.28, animation: 'float 7s ease-in-out infinite' }} />
+              <LogoLine size={{ xs: 44, md: 70 }} sx={{ position: 'absolute', right: { xs: 24, md: 330 }, top: { xs: 20, md: 56 }, opacity: 0.28, animation: 'float 7s ease-in-out infinite' }} />
             </>
           )}
         </Box>

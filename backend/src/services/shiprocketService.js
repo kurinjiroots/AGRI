@@ -11,8 +11,8 @@ const BASE = (process.env.SHIPROCKET_API_URL || 'https://apiv2.shiprocket.in/v1/
 
 const TEST = (process.env.SHIPROCKET_MODE || '').trim().toLowerCase() === 'test';
 
-const configError = () => (TEST || (process.env.SHIPROCKET_EMAIL && process.env.SHIPROCKET_PASSWORD)
-  ? null : 'SHIPROCKET_EMAIL and SHIPROCKET_PASSWORD are not set in backend/.env');
+const hasLogin = () => !!(process.env.SHIPROCKET_EMAIL && process.env.SHIPROCKET_PASSWORD);
+const configError = () => (TEST || hasLogin() ? null : 'SHIPROCKET_EMAIL and SHIPROCKET_PASSWORD are not set in backend/.env');
 
 // ---- Test mode: made-up answers in the shapes the real calls give ----
 
@@ -97,9 +97,10 @@ async function serviceability(pickupPincode, deliveryPincode, weightGrams) {
   };
 }
 
-// Confirms the API login works; used by the admin's "Test connection"
+// Confirms the API login works; used by the admin's "Test connection". In test mode too, so the
+// login can be tried before test mode is switched off.
 const check = async () => {
-  if (TEST) return;
+  if (!hasLogin()) throw new Error('SHIPROCKET_EMAIL and SHIPROCKET_PASSWORD are not set in backend/.env');
   session = null;
   await signIn();
 };
@@ -131,7 +132,7 @@ async function createOrder(order, items, parcel) {
       billing_phone: order.phone.replace(/\D/g, '').slice(-10),
       shipping_is_billing: true,
       order_items: items.map((item) => ({
-        name: item.name, sku: `P${item.product_id || item.id}`, units: item.quantity, selling_price: (item.price / 100).toFixed(2), hsn: item.hsn || '',
+        name: item.name, sku: item.sku || `P${item.product_id || item.id}${item.variant_id ? `-${item.variant_id}` : ''}`, units: item.quantity, selling_price: (item.price / 100).toFixed(2), hsn: item.hsn || '',
       })),
       payment_method: 'Prepaid',
       // What the goods cost after any discount code
@@ -172,4 +173,4 @@ async function track(awb) {
   };
 }
 
-module.exports = { TEST, configError, serviceability, check, createOrder, assignAwb, track };
+module.exports = { TEST, hasLogin, configError, serviceability, check, createOrder, assignAwb, track };

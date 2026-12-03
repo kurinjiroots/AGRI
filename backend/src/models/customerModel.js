@@ -1,5 +1,7 @@
 // Customer accounts. One account works in both shops.
 const { col, nextId, now, dayBefore, PUBLIC } = require('../config/db');
+const { containing } = require('../utils/helpers');
+const { matchWords, numberOf, pageOf } = require('../utils/listQuery');
 
 const C = () => col('customers');
 
@@ -53,6 +55,16 @@ const count = () => C().countDocuments();
 const countNew = (days) => C().countDocuments({ created_at: { $gt: `${dayBefore(days)} 23:59:59` } });
 
 const listForAdmin = async () => withFigures(await C().find({}, PUBLIC).sort({ id: -1 }).limit(1000).toArray());
+
+// The admin's customer list, found by name, email, phone or the town of one of their
+// addresses (`list`: see utils/listQuery.js), newest first, with their figures
+async function search(list) {
+  const where = await matchWords(list.q, ['name', 'email', 'phone'], async (word) => {
+    const living = await col('addresses').distinct('customer_id', { $or: [{ city: containing(word) }, { state: containing(word) }, { pincode: containing(word) }] });
+    return [...(living.length ? [{ id: { $in: living } }] : []), ...(numberOf(word) !== null ? [{ id: numberOf(word) }] : [])];
+  });
+  return pageOf(C(), { where, project: { password_hash: 0 }, list, shape: withFigures });
+}
 async function findForAdmin(id) {
   const customer = await findById(id);
   return customer ? (await withFigures([customer]))[0] : null;
@@ -61,4 +73,4 @@ async function findForAdmin(id) {
 // The fields that are safe to send to the browser
 const toPublic = ({ id, name, email, phone }) => ({ id, name, email, phone });
 
-module.exports = { findById, findByEmail, create, updateProfile, setPassword, count, countNew, listForAdmin, findForAdmin, toPublic };
+module.exports = { findById, findByEmail, create, updateProfile, setPassword, count, countNew, listForAdmin, search, findForAdmin, toPublic };

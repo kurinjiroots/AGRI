@@ -3,11 +3,22 @@ const Product = require('../../models/productModel');
 const Category = require('../../models/categoryModel');
 const { removeImage, MAX_PHOTOS } = require('../../middleware/upload');
 const { toMinor, text } = require('../../utils/helpers');
+const { readList } = require('../../utils/listQuery');
 
 const MAX_SIZES = 10;
 
+// SKU: the store's own code for the product (or pack size), e.g. KR-HON-500. Barcode: the number
+// printed under the bars on the pack (EAN-13, UPC…). Kept in capitals, and used by only one product
+// or size across both shops. Left empty, they are made automatically (productModel).
+const readSku = (value) => text(value, 40).toUpperCase();
+const readBarcode = (value) => text(value, 32).replace(/\s+/g, '').toUpperCase();
+const SKU_PATTERN = /^[A-Z0-9][A-Z0-9._/-]*$/;
+const BARCODE_PATTERN = /^[A-Z0-9-]{4,32}$/;
+const skuProblem = (sku) => (!sku || SKU_PATTERN.test(sku) ? null : 'Use letters, numbers and - _ . / only');
+const barcodeProblem = (code) => (!code || BARCODE_PATTERN.test(code) ? null : 'Enter the barcode number (4 to 32 letters or digits)');
+
 // The pack sizes from the form (`variants`: a list, or that list as JSON when the form sends
-// photos too): [{ id?, label, price, mrp, stock, weight }]. Returns { sizes, error }. A size keeps
+// photos too): [{ id?, label, price, mrp, stock, weight, sku, barcode }]. Returns { sizes, error }. A size keeps
 // its id, so orders placed for it still find it; a new one gets an id of its own.
 function readSizes(raw) {
   let list = raw;
@@ -28,6 +39,8 @@ function readSizes(raw) {
     const stockTyped = String(row.stock ?? '').trim();
     const weightTyped = String(row.weight ?? '').trim();
     const weight = weightTyped === '' ? null : Math.round(Number(weightTyped));
+    const sku = readSku(row.sku);
+    const barcode = readBarcode(row.barcode);
     if (!label) return { sizes: [], error: `Size ${n}: enter its name, e.g. 100 g` };
     if (sizes.some((s) => s.label.toLowerCase() === label.toLowerCase())) return { sizes: [], error: `Size ${n}: "${label}" is listed twice` };
     if (price === null || price <= 0) return { sizes: [], error: `Size ${n} (${label}): enter a valid price` };
@@ -35,16 +48,36 @@ function readSizes(raw) {
     if (mrp !== null && mrp < price) return { sizes: [], error: `Size ${n} (${label}): the MRP cannot be lower than the price` };
     if (!/^\d+$/.test(stockTyped)) return { sizes: [], error: `Size ${n} (${label}): enter stock as a whole number` };
     if (weight !== null && !(weight >= 1 && weight <= 100000)) return { sizes: [], error: `Size ${n} (${label}): enter the weight in grams, or leave it empty` };
+    const skuError = skuProblem(sku);
+    if (skuError) return { sizes: [], error: `Size ${n} (${label}): SKU: ${skuError.toLowerCase()}` };
+    const barcodeError = barcodeProblem(barcode);
+    if (barcodeError) return { sizes: [], error: `Size ${n} (${label}): ${barcodeError.toLowerCase()}` };
+    if (sku && sizes.some((s) => s.sku === sku)) return { sizes: [], error: `Size ${n} (${label}): SKU ${sku} is already used by another size` };
+    if (barcode && sizes.some((s) => s.barcode === barcode)) return { sizes: [], error: `Size ${n} (${label}): barcode ${barcode} is already used by another size` };
     let id = Number(row.id);
     if (!Number.isInteger(id) || id < 1 || used.has(id)) id = crypto.randomInt(100000, 2 ** 31);
     used.add(id);
-    sizes.push({ id, label, price, mrp, stock: Number(stockTyped), weight });
+    sizes.push({ id, label, price, mrp, stock: Number(stockTyped), weight, sku, barcode });
   }
   return { sizes };
 }
 
-// Reads and validates the product form, for a product sold in `store` (its category must be one of that shop's)
-async function readProduct(body, store) {
+// The product (other than `selfId`) that already uses one of these SKUs or barcodes, as
+// { name, sku?, barcode? }, or null
+async function takenCode(typedSkus, typedBarcodes, selfId) {
+  const skus = typedSkus.filter(Boolean);
+  const barcodes = typedBarcodes.filter(Boolean);
+  if (!skus.length && !barcodes.length) return null;
+  const clash = await Product.usingCodes(skus, barcodes, selfId);
+  if (!clash) return null;
+  const codes = [clash, ...(clash.variants || [])];
+  const sku = skus.find((code) => codes.some((c) => c.sku === code));
+  return sku ? { name: clash.name, sku } : { name: clash.name, barcode: barcodes.find((code) => codes.some((c) => c.barcode === code)) };
+}
+
+// Reads and validates the product form, for a product sold in `store` (its category must be one
+// of that shop's). `selfId` is the product being edited, so its own SKUs do not count as taken.
+async function readProduct(body, store, selfId = null) {
   const errors = {};
   const values = {
     name: text(body.name, 150),
@@ -55,8 +88,10 @@ async function readProduct(body, store) {
     stock: /^\d+$/.test(String(body.stock ?? '').trim()) ? Number(body.stock) : null,
     featured: body.featured === '1' || body.featured === true ? 1 : 0,
     active: body.active === '0' || body.active === false ? 0 : 1,
-    // Empty means "use the store's usual rate"
+    // Every product has its own rate (GST slabs differ from product to product)
     tax_rate: String(body.tax_rate ?? '').trim() === '' ? null : Number(body.tax_rate),
+    sku: readSku(body.sku),
+    barcode: readBarcode(body.barcode),
     hsn: text(body.hsn, 20),
     brand: text(body.brand, 80),
     // In grams; empty means the store's usual parcel weight
@@ -71,11 +106,30 @@ async function readProduct(body, store) {
   if (values.name.length < 2) errors.name = 'Enter a product name';
   if (!sizes.length && values.price === null) errors.price = 'Enter a valid price';
   if (!sizes.length && values.stock === null) errors.stock = 'Enter stock as a whole number';
-  if (sizes.length) Object.assign(values, { price: 0, stock: 0, mrp: null });
+  // With sizes, each size has its own SKU and barcode (made automatically when left empty)
+  if (sizes.length) Object.assign(values, { price: 0, stock: 0, mrp: null, sku: '', barcode: '' });
+  else {
+    const skuError = skuProblem(values.sku);
+    if (skuError) errors.sku = skuError;
+    const barcodeError = barcodeProblem(values.barcode);
+    if (barcodeError) errors.barcode = barcodeError;
+  }
   if (values.weight !== null && !(values.weight >= 1 && values.weight <= 100000)) errors.weight = 'Enter the weight in grams, or leave it empty';
   if (!sizes.length && String(body.mrp ?? '').trim() !== '' && values.mrp === null) errors.mrp = 'Enter a valid amount, or leave it empty';
   else if (values.mrp !== null && values.price !== null && values.mrp < values.price) errors.mrp = 'The MRP cannot be lower than the price';
-  if (values.tax_rate !== null && !(values.tax_rate >= 0 && values.tax_rate <= 100)) errors.tax_rate = 'Enter a rate between 0 and 100, or leave it empty';
+  if (values.tax_rate === null) errors.tax_rate = 'Choose the tax rate for this product';
+  else if (!(values.tax_rate >= 0 && values.tax_rate <= 100)) errors.tax_rate = 'Enter a rate between 0 and 100';
+  // No other product or size may use the same SKU or barcode
+  if (!errors.sku && !errors.barcode && !errors.variants) {
+    const skus = sizes.length ? sizes.map((size) => size.sku) : [values.sku];
+    const barcodes = sizes.length ? sizes.map((size) => size.barcode) : [values.barcode];
+    const taken = await takenCode(skus, barcodes, selfId);
+    if (taken) {
+      const message = taken.sku ? `SKU ${taken.sku} is already used by "${taken.name}"` : `Barcode ${taken.barcode} is already used by "${taken.name}"`;
+      if (sizes.length) errors.variants = message;
+      else errors[taken.sku ? 'sku' : 'barcode'] = message;
+    }
+  }
   if (values.category_id && !await Category.findInStore(values.category_id, store)) errors.category_id = 'Choose one of this shop\'s categories';
   return { values, errors };
 }
@@ -106,7 +160,13 @@ exports.readProduct = readProduct;
 exports.readPhotos = readPhotos;
 
 // The products of the shop being managed (req.store)
-exports.list = async (req, res) => res.json(await Product.listAll(req.store));
+// The products of the shop being managed (req.store), or with ?seller=<id> one seller's (in
+// either shop). ?q searches them, ?category and ?show filter them (see Product.search); with
+// ?page (and ?limit) the answer is one page: { rows, total, all, on_sale, page, limit }.
+exports.list = async (req, res) => {
+  const seller = Number(req.query.seller) || null;
+  res.json(await Product.search({ store: req.store, seller, category: req.query.category, show: req.query.show }, readList(req.query)));
+};
 
 exports.show = async (req, res) => {
   const product = await Product.findById(Number(req.params.id));
@@ -132,7 +192,7 @@ exports.update = async (req, res) => {
   const product = await Product.findById(Number(req.params.id));
   const body = req.body || {};
   const added = uploaded(req);
-  const { values, errors } = await readProduct(body, product ? product.store : req.store);
+  const { values, errors } = await readProduct(body, product ? product.store : req.store, product ? product.id : null);
   const photos = product ? readPhotos(body, product.images, added) : [];
   if (photos.length > MAX_PHOTOS) errors.images = `A product can have up to ${MAX_PHOTOS} photos`;
   if (!product || Object.keys(errors).length) {

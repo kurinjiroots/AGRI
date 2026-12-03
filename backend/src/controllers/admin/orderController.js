@@ -1,13 +1,19 @@
 const Order = require('../../models/orderModel');
 const orderService = require('../../services/orderService');
 const { ORDER_STATUSES } = require('../../utils/helpers');
+const { readList } = require('../../utils/listQuery');
 const Setting = require('../../models/settingModel');
 const shiprocket = require('../../services/shiprocketService');
 
 const detail = async (order) => ({ ...order, items: await Order.items(order.id), invoice: Order.invoiceOf(order) });
 
-// The orders of the shop being managed (req.store)
-exports.list = async (req, res) => res.json(await Order.list(req.query.filter, req.store));
+// The orders of the shop being managed (req.store) under ?filter (see Order.FILTERS), or with
+// ?customer=<id> all of one customer's orders. ?q searches them; with ?page (and ?limit) the
+// answer is one page: { rows, total, all, page, limit }.
+exports.list = async (req, res) => {
+  const customer = Number(req.query.customer) || null;
+  res.json(await Order.search({ filter: req.query.filter, store: req.store, customer }, readList(req.query)));
+};
 
 // { total, paid, processing, shipped, delivered, cancelled, unpaid, processingValue, unpaidValue, currency }
 exports.counts = async (req, res) => res.json({ ...await Order.filterCounts(req.store), currency: (await Setting.all()).currency });
@@ -37,10 +43,14 @@ exports.verifyPayment = async (req, res) => {
   const order = await Order.findById(Number(req.params.id));
   if (!order) return res.status(404).json({ error: 'Order not found' });
   try {
-    res.json(await detail(await orderService.refreshPayment(order)));
+    const checked = await orderService.checkPayment(order);
+    // `payment_check.note` says why it is still not paid
+    res.json({ ...(await detail(checked.order)), payment_check: { paid: checked.order.payment_status === 'paid', note: checked.note } });
   } catch (err) {
     console.error('Could not check payment:', err.message);
-    res.status(502).json({ error: 'Could not reach the payment provider' });
+    // A link made with other keys (test keys before live ones, say) is unknown to the provider
+    const otherKeys = /does not exist|not found/i.test(err.message) ? ' The payment may have been started with different payment keys (for example test keys before the live ones were set).' : '';
+    res.status(502).json({ error: `Could not check this payment with the payment provider (${err.message}).${otherKeys}` });
   }
 };
 

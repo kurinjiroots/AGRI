@@ -1,12 +1,14 @@
 const Support = require('../../models/supportModel');
 const { text } = require('../../utils/helpers');
+const { readList } = require('../../utils/listQuery');
 
 const MESSAGE_MAX = 2000;
 
-// The requests of the shop being managed (req.store). ?status=open|answered|closed, or everything
+// The requests of the shop being managed (req.store). ?status=open|answered|closed, or everything;
+// ?q searches them, and with ?page (and ?limit) the answer is one page: { rows, total, all, page, limit }.
 exports.list = async (req, res) => {
   const status = Support.STATUSES.includes(req.query.status) ? req.query.status : null;
-  res.json(await Support.listForAdmin(status, req.store));
+  res.json(await Support.search(status, req.store, readList(req.query)));
 };
 
 exports.show = async (req, res) => {

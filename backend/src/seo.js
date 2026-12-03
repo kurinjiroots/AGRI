@@ -148,7 +148,7 @@ async function describe(req, store, url) {
       : { '@type': 'Offer', url: page.canonical, priceCurrency: currency, price, availability, itemCondition: 'https://schema.org/NewCondition', seller: { '@type': 'Organization', name } };
     page.jsonld.push({
       '@context': 'https://schema.org', '@type': 'Product', name: p.name, description: clean(p.description) || page.description,
-      ...(images.length ? { image: images } : {}), sku: String(p.id), brand: { '@type': 'Brand', name: p.brand || name },
+      ...(images.length ? { image: images } : {}), sku: p.sku || String(p.id), ...(Product.isGtin(p.barcode) ? { gtin: p.barcode } : {}), brand: { '@type': 'Brand', name: p.brand || name },
       ...(p.category_name ? { category: p.category_name } : {}),
       // Stars from verified buyers' reviews
       ...(p.rating_count > 0 && p.rating ? { aggregateRating: { '@type': 'AggregateRating', ratingValue: p.rating, reviewCount: p.rating_count, bestRating: 5, worstRating: 1 } } : {}),

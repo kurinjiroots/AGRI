@@ -78,7 +78,8 @@ Both addresses say 127.0.0.1 because each server talks to the MongoDB on its own
 VPS's MongoDB is never open to the internet. Sign-in is switched on for both. In an address,
 write an `@` in the password as `%40`. The first time the server starts on a database, Kurinji
 Roots gets its starting range of hill spices, tea, coffee and honey (on both databases). A
-development database also gets a sample Agro catalogue; the live Agro shop starts empty.
+development database also gets the Agro range (16 farm supplies with photos and pack sizes); a
+new live Agro shop starts empty.
 
 To look into the live database from your computer (with MongoDB Compass, `mongosh` or
 `mongodump`), `npm run db:tunnel` brings it to port 27018 here while it runs:
@@ -245,8 +246,13 @@ Then `systemctl daemon-reload && systemctl enable kurinjiroots`. It starts with 
 On its first start the live server gives Kurinji Roots its starting range: 14 products (tea,
 coffee, pepper, cardamom, clove, nutmeg, mace, cinnamon, spice powders and honey) in four
 categories, each with prices and a photo (from `backend/sample-photos`). Edit, price, replace
-the photos of or delete them in the live admin panel; deleted ones are not added again. The live Agro shop starts with no products. The
-first admin account comes from `ADMIN_EMAIL` and `ADMIN_PASSWORD` in the VPS's `.env`.
+the photos of or delete them in the live admin panel; deleted ones are not added again. A new
+live Agro shop starts with no products. The live Agro shop that already has the first, thin
+sample (12 products with no photos) has it brought up to date once at start-up: those products
+get photos, pack sizes, MRP, HSN codes and full descriptions, 4 more are added (16 in all, from
+`backend/sample-photos/agro`), and the home banner gets a photo plus a second slide. Only
+products still exactly as first added are changed; one edited in the admin panel is left alone.
+The first admin account comes from `ADMIN_EMAIL` and `ADMIN_PASSWORD` in the VPS's `.env`.
 
 To start the live shop with what you have on your computer instead (note: that includes your
 test products, orders and customers), copy the development database across once, **before the
@@ -319,11 +325,11 @@ https://kurinjiroots.com, https://agro.kurinjiroots.com and so on.
 
 - **Razorpay:** set the webhook URL to `https://api.kurinjiroots.com/webhooks/payment`.
   Customers are sent back to the shop they ordered from.
-- **Kurinji Roots:** in the admin panel (Kurinji Roots selected), set Store config (contacts)
-  and Delivery config (fees, pickup PIN code and Shiprocket pickup location), then add
+- **Kurinji Roots:** in the admin panel (Kurinji Roots selected), set Store details (contacts)
+  and Shipping (fees, pickup PIN code and Shiprocket pickup location), then add
   categories, products and banners.
 - **Agro:** the shop is called "Kurinji Roots Agro" (the old names "Agrinanban" and "Green
-  Harvest" are replaced once at start-up). Change it under Store config with Agro selected.
+  Harvest" are replaced once at start-up). Change it under Store details with Agro selected.
 
 ### Backups
 

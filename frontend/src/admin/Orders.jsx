@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { useDispatch, useSelector } from 'react-redux';
+import { useDispatch } from 'react-redux';
 import { Link as RouterLink, useParams, useSearchParams } from 'react-router';
+import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Divider from '@mui/material/Divider';
@@ -30,15 +31,15 @@ import ReceiptLongOutlinedIcon from '@mui/icons-material/ReceiptLongOutlined';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import { useLoad } from '../hooks.js';
 import { fetchDashboard } from '../slices/adminDashboardSlice.js';
-import { assignAwb, createShipment, fetchAdminOrder, fetchAdminOrders, setOrderStatus, verifyOrderPayment } from '../slices/adminOrderSlice.js';
+import { assignAwb, createShipment, fetchAdminOrder, setOrderStatus, verifyOrderPayment } from '../slices/adminOrderSlice.js';
 import { formatDate, formatMoney, STATUS_LABELS } from '../utils/format.js';
 import { AddressLines, billingOf, deliveryOf } from '../components/Address.jsx';
 import { Tracking } from '../components/Delivery.jsx';
 import * as adminService from '../services/adminService.js';
 import { ErrorAlert, Loading, OrderItems, PageHeader, Panel, PaymentChip, Row, StatusChip, TablePanel } from '../components/ui.jsx';
-import { confirmAction, notifyError, notifySuccess } from '../utils/alerts.js';
+import { confirmAction, notifyError, notifyInfo, notifySuccess } from '../utils/alerts.js';
 import { BackLink } from './Products.jsx';
-import { AdminEmpty, NoMatches, Pager, TableToolbar, useTable } from './tableTools.jsx';
+import { AdminEmpty, NoMatches, Pager, TableToolbar, useServerTable } from './tableTools.jsx';
 import { admin as look, ease, panel } from '../theme.js';
 import { currentStore, siteUrl, storeLabel } from '../site.js';
 
@@ -109,7 +110,7 @@ function OrderActions({ order, onChanged }) {
     try {
       const updated = await dispatch(verifyOrderPayment(order.id)).unwrap();
       if (updated.payment_status === 'paid') notifySuccess(`Order ${order.order_no} has been paid`);
-      else notifyError(`Order ${order.order_no} is still not paid`);
+      else notifyInfo(`Order ${order.order_no} is still not paid`, updated.payment_check?.note);
       onChanged();
     } catch (err) {
       notifyError(err.message);
@@ -217,24 +218,22 @@ export function OrderList() {
   const [params] = useSearchParams();
   const requested = params.get('filter');
   const filter = FILTERS.some(([value]) => value === requested) ? requested : 'paid';
-  const { data: orders, error, loading, reload } = useLoad(fetchAdminOrders, (state) => state.adminOrders.list, filter);
-  const table = useTable(orders, {
-    text: (o) => `${o.order_no} #${o.id} ${o.customer_name} ${o.email} ${o.phone} ${o.city} ${STATUS_LABELS[o.status]}`,
-    resetOn: filter,
-  });
+  // The server searches the orders under the tab and sends one page of them at a time
+  const table = useServerTable(adminService.listOrders, { filters: { filter } });
+  const orders = table.rows;
 
   // How many orders are under each tab; fetched again whenever an order here is changed
   const [counts, setCounts] = useState(null);
   const loadCounts = () => adminService.getOrderCounts().then(setCounts).catch(() => {});
   useEffect(() => { loadCounts(); }, []);
-  const changed = () => { reload(); loadCounts(); };
+  const changed = () => { table.reload(); loadCounts(); };
   const countOf = (value) => (counts ? counts[value === 'all' ? 'total' : value] : null);
   const money = (minor) => formatMoney(minor, counts.currency);
   const empty = EMPTY[filter];
 
   return (
     <>
-      <PageHeader title="Orders & payments" subtitle="Follow every order from payment to the customer's door." />
+      <PageHeader title="Orders" subtitle="Follow every order from payment to the customer's door." />
 
       <Box data-order-tiles sx={{ display: 'grid', gap: 2, mb: 3, gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(4, minmax(0, 1fr))' } }}>
         <OrderTile to="/orders?filter=processing" active={filter === 'processing'} icon={<Inventory2OutlinedIcon />} label="Waiting to ship" color="#d97706"
@@ -262,9 +261,9 @@ export function OrderList() {
         ))}
       </Tabs>
 
-      {error && <ErrorAlert>{error.message}</ErrorAlert>}
-      {loading && !orders && <Loading />}
-      {orders && orders.length === 0 && (
+      {table.error && <ErrorAlert>{table.error.message}</ErrorAlert>}
+      {!orders && !table.error && <Loading />}
+      {orders && table.all === 0 && (
         <AdminEmpty {...empty} action={(
           <>
             {filter !== 'all' && <Button component={RouterLink} to="/orders?filter=all" variant="outlined">View all orders</Button>}
@@ -272,11 +271,11 @@ export function OrderList() {
           </>
         )} />
       )}
-      {orders && orders.length > 0 && (
-        <OrderTable orders={table.visible} onChanged={changed}
-          toolbar={<TableToolbar {...table.search} placeholder="Search by order number, customer, phone or city…" />}
+      {orders && table.all > 0 && (
+        <OrderTable orders={orders} onChanged={changed}
+          toolbar={<TableToolbar {...table.search} placeholder="Search by order number, customer, phone, town, product or SKU…" />}
           footer={<Pager {...table.pager} />}
-          empty={table.filtered.length === 0 && <NoMatches onClear={() => table.setQuery('')} />} />
+          empty={table.total === 0 && <NoMatches onClear={() => table.setQuery('')} />} />
       )}
     </>
   );
@@ -294,7 +293,24 @@ export function OrderDetail() {
   const { data: order, error } = useLoad(fetchAdminOrder, (state) => state.adminOrders.detail, id);
   const [actionError, setActionError] = useState(null);
   const [busy, setBusy] = useState(false);
+  // What the payment provider said when the payment was last checked from this page
+  const [paymentNote, setPaymentNote] = useState(null);
   const changeStatus = useOrderStatus();
+
+  async function checkPayment() {
+    setBusy(true);
+    setActionError(null);
+    setPaymentNote(null);
+    try {
+      const updated = await dispatch(verifyOrderPayment(id)).unwrap();
+      if (updated.payment_status === 'paid') notifySuccess(`Order ${updated.order_no} has been paid`);
+      else setPaymentNote(updated.payment_check?.note || 'The payment provider shows this order as not paid yet.');
+    } catch (err) {
+      setPaymentNote(null);
+      setActionError(err.message);
+    }
+    setBusy(false);
+  }
 
   // The slice replaces the order shown here with the updated one the server sends back
   async function run(action) {
@@ -350,7 +366,7 @@ export function OrderDetail() {
         <Box data-order-row sx={{ display: 'grid', gap: 2.5, gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'minmax(0, 1fr) 380px' } }}>
           <Panel data-order-panel="items">
             <Typography variant="h2" sx={{ mb: 1 }}>Items</Typography>
-            <OrderItems order={order} />
+            <OrderItems order={order} codes />
           </Panel>
 
           <Panel data-order-panel="payment">
@@ -362,7 +378,10 @@ export function OrderDetail() {
             <Row label="Reference">{order.payment_ref || '—'}</Row>
             <Row label="Invoice">{order.invoice ? order.invoice.number : paid && !cancelled ? 'Issued when shipped' : '—'}</Row>
             {!paid && !cancelled && (
-              <Button variant="outlined" disabled={busy} onClick={() => run(verifyOrderPayment(id))} sx={{ mt: 1.5 }}>Check payment again</Button>
+              <>
+                <Button variant="outlined" disabled={busy} onClick={checkPayment} sx={{ mt: 1.5 }} data-check-payment>{busy ? 'Checking…' : 'Check payment again'}</Button>
+                {paymentNote && <Alert severity="info" sx={{ mt: 1.5 }} data-payment-note>Still not paid. {paymentNote}</Alert>}
+              </>
             )}
             {order.invoice && (
               <Button component="a" href={siteUrl(order.store || 'agro', `/order/${order.token}/invoice`)} target="_blank" rel="noreferrer" variant="outlined" startIcon={<ReceiptLongOutlinedIcon />} data-admin-invoice sx={{ mt: 1.5 }}>Open invoice</Button>
@@ -389,7 +408,7 @@ export function OrderDetail() {
             {!order.shiprocket_shipment_id && (
               <Typography variant="body2" color="text.secondary" data-shipment-hint sx={{ mt: 1.5 }}>
                 "Create shipment" sends this order to your Shiprocket account; "Book courier" then gets the tracking number. Shiprocket needs its API login in backend/.env:
-                {' '}<Link component={RouterLink} to="/settings/delivery">see Delivery config</Link>. Not using Shiprocket for this order? Use "Mark shipped" above instead.
+                {' '}<Link component={RouterLink} to="/settings/delivery">see Shipping settings</Link>. Not using Shiprocket for this order? Use "Mark shipped" above instead.
               </Typography>
             )}
           </Panel>

@@ -1,6 +1,8 @@
 // Customer support requests. Each one is a conversation between a customer and the store,
 // raised in one of the shops (`store`: agro or hills). Its messages are kept with it.
 const { col, nextId, now } = require('../config/db');
+const { containing } = require('../utils/helpers');
+const { matchWords, numberOf, pageOf } = require('../utils/listQuery');
 
 const TOPICS = ['Order', 'Delivery', 'Payment', 'Product', 'Account', 'Other'];
 // open: waiting for the store. answered: the store replied. closed: finished.
@@ -46,6 +48,25 @@ async function listForAdmin(status, store) {
   return tickets.sort((a, b) => rank(a) - rank(b));
 }
 
+// One page of the admin's list of a shop's requests (`list`: see utils/listQuery.js), those
+// waiting for the store first. Found by subject, topic, any message, the customer's name,
+// email or phone, the order number, or the request's number.
+async function search(status, store, list) {
+  const where = await matchWords(list.q, ['subject', 'topic', 'messages.body'], async (word) => {
+    const [customers, orders] = await Promise.all([
+      col('customers').distinct('id', { $or: ['name', 'email', 'phone'].map((field) => ({ [field]: containing(word) })) }),
+      col('orders').distinct('id', { order_no: containing(word) }),
+    ]);
+    return [
+      ...(customers.length ? [{ customer_id: { $in: customers } }] : []),
+      ...(orders.length ? [{ order_id: { $in: orders } }] : []),
+      ...(numberOf(word) !== null ? [{ id: numberOf(word) }] : []),
+    ];
+  });
+  const rank = { $indexOfArray: [STATUSES, '$status'] };
+  return pageOf(T(), { scope: { store, ...(status ? { status } : {}) }, where, sort: NEWEST, rank, list, shape: (rows) => shown(rows) });
+}
+
 const findForAdmin = async (id) => one(await T().findOne({ id }));
 
 const countOpen = (store) => T().countDocuments({ status: 'open', store });
@@ -72,4 +93,4 @@ async function addMessage(id, author, body) {
   });
 }
 
-module.exports = { TOPICS, STATUSES, listByCustomer, findForCustomer, listForAdmin, findForAdmin, countOpen, create, setStatus, addMessage };
+module.exports = { TOPICS, STATUSES, listByCustomer, findForCustomer, listForAdmin, search, findForAdmin, countOpen, create, setStatus, addMessage };

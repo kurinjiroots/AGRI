@@ -31,28 +31,38 @@ import { useLoad, useMoney } from '../hooks.js';
 import { categoryTree, discountOf, flatCategories } from '../utils/format.js';
 import { getStore } from '../services/storeService.js';
 import { currentStore, storeLabel, STORES, switchAdminStore } from '../site.js';
-import { deleteProduct, fetchAdminProduct, fetchAdminProducts, saveProduct, setProductApproval } from '../slices/adminProductSlice.js';
+import { deleteProduct, fetchAdminProduct, saveProduct, setProductApproval } from '../slices/adminProductSlice.js';
+import { fetchAdminCategories } from '../slices/adminCategorySlice.js';
+import * as adminService from '../services/adminService.js';
 import { ProductImage } from '../components/ProductCard.jsx';
 import { ErrorAlert, Loading, PageHeader, Panel, TablePanel } from '../components/ui.jsx';
 import { askText, confirmAction, notifySuccess } from '../utils/alerts.js';
-import { AdminEmpty, NoMatches, Pager, TableToolbar, useTable } from './tableTools.jsx';
+import { AdminEmpty, NoMatches, Pager, TableToolbar, useServerTable } from './tableTools.jsx';
 import { brand } from '../brand.js';
 
 // "Seeds › Vegetable Seeds" for a product in a subcategory
 // "Seeds › Field Crops › Paddy": the product's category with the ones above it
 const categoryPath = (p) => [p.top_category_name, p.parent_category_name, p.category_name].filter(Boolean).join(' › ');
 
-// The "Show" filter above the product table
+// Every product has its own tax rate, and a SKU and barcode (on each size, when it comes in sizes;
+// the server makes them when left empty). Products from before may not have a rate yet.
+const sizesOrSelf = (p) => (p.variants && p.variants.length ? p.variants : [p]);
+export const missingCodes = (p) => sizesOrSelf(p).some((s) => !s.sku || !s.barcode);
+export const missingRate = (p) => p.tax_rate === null || p.tax_rate === undefined;
+const skusOf = (p) => sizesOrSelf(p).map((s) => s.sku).filter(Boolean);
+
+// The "Show" filter above the product table (the server applies it: see Product.search)
 const STATUS_FILTERS = {
-  all: { label: 'All products', keep: () => true },
-  active: { label: 'On sale', keep: (p) => !!p.active },
-  hidden: { label: 'Hidden', keep: (p) => !p.active },
-  featured: { label: 'Featured', keep: (p) => !!p.featured },
-  low: { label: 'Low stock (5 or fewer)', keep: (p) => p.stock <= 5 },
-  pending: { label: 'Waiting for approval', keep: (p) => p.approval === 'pending' },
-  rejected: { label: 'Rejected', keep: (p) => p.approval === 'rejected' },
-  sellers: { label: "Sellers' products", keep: (p) => !!p.seller_id },
-  own: { label: "The store's own", keep: (p) => !p.seller_id },
+  all: 'All products',
+  incomplete: 'Needs a tax rate',
+  active: 'On sale',
+  hidden: 'Hidden',
+  featured: 'Featured',
+  low: 'Low stock (5 or fewer)',
+  pending: 'Waiting for approval',
+  rejected: 'Rejected',
+  sellers: "Sellers' products",
+  own: "The store's own",
 };
 
 export const BackLink =({ to, children }) => (
@@ -62,19 +72,19 @@ export const BackLink =({ to, children }) => (
 export function ProductList() {
   const dispatch = useDispatch();
   const money = useMoney();
-  const { data: products, error } = useLoad(fetchAdminProducts, (state) => state.adminProducts.list);
+  const taxLabel = useSelector((state) => state.store.settings.tax_label) || 'Tax';
   const [actionError, setActionError] = useState(null);
   const [category, setCategory] = useState('all');
   const [params] = useSearchParams();
   // ?show=pending opens the list on the products waiting for approval
   const [status, setStatus] = useState(() => (STATUS_FILTERS[params.get('show')] ? params.get('show') : 'all'));
-  const table = useTable(products, {
-    text: (p) => `${p.name} ${p.unit} ${p.brand || ''} ${p.seller_name || ''} ${categoryPath(p) || ''}`,
-    keep: (p) => (category === 'all' || (category === 'none' ? !p.category_name : categoryPath(p) === category)) && STATUS_FILTERS[status].keep(p),
-    resetOn: `${category}|${status}`,
-  });
-  // The categories that actually have products, for the filter
-  const categoryNames = useMemo(() => [...new Set((products || []).map(categoryPath).filter(Boolean))].sort(), [products]);
+  // The server searches and filters the products and sends one page of them at a time
+  const table = useServerTable(adminService.listProducts, { filters: { category: category === 'all' ? '' : category, show: status === 'all' ? '' : status } });
+  const products = table.rows;
+  const { error } = table;
+  // The categories that have products filed in them, for the filter
+  const { data: categories } = useLoad(fetchAdminCategories, (state) => state.adminCategories.list);
+  const categoryOptions = useMemo(() => flatCategories(categoryTree(categories || [])).filter((c) => c.product_count > 0), [categories]);
   const clearFilters = () => { table.setQuery(''); setCategory('all'); setStatus('all'); };
 
   async function decide(product, approval) {
@@ -86,6 +96,7 @@ export function ProductList() {
     setActionError(null);
     try {
       await dispatch(setProductApproval({ id: product.id, approval, note })).unwrap();
+      table.reload();
       notifySuccess(approval === 'approved' ? 'Product approved: it is now in the store' : 'Product rejected');
     } catch (err) {
       setActionError(err.message);
@@ -97,6 +108,7 @@ export function ProductList() {
     setActionError(null);
     try {
       await dispatch(deleteProduct(product.id)).unwrap();
+      table.reload();
       notifySuccess('Product deleted');
     } catch (err) {
       setActionError(err.message);
@@ -105,42 +117,43 @@ export function ProductList() {
 
   return (
     <>
-      <PageHeader title="Products" subtitle={products ? `${products.length} in the catalogue, ${products.filter((p) => p.active).length} on sale` : undefined} action={(
+      <PageHeader title="Products" subtitle={products ? `${table.all} in the catalogue, ${table.data.on_sale} on sale` : undefined} action={(
         <Button component={RouterLink} to="/products/new" variant="contained" startIcon={<AddIcon />}>Add product</Button>
       )} />
       {(error || actionError) && <ErrorAlert>{error?.message || actionError}</ErrorAlert>}
       {!products && !error && <Loading />}
-      {products && products.length === 0 && <AdminEmpty title="No products yet" text="Add your first product to start selling." action={<Button component={RouterLink} to="/products/new" variant="contained" startIcon={<AddIcon />}>Add product</Button>} />}
-      {products && products.length > 0 && (
+      {products && table.all === 0 && <AdminEmpty title="No products yet" text="Add your first product to start selling." action={<Button component={RouterLink} to="/products/new" variant="contained" startIcon={<AddIcon />}>Add product</Button>} />}
+      {products && table.all > 0 && (
         <TablePanel>
-          <TableToolbar {...table.search} placeholder="Search products…">
+          <TableToolbar {...table.search} placeholder="Search by name, SKU, barcode, brand, category or seller…">
             <TextField select name="filter_category" label="Category" value={category} onChange={(event) => setCategory(event.target.value)} fullWidth={false}>
               <MenuItem value="all">All categories</MenuItem>
-              {categoryNames.map((name) => <MenuItem key={name} value={name}>{name}</MenuItem>)}
+              {categoryOptions.map((c) => <MenuItem key={c.id} value={String(c.id)}>{c.path}</MenuItem>)}
               <MenuItem value="none">No category</MenuItem>
             </TextField>
             <TextField select name="filter_status" label="Show" value={status} onChange={(event) => setStatus(event.target.value)} fullWidth={false}>
-              {Object.entries(STATUS_FILTERS).map(([key, filter]) => <MenuItem key={key} value={key}>{filter.label}</MenuItem>)}
+              {Object.entries(STATUS_FILTERS).map(([key, label]) => <MenuItem key={key} value={key}>{label}</MenuItem>)}
             </TextField>
           </TableToolbar>
-          {table.filtered.length === 0 && <NoMatches onClear={clearFilters} />}
-          {table.filtered.length > 0 && (
+          {table.total === 0 && <NoMatches onClear={clearFilters} />}
+          {table.total > 0 && (
           <Table>
             <TableHead>
               <TableRow>
                 <TableCell>Product</TableCell><TableCell>Category</TableCell><TableCell align="right">Price</TableCell>
-                <TableCell align="right">Stock</TableCell><TableCell>Status</TableCell><TableCell />
+                <TableCell>{taxLabel}</TableCell><TableCell align="right">Stock</TableCell><TableCell>Status</TableCell><TableCell />
               </TableRow>
             </TableHead>
             <TableBody>
-              {table.visible.map((p) => (
+              {products.map((p) => (
                 <TableRow key={p.id} hover>
                   <TableCell>
                     <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', minWidth: 200 }}>
                       <Box sx={{ width: 52, aspectRatio: '4 / 3', borderRadius: 1.5, overflow: 'hidden', flexShrink: 0 }}><ProductImage product={p} /></Box>
                       <Box>
                         <Link component={RouterLink} to={`/products/${p.id}`} underline="hover" sx={{ fontWeight: 600 }}>{p.name}</Link>
-                        {p.unit && <Typography variant="body2" color="text.secondary">{p.unit}</Typography>}
+                        {p.unit && <Typography variant="body2" color="text.secondary">{p.variants?.length > 1 ? `${p.variants.length} sizes, from ${p.unit}` : p.unit}</Typography>}
+                        {skusOf(p).length > 0 && <Typography variant="body2" color="text.secondary" data-sku sx={{ fontSize: '.8rem' }}>SKU {skusOf(p).join(', ')}</Typography>}
                         {p.seller_name && <Typography variant="body2" data-seller sx={{ color: 'info.dark', fontWeight: 500 }}>Sold by {p.seller_name}</Typography>}
                       </Box>
                     </Stack>
@@ -148,7 +161,10 @@ export function ProductList() {
                   <TableCell>{categoryPath(p) || <Typography component="span" color="text.secondary">None</Typography>}</TableCell>
                   <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
                     {money(p.price)}
-                    {discountOf(p) > 0 && <Typography variant="body2" sx={{ color: '#c2410c', fontWeight: 600 }}>{discountOf(p)}% off {money(p.mrp)}</Typography>}
+                    {discountOf(p) > 0 && <Typography variant="body2" color="text.secondary"><s>{money(p.mrp)}</s> · {discountOf(p)}% off</Typography>}
+                  </TableCell>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }} data-tax-rate={p.tax_rate ?? ''}>
+                    {missingRate(p) ? <Typography component="span" variant="body2" color="warning.dark">Not set</Typography> : `${p.tax_rate}%`}
                   </TableCell>
                   <TableCell align="right">
                     {p.stock === 0 ? <Chip size="small" color="error" label="Sold out" />
@@ -160,7 +176,8 @@ export function ProductList() {
                       {p.approval === 'pending' && <Chip size="small" color="warning" label="Waiting for approval" />}
                       {p.approval === 'rejected' && <Tooltip title={p.approval_note}><Chip size="small" color="error" variant="outlined" label="Rejected" /></Tooltip>}
                       {p.approval === 'approved' && (p.active ? <Chip size="small" color="success" variant="outlined" label="On sale" /> : <Chip size="small" label="Hidden" />)}
-                      {p.featured ? <Chip size="small" color="warning" label="Featured" /> : null}
+                      {p.featured ? <Chip size="small" variant="outlined" label="Featured" /> : null}
+                      {missingCodes(p) && <Chip size="small" color="warning" variant="outlined" label="No SKU or barcode" data-missing-codes />}
                     </Stack>
                   </TableCell>
                   <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
@@ -188,14 +205,14 @@ export function ProductList() {
 
 // `store` is the shop it is sold in. The seller form lets the seller choose it; in the admin
 // panel a new product goes to the shop being managed.
-export const EMPTY = { store: 'agro', name: '', category_id: '', unit: '', price: '', stock: '0', description: '', featured: false, active: true, images: [], tax_rate: '', hsn: '', brand: '', mrp: '', weight: '', variants: [] };
+export const EMPTY = { store: 'agro', name: '', category_id: '', unit: '', price: '', stock: '0', description: '', featured: false, active: true, images: [], tax_rate: '', hsn: '', brand: '', mrp: '', weight: '', sku: '', barcode: '', variants: [] };
 const MAX_PHOTOS = 8;
 const MAX_SIZES = 10;
 const money2 = (minor) => (minor === null || minor === undefined ? '' : (minor / 100).toFixed(2));
-const EMPTY_SIZE = { label: '', price: '', mrp: '', stock: '0', weight: '' };
+const EMPTY_SIZE = { label: '', price: '', mrp: '', stock: '0', weight: '', sku: '', barcode: '' };
 
-// The pack sizes of a product (50 g / 100 g / 250 g), each with its own price, MRP, stock and
-// weight. Shoppers choose one on the product's page; lists show "From" the lowest price.
+// The pack sizes of a product (50 g / 100 g / 250 g), each with its own price, MRP, stock,
+// weight, SKU and barcode. Shoppers choose one on the product's page; lists show "From" the lowest price.
 function SizesEditor({ sizes, onChange, currency, error }) {
   const set = (index, key, value) => onChange(sizes.map((size, i) => (i === index ? { ...size, [key]: value } : size)));
   const cell = (index, key, label, props = {}) => (
@@ -205,13 +222,19 @@ function SizesEditor({ sizes, onChange, currency, error }) {
     <Box data-sizes-editor>
       <Stack spacing={1.25}>
         {sizes.map((size, index) => (
-          <Box key={size.key} data-size-row sx={{ display: 'grid', gap: 1, alignItems: 'center', gridTemplateColumns: { xs: '1fr 1fr', sm: '1.2fr 1fr 1fr .8fr .9fr auto' } }}>
-            {cell(index, 'label', 'Size', { placeholder: 'e.g. 100 g', required: true })}
-            {cell(index, 'price', `Price (${currency})`, { required: true, slotProps: { htmlInput: { inputMode: 'decimal' } } })}
-            {cell(index, 'mrp', `MRP (${currency})`, { placeholder: 'Optional', slotProps: { htmlInput: { inputMode: 'decimal' } } })}
-            {cell(index, 'stock', 'Stock', { slotProps: { htmlInput: { inputMode: 'numeric' } } })}
-            {cell(index, 'weight', 'Weight (g)', { placeholder: 'Optional', slotProps: { htmlInput: { inputMode: 'numeric' } } })}
-            <IconButton aria-label={`Remove size ${size.label || index + 1}`} onClick={() => onChange(sizes.filter((_, i) => i !== index))} disabled={sizes.length === 1}><CloseIcon /></IconButton>
+          <Box key={size.key} data-size-row sx={{ p: 1.5, borderRadius: 2, border: 1, borderColor: 'divider', bgcolor: 'background.paper' }}>
+            <Box sx={{ display: 'grid', gap: 1, alignItems: 'center', gridTemplateColumns: { xs: '1fr 1fr', sm: '1.2fr 1fr 1fr .8fr .9fr auto' } }}>
+              {cell(index, 'label', 'Size', { placeholder: 'e.g. 100 g', required: true })}
+              {cell(index, 'price', `Price (${currency})`, { required: true, slotProps: { htmlInput: { inputMode: 'decimal' } } })}
+              {cell(index, 'mrp', `MRP (${currency})`, { placeholder: 'Optional', slotProps: { htmlInput: { inputMode: 'decimal' } } })}
+              {cell(index, 'stock', 'Stock', { slotProps: { htmlInput: { inputMode: 'numeric' } } })}
+              {cell(index, 'weight', 'Weight (g)', { placeholder: 'Optional', slotProps: { htmlInput: { inputMode: 'numeric' } } })}
+              <IconButton aria-label={`Remove size ${size.label || index + 1}`} onClick={() => onChange(sizes.filter((_, i) => i !== index))} disabled={sizes.length === 1}><CloseIcon /></IconButton>
+            </Box>
+            <Box sx={{ display: 'grid', gap: 1, mt: 1, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, pr: { sm: 5.5 } }}>
+              {cell(index, 'sku', 'SKU', { placeholder: 'Made automatically', slotProps: { inputLabel: { shrink: true } } })}
+              {cell(index, 'barcode', 'Barcode', { placeholder: 'Made automatically', slotProps: { inputLabel: { shrink: true } } })}
+            </Box>
           </Box>
         ))}
       </Stack>
@@ -220,7 +243,7 @@ function SizesEditor({ sizes, onChange, currency, error }) {
         <Button startIcon={<AddIcon />} onClick={() => onChange([...sizes, { ...EMPTY_SIZE, key: Math.random() }])} sx={{ mt: 1, ml: -0.75 }}>Add a size</Button>
       )}
       <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-        Shoppers pick a size on the product's page. Lists show the lowest price as "From". The weight is used for the courier charge.
+        Shoppers pick a size on the product's page. Lists show the lowest price as "From". The weight is used for the courier charge. Every size has its own SKU and barcode: leave them empty and they are made when you save.
       </Typography>
     </Box>
   );
@@ -235,10 +258,13 @@ export const formValues = (product) => ({
   tax_rate: product.tax_rate === null || product.tax_rate === undefined ? '' : String(product.tax_rate),
   hsn: product.hsn || '',
   brand: product.brand || '',
+  sku: product.sku || '',
+  barcode: product.barcode || '',
   weight: product.weight ? String(product.weight) : '',
   mrp: product.mrp ? (product.mrp / 100).toFixed(2) : '',
   variants: (product.variants || []).map((size) => ({
     key: size.id, id: size.id, label: size.label, price: money2(size.price), mrp: money2(size.mrp), stock: String(size.stock), weight: size.weight ? String(size.weight) : '',
+    sku: size.sku || '', barcode: size.barcode || '',
   })),
   featured: !!product.featured,
   active: !!product.active,
@@ -278,8 +304,8 @@ export function EditProduct() {
 export function ProductForm({ id, initial, save, listPath = '/products', seller = false }) {
   const dispatch = useDispatch();
   const navigate = useNavigate();
-  const { currency, tax_enabled: taxOn, tax_rate: storeRate, tax_label: taxLabel = 'Tax', tax_rates: taxRates = [] } = useSelector((state) => state.store.settings);
-  // The rates from Tax config. A rate this product already has stays on offer even if it
+  const { currency, tax_enabled: taxOn, tax_label: taxLabel = 'Tax', tax_rates: taxRates = [] } = useSelector((state) => state.store.settings);
+  // The rates from the Taxes settings. A rate this product already has stays on offer even if it
   // has since been taken off that list.
   const rateChoices = initial.tax_rate !== '' && !taxRates.some((entry) => String(entry.rate) === initial.tax_rate)
     ? [...taxRates, { name: `${taxLabel} ${initial.tax_rate}%`, rate: Number(initial.tax_rate) }].sort((x, y) => x.rate - y.rate)
@@ -327,7 +353,7 @@ export function ProductForm({ id, initial, save, listPath = '/products', seller 
     setErrors({});
 
     const body = new FormData();
-    for (const key of ['name', 'category_id', 'unit', 'price', 'stock', 'description', 'tax_rate', 'hsn', 'brand', 'mrp', 'weight']) body.append(key, form[key]);
+    for (const key of ['name', 'category_id', 'unit', 'price', 'stock', 'description', 'tax_rate', 'hsn', 'brand', 'mrp', 'weight', 'sku', 'barcode']) body.append(key, form[key]);
     if (seller) body.append('store', shopStore);
     // Pack sizes, when the product is sold in them (an empty list sells it as one)
     body.append('variants', JSON.stringify(sized ? form.variants.map(({ key, ...size }) => size) : []));
@@ -354,7 +380,7 @@ export function ProductForm({ id, initial, save, listPath = '/products', seller 
   );
   // Sold in pack sizes: the sizes take over the price, MRP, stock, unit and weight
   const sized = form.variants.length > 0;
-  const setSized = (on) => setForm({ ...form, variants: on ? [{ ...EMPTY_SIZE, key: Math.random(), label: form.unit, price: form.price, mrp: form.mrp, stock: form.stock, weight: form.weight }] : [] });
+  const setSized = (on) => setForm({ ...form, variants: on ? [{ ...EMPTY_SIZE, key: Math.random(), label: form.unit, price: form.price, mrp: form.mrp, stock: form.stock, weight: form.weight, sku: form.sku, barcode: form.barcode }] : [] });
   // The offer as it will be shown, worked out from what is typed
   const offer = discountOf({ price: Number(form.price) || 0, mrp: Number(form.mrp) || 0 });
 
@@ -408,12 +434,21 @@ export function ProductForm({ id, initial, save, listPath = '/products', seller 
             helperText: errors.mrp || (offer > 0 ? `Shown struck through, with "${offer}% OFF"` : 'The price before discount. Above the selling price, it shows as an offer.'),
           })}
           {!sized && field('stock', 'Stock', { required: true, slotProps: { htmlInput: { inputMode: 'numeric' } } })}
+          {!sized && field('sku', 'SKU', {
+            placeholder: 'Made automatically', slotProps: { inputLabel: { shrink: true } },
+            helperText: errors.sku || (form.sku ? 'No two products can share a SKU' : 'Leave empty and one is made when you save, or type your own'),
+          })}
+          {!sized && field('barcode', 'Barcode', {
+            placeholder: 'Made automatically', slotProps: { inputLabel: { shrink: true } },
+            helperText: errors.barcode || (form.barcode ? 'Printed on labels and the courier booking' : 'Leave empty for a store barcode, or type the one printed on the pack'),
+          })}
           {field('tax_rate', `${taxLabel} rate`, {
-            select: true,
-            helperText: errors.tax_rate || (taxOn ? 'The rates are set up in Tax config' : 'Tax is switched off in Tax config, so this is not charged yet'),
+            select: true, required: true, 'data-tax-select': true,
+            helperText: errors.tax_rate || (!taxRates.length ? 'Add your rates under Settings › Taxes first'
+              : taxOn ? 'Each product has its own rate. The list of rates is under Settings › Taxes.' : 'Tax is switched off under Settings › Taxes, so this is not charged yet'),
             slotProps: { select: { displayEmpty: true }, inputLabel: { shrink: true } },
             children: [
-              <MenuItem key="usual" value="">Store's usual rate ({storeRate}%)</MenuItem>,
+              <MenuItem key="choose" value="" disabled><em>Choose a rate</em></MenuItem>,
               ...rateChoices.map((entry) => <MenuItem key={entry.rate} value={String(entry.rate)}>{entry.name} ({entry.rate}%)</MenuItem>),
             ],
           })}

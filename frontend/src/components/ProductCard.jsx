@@ -16,7 +16,7 @@ import CheckIcon from '@mui/icons-material/Check';
 import FavoriteIcon from '@mui/icons-material/Favorite';
 import FavoriteBorderIcon from '@mui/icons-material/FavoriteBorder';
 import TuneIcon from '@mui/icons-material/Tune';
-import BrandIcon from './BrandIcon.jsx';
+import { LogoLine } from './Logo.jsx';
 import { useMoney } from '../hooks.js';
 import { addItem, selectInCart } from '../slices/cartSlice.js';
 import Stars from './Stars.jsx';
@@ -54,7 +54,7 @@ export function ProductImage({ product, cover = false }) {
   }
   return (
     <Box sx={{ width: '100%', height: '100%', display: 'grid', placeItems: 'center', ...TONES[product.id % TONES.length] }}>
-      <BrandIcon sx={{ fontSize: '38%', width: '38%', height: 'auto' }} />
+      <LogoLine size="42%" sx={{ opacity: 0.8 }} />
     </Box>
   );
 }

@@ -93,7 +93,7 @@ export function EmptyState({ icon, title, text, to, action }) {
 
 const STATUS_COLORS = { awaiting_payment: 'default', processing: 'warning', shipped: 'info', delivered: 'success', cancelled: 'error' };
 
-export const StatusChip = ({ status }) => <Chip size="small" color={STATUS_COLORS[status] || 'default'} label={STATUS_LABELS[status] || status} />;
+export const StatusChip = ({ status }) => <Chip size="small" variant="outlined" color={STATUS_COLORS[status] || 'default'} label={STATUS_LABELS[status] || status} />;
 
 export const PaymentChip = ({ order }) => (order.payment_status === 'paid'
   ? <Chip size="small" color="success" variant="outlined" label="Paid" />
@@ -141,7 +141,8 @@ export function Totals({ of, currency }) {
 }
 
 // The lines of an order with its totals
-export function OrderItems({ order }) {
+// `codes` adds each line's SKU and barcode (for the admin, when packing)
+export function OrderItems({ order, codes = false }) {
   const money = (minor) => formatMoney(minor, order.currency);
   const storeName = useSelector((state) => state.store.settings.store_name);
   const mixed = order.items.some((item) => item.seller_id);
@@ -152,6 +153,11 @@ export function OrderItems({ order }) {
           <Box component="span" sx={{ minWidth: 0 }}>
             {item.quantity} × {item.name}
             {item.unit && <Typography component="span" color="text.secondary"> ({item.unit})</Typography>}
+            {codes && (item.sku || item.barcode) && (
+              <Typography component="span" variant="body2" color="text.secondary" data-line-sku sx={{ display: 'block', fontSize: '.8rem' }}>
+                {[item.sku && `SKU ${item.sku}`, item.barcode && `Barcode ${item.barcode}`].filter(Boolean).join(' · ')}
+              </Typography>
+            )}
             {/* With sellers involved, each line says who sends it and how far it has got */}
             {mixed && (
               <Typography component="span" variant="body2" color="text.secondary" data-line-seller sx={{ display: 'block' }}>

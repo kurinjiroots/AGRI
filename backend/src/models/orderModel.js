@@ -4,6 +4,8 @@ const crypto = require('crypto');
 const { col, nextId, now, dayBefore } = require('../config/db');
 const Product = require('./productModel');
 const { STORES } = require('../config/sites');
+const { matchWords, numberOf, pageOf } = require('../utils/listQuery');
+const { containing } = require('../utils/helpers');
 
 const O = () => col('orders');
 // An order without its lines (read those with items())
@@ -37,6 +39,7 @@ async function create({ store = 'agro', customer, delivery, billing, notes, cart
     lines.push({
       id: await nextId('order_items'), product_id: line.product.id, variant_id: line.product.variant_id ?? null, name: line.product.name, unit: line.product.unit || '',
       price: line.product.price, quantity: line.qty, discount: line.discount || 0, tax_rate: line.tax_rate || 0, tax: line.tax || 0, hsn: line.product.hsn || '',
+      sku: line.product.sku || '', barcode: line.product.barcode || '',
       seller_id: line.product.seller_id || null, commission: line.commission || 0, status: 'processing',
     });
   }
@@ -111,9 +114,14 @@ async function setSellerItemsStatus(orderId, sellerId, status) {
 
 // The paid orders that contain something of this seller's, newest first. Each carries only
 // the seller's own lines, what the seller needs to send them, and `status`: how far the
-// seller has got with their part of it.
-async function listForSeller(sellerId) {
-  const orders = await O().find({ 'items.seller_id': sellerId, payment_status: 'paid' }, {
+// seller has got with their part of it. `q` keeps those found by a search: by the order number,
+// the customer and where it goes, or the name or code of one of the seller's own items.
+async function listForSeller(sellerId, q = '') {
+  const found = await matchWords(q, ['order_no', 'customer_name', 'phone', 'address', 'city', 'state', 'pincode'], (word) => [
+    { items: { $elemMatch: { seller_id: sellerId, $or: ['name', 'sku', 'barcode'].map((field) => ({ [field]: containing(word) })) } } },
+    ...(numberOf(word) !== null ? [{ id: numberOf(word) }] : []),
+  ]);
+  const orders = await O().find({ 'items.seller_id': sellerId, payment_status: 'paid', ...found }, {
     projection: { _id: 0, id: 1, order_no: 1, store: 1, created_at: 1, paid_at: 1, currency: 1, status: 1, customer_name: 1, phone: 1, address: 1, city: 1, state: 1, pincode: 1, notes: 1, items: 1 },
   }).sort({ id: -1 }).limit(500).toArray();
   return orders.map(({ items: all, status: orderStatus, ...order }) => {
@@ -183,6 +191,22 @@ async function filterCounts(store) {
 }
 
 const list = (filter, store) => O().find({ ...(FILTERS[filter] || FILTERS.paid), ...inStore(store) }, NO_LINES).sort({ id: -1 }).limit(500).toArray();
+
+// What an order can be found by in the admin: its number, the customer and where it goes,
+// the payment and the shipment, the date, and the names and codes of what is in it
+const SEARCHED = ['order_no', 'customer_name', 'email', 'phone', 'address', 'city', 'state', 'pincode', 'status', 'payment_ref', 'awb', 'courier', 'created_at',
+  'items.name', 'items.sku', 'items.barcode'];
+const searchMore = (word) => {
+  const n = numberOf(word);
+  return n === null ? [] : [{ id: n }, { total: Math.round(n * 100) }];
+};
+
+// One page of the admin's order list: the orders of one shop under one of the FILTERS, or
+// (with `customer`) all of one customer's orders, in either shop, that match the search `q`
+async function search({ filter, store, customer }, list) {
+  const scope = customer ? { customer_id: customer, ...(FILTERS[filter] || {}) } : { ...(FILTERS[filter] || FILTERS.paid), ...inStore(store) };
+  return pageOf(O(), { scope, where: await matchWords(list.q, SEARCHED, searchMore), project: { items: 0 }, list, cap: 500 });
+}
 
 const listAllByCustomer = (customerId) => O().find({ customer_id: customerId }, NO_LINES).sort({ id: -1 }).toArray();
 
@@ -302,5 +326,5 @@ const countToFulfil = (store) => O().countDocuments({ status: 'processing', ...i
 
 module.exports = {
   findById, findByToken, items, invoiceOf, setSellerItemsStatus, listForSeller, setShipment, create, markPaid, setStatus, setPaymentRef, setMockPaid, listByCustomer,
-  list, filterCounts, listAllByCustomer, recentPaid, paidTotals, countToFulfil, todayTotals, moneySplit, salesByCategory, topCustomers, dailySales, statusCounts, topProducts,
+  list, search, filterCounts, listAllByCustomer, recentPaid, paidTotals, countToFulfil, todayTotals, moneySplit, salesByCategory, topCustomers, dailySales, statusCounts, topProducts,
 };

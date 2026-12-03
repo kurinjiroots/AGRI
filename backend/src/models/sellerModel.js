@@ -2,6 +2,8 @@
 // items and are paid what they sold less the store's commission.
 const { col, nextId, now, PUBLIC } = require('../config/db');
 
+const { matchWords, numberOf, pageOf } = require('../utils/listQuery');
+
 const S = () => col('sellers');
 
 const findById = (id) => S().findOne({ id }, PUBLIC);
@@ -56,7 +58,15 @@ async function counts(sellerId) {
 async function list() {
   const sellers = await S().find({}, PUBLIC).sort({ id: -1 }).toArray();
   sellers.sort((a, b) => (a.approval === 'pending' ? 0 : 1) - (b.approval === 'pending' ? 0 : 1));
-  return Promise.all(sellers.map(async (seller) => ({ ...toPublic(seller), ...(await counts(seller.id)), money: await money(seller.id) })));
+  return withFigures(sellers);
+}
+const withFigures = (sellers) => Promise.all(sellers.map(async (seller) => ({ ...toPublic(seller), ...(await counts(seller.id)), money: await money(seller.id) })));
+
+// The admin's seller list, found by business or contact name, email, phone or GSTIN (`list`:
+// see utils/listQuery.js). Those waiting for approval come first, then the newest.
+async function search(list) {
+  const where = await matchWords(list.q, ['name', 'contact_name', 'email', 'phone', 'gstin', 'address'], (word) => (numberOf(word) !== null ? [{ id: numberOf(word) }] : []));
+  return pageOf(S(), { where, rank: { $cond: [{ $eq: ['$approval', 'pending'] }, 0, 1] }, project: { password_hash: 0 }, list, shape: withFigures });
 }
 
 async function create(v, passwordHash) {
@@ -86,4 +96,4 @@ async function addPayout(sellerId, amount, note) {
   await col('seller_payouts').insertOne({ id: await nextId('seller_payouts'), seller_id: sellerId, amount, note, created_at: now() });
 }
 
-module.exports = { findById, findByEmail, toPublic, money, counts, list, create, update, setPassword, setApproval, countPending, payouts, addPayout };
+module.exports = { findById, findByEmail, toPublic, money, counts, list, search, create, update, setPassword, setApproval, countPending, payouts, addPayout };

@@ -5,6 +5,7 @@ const { col } = require('./db');
 const Setting = require('../models/settingModel');
 const Admin = require('../models/adminModel');
 const Banner = require('../models/bannerModel');
+const Product = require('../models/productModel');
 
 module.exports = async function bootstrap() {
   await Setting.ensureDefaults();
@@ -80,7 +81,7 @@ module.exports = async function bootstrap() {
   const fixed = await col('orders').updateMany({ $or: [{ currency: null }, { currency: { $exists: false } }] }, { $set: { currency } });
   if (fixed.modifiedCount) console.log(`Orders: currency (${currency}) added to ${fixed.modifiedCount} order(s) that had none`);
 
-  const { seedAgro, seedHills, addHillsPhotos } = require('./seed');
+  const { seedAgro, refreshAgroSample, refreshAgroBanners, seedHills, addHillsPhotos } = require('./seed');
 
   // Kurinji Roots starts with its range of hill spices, tea, coffee and honey (seed.js), on the
   // live server too. Runs once, and only into an empty shop, so products the admin deletes stay deleted.
@@ -97,10 +98,25 @@ module.exports = async function bootstrap() {
     await Setting.set('hills_photos_added', '1');
   }
 
-  // Agro's sample catalogue, so a fresh install is not empty while developing. Runs once, and
-  // never on the live server (NODE_ENV=production), whose Agro shop starts with what the admin adds.
+  // Agro's range (seed.js), so a fresh install is not empty while developing. Runs once, and never
+  // on a new live server (NODE_ENV=production), whose Agro shop starts with what the admin adds.
   if (process.env.NODE_ENV !== 'production' && !(await Setting.get('seeded'))) {
     await seedAgro();
     await Setting.set('seeded', '1');
   }
+
+  // An Agro shop that started with the first, thin sample (the live one did) has it brought up to
+  // the range: photos, pack sizes, MRP and full details. Only products still exactly as first added
+  // change. The first banner slide gets its photo, and a second slide follows. Runs once.
+  if (!(await Setting.get('agro_sample_refreshed'))) {
+    const { updated, added } = await refreshAgroSample();
+    const slides = await refreshAgroBanners();
+    if (updated || added || slides) console.log(`Kurinji Roots Agro: ${updated} sample products updated, ${added} added, ${slides} banner slide(s) with photos`);
+    await Setting.set('agro_sample_refreshed', '1');
+  }
+
+  // Every product has a SKU and a barcode. Products from before they were asked for, and the
+  // samples above, get theirs made here (productModel). Products that have them are not touched.
+  const coded = await Product.fillMissingCodes();
+  if (coded) console.log(`${coded} product(s) given a SKU and barcode`);
 };

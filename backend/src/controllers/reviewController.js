@@ -2,6 +2,7 @@
 const Product = require('../models/productModel');
 const Review = require('../models/reviewModel');
 const { text } = require('../utils/helpers');
+const { readList } = require('../utils/listQuery');
 
 // GET /api/products/:slug/reviews: the stars, the reviews, and for a signed-in shopper their own
 // review and whether they may write one (only after buying the product)
@@ -42,7 +43,7 @@ exports.latest = async (req, res) => res.json(await Review.latestForStore(req.st
 
 exports.adminList = async (req, res) => {
   const status = ['published', 'hidden'].includes(req.query.status) ? req.query.status : '';
-  res.json(await Review.listForStore(req.store, status));
+  res.json(await Review.search(req.store, status, readList(req.query)));
 };
 
 exports.adminSetStatus = async (req, res) => {
