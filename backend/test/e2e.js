@@ -19,6 +19,7 @@ for (const name of ['AGRO_URL', 'HILLS_URL', 'ADMIN_URL', 'SELLER_URL', 'API_URL
 // …and no contact details from a local .env, so the admin panel's values count (as on GitHub)
 for (const name of ['CONTACT_PHONE', 'CONTACT_EMAIL', 'SALES_EMAIL', 'WHATSAPP_NUMBER']) process.env[name] = '';
 const { URLS } = require('../src/config/sites');
+const { startImap } = require('./imapStandIn');
 
 const BACKEND = path.join(__dirname, '..');
 const DIST = path.join(BACKEND, '..', 'frontend', 'dist');
@@ -35,10 +36,79 @@ let mongo = null;
 let server = null;
 let serverLog = '';
 
+// ---- The sales mailbox: a stand-in IMAP server holding it, and a stand-in SMTP server that
+// catches what is sent from it ----
+
+const b64 = (text) => Buffer.from(text, 'utf8').toString('base64');
+const PIXEL = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex');
+const SALES_MAILBOX = {
+  INBOX: [
+    ['From: Meera Nair <meera@example.com>', 'To: sales@example.test', 'Subject: Thank you, parcel received', 'Date: Tue, 01 Dec 2026 09:00:00 +0530', 'Message-ID: <m1@example.com>', '', 'The cardamom reached today.', ''].join('\r\n'),
+    [`From: =?UTF-8?B?${b64('ரவி')}?= =?UTF-8?B?${b64(' குமார்')}?= <Ravi@Example.com>`, 'To: sales@example.test', 'Cc: Priya <priya@example.com>', 'Subject: =?UTF-8?Q?Bulk_order_=E2=80=94_pepper?=', 'Date: Wed, 02 Dec 2026 10:15:00 +0530',
+      'Message-ID: <r2@example.com>', 'References: <older@example.com>', 'MIME-Version: 1.0', 'Content-Type: multipart/mixed; boundary="mix"', '', '--mix', 'Content-Type: text/plain; charset=utf-8', 'Content-Transfer-Encoding: quoted-printable', '',
+      'We need 50 kg of black pepper (=E0=AE=AE=E0=AE=BF=E0=AE=B3=E0=AE=95=E0=AF=81) every mo=', 'nth. Prices please.', '--mix', 'Content-Type: application/pdf; name="list.pdf"', 'Content-Disposition: attachment; filename="list.pdf"',
+      'Content-Transfer-Encoding: base64', '', b64('%PDF-1.4 our list'), '--mix--', ''].join('\r\n'),
+    ['From: Green Leaf <purchase@greenleaf.example>', 'To: sales@example.test', 'Subject: December order', 'Date: Thu, 03 Dec 2026 11:00:00 +0530', 'Message-ID: <g3@greenleaf.example>', 'MIME-Version: 1.0',
+      'Content-Type: multipart/related; boundary="rel"', '', '--rel', 'Content-Type: text/html; charset=utf-8', '', '<p>Our logo <img src="cid:logo@x"> and <img src="https://example.com/banner.png"> for the மிளகு order</p>', '--rel',
+      'Content-Type: image/png', 'Content-ID: <logo@x>', 'Content-Transfer-Encoding: base64', '', PIXEL.toString('base64'), '--rel--', ''].join('\r\n'),
+  ],
+};
+const SALES = { user: 'sales@example.test', password: 'sales-password' };
+let salesImap = null;
+let salesSmtp = null;
+
+// Takes emails like a mail server and keeps them: { port, received: [{ from, to: [...], data }], logins, close }
+function catchMail() {
+  const net = require('net');
+  const received = [];
+  const logins = [];
+  const catcher = net.createServer((socket) => {
+    let buffer = '';
+    let current = { to: [] };
+    let inData = false;
+    socket.write('220 stand-in ESMTP\r\n');
+    socket.on('data', (chunk) => {
+      buffer += chunk.toString();
+      for (;;) {
+        if (inData) {
+          const end = buffer.indexOf('\r\n.\r\n');
+          if (end < 0) return;
+          received.push({ ...current, data: buffer.slice(0, end).replace(/\r\n\.\./g, '\r\n.') });
+          buffer = buffer.slice(end + 5);
+          inData = false;
+          current = { to: [] };
+          socket.write('250 2.0.0 queued\r\n');
+          continue;
+        }
+        const at = buffer.indexOf('\r\n');
+        if (at < 0) return;
+        const line = buffer.slice(0, at);
+        buffer = buffer.slice(at + 2);
+        if (/^EHLO/i.test(line)) socket.write('250-stand-in\r\n250 AUTH PLAIN LOGIN\r\n');
+        else if (/^AUTH PLAIN /i.test(line)) {
+          const [, name, secret] = Buffer.from(line.slice(11), 'base64').toString().split('\0');
+          logins.push(name);
+          socket.write(name === SALES.user && secret === SALES.password ? '235 2.7.0 ok\r\n' : '535 5.7.8 bad login\r\n');
+        } else if (/^MAIL FROM:/i.test(line)) { current.from = line.slice(10).replace(/[<>]/g, ''); socket.write('250 ok\r\n'); }
+        else if (/^RCPT TO:/i.test(line)) { current.to.push(line.slice(8).replace(/[<>]/g, '')); socket.write('250 ok\r\n'); }
+        else if (/^DATA/i.test(line)) { inData = true; socket.write('354 go on\r\n'); }
+        else if (/^QUIT/i.test(line)) { socket.write('221 bye\r\n'); socket.end(); return; }
+        else socket.write('502 not here\r\n');
+      }
+    });
+    socket.on('error', () => {});
+  });
+  return new Promise((resolve) => {
+    catcher.listen(0, '127.0.0.1', () => resolve({ port: catcher.address().port, received, logins, close: () => catcher.close() }));
+  });
+}
+
 // A throwaway MongoDB, then the server on it
 async function startServer() {
   mongo = await MongoMemoryServer.create();
   process.env.MONGODB_URI = mongo.getUri();
+  salesImap = await startImap({ ...SALES, folders: SALES_MAILBOX, flags: { INBOX: [['\\Seen'], [], []] } });
+  salesSmtp = await catchMail();
   server = spawn(process.execPath, ['server.js'], {
     cwd: BACKEND,
     env: {
@@ -50,6 +120,9 @@ async function startServer() {
       MAIL_MODE: 'log', WHATSAPP_MODE: 'log', SMTP_USER: '', SMTP_PASSWORD: '', WHATSAPP_TOKEN: '', WHATSAPP_PHONE_NUMBER_ID: '',
       // Order emails from one mailbox, registration welcomes and offers from another
       MAIL_FROM: 'orders@example.test', MAIL_OFFERS_FROM: 'hello@example.test', SMTP_OFFERS_USER: '', SMTP_OFFERS_PASSWORD: '',
+      // The sales inbox reads the stand-in mailbox and sends through the stand-in mail server
+      SALES_MAIL_USER: SALES.user, SALES_MAIL_PASSWORD: SALES.password, IMAP_HOST: '127.0.0.1', IMAP_PORT: String(salesImap.port),
+      SMTP_HOST: '127.0.0.1', SMTP_PORT: String(salesSmtp.port),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -1059,6 +1132,7 @@ async function run() {
     console.log('(frontend not built: skipped the checks that each domain gets its own app)');
   }
 
+  await checkSalesInbox();
   await checkLiveStart();
   await checkAgroRefresh();
   await checkHillsCleared();
@@ -1380,6 +1454,95 @@ async function checkAgroRefresh() {
 
 // Sending email for real (services/mailService.js): to a stand-in mail server on this computer
 // that answers as Titan's does, signs the mailbox in, and keeps what it is given
+// Admin › Sales inbox: the sales mailbox read over IMAP from the stand-in, answered through the
+// stand-in mail server
+async function checkSalesInbox() {
+  const HILLS = { 'X-Store': 'hills' };
+  await call('admin', 'POST', '/api/admin/login', ADMIN);
+  const box = salesImap.folders;
+  let r = await call('admin', 'GET', '/api/admin/inbox');
+  const items = (r.json && r.json.items) || [];
+  check('the sales inbox lists the mailbox, newest first, with the folders it has', r.status === 200 && r.json.ready && r.json.address === SALES.user
+    && items.map((item) => item.uid).join() === '3,2,1' && r.json.folders.map((folder) => folder.id).join() === 'inbox,sent,spam,trash', JSON.stringify(r.json).slice(0, 300));
+  check('…who each is from, in any language, which are unread and which have attachments', items[1] && items[1].from.name === 'ரவி குமார்' && items[1].from.address === 'ravi@example.com'
+    && items[1].subject === 'Bulk order — pepper' && !items[1].seen && items[2].seen && items[1].attachment && !items[2].attachment, JSON.stringify(items[1]));
+  r = await call('admin', 'GET', '/api/admin/inbox/unread');
+  check('the admin menu counts the unread emails', r.json.unread === 2, JSON.stringify(r.json));
+  r = await call('admin', 'GET', `/api/admin/inbox?q=${encodeURIComponent('pepper')}`);
+  const tamil = await call('admin', 'GET', `/api/admin/inbox?q=${encodeURIComponent('மிளகு')}`);
+  check('searching finds emails by their words, in English or Tamil', r.json.items.map((item) => item.uid).join() === '2' && tamil.json.items.map((item) => item.uid).join() === '3',
+    `${JSON.stringify(r.json.items.map((item) => item.uid))} ${JSON.stringify(tamil.json.items.map((item) => item.uid))}`);
+
+  r = await call('admin', 'GET', '/api/admin/inbox/message?folder=inbox&uid=2');
+  check('an email opens with its text, everyone it went to and its attachments', r.status === 200 && r.json.text.includes('black pepper (மிளகு) every month.') && r.json.cc[0].address === 'priya@example.com'
+    && r.json.attachments.length === 1 && r.json.attachments[0].name === 'list.pdf', JSON.stringify(r.json).slice(0, 300));
+  check('…and is marked read in the mailbox', box.INBOX.messages[1].flags.has('\\Seen') && (await call('admin', 'GET', '/api/admin/inbox/unread')).json.unread === 1);
+  r = await call('admin', 'GET', '/api/admin/inbox/attachment?folder=inbox&uid=2&n=0');
+  check('an attachment downloads as a file, never shown in the admin panel itself', r.status === 200 && r.text === '%PDF-1.4 our list' && r.headers['content-type'] === 'application/octet-stream'
+    && /^attachment; filename="list\.pdf"/.test(r.headers['content-disposition']) && r.headers['x-content-type-options'] === 'nosniff', JSON.stringify(r.headers));
+  r = await call('admin', 'GET', '/api/admin/inbox/message?folder=inbox&uid=3');
+  check("an email's own pictures show in place, not as attachments; pictures from the web stay as they are", r.json.html.includes('src="data:image/png;base64,')
+    && r.json.html.includes('src="https://example.com/banner.png"') && r.json.attachments.length === 0, r.json.html && r.json.html.slice(0, 160));
+  r = await call('admin', 'PUT', '/api/admin/inbox/message/seen', { folder: 'inbox', uid: 3, seen: false });
+  check('an email can be marked unread again', r.status === 200 && !box.INBOX.messages[2].flags.has('\\Seen'));
+  const odd = await Promise.all([
+    call('admin', 'GET', '/api/admin/inbox/message?folder=inbox&uid=2%20(BODY[])'),
+    call('admin', 'GET', '/api/admin/inbox/message?folder=..%2F..%2Fetc&uid=2'),
+    call('admin', 'GET', '/api/admin/inbox/message?folder=inbox&uid=99'),
+  ]);
+  check('only whole email numbers and known folders reach the mail server', odd[0].status === 400 && odd[1].status === 200 && odd[1].json.uid === 2 && odd[2].status === 404,
+    odd.map((answer) => answer.status).join());
+  const shopPolicy = (await call('hills', 'GET', '/api/store')).headers['content-security-policy'] || '';
+  const adminPolicy = (await call('admin', 'GET', '/api/admin/me')).headers['content-security-policy'] || '';
+  check("pictures from the web are allowed in the admin panel (for emails), not in the shops", /img-src [^;]*https:/.test(adminPolicy) && !/img-src [^;]*https:/.test(shopPolicy), `${adminPolicy} | ${shopPolicy}`);
+
+  // Answering
+  r = await call('admin', 'POST', '/api/admin/inbox/send', { to: 'ravi@example.com', subject: 'Re: x', text: 'Hi' }, { 'X-Requested-With': '' });
+  check('sending needs the header other sites cannot send', r.status === 403, r.status);
+  r = await call('admin', 'POST', '/api/admin/inbox/send', { to: 'ravi@example, priya@example.com', subject: '', text: '' });
+  check('a wrong address or an empty subject is pointed out', r.status === 400 && /ravi@example/.test(r.json.errors.to) && r.json.errors.subject && r.json.errors.text, JSON.stringify(r.json));
+  r = await call('admin', 'POST', '/api/admin/inbox/send', { to: 'Ravi <ravi@example.com>', cc: 'priya@example.com', subject: 'Re: Bulk order — pepper', text: 'Dear Ravi,\nIt is ₹620 a kg.', reply: { folder: 'inbox', uid: 2 } }, HILLS);
+  const sent = salesSmtp.received[salesSmtp.received.length - 1] || { to: [], data: '' };
+  const head = sent.data.split('\r\n\r\n')[0];
+  const plain = Buffer.from((sent.data.split(/--kr_[0-9a-f]+/)[1] || '').split('\r\n\r\n')[1].replace(/\s+/g, ''), 'base64').toString('utf8');
+  check('a reply goes out from the sales mailbox, signed in as it, to everyone on it', r.status === 200 && r.json.sent && salesSmtp.logins.includes(SALES.user) && sent.from === SALES.user
+    && sent.to.join() === 'ravi@example.com,priya@example.com' && /^From: ".+" <sales@example\.test>$/m.test(head) && /^Cc: <priya@example\.com>$/m.test(head), `${r.status} ${JSON.stringify(r.json)} ${JSON.stringify(head.slice(0, 300))}`);
+  check('…threaded under the email it answers, which it quotes', /^In-Reply-To: <r2@example\.com>$/m.test(head) && /^References: <older@example\.com> <r2@example\.com>$/m.test(head)
+    && plain.startsWith('Dear Ravi,\r\nIt is ₹620 a kg.') && plain.includes('> We need 50 kg of black pepper'), JSON.stringify(plain.slice(0, 200)));
+  check('…with a copy in Sent, and the email marked answered', r.json.saved && box.Sent.messages.length === 1 && box.Sent.messages[0].flags.has('\\Seen')
+    && box.Sent.messages[0].raw.toString().includes('In-Reply-To: <r2@example.com>') && box.INBOX.messages[1].flags.has('\\Answered'));
+  r = await call('admin', 'GET', '/api/admin/inbox?folder=sent');
+  check('the Sent folder lists it', r.json.items.length === 1 && r.json.items[0].subject === 'Re: Bulk order — pepper' && r.json.items[0].to[0].address === 'ravi@example.com', JSON.stringify(r.json.items));
+  r = await call('admin', 'POST', '/api/admin/inbox/send', { to: 'a@example.com; b@example.com', subject: 'Price list', text: 'Attached soon.' });
+  check('a new email (not a reply) goes to each address', r.status === 200 && salesSmtp.received[salesSmtp.received.length - 1].to.join() === 'a@example.com,b@example.com'
+    && !/In-Reply-To/.test(salesSmtp.received[salesSmtp.received.length - 1].data), JSON.stringify(r.json));
+
+  // Without the settings, or with a wrong password (this process's own copy of the service)
+  const keys = ['SALES_MAIL_USER', 'SALES_MAIL_PASSWORD', 'IMAP_HOST', 'IMAP_PORT'];
+  const saved = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  try {
+    const inbox = require('../src/services/inboxService');
+    Object.assign(process.env, { SALES_MAIL_USER: '', SALES_MAIL_PASSWORD: '' });
+    check('without the mailbox settings the inbox says which are missing', !inbox.status().ready && /SALES_MAIL_USER and SALES_MAIL_PASSWORD are not set/.test(inbox.status().error), inbox.status().error);
+    Object.assign(process.env, { SALES_MAIL_USER: SALES.user, SALES_MAIL_PASSWORD: 'wrong', IMAP_HOST: '127.0.0.1', IMAP_PORT: String(salesImap.port) });
+    let refused = '';
+    try { await inbox.list({}); } catch (err) { refused = err.message; }
+    check("a wrong password says so, with the mail server's reason", /refused the mailbox login \(check SALES_MAIL_USER and SALES_MAIL_PASSWORD\): NO \[AUTHENTICATIONFAILED\]/.test(refused), refused);
+  } finally {
+    for (const key of keys) {
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+    }
+  }
+
+  // The email reader on its own: the forms mail apps send
+  const parser = require('../src/services/mailParser');
+  const latin = parser.parseMessage(Buffer.concat([Buffer.from('From: x@example.com\r\nSubject: =?iso-8859-1?q?caf=E9?=\r\nContent-Type: text/plain; charset=iso-8859-1\r\n\r\n'), Buffer.from([0x63, 0x61, 0x66, 0xe9])]));
+  const named = parser.parseParams("attachment; filename*0*=UTF-8''%E0%AE%B5%E0%AE%BF; filename*1=\"lai.pdf\"");
+  check('emails in other character sets and long attachment names are read right', latin.subject === 'café' && latin.text === 'café' && named.params.filename === 'விlai.pdf',
+    `${latin.subject} ${latin.text} ${named.params.filename}`);
+}
+
 async function checkMailServer() {
   const net = require('net');
   const received = [];
@@ -1491,6 +1654,8 @@ run()
       await new Promise((resolve) => { server.on('exit', resolve); server.kill(); });
     }
     if (mongo) await mongo.stop();
+    if (salesImap) await salesImap.close();
+    if (salesSmtp) salesSmtp.close();
     fs.rmSync(DATA_DIR, { recursive: true, force: true });
     console.log(failures ? `\n${failures} check(s) failed` : '\nAll checks passed');
     process.exit(failures ? 1 : 0);

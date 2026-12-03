@@ -36,6 +36,8 @@ module.exports = async function bootstrap() {
   const offers = mail.senders.offers;
   const offersLine = offers.ready ? `registration and offers from ${offers.from}` : `registration and offers off (${offers.error})`;
   console.log(`Notifications: email ${mail.mode === 'log' ? 'logged only (MAIL_MODE=log)' : mail.ready ? `orders from ${mail.from}, ${offersLine}` : 'off (no mailbox in .env)'}; WhatsApp ${chat.mode === 'log' ? 'logged only (WHATSAPP_MODE=log)' : chat.ready ? 'on' : 'off (no WhatsApp number in .env)'}`);
+  const inbox = require('../services/inboxService').status();
+  console.log(`Sales inbox: ${inbox.ready ? inbox.address : `off (${inbox.error})`}`);
 
   // The admin account named in .env is created if it does not exist yet, except the one the fresh
   // start replaced (its email is kept as `admin_replaced`). An account that already exists is left

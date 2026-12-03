@@ -40,7 +40,9 @@ import CalculateOutlinedIcon from '@mui/icons-material/CalculateOutlined';
 import RateReviewOutlinedIcon from '@mui/icons-material/RateReviewOutlined';
 import CampaignOutlinedIcon from '@mui/icons-material/CampaignOutlined';
 import NotificationsActiveOutlinedIcon from '@mui/icons-material/NotificationsActiveOutlined';
+import MailOutlineIcon from '@mui/icons-material/MailOutlined';
 import { adminLogin, adminLogout, fetchAdmin } from '../slices/adminAuthSlice.js';
+import { getInboxUnread } from '../services/adminService.js';
 import { fetchDashboard } from '../slices/adminDashboardSlice.js';
 import { Enter } from '../components/motion.jsx';
 import { LogoMark } from '../components/Logo.jsx';
@@ -62,6 +64,7 @@ import Settings, { ChangePassword } from './Settings.jsx';
 import RateCalculator from './RateCalculator.jsx';
 import Offers from './Offers.jsx';
 import Notifications from './Notifications.jsx';
+import Inbox from './Inbox.jsx';
 import { brand } from '../brand.js';
 import PasswordField from '../components/PasswordField.jsx';
 
@@ -80,6 +83,7 @@ const NAV = [
     { to: '/orders', label: 'Orders', icon: <ReceiptLongOutlinedIcon />, badge: 'toFulfil' },
     { to: '/customers', label: 'Customers', icon: <PeopleAltOutlinedIcon /> },
     { to: '/support', label: 'Support', icon: <SupportAgentOutlinedIcon />, badge: 'supportOpen' },
+    { to: '/inbox', label: 'Sales inbox', icon: <MailOutlineIcon />, badge: 'inboxUnread' },
   ] },
   { group: 'Catalogue', items: [
     { to: '/products', label: 'Products', icon: <Inventory2OutlinedIcon />, badge: 'pendingProducts' },
@@ -284,7 +288,9 @@ function Shell() {
   const location = useLocation();
   const storeName = useSelector((state) => state.store.settings.store_name);
   const admin = useSelector((state) => state.adminAuth.admin);
-  const counts = useSelector((state) => state.adminDashboard.summary.data);
+  const summary = useSelector((state) => state.adminDashboard.summary.data);
+  const [inboxUnread, setInboxUnread] = useState(0);
+  const counts = { ...summary, inboxUnread };
   const [menuOpen, setMenuOpen] = useState(false);
   const [compact, setCompact] = useState(() => {
     try { return localStorage.getItem(SIDEBAR_KEY) === 'compact'; } catch { return false; }
@@ -292,6 +298,14 @@ function Shell() {
 
   // Keeps the counts in the side menu fresh as the admin moves around
   useEffect(() => { dispatch(fetchDashboard()); }, [dispatch, location.pathname]);
+  // The sales mailbox's unread emails: on moving around, and when the inbox reads or marks one
+  useEffect(() => {
+    let live = true;
+    const check = () => getInboxUnread().then((answer) => { if (live) setInboxUnread(answer.unread || 0); }).catch(() => {});
+    check();
+    window.addEventListener('inbox-changed', check);
+    return () => { live = false; window.removeEventListener('inbox-changed', check); };
+  }, [location.pathname]);
   useEffect(() => { setMenuOpen(false); }, [location.pathname, location.search]);
 
   function toggleCompact() {
@@ -358,6 +372,7 @@ function Shell() {
               <Route path="settings/delivery" element={<Settings section="delivery" />} />
               <Route path="settings/password" element={<ChangePassword />} />
               <Route path="settings/notifications" element={<Notifications />} />
+              <Route path="inbox" element={<Inbox />} />
               <Route path="rate-calculator" element={<RateCalculator />} />
               {/* Any other address (one typed by hand, or /login or /register signed in from) opens the dashboard, as in the seller panel */}
               <Route path="*" element={<Navigate to="/" replace />} />

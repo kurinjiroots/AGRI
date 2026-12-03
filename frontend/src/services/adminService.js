@@ -121,6 +121,16 @@ export const getOffer = (id) => get(`/admin/offers/${id}`);
 export const testOffer = (offer) => post('/admin/offers/test', offer);
 export const sendOffer = (offer) => post('/admin/offers', offer);
 
+// The sales mailbox (Sales inbox), straight from the mail server. folder: inbox, sent, spam or trash.
+// The list: { ready, address, error, folders, items, total, page, pages }
+export const listInbox = (params) => get(`/admin/inbox${queryOf(params)}`);
+export const getInboxUnread = () => get('/admin/inbox/unread');
+export const getInboxMessage = (folder, uid) => get(`/admin/inbox/message${queryOf({ folder, uid })}`);
+export const setInboxSeen = (folder, uid, seen) => put('/admin/inbox/message/seen', { folder, uid, seen });
+export const inboxAttachmentUrl = (folder, uid, n) => `/api/admin/inbox/attachment${queryOf({ folder, uid, n })}`;
+// { to, cc, subject, text, reply: { folder, uid } | null } → { sent, saved }
+export const sendInboxEmail = (email) => post('/admin/inbox/send', email);
+
 // Product reviews of the shop being managed; `status`: pending (waiting for approval), published,
 // hidden or '' for all. The answer also has `counts`: { pending, published, hidden }
 // { status, q, page, limit } -> { rows, total, all, page, limit }

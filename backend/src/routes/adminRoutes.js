@@ -16,6 +16,7 @@ const settings = require('../controllers/admin/settingsController');
 const coupons = require('../controllers/admin/couponController');
 const pickups = require('../controllers/admin/pickupController');
 const notifications = require('../controllers/admin/notificationController');
+const inbox = require('../controllers/admin/inboxController');
 const reviews = require('../controllers/reviewController');
 
 const router = express.Router();
@@ -94,6 +95,13 @@ router.get('/offers', notifications.offers);
 router.post('/offers', notifications.sendOffer);
 router.post('/offers/test', notifications.testOffer);
 router.get('/offers/:id', notifications.offer);
+// The sales mailbox: its emails, read and answered here
+router.get('/inbox', inbox.list);
+router.get('/inbox/unread', inbox.unread);
+router.get('/inbox/message', inbox.message);
+router.put('/inbox/message/seen', inbox.setSeen);
+router.get('/inbox/attachment', inbox.attachment);
+router.post('/inbox/send', inbox.send);
 
 router.get('/reviews', reviews.adminList);
 router.put('/reviews/:id', reviews.adminSetStatus);

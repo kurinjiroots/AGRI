@@ -371,7 +371,11 @@ next deploy (a push, or **Run workflow** in the Actions tab) writes them into th
 **Email (Titan, the kurinjiroots.com mailboxes).** The DNS records Titan gave (MX, SPF, DKIM)
 must be in place, so mail from the shop is not taken for spam. Emails come from two mailboxes:
 one for everything about orders, one for registration welcomes and offers. In Titan, make the
-two, for example `orders@kurinjiroots.com` and `hello@kurinjiroots.com`, then add the secrets:
+two, for example `orders@kurinjiroots.com` and `hello@kurinjiroots.com`. Titan lets a mailbox be
+used outside its own webmail (as the store's server does) only once **Enable Titan on other apps**
+(third-party app access) is turned on for that mailbox: do it for each of the two, in Titan's
+settings. Without it the mailbox works in webmail but the server's login is refused (535). Then
+add the secrets:
 
 | Secret                 | Value                                                              |
 |------------------------|--------------------------------------------------------------------|
@@ -386,6 +390,19 @@ contact email. In the admin panel, **Settings › Notifications › Email** show
 what, and **Send test** (from either mailbox) shows whether it works, or the mail server's
 reason why not. Titan limits how many emails a mailbox sends a
 day (see your plan): a large offer counts against it.
+
+**Sales inbox (sales@kurinjiroots.com in the admin panel).** Admin › **Sales inbox** shows the
+sales mailbox's emails (Inbox, Sent, Spam, Trash), opens them with their attachments, and answers
+or writes emails from it; a copy of each goes into the mailbox's Sent folder, so Titan's webmail
+shows the same. It reads the mailbox from `imap.titan.email` (port 993) and sends through
+`smtp.titan.email`. Turn on **Enable Titan on other apps** for the sales mailbox too, then add:
+
+| Secret                | Value                                         |
+|-----------------------|-----------------------------------------------|
+| `SALES_MAIL_USER`     | `sales@kurinjiroots.com`                      |
+| `SALES_MAIL_PASSWORD` | its password                                  |
+
+Nothing from the mailbox is stored on the server: each page asks the mail server.
 
 **WhatsApp (Meta's WhatsApp Cloud API).** It sends from a WhatsApp Business number of your own:
 

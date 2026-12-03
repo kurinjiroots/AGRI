@@ -4,7 +4,7 @@ const helmet = require('helmet');
 const compression = require('compression');
 const cookieSession = require('cookie-session');
 const { UPLOAD_DIR } = require('./config/db');
-const { isStore } = require('./config/sites');
+const { isStore, siteForHost } = require('./config/sites');
 const orders = require('./controllers/orderController');
 const seo = require('./seo');
 const { site } = require('./middleware/site');
@@ -34,11 +34,15 @@ app.use((req, res, next) => {
   res.redirect(301, `${isProd ? 'https' : req.protocol}://${host.slice(4)}${req.originalUrl}`);
 });
 
-app.use(helmet({
+const shield = (images) => helmet({
   contentSecurityPolicy: {
-    directives: { 'img-src': ["'self'", 'data:', 'blob:'], 'upgrade-insecure-requests': null },
+    directives: { 'img-src': ["'self'", 'data:', 'blob:', ...images], 'upgrade-insecure-requests': null },
   },
-}));
+});
+const shopShield = shield([]);
+// The admin panel's sales inbox shows emails' pictures from the web, once asked to (admin/Inbox.jsx)
+const adminShield = shield(['https:']);
+app.use((req, res, next) => (siteForHost(req.hostname) === 'admin' ? adminShield : shopShield)(req, res, next));
 // The shop's icon is the logo at the top of its emails (services/emailLayout.js): mail apps show it
 // from another site, which the policy above would forbid
 app.use('/apple-touch-icon.png', (req, res, next) => {

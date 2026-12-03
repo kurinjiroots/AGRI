@@ -84,13 +84,16 @@ function mailbox(name, address) {
   return /^[\x20-\x7e]*$/.test(shown) ? `"${shown.replace(/["\\]/g, '')}" <${address}>` : `${encodeWords(shown)} <${address}>`;
 }
 
-// The whole message as SMTP sends it: headers, then a plain text and an HTML version
-function compose({ from, fromName, to, subject, text, html, replyTo, headers = {} }) {
+// The whole message: headers, then a plain text and an HTML version. `to` is one address or a
+// list; `cc` a list.
+function compose({ from, fromName, to, cc = [], subject, text, html, replyTo, headers = {} }) {
   const boundary = `kr_${crypto.randomBytes(12).toString('hex')}`;
   const domain = from.split('@')[1] || 'localhost';
+  const list = (addresses) => [].concat(addresses).map((address) => `<${address}>`).join(', ');
   const lines = [
     `From: ${mailbox(fromName, from)}`,
-    `To: <${to}>`,
+    `To: ${list(to)}`,
+    ...(cc.length ? [`Cc: ${list(cc)}`] : []),
     ...(replyTo && EMAIL.test(replyTo) ? [`Reply-To: <${replyTo}>`] : []),
     `Subject: ${encodeWords(subject)}`,
     `Date: ${new Date().toUTCString()}`,
@@ -112,8 +115,7 @@ function compose({ from, fromName, to, subject, text, html, replyTo, headers = {
     `--${boundary}--`,
     '',
   ];
-  // A line starting with a dot is doubled, so it cannot end the message early
-  return lines.join('\r\n').replace(/\r\n\./g, '\r\n..');
+  return lines.join('\r\n');
 }
 
 // ---- Talking to the server ----
@@ -165,10 +167,14 @@ function connected(socket, event) {
   });
 }
 
-// Signs in to `sender`'s mailbox and sends one message. Answers { messageId }.
-async function deliver({ to, message, sender }) {
-  const c = config(sender);
-  const keys = sender === 'offers' && env('SMTP_OFFERS_USER') ? 'SMTP_OFFERS_USER and SMTP_OFFERS_PASSWORD' : 'SMTP_USER and SMTP_PASSWORD';
+// Signs in to `sender`'s mailbox (or `account`: { user, password, from, keys }, another mailbox on
+// the same mail server) and sends one message to `to`, one address or a list. Answers { messageId }.
+async function deliver({ to, message, sender, account }) {
+  const c = account ? { ...config(), ...account } : config(sender);
+  const keys = account ? account.keys : sender === 'offers' && env('SMTP_OFFERS_USER') ? 'SMTP_OFFERS_USER and SMTP_OFFERS_PASSWORD' : 'SMTP_USER and SMTP_PASSWORD';
+  // Titan refuses the login of a right password too, until the mailbox may be used by other apps
+  const titan = /(^|\.)titan\.email$/i.test(c.host) ? `, and that “Enable Titan on other apps” is on for ${c.user} in Titan’s settings` : '';
+  const login = `the mailbox login (check ${keys}${titan})`;
   const local = ['127.0.0.1', 'localhost', '::1'].includes(c.host);
   let socket = c.port === 465 ? tls.connect({ host: c.host, port: c.port, servername: c.host }) : net.connect({ host: c.host, port: c.port });
   const timeout = () => socket.destroy(new Error('The mail server did not answer in time'));
@@ -209,16 +215,17 @@ async function deliver({ to, message, sender }) {
 
     const auth = (hello.text.match(/AUTH[ =]([^\n]*)/i) || [])[1] || '';
     if (/PLAIN/i.test(auth) || !/LOGIN/i.test(auth)) {
-      await command(`AUTH PLAIN ${Buffer.from(`\0${c.user}\0${c.password}`, 'utf8').toString('base64')}`, [235], `the mailbox login (check ${keys})`);
+      await command(`AUTH PLAIN ${Buffer.from(`\0${c.user}\0${c.password}`, 'utf8').toString('base64')}`, [235], login);
     } else {
       await command('AUTH LOGIN', [334], 'the mailbox login');
       await command(Buffer.from(c.user, 'utf8').toString('base64'), [334], 'the mailbox login');
-      await command(Buffer.from(c.password, 'utf8').toString('base64'), [235], `the mailbox login (check ${keys})`);
+      await command(Buffer.from(c.password, 'utf8').toString('base64'), [235], login);
     }
     await command(`MAIL FROM:<${c.from}>`, [250], 'the sender');
-    await command(`RCPT TO:<${to}>`, [250, 251], `the address ${to}`);
+    for (const address of [].concat(to)) await command(`RCPT TO:<${address}>`, [250, 251], `the address ${address}`);
     await command('DATA', [354], 'the message');
-    const accepted = await command(`${message}\r\n.`, [250], 'the message');
+    // A line starting with a dot is doubled, so it cannot end the message early
+    const accepted = await command(`${message.replace(/\r\n\./g, '\r\n..')}\r\n.`, [250], 'the message');
     socket.write('QUIT\r\n');
     return { messageId: (message.match(/^Message-ID: (.*)$/m) || [])[1] || '', reply: accepted.text };
   } finally {
@@ -247,4 +254,4 @@ async function send({ to, subject, html, text, fromName = '', replyTo = '', head
 // The address `sender`'s emails come from
 const fromOf = (sender) => config(sender).from;
 
-module.exports = { SENDERS, send, status, configError, fromOf, compose, EMAIL };
+module.exports = { SENDERS, send, status, configError, fromOf, compose, deliver, encodeWords, EMAIL };
