@@ -33,7 +33,9 @@ module.exports = async function bootstrap() {
   await require('../services/notifyService').tidy();
   const mail = require('../services/mailService').status();
   const chat = require('../services/whatsappService').status();
-  console.log(`Notifications: email ${mail.mode === 'log' ? 'logged only (MAIL_MODE=log)' : mail.ready ? `from ${mail.from}` : 'off (no mailbox in .env)'}; WhatsApp ${chat.mode === 'log' ? 'logged only (WHATSAPP_MODE=log)' : chat.ready ? 'on' : 'off (no WhatsApp number in .env)'}`);
+  const offers = mail.senders.offers;
+  const offersLine = offers.ready ? `registration and offers from ${offers.from}` : `registration and offers off (${offers.error})`;
+  console.log(`Notifications: email ${mail.mode === 'log' ? 'logged only (MAIL_MODE=log)' : mail.ready ? `orders from ${mail.from}, ${offersLine}` : 'off (no mailbox in .env)'}; WhatsApp ${chat.mode === 'log' ? 'logged only (WHATSAPP_MODE=log)' : chat.ready ? 'on' : 'off (no WhatsApp number in .env)'}`);
 
   // The admin account named in .env is created if it does not exist yet, except the one the fresh
   // start replaced (its email is kept as `admin_replaced`). An account that already exists is left

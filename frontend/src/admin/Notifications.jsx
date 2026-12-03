@@ -31,26 +31,65 @@ const CHANNELS = [
 
 // What .env needs for each channel, shown while it is not set up
 const SETUP = {
-  email: 'In backend/.env on the server: SMTP_USER (the mailbox, e.g. orders@kurinjiroots.com), SMTP_PASSWORD and, if it differs, MAIL_FROM. Titan’s server smtp.titan.email on port 465 is used unless SMTP_HOST / SMTP_PORT say otherwise.',
-  whatsapp: 'In backend/.env on the server: WHATSAPP_TOKEN (a permanent System User token from Meta Business settings) and WHATSAPP_PHONE_NUMBER_ID (WhatsApp Manager › API setup). Then create the templates below in WhatsApp Manager.',
+  email: 'In backend/.env on the server (or as GitHub secrets, see DEPLOY.md): SMTP_USER and SMTP_PASSWORD for the orders mailbox (e.g. orders@kurinjiroots.com), and SMTP_OFFERS_USER and SMTP_OFFERS_PASSWORD for registration and offers (e.g. hello@kurinjiroots.com). Titan’s server smtp.titan.email on port 465 is used unless SMTP_HOST / SMTP_PORT say otherwise.',
+  whatsapp: 'In backend/.env on the server (or as GitHub secrets, see DEPLOY.md): WHATSAPP_TOKEN (a permanent System User token from Meta Business settings) and WHATSAPP_PHONE_NUMBER_ID (WhatsApp Manager › API setup). Then create the templates below in WhatsApp Manager.',
+};
+
+// The two mailboxes emails come from (backend/src/services/mailService.js)
+const MAILBOXES = [
+  { key: 'orders', label: 'Order emails', text: 'Order confirmed, shipped, delivered and cancelled; new order alerts' },
+  { key: 'offers', label: 'Registration and offers', text: 'Welcomes to new customers and sellers; offers' },
+];
+// Where one mailbox's emails come from, in words
+const fromText = (senders, key) => {
+  const box = senders?.[key];
+  if (!box) return '';
+  if (!box.own) return senders.orders.from ? `${senders.orders.from} (the orders mailbox)` : 'the orders mailbox';
+  return box.from || 'not set';
 };
 
 function StatusChip({ status }) {
   if (status.mode === 'log') return <Chip size="small" color="info" variant="outlined" label="Log only" />;
+  const offers = status.senders?.offers;
+  if (status.ready && offers && !offers.ready) return <Chip size="small" color="warning" variant="outlined" label="Partly set up" />;
   return status.ready ? <Chip size="small" color="success" label="Ready" /> : <Chip size="small" color="warning" variant="outlined" label="Not set up" />;
+}
+
+// Email: which address sends what, each mailbox ready or why not
+function Mailboxes({ status }) {
+  return (
+    <Stack spacing={1} sx={{ mb: 1.5 }} data-mailboxes>
+      {MAILBOXES.map((box) => {
+        const sender = status.senders[box.key];
+        return (
+          <Box key={box.key} data-mailbox={box.key} sx={{ p: 1.25, borderRadius: 1.5, border: 1, borderColor: 'divider' }}>
+            <Stack direction="row" spacing={1} sx={{ alignItems: 'baseline', justifyContent: 'space-between', flexWrap: 'wrap', rowGap: 0.25 }}>
+              <Typography variant="body2" sx={{ fontWeight: 700 }}>{box.label}</Typography>
+              <Typography variant="body2" sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{fromText(status.senders, box.key)}</Typography>
+            </Stack>
+            <Typography variant="caption" color="text.secondary">{box.text}</Typography>
+            {status.mode !== 'log' && !sender.ready && <Typography variant="body2" color="warning.dark" sx={{ mt: 0.5 }}>{sender.error}</Typography>}
+          </Box>
+        );
+      })}
+    </Stack>
+  );
 }
 
 // One channel: whether it can send, and a test
 function ChannelCard({ channel, status, adminEmail }) {
-  const [to, setTo] = useState(channel.key === 'email' ? adminEmail : '');
+  const isEmail = channel.key === 'email';
+  const [to, setTo] = useState(isEmail ? adminEmail : '');
+  const [sender, setSender] = useState('orders');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
+  const ready = isEmail ? status.senders[sender].ready : status.ready;
 
   async function test() {
     setBusy(true);
     setResult(null);
     try {
-      const answer = channel.key === 'email' ? await adminService.testEmail(to) : await adminService.testWhatsApp(to);
+      const answer = isEmail ? await adminService.testEmail(to, sender) : await adminService.testWhatsApp(to);
       setResult({ severity: 'success', text: answer.message });
     } catch (err) {
       setResult({ severity: 'error', text: err.message });
@@ -65,18 +104,23 @@ function ChannelCard({ channel, status, adminEmail }) {
         <Typography variant="h2" sx={{ flex: 1 }}>{channel.label}</Typography>
         <StatusChip status={status} />
       </Stack>
-      {status.mode === 'log' && <Alert severity="info" sx={{ mb: 1.5 }}>{channel.key === 'email' ? 'MAIL_MODE=log' : 'WHATSAPP_MODE=log'} is set: messages are only written to the log below, nothing is sent.</Alert>}
+      {status.mode === 'log' && <Alert severity="info" sx={{ mb: 1.5 }}>{isEmail ? 'MAIL_MODE=log' : 'WHATSAPP_MODE=log'} is set: messages are only written to the log below, nothing is sent.</Alert>}
       {!status.ready && status.mode !== 'log' && <Alert severity="warning" sx={{ mb: 1.5 }}>{status.error}. {SETUP[channel.key]}</Alert>}
-      {status.ready && status.mode !== 'log' && (
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-          {channel.key === 'email' ? <>Sent from <strong>{status.from}</strong> through {status.host}.</> : <>Sent from the WhatsApp Business number in backend/.env, with templates in “{status.lang}”.</>}
-        </Typography>
+      {isEmail && <Mailboxes status={status} />}
+      {!isEmail && status.ready && status.mode !== 'log' && (
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>Sent from the WhatsApp Business number in backend/.env, with templates in “{status.lang}”.</Typography>
       )}
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-        <TextField size="small" fullWidth label={channel.key === 'email' ? 'Send a test to' : 'Mobile number for a test'} value={to} onChange={(e) => setTo(e.target.value)}
-          type={channel.key === 'email' ? 'email' : 'tel'} disabled={!status.ready}
-          helperText={channel.key === 'whatsapp' ? 'Sends Meta’s own “hello_world” template' : ''} />
-        <Button variant="outlined" onClick={test} disabled={busy || !status.ready || !to} sx={{ flexShrink: 0, alignSelf: { sm: 'flex-start' }, mt: { sm: '1px' } }}>Send test</Button>
+        {isEmail && (
+          <TextField select size="small" label="Test from" value={sender} onChange={(e) => { setSender(e.target.value); setResult(null); }} sx={{ minWidth: { sm: 170 } }}
+            SelectProps={{ native: true }} inputProps={{ 'aria-label': 'Mailbox to test' }}>
+            {MAILBOXES.map((box) => <option key={box.key} value={box.key}>{box.label}</option>)}
+          </TextField>
+        )}
+        <TextField size="small" fullWidth label={isEmail ? 'Send a test to' : 'Mobile number for a test'} value={to} onChange={(e) => setTo(e.target.value)}
+          type={isEmail ? 'email' : 'tel'} disabled={!ready}
+          helperText={isEmail ? '' : 'Sends Meta’s own “hello_world” template'} />
+        <Button variant="outlined" onClick={test} disabled={busy || !ready || !to} sx={{ flexShrink: 0, alignSelf: { sm: 'flex-start' }, mt: { sm: '1px' } }}>Send test</Button>
       </Stack>
       {result && <Alert severity={result.severity} sx={{ mt: 1.5 }}>{result.text}</Alert>}
     </Panel>
@@ -205,7 +249,11 @@ export default function Notifications() {
             <TableBody>
               {data.events.map((event) => (
                 <TableRow key={event.key} data-event={event.key}>
-                  <TableCell><Typography sx={{ fontWeight: 600 }}>{event.label}</Typography><Typography variant="body2" color="text.secondary">{event.when}</Typography></TableCell>
+                  <TableCell>
+                    <Typography sx={{ fontWeight: 600 }}>{event.label}</Typography>
+                    <Typography variant="body2" color="text.secondary">{event.when}</Typography>
+                    <Typography variant="caption" color="text.secondary" data-mailbox-of={event.key}>Email from {fromText(data.email.senders, event.mailbox)}</Typography>
+                  </TableCell>
                   <TableCell>{event.to}</TableCell>
                   {CHANNELS.map((c) => (
                     <TableCell key={c.key} align="center">

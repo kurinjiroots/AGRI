@@ -48,6 +48,8 @@ async function startServer() {
       SHIPROCKET_EMAIL: '', SHIPROCKET_PASSWORD: '',
       // Emails and WhatsApp messages are only written to the notifications log, never sent
       MAIL_MODE: 'log', WHATSAPP_MODE: 'log', SMTP_USER: '', SMTP_PASSWORD: '', WHATSAPP_TOKEN: '', WHATSAPP_PHONE_NUMBER_ID: '',
+      // Order emails from one mailbox, registration welcomes and offers from another
+      MAIL_FROM: 'orders@example.test', MAIL_OFFERS_FROM: 'hello@example.test', SMTP_OFFERS_USER: '', SMTP_OFFERS_PASSWORD: '',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -882,7 +884,8 @@ async function run() {
 
   // ---- Emails and WhatsApp messages (written to the log only: MAIL_MODE=log, WHATSAPP_MODE=log) ----
   const welcomed = await waitForMessages({ event: 'customer_welcome', store: 'hills', to: email, channel: 'email' });
-  check('a shopper who registers is welcomed by email', welcomed.length === 1 && welcomed[0].status === 'logged' && /^Welcome to /.test(welcomed[0].subject), JSON.stringify(welcomed));
+  check('a shopper who registers is welcomed by email, from the registration and offers mailbox', welcomed.length === 1 && welcomed[0].status === 'logged' && /^Welcome to /.test(welcomed[0].subject)
+    && welcomed[0].from === 'hello@example.test' && welcomed[0].sender === 'offers', JSON.stringify(welcomed));
   check('…but not on WhatsApp, as they did not ask for messages', (await messagesWhere({ event: 'customer_welcome', channel: 'whatsapp', to: '919876543210' })).length === 0);
   const firstOrder = ((await call('admin', 'GET', '/api/admin/orders?filter=all', undefined, HILLS)).json || []).find((o) => o.token === token);
   const told = await messagesWhere({ order_id: firstOrder.id });
@@ -891,10 +894,14 @@ async function run() {
     && toldOf('order_confirmed', 'email')[0].subject.includes(firstOrder.order_no) && toldOf('order_confirmed', 'whatsapp').length === 1
     && toldOf('order_confirmed', 'whatsapp')[0].to === '919876543210' && toldOf('order_confirmed', 'whatsapp')[0].template === 'order_confirmed', JSON.stringify(told.map((m) => [m.event, m.channel, m.to])));
   check('the store hears of the new order by email', toldOf('store_new_order', 'email').length === 1 && /@/.test(toldOf('store_new_order', 'email')[0].to));
+  check('order emails come from the orders mailbox', told.filter((m) => m.channel === 'email').every((m) => m.from === 'orders@example.test' && m.sender === 'orders'),
+    JSON.stringify(told.filter((m) => m.channel === 'email').map((m) => [m.event, m.from])));
   check('shipping and cancelling tell the customer, once each', toldOf('order_shipped', 'email').length === 1 && toldOf('order_shipped', 'whatsapp').length === 1
     && toldOf('order_cancelled', 'email').length === 1 && toldOf('order_cancelled', 'whatsapp').length === 1, JSON.stringify(told.map((m) => [m.event, m.channel])));
 
   r = await call('admin', 'GET', '/api/admin/notifications', undefined, HILLS);
+  check('the admin sees which mailbox sends which emails', r.json.email.senders.orders.from === 'orders@example.test' && r.json.email.senders.offers.from === 'hello@example.test' && r.json.email.senders.offers.own === true
+    && r.json.events.find((e) => e.key === 'customer_welcome').mailbox === 'offers' && r.json.events.find((e) => e.key === 'order_shipped').mailbox === 'orders', JSON.stringify(r.json.email.senders));
   check('the admin sees what the store sends, the templates and the log', r.status === 200 && r.json.events.length === 8 && r.json.email.mode === 'log' && r.json.whatsapp.mode === 'log'
     && r.json.templates.some((t) => t.name === 'offer_message') && r.json.log.length > 0, JSON.stringify({ events: (r.json.events || []).length, email: r.json.email, log: (r.json.log || []).length }));
   r = await call('admin', 'PUT', '/api/admin/notifications', { on: {}, alerts: { hills: 'not an email' } }, HILLS);
@@ -934,7 +941,10 @@ async function run() {
   r = await call('admin', 'POST', '/api/admin/notifications/test-email', {}, HILLS);
   check('a test email goes to the admin', r.status === 200 && r.json.ok === true && /logged only/.test(r.json.message)
     && (await messagesWhere({ event: 'test', channel: 'email' })).some((m) => m.to === ADMIN.email), JSON.stringify(r.json));
-  check('a WhatsApp test needs a mobile number', (await call('admin', 'POST', '/api/admin/notifications/test-whatsapp', { phone: '123' }, HILLS)).status === 422);
+  r = await call('admin', 'POST', '/api/admin/notifications/test-email', { sender: 'offers' }, HILLS);
+  check('…or from the registration and offers mailbox', r.status === 200 && /from hello@example\.test/.test(r.json.message)
+    && (await messagesWhere({ event: 'test', channel: 'email', sender: 'offers' })).some((m) => m.from === 'hello@example.test'), JSON.stringify(r.json));
+  check('a WhatsApp test needs a mobile number',(await call('admin', 'POST', '/api/admin/notifications/test-whatsapp', { phone: '123' }, HILLS)).status === 422);
   r = await call('admin', 'POST', '/api/admin/notifications/test-whatsapp', { phone: '9840012345' }, HILLS);
   check("…and uses Meta's own hello_world template", r.status === 200 && (await messagesWhere({ event: 'test', channel: 'whatsapp' })).some((m) => m.template === 'hello_world'), JSON.stringify(r.json));
 
@@ -960,7 +970,7 @@ async function run() {
   }
   check('…to the customer who asked, by email and WhatsApp', sentOffer.status === 'sent' && sentOffer.audience === 1 && sentOffer.email.sent === 1 && sentOffer.whatsapp.sent === 1, JSON.stringify(sentOffer));
   const offerMails = await messagesWhere({ campaign_id: sentOffer.id });
-  check('…the email under the offer\'s title, the WhatsApp message on the offer template', offerMails.some((m) => m.channel === 'email' && m.to === 'fan@example.test' && m.subject === 'Monsoon sale')
+  check('…the email under the offer\'s title, from the offers mailbox; the WhatsApp message on the offer template', offerMails.some((m) => m.channel === 'email' && m.to === 'fan@example.test' && m.subject === 'Monsoon sale' && m.from === 'hello@example.test')
     && offerMails.some((m) => m.channel === 'whatsapp' && m.template === 'offer_message'), JSON.stringify(offerMails.map((m) => [m.channel, m.to])));
   check('the other shop cannot open it', (await call('admin', 'GET', `/api/admin/offers/${sentOffer.id}`, undefined, AGRO)).status === 404);
 
@@ -1024,6 +1034,8 @@ async function run() {
   check('a missing product is "not found" for search engines', r.json.status === 404 && tag('robots')[1].content.startsWith('noindex'));
   r = await call('hills', 'GET', '/api/meta?path=%2Fcart');
   check('the cart is kept out of search', r.json.status === 200 && tag('robots')[1].content.startsWith('noindex'));
+  r = await call('hills', 'GET', '/api/meta?path=%2Funsubscribe');
+  check('the unsubscribe page of offer emails opens, kept out of search', r.json.status === 200 && tag('robots')[1].content.startsWith('noindex') && /Unsubscribe/.test(r.json.title), r.json.title);
   r = await call(`www.${HOSTS.hills}`, 'GET', '/shop?category=x');
   check('www addresses go to the main domain', r.status === 301 && r.headers.location.endsWith(`//${HOSTS.hills}/shop?category=x`), `${r.status} ${r.headers.location}`);
   if (fs.existsSync(path.join(DIST, 'hills', 'index.html'))) {
@@ -1371,6 +1383,7 @@ async function checkAgroRefresh() {
 async function checkMailServer() {
   const net = require('net');
   const received = [];
+  const logins = [];
   const stand = net.createServer((socket) => {
     let buffer = '';
     let inData = false;
@@ -1392,7 +1405,12 @@ async function checkMailServer() {
         const line = buffer.slice(0, at);
         buffer = buffer.slice(at + 2);
         if (/^EHLO/i.test(line)) socket.write('250-stand-in\r\n250-AUTH PLAIN LOGIN\r\n250 8BITMIME\r\n');
-        else if (/^AUTH PLAIN /i.test(line)) socket.write(Buffer.from(line.slice(11), 'base64').toString() === '\0orders@example.test\0mail-password' ? '235 2.7.0 ok\r\n' : '535 5.7.8 bad login\r\n');
+        else if (/^AUTH PLAIN /i.test(line)) {
+          const login = Buffer.from(line.slice(11), 'base64').toString();
+          const known = ['\0orders@example.test\0mail-password', '\0hello@example.test\0hello-password'].includes(login);
+          if (known) logins.push(login.split('\0')[1]);
+          socket.write(known ? '235 2.7.0 ok\r\n' : '535 5.7.8 bad login\r\n');
+        }
         else if (/^(MAIL FROM|RCPT TO):/i.test(line)) socket.write(/nobody@/.test(line) ? '550 5.1.1 no such mailbox\r\n' : '250 ok\r\n');
         else if (/^DATA/i.test(line)) { inData = true; socket.write('354 go on\r\n'); }
         else if (/^QUIT/i.test(line)) { socket.write('221 bye\r\n'); socket.end(); return; }
@@ -1401,9 +1419,10 @@ async function checkMailServer() {
     });
   });
   await new Promise((resolve) => { stand.listen(0, '127.0.0.1', resolve); });
-  const keys = ['MAIL_MODE', 'SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASSWORD', 'MAIL_FROM'];
+  const keys = ['MAIL_MODE', 'SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASSWORD', 'MAIL_FROM', 'SMTP_OFFERS_USER', 'SMTP_OFFERS_PASSWORD', 'MAIL_OFFERS_FROM'];
   const saved = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
-  Object.assign(process.env, { MAIL_MODE: '', SMTP_HOST: '127.0.0.1', SMTP_PORT: String(stand.address().port), SMTP_USER: 'orders@example.test', SMTP_PASSWORD: 'mail-password', MAIL_FROM: '' });
+  Object.assign(process.env, { MAIL_MODE: '', SMTP_HOST: '127.0.0.1', SMTP_PORT: String(stand.address().port), SMTP_USER: 'orders@example.test', SMTP_PASSWORD: 'mail-password', MAIL_FROM: '',
+    SMTP_OFFERS_USER: '', SMTP_OFFERS_PASSWORD: '', MAIL_OFFERS_FROM: '' });
   try {
     const mail = require('../src/services/mailService');
     const L = require('../src/services/emailLayout');
@@ -1419,6 +1438,21 @@ async function checkMailServer() {
     let refused = '';
     try { await mail.send({ to: 'nobody@example.test', subject: 'x', html: 'x', text: 'x' }); } catch (err) { refused = err.message; }
     check("an address the mail server refuses is reported with the server's reason", /refused the address nobody@example\.test: 550/.test(refused), refused);
+
+    // Registration welcomes and offers: from the orders mailbox until they have their own
+    const fromLine = () => (received[received.length - 1].match(/^From: .*$/m) || [''])[0];
+    await mail.send({ to: 'buyer@example.test', subject: 'Welcome', html: 'x', text: 'x', fromName: 'Kurinji Roots', sender: 'offers' });
+    check('without a mailbox of their own, welcomes and offers come from the orders mailbox', logins[logins.length - 1] === 'orders@example.test' && fromLine().includes('<orders@example.test>'), fromLine());
+    Object.assign(process.env, { SMTP_OFFERS_USER: 'hello@example.test', SMTP_OFFERS_PASSWORD: 'hello-password' });
+    const offerSent = await mail.send({ to: 'buyer@example.test', subject: 'Monsoon sale', html: 'x', text: 'x', fromName: 'Kurinji Roots', sender: 'offers' });
+    check('with their own, they sign in to it and come from it', logins[logins.length - 1] === 'hello@example.test' && fromLine().includes('<hello@example.test>') && offerSent.from === 'hello@example.test', `${logins.join(', ')} ${fromLine()}`);
+    await mail.send({ to: 'buyer@example.test', subject: 'Order confirmed', html: 'x', text: 'x', fromName: 'Kurinji Roots' });
+    check('…while order emails still come from the orders mailbox', logins[logins.length - 1] === 'orders@example.test' && fromLine().includes('<orders@example.test>'), fromLine());
+    process.env.SMTP_OFFERS_PASSWORD = 'wrong';
+    refused = '';
+    try { await mail.send({ to: 'buyer@example.test', subject: 'x', html: 'x', text: 'x', sender: 'offers' }); } catch (err) { refused = err.message; }
+    check("a wrong password for the offers mailbox names that mailbox's settings", /check SMTP_OFFERS_USER and SMTP_OFFERS_PASSWORD\): 535/.test(refused), refused);
+
     process.env.SMTP_PASSWORD = 'wrong';
     refused = '';
     try { await mail.send({ to: 'buyer@example.test', subject: 'x', html: 'x', text: 'x' }); } catch (err) { refused = err.message; }

@@ -21,7 +21,7 @@ const PAGES = { '/categories': 'All categories', '/about': 'About us', '/terms':
 // A shopper's own pages: shown to them, kept out of search
 const PRIVATE = {
   '/cart': 'Your cart', '/wishlist': 'Your wishlist', '/checkout': 'Checkout', '/login': 'Sign in',
-  '/register': 'Create an account', '/account': 'Your account',
+  '/register': 'Create an account', '/account': 'Your account', '/unsubscribe': 'Unsubscribe from offers',
 };
 const PRIVATE_PREFIX = [[/^\/order\/[^/]+(\/invoice)?$/, 'Your order'], [/^\/pay\/mock\/[^/]+$/, 'Payment'], [/^\/review\/[^/]+$/, 'Review what you bought']];
 

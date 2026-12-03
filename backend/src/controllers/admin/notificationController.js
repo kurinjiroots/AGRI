@@ -42,11 +42,14 @@ const tested = (result, what) => (result.ok
   ? { ok: true, message: result.logged ? `${what} logged only: the server is in log mode, so nothing was sent.` : `${what} sent. Check that it arrived.` }
   : { ok: false, error: result.error });
 
+// `sender`: which mailbox sends the test, orders (the default) or offers
 exports.testEmail = async (req, res) => {
-  const to = text((req.body || {}).to, 160).toLowerCase() || req.admin.email;
+  const body = req.body || {};
+  const to = text(body.to, 160).toLowerCase() || req.admin.email;
+  const sender = body.sender === 'offers' ? 'offers' : 'orders';
   if (!EMAIL.test(to)) return res.status(422).json({ error: 'Enter an email address', errors: { to: 'Enter an email address' } });
-  const result = await notify.testEmail(to, req.store);
-  res.status(result.ok ? 200 : 502).json(tested(result, `Test email to ${to}`));
+  const result = await notify.testEmail(to, req.store, sender);
+  res.status(result.ok ? 200 : 502).json(tested(result, `Test email from ${mail.fromOf(sender) || 'the mailbox'} to ${to}`));
 };
 
 exports.testWhatsApp = async (req, res) => {
@@ -62,7 +65,8 @@ exports.testWhatsApp = async (req, res) => {
 exports.offers = async (req, res) => {
   res.json({
     offers: await Campaign.list(req.store), audience: await notify.audienceCounts(req.store),
-    channels: { email: mail.status(), whatsapp: whatsapp.status() },
+    // Offers are emailed from the registration and offers mailbox
+    channels: { email: { ...mail.status(), ...mail.status().senders.offers }, whatsapp: whatsapp.status() },
   });
 };
 
@@ -91,7 +95,7 @@ async function readOffer(body, store) {
   if (values.link && !/^https?:\/\/[^\s]+$/i.test(values.link)) errors.link = 'Enter a full web address starting with https://, or leave it empty';
   if (!values.channels.email && !values.channels.whatsapp) errors.channels = 'Choose email, WhatsApp or both';
   else {
-    if (values.channels.email && mail.configError()) errors.channels = `Email is not set up: ${mail.configError()}`;
+    if (values.channels.email && mail.configError('offers')) errors.channels = `Email is not set up: ${mail.configError('offers')}`;
     if (values.channels.whatsapp && whatsapp.configError()) errors.channels = `WhatsApp is not set up: ${whatsapp.configError()}`;
   }
   return Object.keys(errors).length ? { errors } : { values };

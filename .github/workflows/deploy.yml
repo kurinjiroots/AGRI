@@ -156,7 +156,8 @@ jobs:
 
       # Settings kept as repository secrets (Settings › Secrets and variables › Actions) are written
       # into the server's backend/.env, so they can be set without signing in to the server: the
-      # mailbox for emails, the WhatsApp Cloud API, Shiprocket (see DEPLOY.md). Only the secrets
+      # two mailboxes for emails (orders; registration and offers), the WhatsApp Cloud API,
+      # Shiprocket (see DEPLOY.md). Only the secrets
       # that exist are written, each replacing its own line; the rest of .env stays as it is. The
       # values go through the SSH connection's input, never on a command line or in the log.
       - name: Server settings from GitHub secrets
@@ -164,6 +165,9 @@ jobs:
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           MAIL_FROM: ${{ secrets.MAIL_FROM }}
+          SMTP_OFFERS_USER: ${{ secrets.SMTP_OFFERS_USER }}
+          SMTP_OFFERS_PASSWORD: ${{ secrets.SMTP_OFFERS_PASSWORD }}
+          MAIL_OFFERS_FROM: ${{ secrets.MAIL_OFFERS_FROM }}
           WHATSAPP_TOKEN: ${{ secrets.WHATSAPP_TOKEN }}
           WHATSAPP_PHONE_NUMBER_ID: ${{ secrets.WHATSAPP_PHONE_NUMBER_ID }}
           SHIPROCKET_EMAIL: ${{ secrets.SHIPROCKET_EMAIL }}
@@ -171,7 +175,7 @@ jobs:
           SHIPROCKET_MODE: ${{ secrets.SHIPROCKET_MODE }}
         run: |
           : > /tmp/settings
-          for key in SMTP_USER SMTP_PASSWORD MAIL_FROM WHATSAPP_TOKEN WHATSAPP_PHONE_NUMBER_ID SHIPROCKET_EMAIL SHIPROCKET_PASSWORD SHIPROCKET_MODE; do
+          for key in SMTP_USER SMTP_PASSWORD MAIL_FROM SMTP_OFFERS_USER SMTP_OFFERS_PASSWORD MAIL_OFFERS_FROM WHATSAPP_TOKEN WHATSAPP_PHONE_NUMBER_ID SHIPROCKET_EMAIL SHIPROCKET_PASSWORD SHIPROCKET_MODE; do
             value=$(printenv "$key" | tr -d '\r' || true)
             if [ -n "$value" ]; then printf '%s %s\n' "$key" "$(printf '%s' "$value" | base64 -w0)" >> /tmp/settings; fi
           done

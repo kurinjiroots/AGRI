@@ -369,18 +369,22 @@ next deploy (a push, or **Run workflow** in the Actions tab) writes them into th
 `backend/.env` and restarts the app. They can also be written into that file by hand.
 
 **Email (Titan, the kurinjiroots.com mailboxes).** The DNS records Titan gave (MX, SPF, DKIM)
-must be in place, so mail from the shop is not taken for spam. In Titan, make a mailbox to send
-from, for example `orders@kurinjiroots.com`, then add the secrets:
+must be in place, so mail from the shop is not taken for spam. Emails come from two mailboxes:
+one for everything about orders, one for registration welcomes and offers. In Titan, make the
+two, for example `orders@kurinjiroots.com` and `hello@kurinjiroots.com`, then add the secrets:
 
-| Secret          | Value                                                              |
-|-----------------|--------------------------------------------------------------------|
-| `SMTP_USER`     | the mailbox, e.g. `orders@kurinjiroots.com`                        |
-| `SMTP_PASSWORD` | its password                                                       |
-| `MAIL_FROM`     | only if the emails should show another address of the same domain |
+| Secret                 | Value                                                              |
+|------------------------|--------------------------------------------------------------------|
+| `SMTP_USER`            | the orders mailbox, e.g. `orders@kurinjiroots.com`: order confirmed, shipped, delivered and cancelled, and new order alerts to the shop and sellers |
+| `SMTP_PASSWORD`        | its password                                                       |
+| `SMTP_OFFERS_USER`     | the mailbox for welcomes to new customers and sellers, and offers, e.g. `hello@kurinjiroots.com` (left out, these come from the orders mailbox) |
+| `SMTP_OFFERS_PASSWORD` | its password                                                       |
+| `MAIL_FROM`, `MAIL_OFFERS_FROM` | only if either should show another address of the same domain |
 
 The server sends through `smtp.titan.email` on port 465 (SSL). Replies go to each shop's
-contact email. In the admin panel, **Settings › Notifications › Email › Send test** shows whether
-it works, or the mail server's reason why not. Titan limits how many emails a mailbox sends a
+contact email. In the admin panel, **Settings › Notifications › Email** shows which address sends
+what, and **Send test** (from either mailbox) shows whether it works, or the mail server's
+reason why not. Titan limits how many emails a mailbox sends a
 day (see your plan): a large offer counts against it.
 
 **WhatsApp (Meta's WhatsApp Cloud API).** It sends from a WhatsApp Business number of your own:

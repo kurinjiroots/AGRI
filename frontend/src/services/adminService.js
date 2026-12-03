@@ -109,7 +109,8 @@ export const deleteCoupon = (id) => del(`/admin/coupons/${id}`);
 export const getNotifications = () => get('/admin/notifications');
 // { on: { <event>: { email, whatsapp } }, alerts: { agro, hills } }
 export const saveNotifications = (values) => put('/admin/notifications', values);
-export const testEmail = (to) => post('/admin/notifications/test-email', { to });
+// sender: the mailbox it is sent from, orders or offers (registration and offers)
+export const testEmail = (to, sender = 'orders') => post('/admin/notifications/test-email', { to, sender });
 export const testWhatsApp = (phone) => post('/admin/notifications/test-whatsapp', { phone });
 
 // Offers sent to the customers of the shop being managed who asked for them:

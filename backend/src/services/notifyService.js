@@ -3,6 +3,8 @@
 // and the offers the admin sends (admin › Offers). Each message goes out in the background, so the
 // request that caused it never waits for it or fails because of it. Every attempt is logged
 // (notificationModel); the admin turns each message on or off in Settings › Notifications.
+// Emails come from two mailboxes (mailService.js): `mailbox` in EVENTS says which. Order emails
+// come from the orders one; registration welcomes and offers from the offers one.
 //
 // A channel that is not set up (no mailbox, no WhatsApp number in backend/.env) is simply skipped.
 // WhatsApp only delivers messages a business starts from templates Meta has approved: TEMPLATES
@@ -22,14 +24,14 @@ const L = require('./emailLayout');
 // ---- What is sent, and when ----
 
 const EVENTS = [
-  { key: 'customer_welcome', label: 'Welcome', when: 'A customer creates an account (WhatsApp only to those who agreed to messages)', to: 'Customer', channels: ['email', 'whatsapp'] },
-  { key: 'order_confirmed', label: 'Order confirmed', when: 'An order is paid', to: 'Customer', channels: ['email', 'whatsapp'] },
-  { key: 'order_shipped', label: 'Order shipped', when: 'The order is on its way, with its tracking numbers', to: 'Customer', channels: ['email', 'whatsapp'] },
-  { key: 'order_delivered', label: 'Order delivered', when: 'The order is marked delivered', to: 'Customer', channels: ['email', 'whatsapp'] },
-  { key: 'order_cancelled', label: 'Order cancelled', when: 'A paid order is cancelled', to: 'Customer', channels: ['email', 'whatsapp'] },
-  { key: 'store_new_order', label: 'New order', when: 'An order is paid: sent to the order alert address below', to: 'Store', channels: ['email'] },
-  { key: 'seller_new_order', label: 'New order for a seller', when: 'An order with a seller’s products is paid', to: 'Seller', channels: ['email'] },
-  { key: 'seller_welcome', label: 'Seller account', when: 'The admin adds a seller', to: 'Seller', channels: ['email'] },
+  { key: 'customer_welcome', label: 'Welcome', when: 'A customer creates an account (WhatsApp only to those who agreed to messages)', to: 'Customer', channels: ['email', 'whatsapp'], mailbox: 'offers' },
+  { key: 'order_confirmed', label: 'Order confirmed', when: 'An order is paid', to: 'Customer', channels: ['email', 'whatsapp'], mailbox: 'orders' },
+  { key: 'order_shipped', label: 'Order shipped', when: 'The order is on its way, with its tracking numbers', to: 'Customer', channels: ['email', 'whatsapp'], mailbox: 'orders' },
+  { key: 'order_delivered', label: 'Order delivered', when: 'The order is marked delivered', to: 'Customer', channels: ['email', 'whatsapp'], mailbox: 'orders' },
+  { key: 'order_cancelled', label: 'Order cancelled', when: 'A paid order is cancelled', to: 'Customer', channels: ['email', 'whatsapp'], mailbox: 'orders' },
+  { key: 'store_new_order', label: 'New order', when: 'An order is paid: sent to the order alert address below', to: 'Store', channels: ['email'], mailbox: 'orders' },
+  { key: 'seller_new_order', label: 'New order for a seller', when: 'An order with a seller’s products is paid', to: 'Seller', channels: ['email'], mailbox: 'orders' },
+  { key: 'seller_welcome', label: 'Seller account', when: 'The admin adds a seller', to: 'Seller', channels: ['email'], mailbox: 'offers' },
 ];
 
 // The WhatsApp templates, to be created in WhatsApp Manager › Message templates with these names,
@@ -116,14 +118,16 @@ async function record(entry) {
   }
 }
 
-// Sends one email and logs it. Answers { ok, logged, error }; never throws. When email is not set
-// up nothing is tried or logged.
+// Sends one email and logs it, from the mailbox `message.sender` names: "orders" (the default) for
+// order emails, "offers" for registration welcomes and offers. Answers { ok, logged, error }; never
+// throws. When that mailbox is not set up nothing is tried or logged.
 async function email(entry, message) {
-  const problem = mail.configError();
+  const sender = message.sender === 'offers' ? 'offers' : 'orders';
+  const problem = mail.configError(sender);
   if (problem) return { ok: false, error: problem, skipped: true };
-  const base = { ...entry, channel: 'email', to: String(message.to || '').toLowerCase(), subject: message.subject };
+  const base = { ...entry, channel: 'email', sender, from: mail.fromOf(sender), to: String(message.to || '').toLowerCase(), subject: message.subject };
   try {
-    const result = await mail.send(message);
+    const result = await mail.send({ ...message, sender });
     await record({ ...base, status: result.logged ? 'logged' : 'sent', error: '' });
     return { ok: true, logged: !!result.logged };
   } catch (err) {
@@ -366,7 +370,7 @@ function customerWelcome(customer) {
           L.small('Did not sign up? Just ignore this email.'),
         ],
       });
-      await email(entry, { to: customer.email, subject: `Welcome to ${shop.name}`, html, text, ...fromShop(shop) });
+      await email(entry, { to: customer.email, subject: `Welcome to ${shop.name}`, html, text, ...fromShop(shop), sender: 'offers' });
     }
     if (isOn(prefs, 'customer_welcome', 'whatsapp') && customer.marketing_opt_in && whatsapp.toNumber(customer.phone)) {
       await chat(entry, { to: customer.phone, template: templateFor('customer_welcome'), params: [first, shop.name, shop.url] });
@@ -391,7 +395,7 @@ function sellerWelcome(seller) {
         L.small('Before adding products, add your pickup point (the address couriers collect your parcels from) on your Dashboard: delivery charges are worked out from it.'),
       ],
     });
-    await email({ store: shop.store, event: 'seller_welcome', seller_id: seller.id }, { to: seller.email, subject: `Your seller account at ${shop.name}`, html, text, ...fromShop(shop) });
+    await email({ store: shop.store, event: 'seller_welcome', seller_id: seller.id }, { to: seller.email, subject: `Your seller account at ${shop.name}`, html, text, ...fromShop(shop), sender: 'offers' });
   });
 }
 
@@ -448,7 +452,7 @@ function offerEmail(offer, person, shop) {
     footer: [{ text: `You get these emails because you asked ${shop.name} for offers and sales.`, url: links.page, link: 'Unsubscribe' }],
   });
   return {
-    to: person.email, subject: offer.title, html, text, ...fromShop(shop),
+    to: person.email, subject: offer.title, html, text, ...fromShop(shop), sender: 'offers',
     headers: { 'List-Unsubscribe': `<${links.oneClick}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' },
   };
 }
@@ -495,17 +499,19 @@ async function sendOffer(offer, store) {
 
 // ---- Tests from the admin panel ----
 
-async function testEmail(to, store) {
+// A test from one of the two mailboxes (`sender`: orders, or offers for registration and offers)
+async function testEmail(to, store, sender = 'orders') {
   const shop = await shopOf(store);
+  const what = sender === 'offers' ? 'welcome emails to new customers and sellers, and offers' : 'order confirmations, shipping updates and new order alerts';
   const { html, text } = L.render({
     store: shop.store, shop: shop.name, contact: shop.contact, preheader: 'Email is working.',
     parts: [
       L.heading('Email is working'),
-      L.para(`This test from the ${shop.name} admin panel arrived, so the store can send its emails: order confirmations, shipping updates and offers.`),
-      L.small(`Sent through ${mail.status().host} as ${mail.status().from || '(not set)'}.`),
+      L.para(`This test from the ${shop.name} admin panel arrived, so this mailbox can send the store's ${what}.`),
+      L.small(`Sent through ${mail.status().host} as ${mail.fromOf(sender) || '(not set)'}.`),
     ],
   });
-  return email({ store: shop.store, event: 'test' }, { to, subject: `Test email from ${shop.name}`, html, text, ...fromShop(shop) });
+  return email({ store: shop.store, event: 'test' }, { to, subject: `Test email from ${shop.name}`, html, text, ...fromShop(shop), sender });
 }
 
 // Meta's own hello_world template, there in every WhatsApp account from the start

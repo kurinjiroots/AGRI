@@ -1,41 +1,59 @@
 // Sends email through the store's own mailbox over SMTP (Titan, for kurinjiroots.com), with no
 // extra package: a small client for what sending one message needs (TLS, sign-in, the message).
 //
+// Two mailboxes send (the `sender` of a message): "orders" for everything about orders, and
+// "offers" for registration welcomes and offers. Without a mailbox of its own, "offers" sends
+// from the orders one.
+//
 // backend/.env:
-//   SMTP_HOST      the mail server (smtp.titan.email when left out)
-//   SMTP_PORT      465: TLS from the start (Titan's "SSL" port, the default); 587: STARTTLS
-//   SMTP_USER      the mailbox it signs in as, e.g. orders@kurinjiroots.com
-//   SMTP_PASSWORD  that mailbox's password
-//   MAIL_FROM      the address messages come from (SMTP_USER when left out)
-//   MAIL_MODE=log  nothing is sent: messages only go in the notifications log (tests, or before
-//                  the mailbox is ready)
+//   SMTP_HOST             the mail server of both (smtp.titan.email when left out)
+//   SMTP_PORT             465: TLS from the start (Titan's "SSL" port, the default); 587: STARTTLS
+//   SMTP_USER             the orders mailbox it signs in as, e.g. orders@kurinjiroots.com
+//   SMTP_PASSWORD         that mailbox's password
+//   MAIL_FROM             the address order emails come from (SMTP_USER when left out)
+//   SMTP_OFFERS_USER      the mailbox for registration and offer emails, e.g. hello@kurinjiroots.com
+//   SMTP_OFFERS_PASSWORD  that mailbox's password
+//   MAIL_OFFERS_FROM      the address they come from (SMTP_OFFERS_USER when left out)
+//   MAIL_MODE=log         nothing is sent: messages only go in the notifications log (tests, or
+//                         before the mailboxes are ready)
 const net = require('net');
 const tls = require('tls');
 const crypto = require('crypto');
 
 const EMAIL = /^[^\s@<>()",;:]+@[^\s@<>()",;:]+\.[^\s@<>()",;:]+$/;
 const TIMEOUT = 20000;
+const SENDERS = ['orders', 'offers'];
 
-const config = () => ({
-  host: String(process.env.SMTP_HOST || 'smtp.titan.email').trim(),
-  port: Number(process.env.SMTP_PORT) || 465,
-  user: String(process.env.SMTP_USER || '').trim(),
-  password: String(process.env.SMTP_PASSWORD || ''),
-  from: String(process.env.MAIL_FROM || process.env.SMTP_USER || '').trim(),
-});
+const env = (name) => String(process.env[name] || '').trim();
+// Whether registration and offer emails have a mailbox of their own
+const offersOwn = () => !!(env('SMTP_OFFERS_USER') || env('MAIL_OFFERS_FROM'));
+
+function config(sender = 'orders') {
+  const shared = { host: env('SMTP_HOST') || 'smtp.titan.email', port: Number(process.env.SMTP_PORT) || 465 };
+  const orders = { ...shared, user: env('SMTP_USER'), password: String(process.env.SMTP_PASSWORD || ''), from: env('MAIL_FROM') || env('SMTP_USER') };
+  if (sender !== 'offers' || !offersOwn()) return orders;
+  const user = env('SMTP_OFFERS_USER');
+  return { ...shared, user: user || orders.user, password: user ? String(process.env.SMTP_OFFERS_PASSWORD || '') : orders.password, from: env('MAIL_OFFERS_FROM') || user };
+}
 const logOnly = () => String(process.env.MAIL_MODE || '').trim().toLowerCase() === 'log';
 
-// Why email cannot be sent, or null when it can (or is only logged)
-function configError() {
+// Why that mailbox cannot send, or null when it can (or messages are only logged)
+function configError(sender = 'orders') {
   if (logOnly()) return null;
-  const c = config();
-  if (!c.user || !c.password) return 'SMTP_USER and SMTP_PASSWORD are not set in backend/.env';
-  if (!EMAIL.test(c.from)) return 'MAIL_FROM (or SMTP_USER) is not an email address';
+  const c = config(sender);
+  const own = sender === 'offers' && offersOwn();
+  if (!c.user || !c.password) return own ? 'SMTP_OFFERS_PASSWORD is not set in backend/.env' : 'SMTP_USER and SMTP_PASSWORD are not set in backend/.env';
+  if (!EMAIL.test(c.from)) return own ? 'MAIL_OFFERS_FROM (or SMTP_OFFERS_USER) is not an email address' : 'MAIL_FROM (or SMTP_USER) is not an email address';
   return null;
 }
 
-// What the admin panel shows: { ready, mode, from, host, error }
-const status = () => ({ ready: !configError(), mode: logOnly() ? 'log' : 'smtp', from: config().from, host: config().host, error: configError() });
+// What the admin panel shows: { ready, mode, host, from, error } for order emails, and the same
+// for each mailbox in `senders` (`own`: offers have a mailbox of their own)
+function status() {
+  const one = (sender) => ({ ready: !configError(sender), from: config(sender).from, error: configError(sender), own: sender === 'orders' || offersOwn() });
+  const senders = Object.fromEntries(SENDERS.map((sender) => [sender, one(sender)]));
+  return { ...senders.orders, mode: logOnly() ? 'log' : 'smtp', host: config().host, senders };
+}
 
 // ---- The message ----
 
@@ -147,9 +165,10 @@ function connected(socket, event) {
   });
 }
 
-// Signs in and sends one message. Answers { messageId }.
-async function deliver({ to, message }) {
-  const c = config();
+// Signs in to `sender`'s mailbox and sends one message. Answers { messageId }.
+async function deliver({ to, message, sender }) {
+  const c = config(sender);
+  const keys = sender === 'offers' && env('SMTP_OFFERS_USER') ? 'SMTP_OFFERS_USER and SMTP_OFFERS_PASSWORD' : 'SMTP_USER and SMTP_PASSWORD';
   const local = ['127.0.0.1', 'localhost', '::1'].includes(c.host);
   let socket = c.port === 465 ? tls.connect({ host: c.host, port: c.port, servername: c.host }) : net.connect({ host: c.host, port: c.port });
   const timeout = () => socket.destroy(new Error('The mail server did not answer in time'));
@@ -190,11 +209,11 @@ async function deliver({ to, message }) {
 
     const auth = (hello.text.match(/AUTH[ =]([^\n]*)/i) || [])[1] || '';
     if (/PLAIN/i.test(auth) || !/LOGIN/i.test(auth)) {
-      await command(`AUTH PLAIN ${Buffer.from(`\0${c.user}\0${c.password}`, 'utf8').toString('base64')}`, [235], 'the mailbox login (check SMTP_USER and SMTP_PASSWORD)');
+      await command(`AUTH PLAIN ${Buffer.from(`\0${c.user}\0${c.password}`, 'utf8').toString('base64')}`, [235], `the mailbox login (check ${keys})`);
     } else {
       await command('AUTH LOGIN', [334], 'the mailbox login');
       await command(Buffer.from(c.user, 'utf8').toString('base64'), [334], 'the mailbox login');
-      await command(Buffer.from(c.password, 'utf8').toString('base64'), [235], 'the mailbox login (check SMTP_USER and SMTP_PASSWORD)');
+      await command(Buffer.from(c.password, 'utf8').toString('base64'), [235], `the mailbox login (check ${keys})`);
     }
     await command(`MAIL FROM:<${c.from}>`, [250], 'the sender');
     await command(`RCPT TO:<${to}>`, [250, 251], `the address ${to}`);
@@ -210,18 +229,22 @@ async function deliver({ to, message }) {
   }
 }
 
-// Sends an email. `to` is one address; `html` and `text` are the two versions of the body;
-// `headers` adds headers (List-Unsubscribe). With MAIL_MODE=log nothing is sent and it answers
-// { logged: true }. Throws with the server's reason when it cannot be sent.
-async function send({ to, subject, html, text, fromName = '', replyTo = '', headers = {} }) {
+// Sends an email from `sender`'s mailbox (orders, or offers for registration and offer emails).
+// `to` is one address; `html` and `text` are the two versions of the body; `headers` adds headers
+// (List-Unsubscribe). With MAIL_MODE=log nothing is sent and it answers { logged: true }. Answers
+// `from`, the address it came from. Throws with the server's reason when it cannot be sent.
+async function send({ to, subject, html, text, fromName = '', replyTo = '', headers = {}, sender = 'orders' }) {
   const address = oneLine(to).toLowerCase();
   if (!EMAIL.test(address)) throw new Error(`Not an email address: ${address || '(none)'}`);
-  const problem = configError();
+  const problem = configError(sender);
   if (problem) throw new Error(problem);
-  const from = config().from;
+  const from = config(sender).from;
   const message = compose({ from: logOnly() && !EMAIL.test(from) ? 'test@example.test' : from, fromName, to: address, subject, text, html, replyTo, headers });
-  if (logOnly()) return { logged: true, messageId: '' };
-  return deliver({ to: address, message });
+  if (logOnly()) return { logged: true, messageId: '', from };
+  return { ...await deliver({ to: address, message, sender }), from };
 }
 
-module.exports = { send, status, configError, compose, EMAIL };
+// The address `sender`'s emails come from
+const fromOf = (sender) => config(sender).from;
+
+module.exports = { SENDERS, send, status, configError, fromOf, compose, EMAIL };
