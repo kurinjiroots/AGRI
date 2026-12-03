@@ -331,6 +331,15 @@ https://kurinjiroots.com, https://agro.kurinjiroots.com and so on.
 - **Agro:** the shop is called "Kurinji Roots Agro" (the old names "Agrinanban" and "Green
   Harvest" are replaced once at start-up). Change it under Store details with Agro selected.
 
+### A forgotten admin password
+
+On GitHub, open **Settings › Secrets and variables › Actions** and add a repository secret
+named `ADMIN_RESET_PASSWORD` holding the new password (8 characters or more). The next deploy
+(a push, or **Run workflow** in the Actions tab) gives it to `admin@kurinjiroots.com` and to the
+seller-panel login `sales@kurinjiroots.com`. Each password is applied only once, so leaving the
+secret does not undo a later change; delete it afterwards all the same. On the server itself,
+`cd` to the backend folder and run `node scripts/set-password.js`, then type the password.
+
 ### Backups
 
 The whole shop is the MongoDB database plus the photos in `/var/lib/kurinjiroots/uploads`.

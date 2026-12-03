@@ -187,6 +187,21 @@ jobs:
           REMOTE
           ssh vps "APP_DIR='$APP_DIR' SERVICE='$SERVICE' bash -s" < /tmp/restart.sh
 
+      # A lost password: with the repository secret ADMIN_RESET_PASSWORD set, admin@kurinjiroots.com
+      # and the seller-panel login sales@kurinjiroots.com get it (backend/scripts/set-password.js).
+      # It goes to the server through the SSH connection's input, so it is never in a log or on a
+      # command line. Each password is applied once, so the secret can stay without undoing a
+      # password changed later in the admin panel; deleting it afterwards is tidier.
+      - name: Reset the sign-in password (only with the ADMIN_RESET_PASSWORD secret)
+        env:
+          RESET_PASSWORD: ${{ secrets.ADMIN_RESET_PASSWORD }}
+        run: |
+          if [ -z "$RESET_PASSWORD" ]; then
+            echo "No ADMIN_RESET_PASSWORD secret, so no password is reset."
+            exit 0
+          fi
+          printf '%s\n' "$RESET_PASSWORD" | ssh vps "cd '$APP_DIR/backend' && node scripts/set-password.js"
+
       - name: Check every site answers
         run: |
           ok=0

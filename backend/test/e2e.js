@@ -746,6 +746,7 @@ async function run() {
   await checkAgroRefresh();
   await checkHillsCleared();
   await checkFreshStart();
+  await checkPasswordReset();
   checkInvoiceSheets();
 }
 
@@ -908,6 +909,45 @@ async function checkFreshStart() {
     for (const [key, value] of Object.entries(saved)) if (value === undefined) delete process.env[key];
     await close();
   }
+}
+
+// A lost password (scripts/set-password.js, run by the deploy with the ADMIN_RESET_PASSWORD
+// secret), on the store the fresh start left above: both logins get the password typed in, once.
+async function checkPasswordReset() {
+  const bcrypt = require('bcryptjs');
+  const { execFileSync } = require('child_process');
+  const { connect, close, col } = require('../src/config/db');
+  const env = { ...process.env, MONGODB_URI: mongo.getUri('fresh-start-dev'), MONGODB_DB: '' };
+  const reset = (input) => {
+    try {
+      return { ok: true, out: execFileSync(process.execPath, ['scripts/set-password.js'], { cwd: path.join(__dirname, '..'), env, input, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }) };
+    } catch (err) {
+      return { ok: false, out: `${err.stdout || ''}${err.stderr || ''}` };
+    }
+  };
+  const hashes = async () => {
+    await connect(mongo.getUri('fresh-start-dev'));
+    try {
+      return { admin: (await col('admins').findOne({ email: 'admin@kurinjiroots.com' })).password_hash, seller: (await col('sellers').findOne({ email: 'sales@kurinjiroots.com' })).password_hash };
+    } finally { await close(); }
+  };
+
+  const short = reset('short\n');
+  check('a password reset refuses a password under 8 characters', !short.ok && /at least 8/.test(short.out));
+  const first = reset('Reset-Pass-1\r\n');
+  let now = await hashes();
+  check('the reset gives admin@kurinjiroots.com and sales@kurinjiroots.com the password typed in (a pasted line ending ignored), and never prints it',
+    first.ok && bcrypt.compareSync('Reset-Pass-1', now.admin) && bcrypt.compareSync('Reset-Pass-1', now.seller) && !first.out.includes('Reset-Pass-1'), first.out.trim().split('\n').join(' / '));
+  // The admin then changes it in the panel; the next deploy, with the secret still set, leaves it
+  await connect(mongo.getUri('fresh-start-dev'));
+  await col('admins').updateOne({ email: 'admin@kurinjiroots.com' }, { $set: { password_hash: bcrypt.hashSync('changed-in-the-panel', 4) } });
+  await close();
+  const again = reset('Reset-Pass-1\n');
+  now = await hashes();
+  check('the same password is not applied twice, so a password changed later in the panel stays', again.ok && /already/.test(again.out) && bcrypt.compareSync('changed-in-the-panel', now.admin));
+  const other = reset('Reset-Pass-2\n');
+  now = await hashes();
+  check('a different password resets again', other.ok && bcrypt.compareSync('Reset-Pass-2', now.admin) && bcrypt.compareSync('Reset-Pass-2', now.seller));
 }
 
 // A first start on the live server (NODE_ENV=production), on a second empty database: both shops
