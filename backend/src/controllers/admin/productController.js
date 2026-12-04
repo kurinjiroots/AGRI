@@ -102,6 +102,9 @@ async function readProduct(body, store, selfId = null) {
     // The price it is marked down from. Empty means the product is not on offer.
     mrp: String(body.mrp ?? '').trim() === '' ? null : toMinor(body.mrp),
   };
+  // Its title and description in Google, when the form sends them (empty: made automatically)
+  if (body.seo_title !== undefined) values.seo_title = text(body.seo_title, 120).replace(/\s+/g, ' ');
+  if (body.seo_description !== undefined) values.seo_description = text(body.seo_description, 320).replace(/\s+/g, ' ');
   // With pack sizes, the price, MRP, stock and unit come from the sizes (productModel)
   const { sizes, error: sizeError } = readSizes(body.variants);
   values.variants = sizes;

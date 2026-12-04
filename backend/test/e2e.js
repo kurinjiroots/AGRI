@@ -1148,6 +1148,42 @@ async function run() {
   r = await call('admin', 'PUT', '/api/admin/settings', { ...searchSettings, ...searchMoney, seo_title: '', seo_description: '', google_verification: '' }, HILLS);
   r = await call('hills', 'GET', '/api/meta?path=%2F');
   check('emptied, the home page goes back to the title made for it, without a code', r.json.title === searchSettings.search.auto.title && !seoTag('google-site-verification'), r.json.title);
+
+  // Each category's and product's own title and description in Google (Admin › Categories, the product form)
+  const honeyCat = (await call('admin', 'GET', '/api/admin/categories', undefined, HILLS)).json.find((c) => c.id === honey.id);
+  const honeyCatMeta = () => call('hills', 'GET', `/api/meta?path=${encodeURIComponent(`/shop?category=${honeyCat.slug}`)}`);
+  r = await call('admin', 'PUT', `/api/admin/categories/${honey.id}`, { name: honeyCat.name, seo_title: '  Raw Hill Honey   and Jams ', seo_description: 'Raw forest honey and small-batch jams from the hills.' }, HILLS);
+  check('the admin gives a category its own title and description in Google', r.status === 200, JSON.stringify(r.json));
+  r = await honeyCatMeta();
+  check('…and its page carries them', r.json.title === 'Raw Hill Honey and Jams' && seoTag('description')[1].content === 'Raw forest honey and small-batch jams from the hills.', JSON.stringify(r.json.title));
+  await call('admin', 'PUT', `/api/admin/categories/${honey.id}`, { name: honeyCat.name }, HILLS);
+  r = await honeyCatMeta();
+  check('…renaming it without them keeps them', r.json.title === 'Raw Hill Honey and Jams', r.json.title);
+  await call('admin', 'PUT', `/api/admin/categories/${honey.id}`, { name: honeyCat.name, seo_title: '', seo_description: '' }, HILLS);
+  r = await honeyCatMeta();
+  check('…and emptied, its page goes back to the title made for it', r.json.title === `${honeyCat.name} – Kurinji Roots Test`, r.json.title);
+
+  // A product's form as it is saved now, as the seller panel sends it
+  const formOf = (p) => ({ store: p.store, name: p.name, category_id: p.category_id || '', unit: p.unit || '', price: (p.price / 100).toFixed(2), stock: String(p.stock), description: p.description || '',
+    tax_rate: String(p.tax_rate), hsn: p.hsn || '', brand: p.brand || '', mrp: p.mrp ? (p.mrp / 100).toFixed(2) : '', weight: p.weight ? String(p.weight) : '', sku: p.sku || '', barcode: p.barcode || '' });
+  const honeyNow = (await call(HOUSE, 'GET', `/api/seller/products/${honeyProduct.id}`)).json;
+  const honeyMeta = () => call('hills', 'GET', `/api/meta?path=${encodeURIComponent(`/product/${honeyProduct.slug}`)}`);
+  const approveHoney = () => call('admin', 'PUT', `/api/admin/products/${honeyProduct.id}/approval`, { approval: 'approved' }, HILLS);
+  r = await call(HOUSE, 'PUT', `/api/seller/products/${honeyProduct.id}`, { ...formOf(honeyNow), seo_title: 'Wild Hill Honey 500 g – Raw Forest Honey', seo_description: 'Raw, unheated wild honey from hill forests, in a 500 g jar.' });
+  check('a product is given its own title and description in Google in the product form; like its other words, they go to the store for approval', r.status === 200
+    && r.json.seo_title === 'Wild Hill Honey 500 g – Raw Forest Honey' && honeyNow.approval === 'approved' && r.json.approval === 'pending', JSON.stringify(r.json.errors || [r.json.seo_title, honeyNow.approval, r.json.approval]));
+  await approveHoney();
+  r = await honeyMeta();
+  check('…approved, its page carries them, its Google product data still with its own description', r.json.title === 'Wild Hill Honey 500 g – Raw Forest Honey' && seoTag('description')[1].content === 'Raw, unheated wild honey from hill forests, in a 500 g jar.'
+    && (r.json.tags || []).some(([name, , text]) => name === 'script' && JSON.parse(text)['@type'] === 'Product'), JSON.stringify(r.json.title));
+  r = await call(HOUSE, 'PUT', `/api/seller/products/${honeyProduct.id}`, formOf(honeyNow));
+  const keptApproval = r.json.approval;
+  r = await honeyMeta();
+  check('…a form without them keeps them, and needs no approval again', keptApproval === 'approved' && r.json.title === 'Wild Hill Honey 500 g – Raw Forest Honey', `${keptApproval} ${r.json.title}`);
+  await call(HOUSE, 'PUT', `/api/seller/products/${honeyProduct.id}`, { ...formOf(honeyNow), seo_title: '', seo_description: '' });
+  await approveHoney();
+  r = await honeyMeta();
+  check('…and emptied, its name is the title again', r.json.title === `${honeyNow.name} – Kurinji Roots Test`, r.json.title);
   r = await call('hills', 'GET', `/api/meta?path=${encodeURIComponent(`/product/${honeyProduct.slug}`)}`);
   const tag = (key) => (r.json.tags || []).find(([, attrs]) => attrs.name === key || attrs.property === key || attrs.rel === key);
   const productData = (r.json.tags || []).filter(([name]) => name === 'script').map(([, , text]) => JSON.parse(text)).find((d) => d['@type'] === 'Product');

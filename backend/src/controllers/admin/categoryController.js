@@ -33,11 +33,17 @@ exports.create = async (req, res) => {
   res.status(201).json({ ok: true });
 };
 
+// PUT /categories/:id { name, seo_title?, seo_description? }: its name, and its own title and
+// description in Google when sent (empty: made automatically)
 exports.rename = async (req, res) => {
   const name = readName(req);
+  const body = req.body || {};
   if (name.length < 2) return res.status(422).json({ error: 'Enter a category name' });
   if (!await Category.findInStore(Number(req.params.id), req.store)) return res.status(404).json({ error: 'Category not found' });
-  if (!await Category.rename(Number(req.params.id), name)) return res.status(404).json({ error: 'Category not found' });
+  const seo = {};
+  if (body.seo_title !== undefined) seo.seo_title = text(body.seo_title, 120).replace(/\s+/g, ' ');
+  if (body.seo_description !== undefined) seo.seo_description = text(body.seo_description, 320).replace(/\s+/g, ' ');
+  if (!await Category.rename(Number(req.params.id), name, seo)) return res.status(404).json({ error: 'Category not found' });
   res.json({ ok: true });
 };
 

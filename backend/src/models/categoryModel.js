@@ -75,8 +75,14 @@ async function create(name, parentId = null, store = 'agro') {
   await C().insertOne({ id: await nextId('categories'), name, slug, sort: last ? last.sort + 1 : 0, parent_id: parentId, store, active: 1 });
 }
 
-// Returns false when the category does not exist
-const rename = async (id, name) => (await C().updateOne({ id }, { $set: { name } })).matchedCount > 0;
+// Changes its name, and its own title and description in Google when given (seo_title,
+// seo_description; empty: made from its name and products, seo.js). Its web address stays.
+// Returns false when the category does not exist.
+async function rename(id, name, seo = {}) {
+  const set = { name };
+  for (const field of ['seo_title', 'seo_description']) if (seo[field] !== undefined) set[field] = seo[field];
+  return (await C().updateOne({ id }, { $set: set })).matchedCount > 0;
+}
 
 // Switches the category on or off in the shop (see the top of this file)
 const setActive = (id, on) => C().updateOne({ id }, { $set: { active: on ? 1 : 0 } });

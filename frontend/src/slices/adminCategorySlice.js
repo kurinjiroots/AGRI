@@ -15,7 +15,7 @@ const change = (type, run) => thunk(type, async (arg, { dispatch }) => {
 
 // Pass parentId to add a subcategory
 export const createCategory = change('adminCategories/create', ({ name, parentId }) => adminService.createCategory(name, parentId));
-export const renameCategory = change('adminCategories/rename', ({ id, name }) => adminService.renameCategory(id, name));
+export const renameCategory = change('adminCategories/rename', ({ id, ...values }) => adminService.renameCategory(id, values));
 // Categories are never deleted, only switched off (and on again)
 export const setCategoryActive = change('adminCategories/setActive', ({ id, active }) => adminService.setCategoryActive(id, active));
 

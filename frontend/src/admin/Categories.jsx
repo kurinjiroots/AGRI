@@ -1,8 +1,12 @@
 import { useState } from 'react';
-import { useDispatch } from 'react-redux';
+import { useDispatch, useSelector } from 'react-redux';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
+import Dialog from '@mui/material/Dialog';
+import DialogActions from '@mui/material/DialogActions';
+import DialogContent from '@mui/material/DialogContent';
+import DialogTitle from '@mui/material/DialogTitle';
 import IconButton from '@mui/material/IconButton';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
@@ -25,6 +29,7 @@ import { ErrorAlert, Loading, PageHeader, Panel, TablePanel } from '../component
 import { confirmAction, notifySuccess } from '../utils/alerts.js';
 import { AdminEmpty, NoMatches, Pager, TableToolbar, useServerTable } from './tableTools.jsx';
 import * as adminService from '../services/adminService.js';
+import GoogleFields from '../components/GoogleFields.jsx';
 
 // What a category is called at each depth, and what can be added inside it
 const LEVELS = [
@@ -38,7 +43,9 @@ export default function Categories() {
   const { data: categories, error } = useLoad(fetchAdminCategories, (state) => state.adminCategories.list);
   const [name, setName] = useState('');
   const [parentId, setParentId] = useState('');
-  const [editing, setEditing] = useState(null); // { id, name }
+  // The category being edited: { id, name, path, seo_title, seo_description }
+  const [editing, setEditing] = useState(null);
+  const shopName = useSelector((state) => state.store.settings.store_name) || '';
   const [actionError, setActionError] = useState(null);
 
   const rows = categories ? flatCategories(categoryTree(categories)) : [];
@@ -68,9 +75,16 @@ export default function Categories() {
     if (await run(createCategory({ name, parentId: parentId ? Number(parentId) : null }))) setName('');
   }
 
+  // Its name, and its own title and description in Google (empty: made from its name and products)
+  const edit = (c) => { setActionError(null); setEditing({ id: c.id, name: c.name, path: c.path, seo_title: c.seo_title || '', seo_description: c.seo_description || '' }); };
+  const change = (event) => setEditing({ ...editing, [event.target.name]: event.target.value });
   async function save(event) {
     event.preventDefault();
-    if (await run(renameCategory({ id: editing.id, name: editing.name }))) setEditing(null);
+    const { id, name: newName, seo_title: seoTitle, seo_description: seoDescription } = editing;
+    if (await run(renameCategory({ id, name: newName, seo_title: seoTitle, seo_description: seoDescription }))) {
+      setEditing(null);
+      notifySuccess(`"${newName.trim()}" is saved`);
+    }
   }
 
 // Categories are never deleted. Switched off, a category, everything inside it and the products
@@ -133,19 +147,11 @@ export default function Categories() {
                 return (
                   <TableRow key={c.id} hover data-category-row={c.name} data-depth={c.depth} data-active={on ? 1 : 0} sx={{ opacity: on && !c.off_above ? 1 : 0.72 }}>
                     <TableCell sx={{ pl: 2 + c.depth * 3.5 }}>
-                      {editing?.id === c.id ? (
-                        <Stack component="form" direction="row" spacing={1} onSubmit={save} sx={{ minWidth: 280 }}>
-                          <TextField autoFocus required value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })}
-                            slotProps={{ htmlInput: { 'aria-label': 'Category name' } }} />
-                          <Button type="submit" variant="contained">Save</Button>
-                          <Button onClick={() => setEditing(null)}>Cancel</Button>
-                        </Stack>
-                      ) : (
-                        <Stack direction="row" spacing={1} sx={{ alignItems: 'center', fontWeight: c.depth === 0 ? 700 : c.depth === 1 ? 600 : 400 }}>
-                          {c.depth > 0 && <SubdirectoryArrowRightIcon fontSize="small" color="disabled" />}
-                          <span>{c.name}</span>
-                        </Stack>
-                      )}
+                      <Stack direction="row" spacing={1} sx={{ alignItems: 'center', fontWeight: c.depth === 0 ? 700 : c.depth === 1 ? 600 : 400 }}>
+                        {c.depth > 0 && <SubdirectoryArrowRightIcon fontSize="small" color="disabled" />}
+                        <span>{c.name}</span>
+                        {(c.seo_title || c.seo_description) && <Tooltip title="Has its own title or description in Google"><Chip size="small" variant="outlined" label="Google text" data-google-text /></Tooltip>}
+                      </Stack>
                     </TableCell>
                     <TableCell><Chip size="small" label={level.name} {...level.chip} /></TableCell>
                     <TableCell align="right">
@@ -163,7 +169,7 @@ export default function Categories() {
                     </TableCell>
                     <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
                       {level.add && <Button size="small" startIcon={<AddIcon />} onClick={() => addInside(c)}>{level.add}</Button>}
-                      <Tooltip title="Rename"><IconButton aria-label={`Rename ${c.name}`} onClick={() => setEditing({ id: c.id, name: c.name })}><EditOutlinedIcon /></IconButton></Tooltip>
+                      <Tooltip title="Edit name and Google text"><IconButton aria-label={`Edit ${c.name}`} onClick={() => edit(c)}><EditOutlinedIcon /></IconButton></Tooltip>
                     </TableCell>
                   </TableRow>
                 );
@@ -173,6 +179,31 @@ export default function Categories() {
           <Pager {...table.pager} />
         </TablePanel>
       )}
+
+      <Dialog open={!!editing} onClose={() => setEditing(null)} fullWidth maxWidth="sm" data-category-dialog>
+        {editing && (
+          <Box component="form" onSubmit={save} noValidate>
+            <DialogTitle>Edit {editing.path || editing.name}</DialogTitle>
+            <DialogContent>
+              {actionError && <ErrorAlert>{actionError}</ErrorAlert>}
+              <Stack spacing={2.5} sx={{ pt: 1 }}>
+                <TextField name="name" label="Name" required autoFocus value={editing.name} onChange={change}
+                  helperText="Renaming keeps the page's web address, so links and Google keep working" />
+                <Box>
+                  <Typography sx={{ fontWeight: 600 }}>In Google</Typography>
+                  <Typography variant="body2" color="text.secondary">How this category's page shows in Google search. Left empty, the grey text is used.</Typography>
+                </Box>
+                <GoogleFields title={editing.seo_title} description={editing.seo_description} onChange={change}
+                  autoTitle={`${editing.name.trim()} – ${shopName}`} autoDescription={`Buy ${editing.name.trim()} online from ${shopName}: then the names of its first products.`} />
+              </Stack>
+            </DialogContent>
+            <DialogActions sx={{ px: 3, pb: 2.5 }}>
+              <Button onClick={() => setEditing(null)}>Cancel</Button>
+              <Button type="submit" variant="contained" data-category-save>Save</Button>
+            </DialogActions>
+          </Box>
+        )}
+      </Dialog>
     </>
   );
 }

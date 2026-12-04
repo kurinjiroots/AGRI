@@ -24,7 +24,8 @@ export const setProductFeatured = (id, featured) => put(`/admin/products/${id}/f
 // Without `params` every category of the shop; with { q, page, limit } one page of the table
 export const listCategories = (params) => get(`/admin/categories${queryOf(params)}`);
 export const createCategory = (name, parentId) => post('/admin/categories', { name, parent_id: parentId || null });
-export const renameCategory = (id, name) => put(`/admin/categories/${id}`, { name });
+// { name, seo_title, seo_description }: its name and its own title and description in Google
+export const renameCategory = (id, values) => put(`/admin/categories/${id}`, values);
 // Categories are never deleted: switched off, a category, those inside it and their products leave the shop
 export const setCategoryActive = (id, active) => put(`/admin/categories/${id}/active`, { active });
 

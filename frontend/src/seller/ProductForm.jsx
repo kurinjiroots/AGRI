@@ -29,12 +29,21 @@ import { pointLine } from '../components/PickupPoints.jsx';
 import { storeLabel, STORES } from '../site.js';
 import { ErrorAlert, PageHeader, Panel } from '../components/ui.jsx';
 import { brand } from '../brand.js';
+import GoogleFields from '../components/GoogleFields.jsx';
 
 // `store` is the shop it is sold in, chosen by the seller
-export const EMPTY = { store: 'agro', name: '', category_id: '', unit: '', price: '', stock: '0', description: '', images: [], tax_rate: '', hsn: '', brand: '', mrp: '', weight: '', sku: '', barcode: '', variants: [], pickup_id: '' };
+export const EMPTY = { store: 'agro', name: '', category_id: '', unit: '', price: '', stock: '0', description: '', images: [], tax_rate: '', hsn: '', brand: '', mrp: '', weight: '', sku: '', barcode: '', variants: [], pickup_id: '', seo_title: '', seo_description: '' };
 const MAX_PHOTOS = 8;
 const MAX_SIZES = 10;
 const money2 = (minor) => (minor === null || minor === undefined ? '' : (minor / 100).toFixed(2));
+// The start of the description, as Google is sent it when no description of its own is written
+function googleDescription(text, max = 160) {
+  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max - 1);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > max * 0.6 ? cut.slice(0, space) : cut).replace(/[\s,.;:–-]+$/, '')}…`;
+}
 const EMPTY_SIZE = { label: '', price: '', mrp: '', stock: '0', weight: '', sku: '', barcode: '' };
 
 // The pack sizes of a product (50 g / 100 g / 250 g), each with its own price, MRP, stock,
@@ -88,6 +97,8 @@ export const formValues = (product) => ({
   barcode: product.barcode || '',
   weight: product.weight ? String(product.weight) : '',
   pickup_id: product.pickup_id ? String(product.pickup_id) : '',
+  seo_title: product.seo_title || '',
+  seo_description: product.seo_description || '',
   mrp: product.mrp ? (product.mrp / 100).toFixed(2) : '',
   variants: (product.variants || []).map((size) => ({
     key: size.id, id: size.id, label: size.label, price: money2(size.price), mrp: money2(size.mrp), stock: String(size.stock), weight: size.weight ? String(size.weight) : '',
@@ -161,7 +172,7 @@ export function ProductForm({ id, initial, save, listPath = '/products' }) {
     setErrors({});
 
     const body = new FormData();
-    for (const key of ['name', 'category_id', 'unit', 'price', 'stock', 'description', 'tax_rate', 'hsn', 'brand', 'mrp', 'weight', 'sku', 'barcode']) body.append(key, form[key]);
+    for (const key of ['name', 'category_id', 'unit', 'price', 'stock', 'description', 'tax_rate', 'hsn', 'brand', 'mrp', 'weight', 'sku', 'barcode', 'seo_title', 'seo_description']) body.append(key, form[key] ?? '');
     body.append('store', shopStore);
     body.append('pickup_id', pickupValue);
     // Pack sizes, when the product is sold in them (an empty list sells it as one)
@@ -289,6 +300,14 @@ export function ProductForm({ id, initial, save, listPath = '/products' }) {
             </TextField>
           )}
           {field('description', 'Description', { multiline: true, rows: 5, className: 'wide' })}
+          {/* How its page shows in Google: empty uses its name and the start of its description */}
+          <Box className="wide" data-product-google>
+            <Typography sx={{ fontWeight: 600 }}>In Google</Typography>
+            <Typography variant="body2" color="text.secondary">Optional. How this product's page shows in Google search. Left empty, the grey text is used.</Typography>
+          </Box>
+          <GoogleFields className="wide" title={form.seo_title} description={form.seo_description} onChange={update} errors={errors}
+            autoTitle={`${form.name.trim() || 'The product name'} – ${storeLabel(shopStore)}`}
+            autoDescription={googleDescription(form.description) || `Buy ${form.name.trim() || 'it'} online from ${storeLabel(shopStore)}.`} />
 
           <Box className="wide" data-photos={photos.length}>
             <Stack direction="row" sx={{ alignItems: 'baseline', justifyContent: 'space-between', mb: 1 }}>

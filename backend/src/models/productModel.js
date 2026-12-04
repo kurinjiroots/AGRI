@@ -211,6 +211,9 @@ const setImages = (id, filenames) => P().updateOne({ id }, { $set: { images: fil
 
 const FIELDS = ['category_id', 'name', 'description', 'unit', 'price', 'stock', 'featured', 'active', 'tax_rate', 'hsn', 'brand', 'mrp', 'sku', 'barcode'];
 const TEXT_FIELDS = ['description', 'unit', 'hsn', 'brand', 'sku', 'barcode'];
+// Its own title and description in Google (empty: made from its name and description, seo.js).
+// Saved only when the form sent them, so a form without them keeps what is there.
+const SEO_FIELDS = ['seo_title', 'seo_description'];
 
 // ---- Pack sizes ----
 // A product can come in sizes (`variants`: [{ id, label, price, mrp, stock, weight, sku, barcode }], e.g.
@@ -332,6 +335,7 @@ async function create(values, photos) {
   await P().insertOne({
     id, slug, ...Object.fromEntries(FIELDS.map((field) => [field, v[field] ?? null])),
     ...Object.fromEntries(TEXT_FIELDS.map((field) => [field, v[field] || ''])),
+    ...Object.fromEntries(SEO_FIELDS.map((field) => [field, v[field] || ''])),
     seller_id: v.seller_id || null, approval: v.approval || 'approved', approval_note: '', weight: v.weight ?? null,
     // The pickup point it ships from (pickupModel); null for its owner's main one
     pickup_id: v.pickup_id ?? null,
@@ -347,6 +351,7 @@ async function update(id, values, photos) {
   const v = await withCodes(withSizeTotals(values), id, values.store || (before && before.store) || 'agro', before);
   const set = { ...Object.fromEntries(FIELDS.map((field) => [field, v[field] ?? null])), weight: v.weight ?? null, variants: v.variants, images: photos, image: photos[0] || null, updated_at: now() };
   for (const field of TEXT_FIELDS) set[field] = v[field] || '';
+  for (const field of SEO_FIELDS) if (v[field] !== undefined) set[field] = v[field] || '';
   if (v.store) set.store = v.store;
   // Only a form that chose a pickup point changes it
   if (v.pickup_id !== undefined) set.pickup_id = v.pickup_id;

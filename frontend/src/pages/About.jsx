@@ -30,6 +30,8 @@ export default function About() {
   const settings = useSelector((state) => state.store.settings);
   const money = useMoney();
   const name = settings.store_name;
+  const { story } = shopCopy;
+  const named = (text) => text.replaceAll('{name}', name);
 
   const delivery = settings.shipping_fee > 0
     ? `Delivery is ${money(settings.shipping_fee)} per order${settings.free_shipping_over > 0 ? `, and free on orders over ${money(settings.free_shipping_over)}` : ''}.`
@@ -40,14 +42,28 @@ export default function About() {
       <PageHeader title="About us" />
 
       <Panel data-about sx={{ mb: 3, background: `linear-gradient(135deg, ${brand.tintSoft} 0%, #ffffff 60%)` }}>
-        <Typography variant="h2" sx={{ mb: 1.5 }}>{shopCopy.aboutTitle}</Typography>
-        <Stack spacing={1.5} sx={{ maxWidth: 820, '& p': { lineHeight: 1.7 } }}>
-          <Typography>{name} {shopCopy.about}</Typography>
-          <Typography>
-            Every product on the store is listed with its pack size and price, and what you see in stock is what we can send.
-            You order from your phone or computer, pay securely at checkout, and follow the order from your account until it arrives.
-          </Typography>
-        </Stack>
+        {story ? (
+          // The shop's story in its own words (site.js)
+          <>
+            <Typography variant="h2" sx={{ mb: 1.5 }}>{named(story.title)}</Typography>
+            <Stack spacing={1.5} sx={{ maxWidth: 820, '& p': { lineHeight: 1.7 } }}>
+              <Typography sx={{ fontWeight: 600 }}>{named(story.intro)}</Typography>
+              {story.body.map((line) => <Typography key={line}>{line}</Typography>)}
+              <Typography sx={{ fontWeight: 700, color: 'primary.main' }} data-about-closing>{named(story.closing)}</Typography>
+            </Stack>
+          </>
+        ) : (
+          <>
+            <Typography variant="h2" sx={{ mb: 1.5 }}>{shopCopy.aboutTitle}</Typography>
+            <Stack spacing={1.5} sx={{ maxWidth: 820, '& p': { lineHeight: 1.7 } }}>
+              <Typography>{name} {shopCopy.about}</Typography>
+              <Typography>
+                Every product on the store is listed with its pack size and price, and what you see in stock is what we can send.
+                You order from your phone or computer, pay securely at checkout, and follow the order from your account until it arrives.
+              </Typography>
+            </Stack>
+          </>
+        )}
       </Panel>
 
       <Reveal>

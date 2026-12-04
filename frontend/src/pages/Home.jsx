@@ -325,6 +325,8 @@ const PILLARS = hills
   ? [['Small growers', 'Bought straight from the families who grow it.'], ['Picked by hand', 'Gathered in season, a little at a time.'], ['Packed fresh', 'Sent in small batches, at its best.']]
   : [['Genuine brands', 'Bought from makers and authorised dealers.'], ['Right for the season', 'Seeds, inputs and tools growers need.'], ['To your door', 'Packed safely and delivered.']];
 function Story({ settings, image }) {
+  const { story } = shopCopy;
+  const named = (text) => text.replaceAll('{name}', settings.store_name);
   return (
     <Box component="section" sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: { xs: 3, md: 7 }, alignItems: 'center' }}>
       <Reveal>
@@ -334,8 +336,16 @@ function Story({ settings, image }) {
       </Reveal>
       <Box>
         <Typography sx={{ color: 'secondary.dark', fontWeight: 700, fontSize: '.74rem', letterSpacing: '.2em', textTransform: 'uppercase', mb: 1 }}>{hills ? 'Our roots' : 'Why us'}</Typography>
-        <Typography component="h2" sx={{ fontFamily: displayFont, fontWeight: hills ? 600 : 800, fontSize: { xs: '1.8rem', md: '2.4rem' }, lineHeight: 1.12, mb: 2 }}>{hills ? 'Grown slowly, on the hills' : 'Everything your farm needs, in one place'}</Typography>
-        <Typography color="text.secondary" sx={{ fontSize: '1.02rem', lineHeight: 1.8, mb: 3 }}>{settings.store_name} {shopCopy.about}</Typography>
+        <Typography component="h2" sx={{ fontFamily: displayFont, fontWeight: hills ? 600 : 800, fontSize: { xs: '1.8rem', md: '2.4rem' }, lineHeight: 1.12, mb: 2 }}>
+          {story ? named(story.intro).replace(/\.$/, '') : 'Everything your farm needs, in one place'}
+        </Typography>
+        {/* The shop's story in its own words (site.js), as on the About page */}
+        {story ? (
+          <Box data-home-story sx={{ mb: 3 }}>
+            {story.body.map((line) => <Typography key={line} color="text.secondary" sx={{ fontSize: '1.02rem', lineHeight: 1.8, mb: 1.5 }}>{line}</Typography>)}
+            <Typography sx={{ fontWeight: 700, color: 'primary.main' }}>{named(story.closing)}</Typography>
+          </Box>
+        ) : <Typography color="text.secondary" sx={{ fontSize: '1.02rem', lineHeight: 1.8, mb: 3 }}>{settings.store_name} {shopCopy.about}</Typography>}
         <Stack spacing={1.75} sx={{ mb: 3.5 }}>
           {PILLARS.map(([title, text]) => (
             <Stack key={title} direction="row" spacing={1.5}>

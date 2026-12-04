@@ -31,8 +31,17 @@ const COPY = {
     quality: 'Genuine produce from the hills',
     browse: 'Fresh from the hills, sorted for you',
     featured: 'Loved by our customers this season',
-    aboutTitle: 'Produce from the hills, delivered to your door',
-    about: 'brings you produce and goods grown and made in the hills: fresh and dried produce, spices, honey, tea and more, sourced from the growers and makers who know them best, so you can enjoy them wherever you live.',
+    // The shop's story in its own words, on the About page and on the home page. {name} is the
+    // shop's name (Settings › Store details).
+    story: {
+      title: '{name} – From the Hills',
+      intro: 'Discover the flavours of the hills with {name}.',
+      body: [
+        'We bring together a carefully selected collection of tea, coffee, chocolates, premium spices and hill products. Explore cardamom, black pepper, nutmeg, mace, hill garlic and many more products.',
+        'From everyday favourites to premium ingredients, discover products selected with care and delivered to your doorstep across India.',
+      ],
+      closing: '{name} – Bringing the goodness of the hills closer to you.',
+    },
     noReturns: 'Food items that have been opened cannot be returned unless faulty.',
   },
 };

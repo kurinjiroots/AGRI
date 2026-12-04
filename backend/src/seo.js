@@ -121,8 +121,9 @@ async function describe(req, store, url) {
       if (!category) return finish(notFound());
       const products = await Product.listPublic({ store, category: slug });
       const parent = categories.find((c) => c.id === category.parent_id);
-      page.title = titled(category.name);
-      page.description = clip(products.length
+      // Its own title and description for Google (Admin › Categories), else made from its products
+      page.title = clean(category.seo_title) || titled(category.name);
+      page.description = clean(category.seo_description) || clip(products.length
         ? `Buy ${category.name} online from ${name}: ${and(products.slice(0, 4).map((p) => p.name))}.`
         : `${category.name} from ${name}.`);
       page.canonical = `${base}/shop?category=${encodeURIComponent(slug)}`;
@@ -149,9 +150,10 @@ async function describe(req, store, url) {
     const price = (p.price / 100).toFixed(2);
     const currency = settings.currency || 'INR';
     const images = (p.images && p.images.length ? p.images : [p.image]).filter(Boolean).map((image) => photo(base, image));
+    // Its own title and description for Google (the product form), else its name and description
     Object.assign(page, {
-      type: 'product', title: titled(p.name), image: images[0] || '', imageAlt: p.name,
-      description: clip(p.description) || `Buy ${p.name} online from ${name}.`,
+      type: 'product', title: clean(p.seo_title) || titled(p.name), image: images[0] || '', imageAlt: p.name,
+      description: clean(p.seo_description) || clip(p.description) || `Buy ${p.name} online from ${name}.`,
       canonical: `${base}/product/${encodeURIComponent(p.slug)}`,
     });
     page.extra.push(['product:price:amount', price], ['product:price:currency', currency]);
