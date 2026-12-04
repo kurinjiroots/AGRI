@@ -1,6 +1,6 @@
 // Both shops' home page, in the modern premium layout: a full-width photo banner, the shop's
 // promises, its categories as photo tiles, bestsellers, an offer band, new arrivals, the story
-// beside a photo, and buyers' reviews. Each shop brings its own colours, words and photos.
+// beside all its products' photos in one picture, and buyers' reviews. Each shop brings its own colours, words and photos.
 import { useEffect, useState } from 'react';
 import { useSelector } from 'react-redux';
 import { Link as RouterLink } from 'react-router';
@@ -320,19 +320,65 @@ function OfferBand({ settings, money }) {
   );
 }
 
-// ---- The story beside a photo ----
+// ---- The story beside the shop's products ----
+// The products' photos as one picture: rows of near-equal size, fuller rows lower down, and as
+// many rows as make the whole about as tall as it is wide. Every photo keeps its 4:5 shape, so
+// no pack is cut off. New products join it by themselves, up to COLLAGE_MAX.
+const COLLAGE_MAX = 20;
+const PHOTO_SHAPE = 5 / 4; // height over width of a product photo
+function collageRows(images) {
+  const shown = images.slice(0, COLLAGE_MAX);
+  const split = (count) => {
+    const base = Math.floor(shown.length / count);
+    const fuller = shown.length % count;
+    const rows = [];
+    let at = 0;
+    for (let row = 0; row < count; row += 1) {
+      const size = base + (row >= count - fuller ? 1 : 0);
+      rows.push(shown.slice(at, at + size));
+      at += size;
+    }
+    return rows;
+  };
+  // Height of the picture for a width of 1: each row is as tall as one of its photos
+  const height = (rows) => rows.reduce((sum, row) => sum + PHOTO_SHAPE / row.length, 0);
+  let best = split(1);
+  for (let count = 2; count <= shown.length; count += 1) {
+    const rows = split(count);
+    if (Math.abs(height(rows) - 0.9) < Math.abs(height(best) - 0.9)) best = rows;
+  }
+  return best;
+}
+
+function ProductCollage({ images }) {
+  const rows = collageRows(images);
+  return (
+    <Stack spacing={0.5} data-story-collage sx={{ maxWidth: { md: 520 }, borderRadius: 5, overflow: 'hidden' }}>
+      {rows.map((row) => (
+        <Box key={row.join('|')} sx={{ display: 'grid', gridTemplateColumns: `repeat(${row.length}, minmax(0, 1fr))`, gap: 0.5 }}>
+          {row.map((image) => (
+            <Box key={image} sx={{ position: 'relative', aspectRatio: '4 / 5', bgcolor: brand.photoBg }}>
+              <Box component="img" src={photo(image)} alt="" loading="lazy" sx={fillImg} />
+            </Box>
+          ))}
+        </Box>
+      ))}
+    </Stack>
+  );
+}
+
 const PILLARS = hills
   ? [['Small growers', 'Bought straight from the families who grow it.'], ['Picked by hand', 'Gathered in season, a little at a time.'], ['Packed fresh', 'Sent in small batches, at its best.']]
   : [['Genuine brands', 'Bought from makers and authorised dealers.'], ['Right for the season', 'Seeds, inputs and tools growers need.'], ['To your door', 'Packed safely and delivered.']];
-function Story({ settings, image }) {
+function Story({ settings, images }) {
   const { story } = shopCopy;
   const named = (text) => text.replaceAll('{name}', settings.store_name);
   return (
     <Box component="section" sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: { xs: 3, md: 7 }, alignItems: 'center' }}>
       <Reveal>
-        <Box sx={{ position: 'relative', aspectRatio: { xs: '4 / 3', md: '1 / 1' }, maxWidth: { md: 520 }, borderRadius: 5, overflow: 'hidden', bgcolor: image ? brand.photoBg : brand.tint }}>
-          {image ? <Box component="img" src={photo(image)} alt="" loading="lazy" sx={fillImg} /> : <Box sx={{ position: 'absolute', inset: 0, background: brand.banner }} />}
-        </Box>
+        {images.length
+          ? <ProductCollage images={images} />
+          : <Box sx={{ position: 'relative', aspectRatio: { xs: '4 / 3', md: '1 / 1' }, maxWidth: { md: 520 }, borderRadius: 5, overflow: 'hidden', background: brand.banner }} />}
       </Reveal>
       <Box>
         <Typography sx={{ color: 'secondary.dark', fontWeight: 700, fontSize: '.74rem', letterSpacing: '.2em', textTransform: 'uppercase', mb: 1 }}>{hills ? 'Our roots' : 'Why us'}</Typography>
@@ -379,8 +425,8 @@ export default function Home() {
     const p = ordered.find((x) => [x.top_category_slug, x.parent_category_slug, x.category_slug].includes(c.slug));
     return [c.slug, p ? p.image : null];
   }).filter(([, image]) => image));
-  const heroPhotos = [...new Set(ordered.map((p) => p.image))].slice(0, 3);
-  const storyPhoto = ordered.length > 3 ? ordered[3].image : (ordered[0] || {}).image;
+  const allPhotos = [...new Set(ordered.map((p) => p.image))];
+  const heroPhotos = allPhotos.slice(0, 3);
 
   return (
     // The banner and promises sit right under the menu; the rest is spaced evenly
@@ -393,7 +439,7 @@ export default function Home() {
       <Products eyebrow={hasFeatured ? 'Bestsellers' : 'Just in'} title={hasFeatured ? 'Our bestsellers' : 'New arrivals'} products={picked} failed={failed} />
       <OfferBand settings={settings} money={money} />
       {newest.length > 0 && <Products eyebrow="Just in" title="New arrivals" products={newest} />}
-      <Story settings={settings} image={storyPhoto} />
+      <Story settings={settings} images={allPhotos} />
       <LovedBy />
     </Stack>
   );
