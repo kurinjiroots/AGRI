@@ -56,7 +56,7 @@ const DEFAULTS = {
 // admin panel shows them as set in .env. Without .env, the admin panel's values are used, and
 // where those are empty, these (the details of Kurinji Roots).
 const CONTACT = {
-  contact_phone: { env: 'CONTACT_PHONE', fallback: '9487617625' },
+  contact_phone: { env: 'CONTACT_PHONE', fallback: '8682995445' },
   contact_email: { env: 'CONTACT_EMAIL', fallback: 'info@kurinjiroots.com' },
   sales_email: { env: 'SALES_EMAIL', fallback: 'sales@kurinjiroots.com' },
   whatsapp: { env: 'WHATSAPP_NUMBER', fallback: '' },

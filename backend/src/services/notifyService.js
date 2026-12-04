@@ -45,7 +45,7 @@ const TEMPLATES = [
     body: 'Hi {{1}}, good news! Your order {{2}} from {{3}} is on its way with {{4}}. Tracking number: {{5}}. Follow it here: {{6}} Thank you for shopping with us.' },
   { event: 'order_delivered', name: 'order_delivered', category: 'Utility', sample: ['Ravi', 'AR12345PM001', 'Kurinji Roots', 'https://kurinjiroots.com/order/abc'],
     body: 'Hi {{1}}, your order {{2}} from {{3}} has been delivered. We hope you enjoy it. Tell us what you think here: {{4}} Thank you for shopping with us.' },
-  { event: 'order_cancelled', name: 'order_cancelled', category: 'Utility', sample: ['Ravi', 'AR12345PM001', 'Kurinji Roots', '9487617625'],
+  { event: 'order_cancelled', name: 'order_cancelled', category: 'Utility', sample: ['Ravi', 'AR12345PM001', 'Kurinji Roots', '8682995445'],
     body: 'Hi {{1}}, your order {{2}} from {{3}} has been cancelled. If you have any questions, call or WhatsApp us on {{4}}. We hope to see you again soon.' },
   { event: 'offer', name: 'offer_message', category: 'Marketing', sample: ['Ravi', 'Our Diwali sale is on', 'Kurinji Roots', 'Get 20% off all spices this week. Use code DIWALI20 at checkout.', 'https://kurinjiroots.com'],
     body: 'Hi {{1}}! {{2}} at {{3}}. {{4}} Shop now: {{5}} Happy shopping!' },

@@ -1069,7 +1069,7 @@ async function run() {
 
   // ---- Contact details ----
   r = await call('agro', 'GET', '/api/store');
-  check("without contact details anywhere, the business's own are shown", r.json.settings.contact_phone === '9487617625'
+  check("without contact details anywhere, the business's own are shown", r.json.settings.contact_phone === '8682995445'
     && r.json.settings.contact_email === 'info@kurinjiroots.com' && r.json.settings.sales_email === 'sales@kurinjiroots.com', JSON.stringify([r.json.settings.contact_phone, r.json.settings.contact_email, r.json.settings.sales_email]));
 
   // ---- WhatsApp chat number ----
