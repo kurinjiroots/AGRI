@@ -32,7 +32,7 @@ import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
 import { useLoad, useMoney } from '../hooks.js';
 import { categoryTree, discountOf, flatCategories, formatWeight } from '../utils/format.js';
 import { siteUrl, storeLabel } from '../site.js';
-import { fetchAdminProduct, setProductActive, setProductApproval, setProductFeatured } from '../slices/adminProductSlice.js';
+import { fetchAdminProduct, setProductActive, setProductApproval, setProductFeatured, setProductFreeDelivery } from '../slices/adminProductSlice.js';
 import { fetchAdminCategories } from '../slices/adminCategorySlice.js';
 import * as adminService from '../services/adminService.js';
 import { ProductImage } from '../components/ProductCard.jsx';
@@ -101,7 +101,8 @@ function useProductActions(onDone) {
   }
   const switchOn = (product, on) => run(setProductActive({ id: product.id, active: on }), on ? `"${product.name}" is switched on` : `"${product.name}" is switched off: shoppers no longer see it`);
   const feature = (product, on) => run(setProductFeatured({ id: product.id, featured: on }), on ? `"${product.name}" is featured on the home page` : `"${product.name}" is no longer featured`);
-  return { decide, switchOn, feature, busy, error };
+  const freeDelivery = (product, on) => run(setProductFreeDelivery({ id: product.id, on }), on ? `"${product.name}" can be delivered free again` : `Delivery of "${product.name}" is now always charged`);
+  return { decide, switchOn, feature, freeDelivery, busy, error };
 }
 
 function ProductStatus({ product: p }) {
@@ -112,6 +113,7 @@ function ProductStatus({ product: p }) {
       {p.approval === 'approved' && p.active ? <Chip size="small" color="success" variant="outlined" label="On sale" /> : null}
       {!p.active && <Chip size="small" label="Switched off" />}
       {p.featured ? <Chip size="small" variant="outlined" label="Featured" /> : null}
+      {p.no_free_delivery ? <Chip size="small" variant="outlined" label="No free delivery" data-no-free-delivery /> : null}
       {missingCodes(p) && <Chip size="small" color="warning" variant="outlined" label="No SKU or barcode" data-missing-codes />}
     </Stack>
   );
@@ -352,7 +354,14 @@ export function ProductView() {
           </Typography>
           <FormControlLabel label={<b>Featured on the home page</b>}
             control={<Switch checked={!!p.featured} disabled={actions.busy} onChange={(event) => actions.feature(p, event.target.checked)} data-featured-switch />} />
-          <Typography variant="body2" color="text.secondary">Shown among the featured products on the {storeLabel(p.store)} home page.</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>Shown among the featured products on the {storeLabel(p.store)} home page.</Typography>
+          <FormControlLabel label={<b>Free delivery</b>}
+            control={<Switch checked={!p.no_free_delivery} disabled={actions.busy} onChange={(event) => actions.freeDelivery(p, event.target.checked)} data-free-delivery-switch />} />
+          <Typography variant="body2" color="text.secondary">
+            {p.no_free_delivery
+              ? 'Off: its delivery is always charged, even on orders over the free-delivery amount or sent within the customer’s own PIN code. It does not count towards free delivery either.'
+              : 'Delivered free like everything else: on orders over the free-delivery amount, and within the PIN code it is sent from. Switch it off for heavy or bulky products.'}
+          </Typography>
 
           <Divider sx={{ my: 2 }} />
           <Typography variant="body2" color="text.secondary" data-edit-note>

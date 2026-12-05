@@ -19,6 +19,7 @@ export const listProducts = (params) => get(`/admin/products${queryOf(params)}`)
 export const getProduct = (id) => get(`/admin/products/${id}`);
 export const setProductActive = (id, active) => put(`/admin/products/${id}/active`, { active });
 export const setProductFeatured = (id, featured) => put(`/admin/products/${id}/featured`, { featured });
+export const setProductFreeDelivery = (id, on) => put(`/admin/products/${id}/free-delivery`, { free_delivery: on });
 
 // Categories. Pass parentId to create a subcategory.
 // Without `params` every category of the shop; with { q, page, limit } one page of the table

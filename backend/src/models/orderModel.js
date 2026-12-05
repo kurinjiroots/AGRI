@@ -35,6 +35,8 @@ const parcelsFor = (delivery) => ((delivery && delivery.parcels) || []).map((p) 
   from: p.from, weight: p.weight, charge: p.charge || 0, courier: p.courier || '', etd: p.etd || '', days: p.days || null,
   // Sent within the customer's own PIN code, so free
   ...(p.local ? { local: true } : {}),
+  // Products in it whose delivery is always charged, even when the rest goes free
+  ...(p.excluded ? { excluded: p.excluded } : {}),
   items: p.items.map((i) => ({ name: i.name, unit: i.unit, qty: i.qty })),
 }));
 

@@ -711,6 +711,30 @@ async function run() {
     && !mixed.parcels[1].local && mixed.parcels[1].charge > 0 && mixed.charge === mixed.parcels[1].charge && r.json.shipping === mixed.charge && !mixed.local, JSON.stringify(mixed).slice(0, 300));
   r = await call('hills', 'POST', '/api/cart', { items: [{ id: cardamom.id, qty: 2 }], pincode: '641001' });
   check('…and a seller\'s parcel to the seller\'s own PIN code is free too', r.json.shipping === 0 && r.json.delivery.local === true && r.json.total === r.json.subtotal - (r.json.discount || 0) + (r.json.tax_inclusive ? 0 : r.json.tax), JSON.stringify(r.json.delivery).slice(0, 200));
+
+  // A product the store takes out of free delivery (a heavy roll, say) is always charged for,
+  // and does not count towards the free-delivery amount
+  r = await call('admin', 'PUT', `/api/admin/products/${cardamom.id}/free-delivery`, { free_delivery: false }, HILLS);
+  check('the store takes a product out of free delivery', r.status === 200 && r.json.no_free_delivery === 1, `${r.status} ${r.json.no_free_delivery}`);
+  check('…on or off, nothing else', (await call('admin', 'PUT', `/api/admin/products/${cardamom.id}/free-delivery`, { free_delivery: 'maybe' }, HILLS)).status === 422);
+  r = await call('hills', 'GET', `/api/shipping/check?pincode=641001&product=${cardamom.id}&qty=2`);
+  check('…so it is charged for even within the PIN code it is sent from', r.json.charge > 0 && !r.json.local && r.json.parcels[0].local === true && r.json.parcels[0].charge === r.json.parcels[0].cost
+    && r.json.excluded[0] === 'Seller Cardamom' && r.json.free_left === 0, JSON.stringify(r.json).slice(0, 300));
+  const liveSettings = (await call('admin', 'GET', '/api/admin/settings', undefined, HILLS)).json;
+  const freeOver = (rupees) => call('admin', 'PUT', '/api/admin/settings', { ...liveSettings, shipping_fee: (liveSettings.shipping_fee / 100).toFixed(2), free_shipping_over: rupees }, HILLS);
+  r = await freeOver('1');
+  check('(free delivery over ₹1, for the checks that follow)', r.status === 200, `${r.status} ${JSON.stringify(r.json.errors || '')}`);
+  r = await call('hills', 'POST', '/api/cart', { items: [{ id: honeyProduct.id, qty: 1 }, { id: cardamom.id, qty: 2 }], pincode: '600001' });
+  const overFree = r.json.delivery;
+  check('over the free-delivery amount the rest goes free, but not a product taken out of it', overFree.free === true && overFree.parcels[0].charge === 0 && overFree.parcels[1].charge > 0
+    && overFree.parcels[1].charge === overFree.parcels[1].cost && overFree.charge === overFree.parcels[1].charge && r.json.shipping === overFree.charge && overFree.excluded[0] === 'Seller Cardamom'
+    && overFree.free_goods === r.json.lines.find((line) => line.product.id === honeyProduct.id).total, JSON.stringify(overFree).slice(0, 300));
+  r = await call('hills', 'POST', '/api/cart', { items: [{ id: cardamom.id, qty: 2 }], pincode: '600001' });
+  check('…and it does not count towards the free-delivery amount', r.json.delivery.free === false && r.json.delivery.free_goods === 0 && r.json.shipping > 0, JSON.stringify(r.json.delivery).slice(0, 200));
+  await freeOver('0');
+  r = await call('admin', 'PUT', `/api/admin/products/${cardamom.id}/free-delivery`, { free_delivery: true }, HILLS);
+  check('…and put back, it goes free again', r.status === 200 && r.json.no_free_delivery === 0
+    && (await call('hills', 'GET', `/api/shipping/check?pincode=641001&product=${cardamom.id}&qty=2`)).json.charge === 0);
   r = await call('admin', 'GET', '/api/admin/shipping/rate?from=643001&to=643002&weight=500', undefined, HILLS);
   const near = r.json;
   r = await call('admin', 'GET', '/api/admin/shipping/rate?from=643001&to=110001&weight=500', undefined, HILLS);
@@ -956,6 +980,10 @@ async function run() {
   r = await call('hills', 'GET', `/api/shipping/check?pincode=${honeyFrom.from.pincode}&product=${honeyProduct.id}&qty=1`);
   check('with the fixed fee, delivery within the PIN code it is sent from is free, and elsewhere costs the fee', honeyFrom.charge === flatSettings.shipping_fee && honeyFrom.charge > 0 && !honeyFrom.local
     && r.json.charge === 0 && r.json.local === true && r.json.free_left === 0, JSON.stringify({ elsewhere: honeyFrom.charge, from: honeyFrom.from.pincode, there: r.json.charge, local: r.json.local }));
+  await call('admin', 'PUT', `/api/admin/products/${honeyProduct.id}/free-delivery`, { free_delivery: false }, HILLS);
+  r = await call('hills', 'GET', `/api/shipping/check?pincode=${honeyFrom.from.pincode}&product=${honeyProduct.id}&qty=1`);
+  check('…but not for a product taken out of free delivery: it costs the fee', r.json.charge === flatSettings.shipping_fee && !r.json.local && r.json.excluded[0] === honeyProduct.name, JSON.stringify({ charge: r.json.charge, excluded: r.json.excluded }));
+  await call('admin', 'PUT', `/api/admin/products/${honeyProduct.id}/free-delivery`, { free_delivery: true }, HILLS);
 
   // ---- Pack sizes ----
   r = await call(HOUSE, 'POST', '/api/seller/products', {

@@ -37,6 +37,7 @@ router.get('/products/:id', products.show);
 router.put('/products/:id/approval', products.setApproval);
 router.put('/products/:id/active', products.setActive);
 router.put('/products/:id/featured', products.setFeatured);
+router.put('/products/:id/free-delivery', products.setFreeDelivery);
 
 router.get('/sellers', sellers.list);
 router.post('/sellers', sellers.create);

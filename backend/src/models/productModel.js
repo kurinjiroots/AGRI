@@ -368,9 +368,12 @@ const isOrdered = async (id) => !!(await col('orders').findOne({ 'items.product_
 // Which of these product ids have been ordered
 const orderedIds = async (ids) => (ids.length ? new Set(await col('orders').distinct('items.product_id', { 'items.product_id': { $in: ids } })) : new Set());
 
-// The store's own switches: on or off in the shop, and featured on the home page. Sellers cannot change either.
+// The store's own switches: on or off in the shop, featured on the home page, and free delivery.
+// Sellers cannot change them.
 const setActive = (id, on) => P().updateOne({ id }, { $set: { active: on ? 1 : 0 } });
 const setFeatured = (id, on) => P().updateOne({ id }, { $set: { featured: on ? 1 : 0 } });
+// Free delivery off: its delivery is always charged (shippingService). Also the store's alone.
+const setFreeDelivery = (id, on) => P().updateOne({ id }, { $set: { no_free_delivery: on ? 0 : 1 } });
 
 // A product other than `exceptId` whose own SKU or barcode, or one of whose sizes', is among
 // these (both shops: the codes are the business's). Null when they are all free.
@@ -417,6 +420,6 @@ const lowStock = (store) => P().find({ active: 1, stock: { $lte: 5 }, store }, {
   .sort({ stock: 1, name: 1 }).limit(10).toArray();
 
 module.exports = {
-  listPublic, findPublicBySlug, findActiveById, forSitemap, anyWithPhoto, listAll, search, brands, setApproval, countPending, stockCounts, findById, findShown, create, update, remove, isOrdered, setActive, setFeatured, usingCodes, fillMissingCodes, isGtin, gtinCheckDigit, adjustStock, countActive, lowStock,
+  listPublic, findPublicBySlug, findActiveById, forSitemap, anyWithPhoto, listAll, search, brands, setApproval, countPending, stockCounts, findById, findShown, create, update, remove, isOrdered, setActive, setFeatured, setFreeDelivery, usingCodes, fillMissingCodes, isGtin, gtinCheckDigit, adjustStock, countActive, lowStock,
   inSize, withSizeTotals, setRating, onSale,
 };

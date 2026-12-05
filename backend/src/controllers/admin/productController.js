@@ -217,3 +217,13 @@ exports.setFeatured = async (req, res) => {
   await Product.setFeatured(Number(req.params.id), on);
   res.json(await detail(Number(req.params.id)));
 };
+
+// PUT /products/:id/free-delivery { free_delivery }: off, its delivery is always charged, even over
+// the free-delivery amount or within the PIN code it is sent from (heavy rolls, say)
+exports.setFreeDelivery = async (req, res) => {
+  const on = readSwitch((req.body || {}).free_delivery);
+  if (on === null) return res.status(422).json({ error: 'Choose on or off' });
+  if (!await Product.findById(Number(req.params.id))) return res.status(404).json({ error: 'Product not found' });
+  await Product.setFreeDelivery(Number(req.params.id), on);
+  res.json(await detail(Number(req.params.id)));
+};

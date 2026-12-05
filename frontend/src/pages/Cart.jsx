@@ -30,12 +30,20 @@ const boutique = brand.style === 'boutique';
 export const splitLayout = { display: 'grid', gap: 2.5, gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 1fr) 380px' }, alignItems: 'start' };
 export const stickySummary = { position: { md: 'sticky' }, top: { md: 150 } };
 
-// "Add ₹120 more for free delivery", with a bar that fills up
+// "Add ₹120 more for free delivery", with a bar that fills up. Products the store has taken out
+// of free delivery do not count towards it, and their delivery is always charged: the bar says which.
 export function FreeDelivery({ priced }) {
   const money = useMoney();
   const threshold = useSelector((state) => state.store.settings.free_shipping_over);
+  const delivery = priced.delivery || {};
+  const excluded = delivery.excluded || [];
+  const charged = excluded.length > 0 && (
+    <Typography variant="caption" component="p" color="text.secondary" data-free-excluded sx={{ mt: 1 }}>
+      Delivery is always charged for {excluded.join(', ')}.
+    </Typography>
+  );
   // Everything sent from the customer's own PIN code: free whatever the order comes to
-  if (priced.delivery?.local) {
+  if (delivery.local) {
     return (
       <Stack direction="row" spacing={1} data-free-delivery="local" sx={{ mb: 2.5, p: 2, borderRadius: 3, bgcolor: '#eaf6ee', alignItems: 'center' }}>
         <LocalShippingOutlinedIcon sx={{ color: '#2f8f4e', fontSize: 20 }} />
@@ -43,19 +51,23 @@ export function FreeDelivery({ priced }) {
       </Stack>
     );
   }
-  if (!threshold) return null;
-  const goods = priced.subtotal - (priced.discount || 0);
+  const goods = delivery.free_goods ?? priced.subtotal - (priced.discount || 0);
+  // Nothing in the cart can go free: no bar to fill
+  if (!threshold || (excluded.length && goods <= 0)) {
+    return charged ? <Box data-free-delivery="none" sx={{ mb: 2.5, px: 2, py: 1, borderRadius: 3, bgcolor: brand.tintSoft }}>{charged}</Box> : null;
+  }
   const left = threshold - goods;
   return (
     <Box data-free-delivery sx={{ mb: 2.5, p: 2, borderRadius: 3, bgcolor: left > 0 ? brand.tintSoft : '#eaf6ee' }}>
       <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 1 }}>
         <LocalShippingOutlinedIcon sx={{ color: left > 0 ? 'primary.main' : '#2f8f4e', fontSize: 20 }} />
         <Typography variant="body2" sx={{ fontWeight: 600 }}>
-          {left > 0 ? <>Add <b>{money(left)}</b> more for <b>free delivery</b></> : 'You get free delivery'}
+          {left > 0 ? <>Add <b>{money(left)}</b> more for <b>free delivery</b></> : excluded.length ? 'You get free delivery on the rest' : 'You get free delivery'}
         </Typography>
       </Stack>
       <LinearProgress variant="determinate" value={Math.min(100, (goods / threshold) * 100)}
         sx={{ height: 7, borderRadius: 99, bgcolor: 'rgba(0,0,0,.07)', '& .MuiLinearProgress-bar': { borderRadius: 99, bgcolor: left > 0 ? 'primary.main' : '#2f8f4e' } }} />
+      {charged}
     </Box>
   );
 }

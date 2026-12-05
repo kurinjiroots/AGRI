@@ -95,12 +95,17 @@ function Calculation({ result }) {
           )}
         </span>
       </Row>
+      {result.excluded && (
+        <Typography variant="caption" component="p" data-free-excluded color="text.secondary" sx={{ py: 0.75, borderTop: 1, borderColor: 'divider' }}>
+          Free delivery does not apply to this product: its delivery is always charged.
+        </Typography>
+      )}
       {result.local && (
         <Typography variant="caption" component="p" data-free-local sx={{ py: 0.75, borderTop: 1, borderColor: 'divider', color: 'success.dark' }}>
           Free delivery: it is sent from your own PIN code.
         </Typography>
       )}
-      {result.free_over > 0 && !result.local && (
+      {result.free_over > 0 && !result.local && !result.excluded && (
         <Typography variant="caption" component="p" data-free-left sx={{ py: 0.75, borderTop: 1, borderColor: 'divider', color: result.free_left > 0 ? 'text.secondary' : 'success.dark' }}>
           {result.free_left > 0
             ? <>Free delivery on orders over {money(result.free_over)}: add <b>{money(result.free_left)}</b> more.</>
@@ -175,7 +180,7 @@ export function Parcels({ parcels, always = false, title = 'Sent in', courier = 
               <Typography variant="body2" sx={{ fontWeight: 600, minWidth: 0, overflowWrap: 'anywhere' }}>From {origin(parcel.from)}</Typography>
               {parcel.charge !== undefined && (
                 <Typography variant="body2" data-parcel-local={parcel.local ? true : undefined} sx={{ fontWeight: 600, whiteSpace: 'nowrap', color: parcel.local ? 'success.dark' : undefined }}>
-                  {parcel.serviceable === false ? 'Not delivered here' : parcel.local ? 'Free (same PIN code)' : money(parcel.charge)}
+                  {parcel.serviceable === false ? 'Not delivered here' : parcel.local && !parcel.charge ? 'Free (same PIN code)' : parcel.charge === 0 ? 'Free' : money(parcel.charge)}
                 </Typography>
               )}
             </Stack>

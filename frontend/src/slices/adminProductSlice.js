@@ -20,6 +20,7 @@ export const setProductActive = thunk('adminProducts/setActive', async ({ id, ac
   return saved;
 });
 export const setProductFeatured = thunk('adminProducts/setFeatured', ({ id, featured }) => adminService.setProductFeatured(id, featured));
+export const setProductFreeDelivery = thunk('adminProducts/setFreeDelivery', ({ id, on }) => adminService.setProductFreeDelivery(id, on));
 
 const adminProductSlice = createSlice({
   name: 'adminProducts',
@@ -30,7 +31,7 @@ const adminProductSlice = createSlice({
     addLoad(builder, fetchAdminProduct, 'detail');
     // The product page shows the product as the decision left it
     builder.addMatcher(
-      (action) => [setProductApproval, setProductActive, setProductFeatured].some((done) => done.fulfilled.match(action)),
+      (action) => [setProductApproval, setProductActive, setProductFeatured, setProductFreeDelivery].some((done) => done.fulfilled.match(action)),
       (state, { payload }) => {
         if (state.detail.data && state.detail.data.id === payload.id) state.detail.data = payload;
       },
