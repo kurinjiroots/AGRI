@@ -315,6 +315,10 @@ async function run() {
   check('admin product lists are per shop', hillsList.length === hillsProductsBefore.length + 1 && agroList.length === agroProductsBefore.length, `hills ${hillsList.length}, agro ${agroList.length}`);
 
   const hillsSettings = (await call('admin', 'GET', '/api/admin/settings', undefined, HILLS)).json;
+  // Online orders start switched off (until the payment gateway takes real payments), and the
+  // settings say how the gateway is set up, for the page with the switch
+  check('online orders start switched off', hillsSettings.orders_open === false && (await call('agro', 'GET', '/api/store')).json.settings.orders_open === false, String(hillsSettings.orders_open));
+  check('the settings say how the payment gateway is set up', hillsSettings.payment && hillsSettings.payment.provider === 'mock' && hillsSettings.payment.test === true, JSON.stringify(hillsSettings.payment));
   r = await call('admin', 'PUT', '/api/admin/settings', { ...hillsSettings, store_name: 'Kurinji Roots Test', shipping_fee: '60', free_shipping_over: '0' }, HILLS);
   check('admin saves Kurinji Roots settings', r.status === 200, JSON.stringify(r.json));
   const hillsStore = (await call('hills', 'GET', '/api/store')).json;
@@ -340,6 +344,24 @@ async function run() {
   const addresses = (await call('hills', 'GET', '/api/account/addresses')).json;
   const addressId = (Array.isArray(addresses) ? addresses : addresses.addresses || [])[0]?.id;
 
+  // Saves the shop's settings as the admin form does (money back in rupees), with `change`
+  const resaveSettings = async (headers, change) => {
+    const now = (await call('admin', 'GET', '/api/admin/settings', undefined, headers)).json;
+    return call('admin', 'PUT', '/api/admin/settings', { ...now, shipping_fee: (now.shipping_fee / 100).toFixed(2), free_shipping_over: (now.free_shipping_over / 100).toFixed(2), ...change }, headers);
+  };
+  // While online orders are off nothing can be ordered, whatever the browser sends
+  const ordersBefore = ((await call('admin', 'GET', '/api/admin/orders?filter=all', undefined, HILLS)).json || []).length;
+  r = await call('hills', 'POST', '/api/checkout', { address_id: addressId, items: [{ id: honeyProduct.id, qty: 2 }] }, { Origin: URLS.hills });
+  check('while online orders are off, checkout is refused', r.status === 503 && r.json.closed === true && !r.json.url, `${r.status} ${JSON.stringify(r.json)}`);
+  check('and no order is made', ((await call('admin', 'GET', '/api/admin/orders?filter=all', undefined, HILLS)).json || []).length === ordersBefore);
+  check('the dashboard says online ordering is off', (await call('admin', 'GET', '/api/admin/dashboard', undefined, HILLS)).json.ordersOpen === false);
+  // Switched on from Agro's settings: it is one switch for both shops
+  r = await resaveSettings(AGRO, { orders_open: true });
+  check('admin switches online orders on', r.status === 200, JSON.stringify(r.json));
+  check('online orders are then open in both shops', (await call('hills', 'GET', '/api/store')).json.settings.orders_open === true && (await call('agro', 'GET', '/api/store')).json.settings.orders_open === true);
+  check('saving other settings without the switch leaves it as it is', (await resaveSettings(HILLS, { orders_open: undefined })).status === 200
+    && (await call('hills', 'GET', '/api/store')).json.settings.orders_open === true);
+
   r = await call('hills', 'POST', '/api/checkout', { address_id: addressId, items: [{ id: honeyProduct.id, qty: 2 }] }, { Origin: URLS.hills });
   check('checkout sends the shopper back to Kurinji Roots after paying', r.status === 200 && String(r.json.url).startsWith(`${URLS.hills}/pay/mock/`), `${r.status} ${r.json.url || JSON.stringify(r.json)}`);
   const token = r.json.token;
@@ -347,6 +369,18 @@ async function run() {
   r = await call('admin', 'POST', `/api/admin/orders/${unpaid && unpaid.id}/verify`, undefined, HILLS);
   check('checking an unpaid order says why it is not paid', r.status === 200 && r.json.payment_status !== 'paid' && r.json.payment_check && r.json.payment_check.paid === false && /not paid/.test(r.json.payment_check.note),
     `${r.status} ${JSON.stringify(r.json.payment_check || r.json)}`);
+  // Switched off again, an order already placed cannot be paid for either
+  r = await resaveSettings(HILLS, { orders_open: false });
+  check('admin switches online orders off', r.status === 200 && (await call('agro', 'GET', '/api/store')).json.settings.orders_open === false, JSON.stringify(r.json));
+  r = await call('hills', 'POST', `/api/orders/${token}/pay`, undefined, { Origin: URLS.hills });
+  check('while online orders are off, an unpaid order cannot be paid', r.status === 503 && r.json.closed === true && !r.json.url, `${r.status} ${JSON.stringify(r.json)}`);
+  r = await call('hills', 'POST', `/api/pay/mock/${token}`);
+  check('nor paid on the test payment page', r.status === 503 && r.json.closed === true, `${r.status} ${JSON.stringify(r.json)}`);
+  r = await resaveSettings(HILLS, { orders_open: true });
+  check('admin switches online orders back on', r.status === 200 && (await call('hills', 'GET', '/api/store')).json.settings.orders_open === true, JSON.stringify(r.json));
+  r = await call('hills', 'POST', `/api/orders/${token}/pay`, undefined, { Origin: URLS.hills });
+  check('then the unpaid order can be paid again', r.status === 200 && String(r.json.url).startsWith(`${URLS.hills}/pay/mock/`), `${r.status} ${JSON.stringify(r.json)}`);
+
   r = await call('hills', 'POST', `/api/pay/mock/${token}`);
   check('the test payment completes', r.json.payment_status === 'paid', r.json.payment_status);
   check('the order uses the Kurinji Roots delivery fee', r.json.shipping === 6000, r.json.shipping);

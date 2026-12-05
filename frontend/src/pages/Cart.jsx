@@ -18,6 +18,7 @@ import { ProductImage } from '../components/ProductCard.jsx';
 import QuantityInput from '../components/QuantityInput.jsx';
 import { CartPincode } from '../components/Delivery.jsx';
 import CouponBox from '../components/CouponBox.jsx';
+import OrdersClosed, { useOrdersOpen } from '../components/OrdersClosed.jsx';
 import { EmptyState, ErrorAlert, Loading, PageHeader, Panel, Totals } from '../components/ui.jsx';
 import { displayFont, panel } from '../theme.js';
 import { brand } from '../brand.js';
@@ -67,6 +68,7 @@ export default function Cart() {
   const currency = useSelector((state) => state.store.settings.currency);
   const liveRates = useSelector((state) => state.store.settings.delivery_mode) === 'shiprocket';
   const customer = useSelector((state) => state.account.customer);
+  const ordersOpen = useOrdersOpen();
   const { priced, error, changed } = usePricedCart();
 
   if (error) return <ErrorAlert>{error.message}</ErrorAlert>;
@@ -127,10 +129,14 @@ export default function Cart() {
           <Totals of={priced} currency={currency} />
           {/* With live courier rates, the charge depends on where it is going */}
           {liveRates && <CartPincode delivery={priced.delivery} />}
-          <Button component={RouterLink} to="/checkout" variant="contained" size="large" fullWidth sx={{ mt: 2, py: 1.4 }}>
-            {customer ? 'Proceed to checkout' : 'Sign in to checkout'}
-          </Button>
-          <PaymentPromise />
+          {ordersOpen ? (
+            <>
+              <Button component={RouterLink} to="/checkout" variant="contained" size="large" fullWidth sx={{ mt: 2, py: 1.4 }}>
+                {customer ? 'Proceed to checkout' : 'Sign in to checkout'}
+              </Button>
+              <PaymentPromise />
+            </>
+          ) : <OrdersClosed sx={{ mt: 2 }} />}
         </Panel>
       </Box>
     </>

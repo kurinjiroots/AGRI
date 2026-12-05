@@ -37,7 +37,23 @@ const SCOPE = {
   delivery: <>The delivery fee, free delivery limit and pickup points are for the <b>{SHOP}</b> shop only. The way delivery is charged and the usual parcel weight are shared by both shops.</>,
   tax: <>Tax settings are shared by both shops.</>,
   search: <>Everything here is for the <b>{SHOP}</b> shop only: to Google each shop is a site of its own.</>,
+  orders: <>Shared by both shops: they take payments through the same gateway.</>,
 };
+
+// How the payment gateway is set up (from the server's .env), beside the online orders switch.
+// Test keys take no real money, so orders must not be opened with them.
+function GatewayStatus({ payment, open }) {
+  if (!payment) return null;
+  const { provider, test, configError } = payment;
+  const [severity, state, text] = configError
+    ? ['error', 'error', <>The payment gateway is not set up: {configError}. No order can be paid for until it is.</>]
+    : provider === 'mock'
+      ? ['error', 'mock', <>Payments are only pretend (PAYMENT_PROVIDER=mock on the server): no money is taken. Do not take orders like this.</>]
+      : test
+        ? [open ? 'error' : 'warning', 'test', <>{provider === 'razorpay' ? 'Razorpay' : 'The payment gateway'} is using <b>test keys</b>: orders can be “paid” with test cards and no real money is taken. {provider === 'razorpay' && <>Add the live keys as the GitHub secrets <b>RAZORPAY_KEY_ID</b> (rzp_live_…) and <b>RAZORPAY_KEY_SECRET</b>, push, and once this says live keys, switch orders on.</>}</>]
+        : ['success', 'live', <>{provider === 'razorpay' ? 'Razorpay' : 'The payment gateway'} is set up with <b>live keys</b>: real payments are taken.</>];
+  return <Alert severity={severity} data-gateway={state} sx={{ mt: 2 }}>{text}</Alert>;
+}
 
 // Characters typed, as Google counts them (Tamil letters too)
 const length = (text) => [...String(text || '').trim()].length;
@@ -146,6 +162,7 @@ function StoreSettings({ section }) {
     seo_title: '', seo_description: '', google_verification: '',
     ...settings,
     tax_enabled: !!settings.tax_enabled,
+    orders_open: !!settings.orders_open,
     tax_inclusive: settings.tax_inclusive === false ? '0' : '1',
     commission_rate: String(settings.commission_rate ?? 0),
     delivery_mode: settings.delivery_mode || 'flat',
@@ -184,7 +201,8 @@ function StoreSettingsForm({ initial, section }) {
       await dispatch(saveSettings(values)).unwrap();
       // The store reads these too (prices, tax lines), so it picks up the change at once
       dispatch(fetchStore());
-      setMessage({ type: 'success', text: section === 'search' && form.google_verification.trim() ? 'Saved. The home page now carries Google’s code: press Verify in Search Console.' : 'Settings saved.' });
+      setMessage({ type: 'success', text: section === 'search' && form.google_verification.trim() ? 'Saved. The home page now carries Google’s code: press Verify in Search Console.'
+        : section === 'orders' ? (form.orders_open ? 'Saved. Shoppers can now order and pay in both shops.' : 'Saved. Online ordering is closed in both shops.') : 'Settings saved.' });
     } catch (err) {
       setErrors(err.data?.errors || {});
       setMessage({ type: 'error', text: err.message });
@@ -273,6 +291,19 @@ function StoreSettingsForm({ initial, section }) {
           {errors.pickup && <Alert severity="warning" sx={{ mt: 2 }} data-settings-pickup-error>{errors.pickup}</Alert>}
         </Box>
       )}
+        </>
+      )}
+      {section === 'orders' && (
+        <>
+          <Typography variant="h2" sx={{ mb: 0.5 }}>Take orders on the website</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+            While this is off, both shops stay open to browse and shoppers can fill their carts, but there is no checkout, no “Buy now” and
+            no paying for an order: they are told online ordering opens soon. There is no cash on delivery. Switch it on once the payment gateway takes real payments.
+          </Typography>
+          <FormControlLabel data-orders-switch={form.orders_open ? 'on' : 'off'}
+            label={<Typography sx={{ fontWeight: 600 }}>{form.orders_open ? 'Taking orders' : 'Not taking orders'}</Typography>}
+            control={<Switch name="orders_open" checked={form.orders_open} onChange={update} />} />
+          <GatewayStatus payment={form.payment} open={form.orders_open} />
         </>
       )}
       {section === 'search' && (
@@ -425,6 +456,7 @@ const TITLES = {
   tax: ['Taxes', 'Whether tax is charged, at what rate, and how it is shown'],
   delivery: ['Shipping', 'What customers pay for delivery, and booking parcels with Shiprocket'],
   search: ['Google search', 'How the shop shows in Google, and telling Google about it'],
+  orders: ['Online orders', 'Whether shoppers can order and pay on the website'],
 };
 
 // One page per section of the settings (see the Settings group in the side menu)

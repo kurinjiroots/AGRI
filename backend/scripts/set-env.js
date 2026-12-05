@@ -1,6 +1,6 @@
 // Writes settings into backend/.env. The deploy (.github/workflows/deploy.yml) uses it to put
-// settings kept as GitHub secrets on the server: the mailbox for emails, the WhatsApp Cloud API
-// and Shiprocket. Reads lines "KEY BASE64-VALUE" from its input; each KEY's line in .env is
+// settings kept as GitHub secrets on the server: the mailbox for emails, the WhatsApp Cloud API,
+// Shiprocket and the Razorpay keys. Reads lines "KEY BASE64-VALUE" from its input; each KEY's line in .env is
 // replaced (or added at the end), everything else in the file is kept. It prints the names of the
 // settings it wrote, never their values. (ENV_FILE names another file, for the tests.)
 const fs = require('fs');
@@ -14,6 +14,7 @@ const ALLOWED = new Set([
   'SALES_MAIL_USER', 'SALES_MAIL_PASSWORD', 'IMAP_HOST', 'IMAP_PORT',
   'WHATSAPP_TOKEN', 'WHATSAPP_PHONE_NUMBER_ID', 'WHATSAPP_TEMPLATE_LANG',
   'SHIPROCKET_EMAIL', 'SHIPROCKET_PASSWORD', 'SHIPROCKET_MODE',
+  'RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET',
 ]);
 
 // A value in quotes .env keeps whole (unquoted, everything from a # on would be dropped)

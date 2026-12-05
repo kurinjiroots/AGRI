@@ -27,6 +27,7 @@ import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import PercentOutlinedIcon from '@mui/icons-material/PercentOutlined';
 import StoreMallDirectoryOutlinedIcon from '@mui/icons-material/StoreMallDirectoryOutlined';
 import StorefrontOutlinedIcon from '@mui/icons-material/StorefrontOutlined';
+import ShoppingCartCheckoutOutlinedIcon from '@mui/icons-material/ShoppingCartCheckoutOutlined';
 import LogoutIcon from '@mui/icons-material/Logout';
 import MenuIcon from '@mui/icons-material/Menu';
 import MenuOpenIcon from '@mui/icons-material/MenuOpen';
@@ -99,6 +100,7 @@ const NAV = [
   ] },
   { group: 'Settings', items: [
     { to: '/settings/store', label: 'Store details', icon: <StorefrontOutlinedIcon /> },
+    { to: '/settings/orders', label: 'Online orders', icon: <ShoppingCartCheckoutOutlinedIcon /> },
     { to: '/settings/tax', label: 'Taxes', icon: <PercentOutlinedIcon /> },
     { to: '/settings/delivery', label: 'Shipping', icon: <LocalShippingOutlinedIcon /> },
     { to: '/rate-calculator', label: 'Rate calculator', icon: <CalculateOutlinedIcon /> },
@@ -370,6 +372,7 @@ function Shell() {
               <Route path="reviews" element={<Reviews />} />
               <Route path="settings" element={<Navigate to="/settings/store" replace />} />
               <Route path="settings/store" element={<Settings section="store" />} />
+              <Route path="settings/orders" element={<Settings section="orders" />} />
               <Route path="settings/tax" element={<Settings section="tax" />} />
               <Route path="settings/delivery" element={<Settings section="delivery" />} />
               <Route path="settings/password" element={<ChangePassword />} />

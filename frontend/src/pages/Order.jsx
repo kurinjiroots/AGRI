@@ -22,6 +22,7 @@ import { fetchOrder, payOrder } from '../slices/orderSlice.js';
 import { formatDate, formatMoney, signInPath } from '../utils/format.js';
 import { AddressLines, billingOf, deliveryOf } from '../components/Address.jsx';
 import { Parcels, Tracking } from '../components/Delivery.jsx';
+import { useOrdersOpen } from '../components/OrdersClosed.jsx';
 import * as orderService from '../services/orderService.js';
 import { EmptyState, Loading, OrderItems, Panel, StatusChip } from '../components/ui.jsx';
 import { PENDING_ORDER_KEY } from './Checkout.jsx';
@@ -40,6 +41,7 @@ export default function Order() {
   const { data: order, error, loading } = useLoad(fetchOrder, (state) => state.orders.current, token);
   const [payError, setPayError] = useState(null);
   const [busy, setBusy] = useState(false);
+  const ordersOpen = useOrdersOpen();
 
   const paid = order?.payment_status === 'paid';
 
@@ -89,11 +91,13 @@ export default function Order() {
           <AlertTitle>Payment not completed.</AlertTitle>
           Your order is saved but has not been paid, so it will not be shipped yet.
           {payError && <Typography color="error" variant="body2" sx={{ mt: 1 }}>{payError}</Typography>}
-          <Box sx={{ mt: 1.5 }}>
-            <Button variant="contained" disabled={busy} onClick={payAgain}>
-              {busy ? 'Redirecting…' : `Pay ${formatMoney(order.total, order.currency)} now`}
-            </Button>
-          </Box>
+          {ordersOpen ? (
+            <Box sx={{ mt: 1.5 }}>
+              <Button variant="contained" disabled={busy} onClick={payAgain}>
+                {busy ? 'Redirecting…' : `Pay ${formatMoney(order.total, order.currency)} now`}
+              </Button>
+            </Box>
+          ) : <Typography variant="body2" data-orders-closed sx={{ mt: 1 }}>Online payment opens soon: you can pay for it here once it does.</Typography>}
         </Alert>
       )}
       {cancelled && <Alert severity="error"><AlertTitle>This order was cancelled.</AlertTitle></Alert>}

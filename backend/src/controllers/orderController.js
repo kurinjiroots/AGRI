@@ -25,10 +25,14 @@ async function publicOrder(order) {
 }
 
 const PAYMENT_START_FAILED = { error: 'We could not start the card payment. Please try again.' };
+// While the admin has online orders switched off (Settings › Online orders): nothing can be
+// ordered or paid for, whatever the browser shows. `closed` lets the shop say so in its own words.
+const ORDERS_CLOSED = { error: 'Online ordering opens soon. Your cart is saved: please check back shortly.', closed: true };
 
 // Requires a signed-in customer (see routes). The customer picks one entry from their own
 // address book; it carries both the delivery address and the billing address.
 exports.checkout = async (req, res) => {
+  if (!(await Setting.ordersOpen())) return res.status(503).json(ORDERS_CLOSED);
   const body = req.body || {};
   const address = await Address.findForCustomer(Number(body.address_id), req.customer.id);
   if (!address) {
@@ -117,6 +121,7 @@ exports.pay = async (req, res) => {
   if (order.payment_status === 'paid' || order.status === 'cancelled') {
     return res.status(400).json({ error: 'This order cannot be paid' });
   }
+  if (!(await Setting.ordersOpen())) return res.status(503).json(ORDERS_CLOSED);
   try {
     res.json({ url: await orderService.startPayment(order, storeUrl(order.store, req)) });
   } catch (err) {
@@ -127,6 +132,7 @@ exports.pay = async (req, res) => {
 
 // Test-mode payment page backend. Only routed when PAYMENT_PROVIDER=mock.
 exports.mockPay = async (req, res) => {
+  if (!(await Setting.ordersOpen())) return res.status(503).json(ORDERS_CLOSED);
   const order = await Order.findByToken(req.params.token);
   if (!order || order.status === 'cancelled') return res.status(404).json({ error: 'Order not found' });
   await Order.setMockPaid(order.id);

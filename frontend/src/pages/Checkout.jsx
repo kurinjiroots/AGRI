@@ -17,6 +17,7 @@ import { useLoad, useMoney, usePricedCart } from '../hooks.js';
 import { fetchAddresses, sessionExpired } from '../slices/accountSlice.js';
 import { cartAdjusted, lineKey, priceCart, setPincode } from '../slices/cartSlice.js';
 import CouponBox from '../components/CouponBox.jsx';
+import OrdersClosed, { useOrdersOpen } from '../components/OrdersClosed.jsx';
 import { checkout } from '../slices/orderSlice.js';
 import { signInPath } from '../utils/format.js';
 import { AddressDialog, AddressEntry, AddressHeading } from '../components/Address.jsx';
@@ -27,9 +28,20 @@ import { brand } from '../brand.js';
 
 export const PENDING_ORDER_KEY = 'pendingOrder';
 
-// Paying needs a signed-in customer; everyone else is sent to sign in first
+// Paying needs a signed-in customer; everyone else is sent to sign in first.
+// While online orders are switched off there is nothing to sign in for: the page just says so.
 export default function Checkout() {
   const { customer, checked } = useSelector((state) => state.account);
+  const ordersOpen = useOrdersOpen();
+  if (!ordersOpen) {
+    return (
+      <Box sx={{ maxWidth: 560, mx: 'auto' }}>
+        <PageHeader title="Checkout" />
+        <OrdersClosed />
+        <Button component={RouterLink} to="/cart" variant="contained" sx={{ mt: 2.5 }}>Back to your cart</Button>
+      </Box>
+    );
+  }
   if (!checked) return <Loading />;
   if (!customer) return <Navigate to={signInPath('/checkout')} replace />;
   return <CheckoutForm account={customer} />;

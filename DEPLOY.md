@@ -423,6 +423,19 @@ Nothing from the mailbox is stored on the server: each page asks the mail server
 **Shiprocket** can be set the same way: the secrets `SHIPROCKET_EMAIL` and
 `SHIPROCKET_PASSWORD` (the API user), and `SHIPROCKET_MODE` set to `live` to end test mode.
 
+**Razorpay** too: the secrets `RAZORPAY_KEY_ID` (the live key starts `rzp_live_`) and
+`RAZORPAY_KEY_SECRET`, from the Razorpay dashboard (**Account & Settings › API keys**, in live
+mode). The server's `PAYMENT_PROVIDER` stays `razorpay`.
+
+### Online orders on and off
+
+Online orders start **off**: shoppers can browse both shops and fill their carts, but there is no
+checkout, no "Buy now" and no paying for an order (the server refuses them too); the shops say
+online ordering opens soon. There is no cash on delivery. Once the live Razorpay keys are in,
+open the admin panel's **Settings › Online orders**: it says whether the gateway has live keys.
+Switch **Take orders on the website** on and save. It is one switch for both shops, and can be
+switched off again at any time.
+
 ### A forgotten admin password
 
 On GitHub, open **Settings › Secrets and variables › Actions** and add a repository secret

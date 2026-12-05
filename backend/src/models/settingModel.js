@@ -49,6 +49,10 @@ const DEFAULTS = {
   seo_title: '',
   seo_description: '',
   google_verification: '',
+  // Whether shoppers can place orders on the website (Settings › Online orders), in both shops:
+  // they pay through the same gateway. Off until it takes real payments: meanwhile shoppers can
+  // browse and fill their carts, but checkout is closed and no order can be placed or paid for.
+  orders_open: '0',
 };
 
 // The business's own contact details. Set in .env (CONTACT_PHONE, CONTACT_EMAIL, SALES_EMAIL,
@@ -114,6 +118,7 @@ async function all(store = 'agro') {
   out.shipping_fee = Number(out.shipping_fee) || 0;
   out.free_shipping_over = Number(out.free_shipping_over) || 0;
   out.tax_enabled = out.tax_enabled === '1';
+  out.orders_open = out.orders_open === '1';
   out.tax_inclusive = out.tax_inclusive !== '0';
   out.tax_rate = Number(out.tax_rate) || 0;
   out.commission_rate = Number(out.commission_rate) || 0;
@@ -132,6 +137,9 @@ async function all(store = 'agro') {
   return out;
 }
 
+// Can shoppers place orders and pay for them now? (orders_open above)
+const ordersOpen = async () => (await get('orders_open')) === '1';
+
 async function set(key, value, store) {
   await col('settings').updateOne({ _id: keyFor(key, store) }, { $set: { value: String(value) } }, { upsert: true });
 }
@@ -145,4 +153,4 @@ async function setMany(values, store) {
   })));
 }
 
-module.exports = { PER_STORE, CONTACT, fromEnv, ensureDefaults, get, all, set, setMany };
+module.exports = { PER_STORE, CONTACT, fromEnv, ensureDefaults, get, all, set, setMany, ordersOpen };

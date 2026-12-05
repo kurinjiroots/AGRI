@@ -19,6 +19,7 @@ import BoltIcon from '@mui/icons-material/Bolt';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import LocalShippingOutlinedIcon from '@mui/icons-material/LocalShippingOutlined';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
+import ScheduleOutlinedIcon from '@mui/icons-material/ScheduleOutlined';
 import SpaOutlinedIcon from '@mui/icons-material/SpaOutlined';
 import VerifiedOutlinedIcon from '@mui/icons-material/VerifiedOutlined';
 import WhatsAppIcon from '@mui/icons-material/WhatsApp';
@@ -30,6 +31,7 @@ import { ProductGrid, WishButton } from '../components/ProductCard.jsx';
 import ProductGallery from '../components/ProductGallery.jsx';
 import QuantityInput from '../components/QuantityInput.jsx';
 import { PincodeCheck } from '../components/Delivery.jsx';
+import { useOrdersOpen } from '../components/OrdersClosed.jsx';
 import Reviews from '../components/Reviews.jsx';
 import Stars from '../components/Stars.jsx';
 import { chatProps, whatsappNumber } from '../components/WhatsAppButton.jsx';
@@ -112,6 +114,7 @@ export default function Product() {
   const navigate = useNavigate();
   const money = useMoney();
   const settings = useSelector((state) => state.store.settings);
+  const ordersOpen = useOrdersOpen();
   const { data: product, error, loading } = useLoad(fetchProduct, (state) => state.products.detail, slug);
   const [sizeId, setSizeId] = useState(null);
   const [qty, setQty] = useState(1);
@@ -202,10 +205,21 @@ export default function Product() {
                 <QuantityInput value={quantity} max={available} onChange={setQty} />
                 <WishButton product={product} size="large" sx={{ border: 1, borderColor: 'divider', bgcolor: 'background.paper' }} />
               </Stack>
-              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-                <Button variant="outlined" size="large" startIcon={<AddShoppingCartIcon />} onClick={addToCart} sx={{ flex: 1, py: 1.4, borderWidth: 2, '&:hover': { borderWidth: 2 } }}>Add to cart</Button>
-                <Button variant="contained" size="large" startIcon={<BoltIcon />} onClick={buyNow} data-buy-now sx={{ flex: 1, py: 1.4 }}>Buy now</Button>
-              </Stack>
+              {ordersOpen ? (
+                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+                  <Button variant="outlined" size="large" startIcon={<AddShoppingCartIcon />} onClick={addToCart} sx={{ flex: 1, py: 1.4, borderWidth: 2, '&:hover': { borderWidth: 2 } }}>Add to cart</Button>
+                  <Button variant="contained" size="large" startIcon={<BoltIcon />} onClick={buyNow} data-buy-now sx={{ flex: 1, py: 1.4 }}>Buy now</Button>
+                </Stack>
+              ) : (
+                // Online orders are not open yet: the cart can be filled, nothing can be bought
+                <>
+                  <Button variant="contained" size="large" fullWidth startIcon={<AddShoppingCartIcon />} onClick={addToCart} sx={{ py: 1.4 }}>Add to cart</Button>
+                  <Stack direction="row" spacing={1} data-orders-closed sx={{ mt: 1.25, alignItems: 'center', color: 'text.secondary' }}>
+                    <ScheduleOutlinedIcon sx={{ fontSize: 18 }} />
+                    <Typography variant="body2">Online ordering opens soon. Add it to your cart now and order once it opens.</Typography>
+                  </Stack>
+                </>
+              )}
             </>
           ) : (
             <Stack spacing={1.5}>
@@ -280,8 +294,12 @@ export default function Product() {
             <Typography sx={{ fontWeight: 800, lineHeight: 1.1 }}>{money(view.price)}</Typography>
             <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>{view.unit}</Typography>
           </Box>
-          <Button variant="outlined" onClick={addToCart} sx={{ px: 1.5, borderWidth: 2, '&:hover': { borderWidth: 2 } }} aria-label="Add to cart"><AddShoppingCartIcon /></Button>
-          <Button variant="contained" onClick={buyNow} sx={{ px: 2.5 }}>Buy now</Button>
+          {ordersOpen ? (
+            <>
+              <Button variant="outlined" onClick={addToCart} sx={{ px: 1.5, borderWidth: 2, '&:hover': { borderWidth: 2 } }} aria-label="Add to cart"><AddShoppingCartIcon /></Button>
+              <Button variant="contained" onClick={buyNow} sx={{ px: 2.5 }}>Buy now</Button>
+            </>
+          ) : <Button variant="contained" onClick={addToCart} startIcon={<AddShoppingCartIcon />} sx={{ px: 2.5 }}>Add to cart</Button>}
         </Box>
         </Portal>
       )}

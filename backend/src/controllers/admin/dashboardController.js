@@ -77,6 +77,8 @@ exports.show = async (req, res) => {
     paymentProvider: payments.PROVIDER,
     paymentTest: payments.testMode(),
     paymentConfigError: payments.configError(),
+    // Off: shoppers cannot order yet (Settings › Online orders)
+    ordersOpen: await Setting.ordersOpen(),
   });
 };
 

@@ -189,8 +189,18 @@ export default function Dashboard() {
         </Stack>
       </Stack>
 
-      {data.paymentProvider === 'razorpay' && data.paymentTest && !data.paymentConfigError && (
-        <Alert severity="info" data-payment-test sx={{ mb: 0 }}><strong>Payments are in test mode.</strong> Razorpay's test cards and UPI ids work and no real money moves. Add your live Razorpay keys on the server before taking real orders.</Alert>
+      {/* Online orders switched off (Settings › Online orders): nothing can be ordered or paid for */}
+      {!data.ordersOpen && (
+        <Alert severity="info" data-orders-closed sx={{ mb: 0 }}
+          action={<Button component={RouterLink} to="/settings/orders" color="inherit" size="small" sx={{ whiteSpace: 'nowrap' }}>Online orders</Button>}>
+          <strong>Online ordering is off.</strong> Shoppers can browse and fill their carts in both shops, but cannot order or pay. Switch it on once the payment gateway takes real payments.
+        </Alert>
+      )}
+      {data.ordersOpen && data.paymentProvider === 'razorpay' && data.paymentTest && !data.paymentConfigError && (
+        <Alert severity="warning" data-payment-test sx={{ mb: 0 }}
+          action={<Button component={RouterLink} to="/settings/orders" color="inherit" size="small" sx={{ whiteSpace: 'nowrap' }}>Online orders</Button>}>
+          <strong>Orders are open, but payments are in test mode.</strong> Razorpay's test cards and UPI ids work and no real money moves. Add your live Razorpay keys, or switch online orders off.
+        </Alert>
       )}
       {data.paymentProvider === 'mock' && (
         <Alert severity="warning">

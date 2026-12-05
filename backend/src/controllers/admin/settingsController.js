@@ -4,6 +4,7 @@ const Pickup = require('../../models/pickupModel');
 const { toMinor, text } = require('../../utils/helpers');
 const shiprocket = require('../../services/shiprocketService');
 const { isGstin, isFssai } = require('../../services/invoiceService');
+const payments = require('../../services/paymentService');
 const seo = require('../../seo');
 
 // A tax rate in percent, "" counting as 0. Returns null for anything that is not 0 to 100.
@@ -30,9 +31,11 @@ function readRates(list, label) {
 // The settings of the shop being managed (req.store): its own name, contacts and delivery
 // charges, and the settings both shops share. `search` is the home page's title and description
 // in Google, with those made for it when the admin has written none (Settings › Google search).
+// `payment` is how the payment gateway is set up, shown beside the online orders switch.
 exports.show = async (req, res) => {
   const settings = await Setting.all(req.store);
-  res.json({ ...settings, store: req.store, perStore: Setting.PER_STORE, search: await seo.home(req.store, settings) });
+  const payment = { provider: payments.PROVIDER, test: payments.testMode(), configError: payments.configError() };
+  res.json({ ...settings, store: req.store, perStore: Setting.PER_STORE, search: await seo.home(req.store, settings), payment });
 };
 
 // The code from Google Search Console's "HTML tag" way of verifying a site: typed alone, or the
@@ -100,6 +103,8 @@ exports.update = async (req, res) => {
     values.sales_email = text(body.sales_email, 160);
     if (values.sales_email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.sales_email)) errors.sales_email = 'Enter a valid email address';
   }
+  // Online orders on or off (both shops), when the form sends it
+  if (body.orders_open !== undefined) values.orders_open = body.orders_open === true || body.orders_open === '1' ? '1' : '0';
   // Google search, when the form sends it: empty title and description are made automatically (seo.js)
   if (body.seo_title !== undefined) values.seo_title = text(body.seo_title, 120).replace(/\s+/g, ' ');
   if (body.seo_description !== undefined) values.seo_description = text(body.seo_description, 320).replace(/\s+/g, ' ');
