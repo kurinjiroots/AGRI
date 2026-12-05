@@ -1,29 +1,29 @@
-// The "My reviews" section of My account: every product the customer bought in this shop, with
-// their review of it (and whether the store has approved it) or a button to write one. Each opens
-// the product's review page (pages/Review.jsx).
-import { useEffect, useState } from 'react';
+// The "My reviews" section of My account: the products the customer bought in this shop and has
+// not reviewed yet, each with a button to its review page (pages/Review.jsx). Once reviewed, a
+// product leaves the list.
+import { useEffect, useMemo, useState } from 'react';
 import { useDispatch } from 'react-redux';
 import { Link as RouterLink } from 'react-router';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import Rating from '@mui/material/Rating';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
-import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import RateReviewOutlinedIcon from '@mui/icons-material/RateReviewOutlined';
 import { getMyReviews } from '../services/accountService.js';
 import { sessionExpired } from '../slices/accountSlice.js';
 import { ProductImage } from '../components/ProductCard.jsx';
-import { GOLD } from '../components/Reviews.jsx';
 import { EmptyState, ErrorAlert, Loading, Panel, SectionHead } from '../components/ui.jsx';
 import { Pager, useTable } from '../admin/tableTools.jsx';
 import { formatDate } from '../utils/format.js';
-import { reviewPath, ReviewStatusChip } from './Review.jsx';
+import { reviewPath } from './Review.jsx';
 
 export default function AccountReviews() {
   const dispatch = useDispatch();
   const [result, setResult] = useState({ data: null, error: null });
-  const table = useTable(result.data, { pageSize: 5 });
+  // Only what is still waiting for a review
+  const bought = result.data;
+  const rows = useMemo(() => (bought ? bought.filter((row) => !row.review) : null), [bought]);
+  const table = useTable(rows, { pageSize: 5 });
 
   useEffect(() => {
     let live = true;
@@ -37,8 +37,8 @@ export default function AccountReviews() {
     return () => { live = false; };
   }, [dispatch]);
 
-  const { data: rows, error } = result;
-  const waiting = rows ? rows.filter((row) => !row.review).length : 0;
+  const { error } = result;
+  const waiting = rows ? rows.length : 0;
   return (
     <Panel sx={{ borderRadius: 4 }} data-my-reviews>
       <SectionHead icon={<RateReviewOutlinedIcon />} title="My reviews"
@@ -46,13 +46,18 @@ export default function AccountReviews() {
           : 'Review what you bought. Reviews show on the website once the store has approved them.'} />
       {error && <ErrorAlert>{error.message}</ErrorAlert>}
       {!rows && !error && <Loading />}
-      {rows && rows.length === 0 && (
+      {bought && bought.length === 0 && (
         <EmptyState icon={<RateReviewOutlinedIcon />} text="Once an order is paid, you can review the products in it here." to="/shop" action="Browse products" />
+      )}
+      {bought && bought.length > 0 && rows.length === 0 && (
+        <Box data-all-reviewed>
+          <EmptyState icon={<RateReviewOutlinedIcon />} title="All reviewed" text="Thank you: you have reviewed everything you bought. New purchases appear here to review." to="/shop" action="Continue shopping" />
+        </Box>
       )}
       {rows && rows.length > 0 && (
         <>
           <Stack spacing={1.5}>
-            {table.visible.map(({ product, bought_at: boughtAt, review }) => (
+            {table.visible.map(({ product, bought_at: boughtAt }) => (
               <Stack key={product.id} direction={{ xs: 'column', sm: 'row' }} spacing={2} data-my-review={product.slug}
                 sx={{ alignItems: { sm: 'center' }, p: { xs: 1.5, sm: 2 }, borderRadius: 3, border: 1, borderColor: 'divider' }}>
                 <Stack direction="row" spacing={2} sx={{ alignItems: 'center', flex: 1, minWidth: 0 }}>
@@ -62,19 +67,12 @@ export default function AccountReviews() {
                   </Box>
                   <Box sx={{ minWidth: 0 }}>
                     <Typography sx={{ fontWeight: 700, overflowWrap: 'anywhere' }}>{product.name}</Typography>
-                    {review ? (
-                      <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap', rowGap: 0.5, mt: 0.25 }}>
-                        <Rating value={review.rating} readOnly size="small" sx={{ color: GOLD }} />
-                        <ReviewStatusChip status={review.status} />
-                      </Stack>
-                    ) : (
-                      <Typography variant="body2" color="text.secondary">Bought {formatDate(boughtAt)}{product.unit ? ` · ${product.unit}` : ''}</Typography>
-                    )}
+                    <Typography variant="body2" color="text.secondary">Bought {formatDate(boughtAt)}{product.unit ? ` · ${product.unit}` : ''}</Typography>
                   </Box>
                 </Stack>
-                <Button component={RouterLink} to={reviewPath(product.slug)} variant={review ? 'outlined' : 'contained'}
-                  startIcon={review ? <EditOutlinedIcon /> : <RateReviewOutlinedIcon />} sx={{ flexShrink: 0, alignSelf: { xs: 'flex-start', sm: 'center' } }}>
-                  {review ? 'Edit review' : 'Write a review'}
+                <Button component={RouterLink} to={reviewPath(product.slug)} variant="contained" startIcon={<RateReviewOutlinedIcon />}
+                  sx={{ flexShrink: 0, alignSelf: { xs: 'flex-start', sm: 'center' } }}>
+                  Write a review
                 </Button>
               </Stack>
             ))}

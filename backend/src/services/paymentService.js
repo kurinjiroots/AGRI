@@ -2,6 +2,7 @@
 //   create(order, items, baseUrl, mode) -> { ref, url }   start a hosted payment page
 //   check(order, mode)                  -> { paid, note } ask the provider whether the order is
 //                                                          paid; `note` says why not, for the admin
+//   cancel(order, mode)  (Razorpay only)                  close the payment page
 // `mode` is 'test' or 'live': which of the gateway's keys to use (Razorpay's; the others have one).
 // Payment status is always confirmed by asking the provider directly, never from data the
 // browser or a webhook sends us.
@@ -54,6 +55,8 @@ async function api(url, options) {
 
 // The order page re-checks the payment with the provider when it loads.
 const returnUrl = (order, baseUrl) => `${baseUrl}/order/${order.token}`;
+// How long a Razorpay payment link takes payments: a little longer than an order waits to be paid
+const LINK_EXPIRES_MINUTES = 20;
 
 // Why an order is not paid, in the admin's words
 const NOT_STARTED = { paid: false, note: 'The customer has not started paying for this order' };
@@ -147,9 +150,19 @@ const providers = {
           notes: { order_token: order.token },
           callback_url: returnUrl(order, baseUrl),
           callback_method: 'get',
+          // The order is cancelled once its time to pay is up (orderService), and its link with it;
+          // should that not happen, the link stops taking payments by itself soon after
+          // (Razorpay allows no less than 15 minutes)
+          expire_by: Math.floor(Date.now() / 1000) + LINK_EXPIRES_MINUTES * 60,
         }),
       });
       return { ref: link.id, url: link.short_url };
+    },
+    // Stops the order's payment link taking payments. Razorpay refuses (throws) for a link that is
+    // already paid, expired or cancelled: check() then says which.
+    async cancel(order, mode) {
+      if (!order.payment_ref) return;
+      await api(`${this.base}/payment_links/${encodeURIComponent(order.payment_ref)}/cancel`, { method: 'POST', headers: this.headers(mode) });
     },
     async check(order, mode) {
       if (!order.payment_ref) return NOT_STARTED;
@@ -264,5 +277,8 @@ module.exports = {
   },
   check: (order) => provider.check(order, modeOf(order)),
   verify: async (order) => (await provider.check(order, modeOf(order))).paid,
+  // Closes the order's payment page so it takes no more payments, where the provider can (Razorpay's
+  // link). Throws when the provider refuses, as it does for a link already paid or closed.
+  cancel: async (order) => (provider.cancel ? provider.cancel(order, modeOf(order)) : undefined),
   tokenFromWebhook,
 };

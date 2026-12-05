@@ -70,7 +70,7 @@ function OrderingSummary({ form }) {
     );
   }
   return (
-    <Alert severity="info" data-who-can-order={testers ? 'testers' : 'nobody'} sx={{ mb: 3 }}>
+    <Alert severity={form.orders_open && !testers ? 'warning' : 'info'} data-who-can-order={testers ? 'testers' : 'nobody'} sx={{ mb: 3 }}>
       <b>Shoppers cannot order yet:</b> they are told online ordering opens soon.
       {form.orders_open && !payLive && <> Online orders are on, but payments are in test, so only test customers can order until payments are live.</>}
       {testerText}
@@ -112,10 +112,15 @@ function PaymentMode({ form, update, error }) {
   const keyLine = (mode) => (keys(mode).error
     ? <NeedLine>Not ready: {keys(mode).error}</NeedLine>
     : <NeedLine ok>Keys in use: {keys(mode).key}</NeedLine>);
+  // In test only the test customers can order: say so where test is chosen, as with no one listed nobody can
+  const testers = emailsIn(form.test_customers).length;
+  const testerLine = form.payment_mode === 'test' && (testers
+    ? <NeedLine ok>{testers === 1 ? 'Your test customer' : `Your ${testers} test customers`} can order, signed in with that email</NeedLine>
+    : <Box data-no-testers><NeedLine>Nobody can order yet: add your own email under Test customers below, save, then sign in with it in the shop</NeedLine></Box>);
   return (
     <>
       <RadioGroup name="payment_mode" value={form.payment_mode} onChange={update} data-payment-mode={form.payment_mode}>
-        <ModeOption value="test" title="Test" status={keyLine('test')}
+        <ModeOption value="test" title="Test" status={<>{keyLine('test')}{testerLine}</>}
           text={<>Razorpay&rsquo;s test keys: no real money moves. On Razorpay&rsquo;s page, pay by UPI with the ID <b>success@razorpay</b>. Only test customers can order.</>} />
         <ModeOption value="live" title="Live" status={keyLine('live')} disabled={!!keys('live').error && form.payment_mode !== 'live'}
           text="Razorpay's live keys: customers pay real money into your account. Needs your Razorpay account activated." />

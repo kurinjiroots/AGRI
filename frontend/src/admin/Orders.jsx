@@ -556,9 +556,24 @@ export function OrderDetail() {
             <Row label="Invoice">{order.invoice ? order.invoice.number : paid && !cancelled ? 'Issued when shipped' : '—'}</Row>
             {!paid && !cancelled && (
               <>
+                {order.pay_by && (
+                  <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }} data-pay-by>
+                    If it is still not paid at {formatDate(order.pay_by)}, the payment gateway is asked one last time and the order is cancelled.
+                  </Typography>
+                )}
                 <Button variant="outlined" disabled={busy} onClick={checkPayment} sx={{ mt: 1.5 }} data-check-payment>{busy ? 'Checking…' : 'Check payment again'}</Button>
                 {paymentNote && <Alert severity="info" sx={{ mt: 1.5 }} data-payment-note>Still not paid. {paymentNote}</Alert>}
               </>
+            )}
+            {cancelled && !paid && order.cancel_reason === 'unpaid' && (
+              <Alert severity="info" sx={{ mt: 1.5 }} data-cancelled-unpaid>
+                Cancelled automatically{order.cancelled_at ? ` on ${formatDate(order.cancelled_at)}` : ''}: not paid within 15 minutes, and the payment gateway showed no payment. Nothing was charged.
+              </Alert>
+            )}
+            {paid && order.paid_after_cancel && (
+              <Alert severity="warning" sx={{ mt: 1.5 }} data-paid-after-cancel>
+                Paid after it had been cancelled for not being paid in time (the payment was already under way). It is back with the orders to send.
+              </Alert>
             )}
             {order.invoice && (
               <Button component="a" href={siteUrl(order.store || 'agro', `/order/${order.token}/invoice`)} target="_blank" rel="noreferrer" variant="outlined" startIcon={<ReceiptLongOutlinedIcon />} data-admin-invoice sx={{ mt: 1.5 }}>Open invoice</Button>
@@ -623,7 +638,7 @@ export function OrderDetail() {
             {/* How the delivery charge was worked out at checkout: one parcel per place it is sent from */}
             {order.parcels && order.parcels.length > 0 && (
               <Box data-order-parcels sx={{ mt: 2 }}>
-                <Parcels parcels={order.parcels} always title="Delivery charged for" />
+                <Parcels parcels={order.parcels} always courier title="Delivery charged for" />
                 {order.parcels.some((p) => p.from && p.from.seller_id) && (
                   <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>Sellers send their own parcels. The shipments created here hold only the shop's own items.</Typography>
                 )}

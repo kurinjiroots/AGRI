@@ -7,6 +7,7 @@ const tax = require('./taxService');
 const Seller = require('../models/sellerModel');
 const shipping = require('./shippingService');
 const coupons = require('./couponService');
+const { timeIn } = require('../config/db');
 
 // Prices a cart sent by the browser ([{ id, variant, qty }]: `variant` is the pack size, for a
 // product that has sizes) from the database, dropping items that are no longer for sale and
@@ -104,13 +105,74 @@ async function checkPayment(order) {
   return { order: await Order.findById(order.id), note };
 }
 
-// Starts a new hosted payment for an order and returns the URL to send the customer to.
+// How long a customer has to pay once a payment starts. An order still unpaid after that is
+// checked with the payment provider one last time and, if not paid, cancelled.
+const PAY_WITHIN_MINUTES = 15;
+
+// Closes the order's payment page so nothing more can be paid on it (Razorpay's link is
+// cancelled), then asks the provider whether it was paid before that, and marks it paid if so.
+// Answers whether it was paid. Throws when the provider cannot be asked.
+async function closePayment(order) {
+  if (order.payment_ref) {
+    try {
+      await payments.cancel(order);
+    } catch {
+      // Already paid, expired or cancelled: the check below says which
+    }
+  }
+  const { paid } = await payments.check(order);
+  if (paid) await Order.markPaid(order.id);
+  return paid;
+}
+
+// Starts a new hosted payment for an order and returns the URL to send the customer to. A payment
+// page opened before is closed first, so the order can only be paid on the one it is checked with;
+// if it turns out to be paid already, the URL is the order's own page.
 async function startPayment(order, baseUrl) {
+  if (order.payment_ref && (await closePayment(order))) return `${baseUrl}/order/${order.token}`;
   const payment = await payments.create(order, await Order.items(order.id), baseUrl);
   if (!payment.url) throw new Error('Payment provider did not return a payment page');
-  // The order remembers test or live, so the payment is checked with the same keys later
-  await Order.setPaymentRef(order.id, payment.ref, payments.PROVIDER, payment.mode);
+  // The order remembers test or live, so the payment is checked with the same keys later; and
+  // the time to pay starts again
+  await Order.setPaymentRef(order.id, payment.ref, payments.PROVIDER, payment.mode, timeIn(PAY_WITHIN_MINUTES));
   return payment.url;
 }
 
-module.exports = { priceCart, addCommission, refreshPayment, checkPayment, startPayment };
+// Unpaid orders whose time to pay is up. Each one's payment page is closed and the provider asked
+// one last time: a paid order goes through, the others are cancelled. An order the provider cannot
+// be asked about waits for the next round (said once on the console). Answers how many it cancelled.
+const unreachable = new Set();
+async function cancelLapsed() {
+  let cancelled = 0;
+  for (const order of await Order.lapsedUnpaid(PAY_WITHIN_MINUTES)) {
+    try {
+      if (await closePayment(order)) continue;
+    } catch (err) {
+      if (!unreachable.has(order.id)) console.error(`Order ${order.order_no}: could not check its payment before cancelling it, will try again: ${err.message}`);
+      unreachable.add(order.id);
+      continue;
+    }
+    unreachable.delete(order.id);
+    if (await Order.cancelUnpaid(order.id)) cancelled += 1;
+  }
+  return cancelled;
+}
+
+// Runs cancelLapsed every `seconds` while the server runs (one round at a time)
+function watchUnpaid(seconds = 60) {
+  let running = false;
+  const timer = setInterval(async () => {
+    if (running) return;
+    running = true;
+    try {
+      const cancelled = await cancelLapsed();
+      if (cancelled) console.log(`Cancelled ${cancelled} order(s) not paid within ${PAY_WITHIN_MINUTES} minutes`);
+    } catch (err) {
+      console.error('Could not cancel unpaid orders:', err.message);
+    }
+    running = false;
+  }, seconds * 1000);
+  timer.unref();
+}
+
+module.exports = { PAY_WITHIN_MINUTES, priceCart, addCommission, refreshPayment, checkPayment, startPayment, closePayment, cancelLapsed, watchUnpaid };

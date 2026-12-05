@@ -71,33 +71,15 @@ function Row({ label, children, strong = false }) {
   );
 }
 
-// "Kurinji Roots · Ooty, Tamil Nadu 643001"
-const origin = (from) => [from.name, placeOf(from)].filter(Boolean).join(' · ');
-
-// How the delivery charge for this product was worked out: where it is sent from and to, the
-// parcel's weight, the courier, when it arrives, the charge, and free delivery
+// What delivery of this product comes to: when it arrives, the charge, and free delivery. Where
+// it is sent from, its weight and the courier are the shop's business, not the shopper's: which
+// courier takes the parcel (or the shop's own delivery) is chosen when it is sent.
 function Calculation({ result }) {
   const money = useMoney();
   const parcel = (result.parcels || [])[0];
   const live = result.live && !result.fallback && parcel;
-  const to = result.to || { pincode: result.pincode };
-  const each = result.item_weight;
   return (
     <Box data-delivery-calculation sx={{ mt: 1.5, px: 2, py: 1, borderRadius: 3, border: 1, borderColor: 'divider', bgcolor: 'background.paper', maxWidth: 440 }}>
-      {result.from && placeOf(result.from) && <Row label="Ships from"><span data-ships-from>{origin(result.from)}</span></Row>}
-      <Row label="Deliver to"><span data-deliver-to>{placeOf(to)}</span></Row>
-      {live && result.weight > 0 && (
-        <Row label="Parcel weight">
-          {formatWeight(result.weight)}
-          {result.qty > 1 && each ? <Box component="span" sx={{ color: 'text.secondary', fontWeight: 400 }}> ({result.qty} × {formatWeight(each)})</Box> : null}
-        </Row>
-      )}
-      {live && (
-        <Row label="Courier">
-          {parcel.courier || 'Courier'}
-          {parcel.options > 1 && <Box component="span" sx={{ color: 'text.secondary', fontWeight: 400 }}> · cheapest of {parcel.options}</Box>}
-        </Row>
-      )}
       {live && (parcel.etd || parcel.days) && (
         <Row label="Arrives">
           {parcel.days ? `In about ${parcel.days} day${parcel.days === 1 ? '' : 's'}` : ''}{parcel.days && parcel.etd ? ' · ' : ''}{parcel.etd ? `by ${parcel.etd}` : ''}
@@ -119,9 +101,6 @@ function Calculation({ result }) {
             ? <>Free delivery on orders over {money(result.free_over)}: add <b>{money(result.free_left)}</b> more.</>
             : <>Free delivery: this order is over {money(result.free_over)}.</>}
         </Typography>
-      )}
-      {!result.weight_known && result.live && (
-        <Typography variant="caption" component="p" color="text.secondary" sx={{ pb: 0.75 }}>Worked out at the usual parcel weight.</Typography>
       )}
     </Box>
   );
@@ -175,9 +154,10 @@ export function PincodeCheck({ product, qty = 1 }) {
 }
 
 // The parcels an order travels in, one for each place it is sent from (the shop or a seller), with
-// what is in each, its weight, courier, arrival and charge. Shown only when there is more than one,
-// or `always`.
-export function Parcels({ parcels, always = false, title = 'Sent in' }) {
+// what is in each, its weight, arrival and charge. Shown only when there is more than one,
+// or `always`. `courier`: name the courier the charge was worked out with (for the admin; the
+// customer is not told, as the courier is chosen when the parcel is sent).
+export function Parcels({ parcels, always = false, title = 'Sent in', courier = false }) {
   const money = useMoney();
   if (!parcels || !parcels.length || (parcels.length < 2 && !always)) return null;
   return (
@@ -194,7 +174,7 @@ export function Parcels({ parcels, always = false, title = 'Sent in' }) {
               {parcel.items.map((item) => `${item.qty} × ${item.name}${item.unit ? ` (${item.unit})` : ''}`).join(', ')}
             </Typography>
             <Typography variant="caption" component="p" color="text.secondary">
-              {[parcel.weight ? formatWeight(parcel.weight) : '', parcel.courier, parcel.days ? `about ${parcel.days} day${parcel.days === 1 ? '' : 's'}` : '', parcel.etd ? `by ${parcel.etd}` : ''].filter(Boolean).join(' · ')}
+              {[parcel.weight ? formatWeight(parcel.weight) : '', courier ? parcel.courier : '', parcel.days ? `about ${parcel.days} day${parcel.days === 1 ? '' : 's'}` : '', parcel.etd ? `by ${parcel.etd}` : ''].filter(Boolean).join(' · ')}
             </Typography>
           </Box>
         ))}
@@ -216,7 +196,7 @@ export function CartPincode({ delivery }) {
       <PincodeField value={typed} onChange={setTyped} onCheck={(pincode) => dispatch(setPincode(pincode))} button={typed === saved && saved ? 'Saved' : 'Apply'} />
       {delivery.serviceable === false && <Box sx={{ mt: 1 }}><Verdict result={delivery} /></Box>}
       {delivery.serviceable && delivery.pincode && (delivery.etd || delivery.days) && (
-        <Typography variant="body2" color="success.dark" data-delivery="yes" sx={{ mt: 1, fontWeight: 600 }}>{arrival(delivery)}{delivery.courier ? ` · ${delivery.courier}` : ''}</Typography>
+        <Typography variant="body2" color="success.dark" data-delivery="yes" sx={{ mt: 1, fontWeight: 600 }}>{arrival(delivery)}</Typography>
       )}
       {delivery.pending && <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>Enter your PIN code to see the delivery charge, or continue: it is worked out at checkout.</Typography>}
       <Parcels parcels={delivery.parcels} />

@@ -28,12 +28,15 @@ async function start() {
   const { app, DIST_DIR, APPS } = require('./src/app');
   const payments = require('./src/services/paymentService');
   const port = Number(process.env.PORT) || 3000;
+  // Orders not paid within 15 minutes are checked with the payment gateway and cancelled, every
+  // minute (UNPAID_CHECK_SECONDS: more often, for the tests)
+  require('./src/services/orderService').watchUnpaid(Number(process.env.UNPAID_CHECK_SECONDS) || 60);
   app.listen(port, () => {
     console.log(`Server running on port ${port}  (payments: ${payments.PROVIDER}, database: MongoDB)`);
     const local = localUrls(port);
     for (const [site, url] of Object.entries(URLS)) console.log(`  ${site.padEnd(6)} ${url.padEnd(34)} locally: ${local[site]}`);
     if (payments.PROVIDER === 'mock') console.warn('PAYMENT_PROVIDER=mock: test payments only, no real money is collected.');
-    if (payments.configError()) console.warn(`Payments are not configured: ${payments.configError()}`);
+    payments.configError().then((problem) => { if (problem) console.warn(`Payments are not configured: ${problem}`); }).catch(() => {});
     const missing = APPS.filter((name) => !fs.existsSync(path.join(DIST_DIR, name, 'index.html')));
     if (missing.length) console.warn(`Not built yet: ${missing.join(', ')}. Run "npm run build", or use "npm run dev" for development.`);
   });

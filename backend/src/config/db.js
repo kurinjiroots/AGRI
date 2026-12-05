@@ -86,6 +86,8 @@ async function bumpId(name, id) {
 
 // The time now, as dates are kept: "2026-12-01 18:44:05" (UTC)
 const now = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
+// The same, `minutes` from now (before now when negative)
+const timeIn = (minutes) => new Date(Date.now() + minutes * 60000).toISOString().slice(0, 19).replace('T', ' ');
 
 // The day `back` days before today (UTC): "2026-11-01"
 const dayBefore = (back) => new Date(Date.now() - back * 86400000).toISOString().slice(0, 10);
@@ -93,4 +95,4 @@ const dayBefore = (back) => new Date(Date.now() - back * 86400000).toISOString()
 // Leaves out MongoDB's own _id from what is read
 const PUBLIC = { projection: { _id: 0 } };
 
-module.exports = { connect, close, col, nextId, bumpId, now, dayBefore, PUBLIC, UPLOAD_DIR, DATA_DIR };
+module.exports = { connect, close, col, nextId, bumpId, now, timeIn, dayBefore, PUBLIC, UPLOAD_DIR, DATA_DIR };

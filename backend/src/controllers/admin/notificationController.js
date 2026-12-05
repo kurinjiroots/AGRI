@@ -7,6 +7,7 @@ const notify = require('../../services/notifyService');
 const mail = require('../../services/mailService');
 const whatsapp = require('../../services/whatsappService');
 const { text, EMAIL } = require('../../utils/helpers');
+const { readList } = require('../../utils/listQuery');
 const { STORES } = require('../../config/sites');
 
 // ---- Settings › Notifications ----
@@ -17,8 +18,12 @@ exports.show = async (req, res) => {
     email: mail.status(), whatsapp: whatsapp.status(),
     events: notify.EVENTS.map((event) => ({ ...event, on: Object.fromEntries(event.channels.map((channel) => [channel, !prefs.off.includes(`${event.key}:${channel}`)])) })),
     alerts: prefs.alerts, templates: notify.TEMPLATES,
-    log: await Log.recent({}, 60),
   });
+};
+
+// Recent messages, a page at a time: ?page, ?limit, ?q (searched), ?status, ?channel
+exports.log = async (req, res) => {
+  res.json(await Log.page(readList(req.query), { status: req.query.status, channel: req.query.channel }));
 };
 
 // { on: { order_shipped: { email: true, whatsapp: false }, … }, alerts: { agro, hills } }

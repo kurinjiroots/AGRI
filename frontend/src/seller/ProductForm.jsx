@@ -22,7 +22,7 @@ import AddPhotoAlternateOutlinedIcon from '@mui/icons-material/AddPhotoAlternate
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import CloseIcon from '@mui/icons-material/Close';
 import StarBorderIcon from '@mui/icons-material/StarBorder';
-import { categoryTree, discountOf, flatCategories } from '../utils/format.js';
+import { categoryTree, discountOf, flatCategories, formatWeight } from '../utils/format.js';
 import { getStore } from '../services/storeService.js';
 import { listPickups } from '../services/sellerService.js';
 import { pointLine } from '../components/PickupPoints.jsx';
@@ -43,6 +43,17 @@ function googleDescription(text, max = 160) {
   const cut = t.slice(0, max - 1);
   const space = cut.lastIndexOf(' ');
   return `${(space > max * 0.6 ? cut.slice(0, space) : cut).replace(/[\s,.;:–-]+$/, '')}…`;
+}
+// What a typed weight (in grams) comes to, so that 8 typed for an 8 kg roll is caught before it is
+// saved: the courier charge would be worked out for an 8 g parcel, far below what sending it
+// costs. A very light weight is only questioned, not refused (a seed packet can weigh 10 g).
+const LIGHT_GRAMS = 50;
+export function weightNote(value) {
+  const typed = String(value ?? '').trim();
+  const grams = Number(typed);
+  if (!typed || !Number.isFinite(grams) || grams <= 0) return null;
+  if (grams < LIGHT_GRAMS) return { light: true, text: `Only ${grams} g? If it weighs ${grams} kg, type ${grams * 1000}.` };
+  return { light: false, text: `That is ${formatWeight(grams)}.` };
 }
 const EMPTY_SIZE = { label: '', price: '', mrp: '', stock: '0', weight: '', sku: '', barcode: '' };
 
@@ -70,6 +81,9 @@ function SizesEditor({ sizes, onChange, currency, error }) {
               {cell(index, 'sku', 'SKU', { placeholder: 'Made automatically', slotProps: { inputLabel: { shrink: true } } })}
               {cell(index, 'barcode', 'Barcode', { placeholder: 'Made automatically', slotProps: { inputLabel: { shrink: true } } })}
             </Box>
+            {weightNote(size.weight)?.light && (
+              <Typography variant="body2" data-weight-light sx={{ mt: 1, color: 'warning.dark', fontWeight: 600 }}>Weight: {weightNote(size.weight).text}</Typography>
+            )}
           </Box>
         ))}
       </Stack>
@@ -201,6 +215,8 @@ export function ProductForm({ id, initial, save, listPath = '/products' }) {
   const setSized = (on) => setForm({ ...form, variants: on ? [{ ...EMPTY_SIZE, key: Math.random(), label: form.unit, price: form.price, mrp: form.mrp, stock: form.stock, weight: form.weight, sku: form.sku, barcode: form.barcode }] : [] });
   // The offer as it will be shown, worked out from what is typed
   const offer = discountOf({ price: Number(form.price) || 0, mrp: Number(form.mrp) || 0 });
+  // The weight typed, read back ("That is 8 kg"), and questioned when it looks far too light
+  const weight = weightNote(form.weight);
 
   function addPhotos(event) {
     const room = MAX_PHOTOS - photos.length;
@@ -280,7 +296,12 @@ export function ProductForm({ id, initial, save, listPath = '/products' }) {
             ],
           })}
           {field('hsn', 'HSN code', { helperText: errors.hsn || 'Optional. Printed on the invoice.' })}
-          {!sized && field('weight', 'Weight packed (grams)', { placeholder: 'e.g. 1200', helperText: errors.weight || 'Used to work out the courier charge. Leave empty to use the store\'s usual parcel weight.', slotProps: { htmlInput: { inputMode: 'numeric' } } })}
+          {!sized && field('weight', 'Weight packed (grams)', {
+            placeholder: 'e.g. 1200 for 1.2 kg',
+            helperText: errors.weight || (weight ? (weight.light ? weight.text : `${weight.text} Used to work out the courier charge.`)
+              : 'In grams: 1 kg is 1000. Used to work out the courier charge. Leave empty to use the store\'s usual parcel weight.'),
+            slotProps: { htmlInput: { inputMode: 'numeric' }, formHelperText: weight?.light && !errors.weight ? { 'data-weight-light': true, sx: { color: 'warning.dark', fontWeight: 600 } } : {} },
+          })}
           {pickups && (
             <TextField select name="pickup_id" label="Ships from" size="medium" className="wide" value={pickupValue} onChange={update} data-product-pickup={points.length}
               error={!!errors.pickup_id} disabled={points.length === 0}

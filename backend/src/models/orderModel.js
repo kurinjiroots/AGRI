@@ -1,7 +1,7 @@
 // Orders. Each keeps its own copy of everything it was placed with (addresses, prices, tax) and
 // its lines in `items`, so later changes to products or settings never alter it.
 const crypto = require('crypto');
-const { col, nextId, now, dayBefore } = require('../config/db');
+const { col, nextId, now, timeIn, dayBefore } = require('../config/db');
 const Product = require('./productModel');
 const Pickup = require('./pickupModel');
 const { STORES } = require('../config/sites');
@@ -89,8 +89,13 @@ async function adjustStock(orderId, direction) {
 
 // Safe to call more than once for the same order (browser return + webhook): only the call
 // that actually marks it paid takes the stock out and counts the use of its discount code.
+// A payment that still went through after the order was cancelled (not paid in time, a payment
+// already under way) brings it back, lines and all, marked `paid_after_cancel` for the admin.
 async function markPaid(orderId) {
-  const changed = await O().updateOne({ id: orderId, payment_status: 'unpaid' }, { $set: { payment_status: 'paid', status: 'processing', paid_at: now() } });
+  const before = await O().findOne({ id: orderId }, { projection: { status: 1 } });
+  const set = { payment_status: 'paid', status: 'processing', paid_at: now(), 'items.$[].status': 'processing' };
+  if (before && before.status === 'cancelled') set.paid_after_cancel = true;
+  const changed = await O().updateOne({ id: orderId, payment_status: 'unpaid' }, { $set: set });
   if (!changed.modifiedCount) return;
   await adjustStock(orderId, -1);
   const order = await O().findOne({ id: orderId }, { projection: { coupon_code: 1 } });
@@ -198,8 +203,24 @@ const awbsOf = (order) => {
   return list.length ? list : order.awb ? [order.awb] : [];
 };
 
-// `mode`: 'test' (no real money) or 'live', the gateway keys the payment was started with
-const setPaymentRef = (id, ref, provider, mode) => O().updateOne({ id }, { $set: { payment_ref: ref, payment_provider: provider, payment_mode: mode } });
+// `mode`: 'test' (no real money) or 'live', the gateway keys the payment was started with.
+// `payBy`: when the order is cancelled if still not paid (each new payment starts the time again).
+const setPaymentRef = (id, ref, provider, mode, payBy) => O().updateOne({ id }, { $set: { payment_ref: ref, payment_provider: provider, payment_mode: mode, pay_by: payBy } });
+
+// Unpaid orders whose time to pay is up (`minutes` after they were placed, for an order from
+// before each order had its own pay_by), oldest first, a batch at a time
+const lapsedUnpaid = (minutes, limit = 50) => O().find({
+  status: 'awaiting_payment', payment_status: 'unpaid',
+  $or: [{ pay_by: { $lt: now() } }, { pay_by: null, created_at: { $lt: timeIn(-minutes) } }],
+}, { projection: { _id: 0 } }).sort({ id: 1 }).limit(limit).toArray();
+
+// Cancels an order that was not paid in time, unless it has been paid or moved on meanwhile.
+// Nothing goes back in stock: an unpaid order never took any. Answers whether it was cancelled.
+async function cancelUnpaid(id) {
+  const changed = await O().updateOne({ id, status: 'awaiting_payment', payment_status: 'unpaid' },
+    { $set: { status: 'cancelled', 'items.$[].status': 'cancelled', cancel_reason: 'unpaid', cancelled_at: now() } });
+  return changed.modifiedCount === 1;
+}
 
 // Test payments only: records that the mock payment page was completed
 const setMockPaid = (id) => O().updateOne({ id, payment_status: 'unpaid' }, { $set: { payment_ref: 'mock-paid' } });
@@ -384,5 +405,6 @@ const countToFulfil = (store) => O().countDocuments({ status: 'processing', ...i
 
 module.exports = {
   findById, findByToken, items, invoiceFor, setSellerItemsStatus, listForSeller, setShipment, setShipments, awbsOf, manualShipment, create, markPaid, setStatus, setPaymentRef, setMockPaid, listByCustomer,
+  lapsedUnpaid, cancelUnpaid,
   list, search, filterCounts, listAllByCustomer, recentPaid, paidTotals, countToFulfil, todayTotals, moneySplit, salesByCategory, topCustomers, dailySales, sellerDailySales, statusCounts, topProducts,
 };

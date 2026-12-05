@@ -20,6 +20,7 @@ import EmailOutlinedIcon from '@mui/icons-material/EmailOutlined';
 import WhatsAppIcon from '@mui/icons-material/WhatsApp';
 import * as adminService from '../services/adminService.js';
 import { ErrorAlert, Loading, PageHeader, Panel, TablePanel } from '../components/ui.jsx';
+import { NoMatches, Pager, TableToolbar, useServerTable } from './tableTools.jsx';
 import { notifySuccess } from '../utils/alerts.js';
 import { formatDate } from '../utils/format.js';
 import { STORES } from '../site.js';
@@ -76,8 +77,8 @@ function Mailboxes({ status }) {
   );
 }
 
-// One channel: whether it can send, and a test
-function ChannelCard({ channel, status, adminEmail }) {
+// One channel: whether it can send, and a test (`onTried` once it has gone or failed: it is in the log)
+function ChannelCard({ channel, status, adminEmail, onTried }) {
   const isEmail = channel.key === 'email';
   const [to, setTo] = useState(isEmail ? adminEmail : '');
   const [sender, setSender] = useState('orders');
@@ -95,6 +96,7 @@ function ChannelCard({ channel, status, adminEmail }) {
       setResult({ severity: 'error', text: err.message });
     }
     setBusy(false);
+    onTried();
   }
 
   return (
@@ -160,15 +162,33 @@ function Templates({ templates }) {
 }
 
 const STATUS = { sent: ['Sent', 'success'], logged: ['Logged', 'info'], failed: ['Failed', 'error'] };
+const STATUS_FILTERS = [['', 'All messages'], ['failed', 'Failed'], ['sent', 'Sent'], ['logged', 'Logged only']];
 
-function Log({ log, events }) {
+// Recent messages, newest first, a page at a time from the server (the log keeps 120 days).
+// `version` changes when a test has just been sent, to show it.
+function Log({ events, version }) {
+  const [status, setStatus] = useState('');
+  const table = useServerTable(adminService.listNotificationLog, { filters: { status } });
+  const { reload } = table;
+  const log = table.rows;
+  useEffect(() => { if (version) reload(); }, [version]); // eslint-disable-line react-hooks/exhaustive-deps
   const label = (key) => (events.find((e) => e.key === key) || {}).label || { offer: 'Offer', offer_test: 'Offer (test)', test: 'Test' }[key] || key;
   return (
     <Box sx={{ mt: 3 }} data-log>
       <Typography variant="h2" sx={{ mb: 1 }}>Recent messages</Typography>
-      {log.length === 0 ? <Typography color="text.secondary">Nothing sent yet.</Typography> : (
+      {table.error && <ErrorAlert>{table.error.message}</ErrorAlert>}
+      {!log && !table.error && <Loading />}
+      {log && table.all === 0 && <Typography color="text.secondary">Nothing sent yet.</Typography>}
+      {log && table.all > 0 && (
         <TablePanel>
-          <Table size="small">
+          <TableToolbar {...table.search} placeholder="Search by email, mobile number, subject or error…">
+            <TextField select size="small" label="Status" value={status} onChange={(event) => setStatus(event.target.value)}
+              slotProps={{ select: { native: true }, inputLabel: { shrink: true }, htmlInput: { 'data-log-status': true } }}>
+              {STATUS_FILTERS.map(([value, text]) => <option key={value || 'all'} value={value}>{text}</option>)}
+            </TextField>
+          </TableToolbar>
+          {table.total === 0 && <NoMatches onClear={() => { table.setQuery(''); setStatus(''); }} />}
+          <Table size="small" sx={{ display: table.total === 0 ? 'none' : 'table' }}>
             <TableHead><TableRow><TableCell>When</TableCell><TableCell>Message</TableCell><TableCell>To</TableCell><TableCell>Status</TableCell></TableRow></TableHead>
             <TableBody>
               {log.map((entry) => {
@@ -190,6 +210,7 @@ function Log({ log, events }) {
               })}
             </TableBody>
           </Table>
+          <Pager {...table.pager} />
         </TablePanel>
       )}
     </Box>
@@ -205,6 +226,7 @@ export default function Notifications() {
   const [errors, setErrors] = useState({});
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [tests, setTests] = useState(0);
 
   const show = useCallback((answer) => {
     setData(answer);
@@ -234,7 +256,7 @@ export default function Notifications() {
     <>
       <PageHeader title="Notifications" subtitle="The emails and WhatsApp messages the store sends by itself, in both shops." />
       <Stack direction={{ xs: 'column', md: 'row' }} spacing={3}>
-        {CHANNELS.map((channel) => <ChannelCard key={channel.key} channel={channel} status={data[channel.key]} adminEmail={adminEmail} />)}
+        {CHANNELS.map((channel) => <ChannelCard key={channel.key} channel={channel} status={data[channel.key]} adminEmail={adminEmail} onTried={() => setTests((n) => n + 1)} />)}
       </Stack>
 
       <Panel sx={{ mt: 3 }} data-events>
@@ -280,7 +302,7 @@ export default function Notifications() {
       </Panel>
 
       <Templates templates={data.templates} />
-      <Log log={data.log} events={data.events} />
+      <Log events={data.events} version={tests} />
     </>
   );
 }

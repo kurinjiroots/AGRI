@@ -110,6 +110,8 @@ export const deleteCoupon = (id) => del(`/admin/coupons/${id}`);
 // { email, whatsapp (each { ready, mode, error, … }), events [{ key, label, when, to, channels, on }],
 //   alerts { agro, hills }, templates, log }
 export const getNotifications = () => get('/admin/notifications');
+// One page of Recent messages: { q, page, limit, status, channel } → { rows, total, all, page, limit }
+export const listNotificationLog = (params) => get(`/admin/notifications/log${queryOf(params)}`);
 // { on: { <event>: { email, whatsapp } }, alerts: { agro, hills } }
 export const saveNotifications = (values) => put('/admin/notifications', values);
 // sender: the mailbox it is sent from, orders or offers (registration and offers)

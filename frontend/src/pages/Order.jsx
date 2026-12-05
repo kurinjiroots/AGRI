@@ -90,6 +90,7 @@ export default function Order() {
         <Alert severity="warning">
           <AlertTitle>Payment not completed.</AlertTitle>
           Your order is saved but has not been paid, so it will not be shipped yet.
+          {order.pay_by && ordersOpen && <> Please pay by <b data-pay-by>{formatDate(order.pay_by)}</b>, or the order is cancelled.</>}
           {payError && <Typography color="error" variant="body2" sx={{ mt: 1 }}>{payError}</Typography>}
           {ordersOpen ? (
             <Box sx={{ mt: 1.5 }}>
@@ -100,7 +101,14 @@ export default function Order() {
           ) : <Typography variant="body2" data-orders-closed sx={{ mt: 1 }}>Online payment opens soon: you can pay for it here once it does.</Typography>}
         </Alert>
       )}
-      {cancelled && <Alert severity="error"><AlertTitle>This order was cancelled.</AlertTitle></Alert>}
+      {cancelled && (
+        <Alert severity="error" data-order-cancelled={order.cancel_reason || 'cancelled'}>
+          <AlertTitle>This order was cancelled.</AlertTitle>
+          {order.cancel_reason === 'unpaid' && (
+            <>It was not paid within {order.pay_within || 15} minutes, so nothing was charged. Your cart still has what you chose: you can <Link component={RouterLink} to="/cart">order again</Link>.</>
+          )}
+        </Alert>
+      )}
       {/* Placed while payments were in test (a test customer trying the shop): no real money */}
       {order.test && <Alert severity="info" data-test-order>A test order: {paid ? 'it was paid' : 'it is paid'} in the payment gateway&rsquo;s test mode, so no real money {paid ? 'was' : 'is'} taken.</Alert>}
 

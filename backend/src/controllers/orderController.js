@@ -7,6 +7,7 @@ const orderService = require('../services/orderService');
 const ordering = require('../services/orderingService');
 const shiprocket = require('../services/shiprocketService');
 const { storeUrl } = require('../config/sites');
+const { timeIn } = require('../config/db');
 const { text } = require('../utils/helpers');
 
 async function publicOrder(order) {
@@ -20,6 +21,10 @@ async function publicOrder(order) {
     notes, subtotal, shipping, total, tax, tax_inclusive, tax_label, currency, status, payment_status, payment_provider, created_at, paid_at, awb, courier, discount, coupon_code,
     // A test order: paid, if at all, with the gateway's test keys, so no real money was taken
     test: payment_mode === 'test',
+    // While it waits to be paid: when it is cancelled if it still is not. Once cancelled for that,
+    // cancel_reason is 'unpaid'.
+    pay_by: status === 'awaiting_payment' && payment_status === 'unpaid' ? order.pay_by || null : null,
+    pay_within: orderService.PAY_WITHIN_MINUTES, cancel_reason: status === 'cancelled' ? order.cancel_reason || '' : '',
     // How delivery was worked out: one parcel per place it is sent from
     parcels,
     // The shop's parcels on their way so far: booked with a courier (its name and tracking number,
@@ -90,11 +95,14 @@ exports.checkout = async (req, res) => {
   }
 };
 
-// Anyone with the order link can see the order; loading it re-checks an unpaid payment
+// Anyone with the order link can see the order; loading it re-checks an unpaid payment, also for
+// a day after it was cancelled for not being paid in time (a payment already under way then may
+// still have gone through: it brings the order back)
 exports.show = async (req, res) => {
   let order = await Order.findByToken(req.params.token);
   if (!order) return res.status(404).json({ error: 'Order not found' });
-  if (order.payment_status === 'unpaid' && order.status !== 'cancelled') {
+  const lapsedLately = order.status === 'cancelled' && order.cancel_reason === 'unpaid' && order.cancelled_at > timeIn(-24 * 60);
+  if (order.payment_status === 'unpaid' && (order.status !== 'cancelled' || lapsedLately)) {
     try {
       order = await orderService.refreshPayment(order);
     } catch (err) {

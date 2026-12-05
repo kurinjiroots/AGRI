@@ -114,6 +114,8 @@ async function startServer() {
     env: {
       ...process.env, PORT: String(PORT), DATA_DIR, NODE_ENV: 'test', SESSION_SECRET: 'test-only-secret', MONGODB_URI: mongo.getUri(), MONGODB_DB: '',
       ADMIN_EMAIL: ADMIN.email, ADMIN_PASSWORD: ADMIN.password, PAYMENT_PROVIDER: 'mock', SHIPROCKET_MODE: 'test',
+      // Orders not paid in time are looked for every second, not every minute
+      UNPAID_CHECK_SECONDS: '1',
       // No Shiprocket login, whatever the developer's .env holds
       SHIPROCKET_EMAIL: '', SHIPROCKET_PASSWORD: '',
       // Emails and WhatsApp messages are only written to the notifications log, never sent
@@ -846,6 +848,72 @@ async function run() {
   await new Promise((done) => setTimeout(done, 400));
   check('…without telling the customer twice', (await messagesWhere({ order_id: manualOrder.id, event: 'order_shipped' })).length === 2);
   await call('admin', 'PUT', `/api/admin/orders/${manualOrder.id}/status`, { status: 'cancelled' }, HILLS);
+
+  // An order not paid within 15 minutes is checked with the payment gateway one last time and, if
+  // still not paid, cancelled (the test server looks every second: UNPAID_CHECK_SECONDS)
+  const placeUnpaid = async () => (await call('hills', 'POST', '/api/checkout', { address_id: (await call('hills', 'GET', '/api/account/addresses')).json[0].id, items: [{ id: honeyProduct.id, qty: 1 }] }, { Origin: URLS.hills })).json.token;
+  const orderDoc = async (token) => { let found = null; await inDb(async () => { found = await require('../src/config/db').col('orders').findOne({ token }); }); return found; };
+  const setOrder = (token, set) => inDb(async () => { await require('../src/config/db').col('orders').updateOne({ token }, { $set: set }); });
+  const waitForOrder = async (token, done, ms = 8000) => {
+    const until = Date.now() + ms;
+    let found = await orderDoc(token);
+    while (!done(found) && Date.now() < until) {
+      await new Promise((wake) => setTimeout(wake, 250));
+      found = await orderDoc(token);
+    }
+    return found;
+  };
+  const minutesFromNow = (minutes) => new Date(Date.now() + minutes * 60000).toISOString().slice(0, 19).replace('T', ' ');
+  const honeyStock = async () => { let stock = null; await inDb(async () => { stock = (await require('../src/config/db').col('products').findOne({ id: honeyProduct.id })).stock; }); return stock; };
+  const stockBefore = await honeyStock();
+
+  const lateToken = await placeUnpaid();
+  let late = await orderDoc(lateToken);
+  const payByIn = new Date(`${String(late.pay_by).replace(' ', 'T')}Z`).getTime() - Date.now();
+  check('an order has 15 minutes to be paid', late.status === 'awaiting_payment' && Math.abs(payByIn - 15 * 60000) < 60000, String(late.pay_by));
+  r = await call('hills', 'GET', `/api/orders/${lateToken}`);
+  check('…which the customer is told', r.json.pay_by === late.pay_by && r.json.pay_within === 15 && r.json.cancel_reason === '', JSON.stringify({ pay_by: r.json.pay_by, pay_within: r.json.pay_within }));
+  await setOrder(lateToken, { pay_by: minutesFromNow(-1) });
+  late = await waitForOrder(lateToken, (found) => found.status !== 'awaiting_payment');
+  check('not paid in time, it is cancelled, lines and all', late.status === 'cancelled' && late.cancel_reason === 'unpaid' && late.payment_status === 'unpaid' && !!late.cancelled_at
+    && late.items.every((line) => line.status === 'cancelled'), `${late.status} ${late.cancel_reason}`);
+  check('…with no stock to put back (an unpaid order never took any)', (await honeyStock()) === stockBefore, `${stockBefore} → ${await honeyStock()}`);
+  r = await call('hills', 'GET', `/api/orders/${lateToken}`);
+  check('the customer sees why it was cancelled, and cannot pay it any more', r.json.status === 'cancelled' && r.json.cancel_reason === 'unpaid' && r.json.pay_by === null
+    && (await call('hills', 'POST', `/api/orders/${lateToken}/pay`)).status === 400 && (await call('hills', 'POST', `/api/pay/mock/${lateToken}`)).status === 404, JSON.stringify({ status: r.json.status, reason: r.json.cancel_reason }));
+
+  // Paid at the gateway, but the shop had not heard yet when the time was up: it goes through
+  const justInTime = await placeUnpaid();
+  await setOrder(justInTime, { payment_ref: 'mock-paid', pay_by: minutesFromNow(-1) });
+  let inTime = await waitForOrder(justInTime, (found) => found.payment_status === 'paid' || found.status === 'cancelled');
+  check('paid at the gateway just before the time was up, it goes through instead of being cancelled', inTime.payment_status === 'paid' && inTime.status === 'processing' && !inTime.paid_after_cancel, `${inTime.payment_status} ${inTime.status}`);
+
+  // A payment that was already under way when the order was cancelled still went through: the
+  // order comes back when the customer opens it (or the gateway's webhook arrives)
+  await setOrder(lateToken, { payment_ref: 'mock-paid' });
+  r = await call('hills', 'GET', `/api/orders/${lateToken}`);
+  late = await orderDoc(lateToken);
+  check('a payment that still went through brings the cancelled order back, for the admin to see', r.json.payment_status === 'paid' && r.json.status === 'processing' && r.json.cancel_reason === ''
+    && late.paid_after_cancel === true && late.items.every((line) => line.status === 'processing') && (await honeyStock()) === stockBefore - 2, `${r.json.payment_status} ${r.json.status} stock ${await honeyStock()}`);
+
+  // An unpaid order from before orders had their own time to pay goes 15 minutes after it was placed
+  const olderToken = await placeUnpaid();
+  await setOrder(olderToken, { pay_by: null, created_at: minutesFromNow(-16) });
+  check('an unpaid order from before goes 15 minutes after it was placed', (await waitForOrder(olderToken, (found) => found.status !== 'awaiting_payment')).status === 'cancelled');
+
+  // Paying again starts the 15 minutes again; paid meanwhile, it goes back to the order page
+  const againToken = await placeUnpaid();
+  await setOrder(againToken, { pay_by: minutesFromNow(5) });
+  r = await call('hills', 'POST', `/api/orders/${againToken}/pay`, {}, { Origin: URLS.hills });
+  const again = await orderDoc(againToken);
+  check('paying again starts the 15 minutes again', r.status === 200 && /\/pay\/mock\//.test(r.json.url || '') && new Date(`${String(again.pay_by).replace(' ', 'T')}Z`).getTime() - Date.now() > 14 * 60000, `${r.status} ${again.pay_by}`);
+  await setOrder(againToken, { payment_ref: 'mock-paid' });
+  r = await call('hills', 'POST', `/api/orders/${againToken}/pay`, {}, { Origin: URLS.hills });
+  check('…and an order found paid meanwhile goes to its own page instead of a new payment', r.status === 200 && (r.json.url || '').endsWith(`/order/${againToken}`)
+    && (await orderDoc(againToken)).payment_status === 'paid', `${r.status} ${r.json.url}`);
+  for (const token of [lateToken, justInTime, againToken]) await call('admin', 'PUT', `/api/admin/orders/${(await orderDoc(token)).id}/status`, { status: 'cancelled' }, HILLS);
+  check('…and cancelling those paid orders puts their stock back', (await honeyStock()) === stockBefore, `${stockBefore} → ${await honeyStock()}`);
+
   // The house account processes the shop's own items in the seller panel, as a seller does theirs
   r = await call(HOUSE, 'GET', '/api/seller/orders?page=1&limit=50&status=shipped');
   const houseOrder = (r.json.rows || []).find((o) => o.id === twoPoint.id);
@@ -1068,8 +1136,27 @@ async function run() {
   r = await call('admin', 'GET', '/api/admin/notifications', undefined, HILLS);
   check('the admin sees which mailbox sends which emails', r.json.email.senders.orders.from === 'orders@example.test' && r.json.email.senders.offers.from === 'hello@example.test' && r.json.email.senders.offers.own === true
     && r.json.events.find((e) => e.key === 'customer_welcome').mailbox === 'offers' && r.json.events.find((e) => e.key === 'order_shipped').mailbox === 'orders', JSON.stringify(r.json.email.senders));
-  check('the admin sees what the store sends, the templates and the log', r.status === 200 && r.json.events.length === 8 && r.json.email.mode === 'log' && r.json.whatsapp.mode === 'log'
-    && r.json.templates.some((t) => t.name === 'offer_message') && r.json.log.length > 0, JSON.stringify({ events: (r.json.events || []).length, email: r.json.email, log: (r.json.log || []).length }));
+  check('the admin sees what the store sends and the templates', r.status === 200 && r.json.events.length === 8 && r.json.email.mode === 'log' && r.json.whatsapp.mode === 'log'
+    && r.json.templates.some((t) => t.name === 'offer_message'), JSON.stringify({ events: (r.json.events || []).length, email: r.json.email }));
+
+  // Settings › Notifications › Recent messages: a page at a time, searched and filtered by the server
+  r = await call('admin', 'GET', '/api/admin/notifications/log?page=0&limit=5', undefined, HILLS);
+  const logPage = r.json;
+  const newestFirst = (rows) => rows.every((m, i) => !i || rows[i - 1].id > m.id);
+  check('recent messages come a page at a time, newest first', r.status === 200 && logPage.rows.length === 5 && logPage.total > 5 && logPage.page === 0 && logPage.limit === 5
+    && newestFirst(logPage.rows) && logPage.rows.every((m) => m._id === undefined), JSON.stringify({ total: logPage.total, ids: (logPage.rows || []).map((m) => m.id) }));
+  r = await call('admin', 'GET', '/api/admin/notifications/log?page=1&limit=5', undefined, HILLS);
+  check('…the next page goes on from there', r.status === 200 && r.json.page === 1 && r.json.rows.length > 0 && r.json.rows[0].id < logPage.rows[4].id && newestFirst(r.json.rows),
+    JSON.stringify((r.json.rows || []).map((m) => m.id)));
+  const anEmail = (await call('admin', 'GET', '/api/admin/notifications/log?page=0&limit=100&channel=email', undefined, HILLS)).json.rows[0].to;
+  r = await call('admin', 'GET', `/api/admin/notifications/log?page=0&limit=100&channel=email&q=${encodeURIComponent(anEmail)}`, undefined, HILLS);
+  check('…can be searched by address and narrowed to one channel', r.status === 200 && r.json.total > 0 && r.json.total < r.json.all
+    && r.json.rows.every((m) => m.to === anEmail && m.channel === 'email'), JSON.stringify({ to: anEmail, total: r.json.total, all: r.json.all }));
+  r = await call('admin', 'GET', '/api/admin/notifications/log?page=0&limit=100&status=logged', undefined, HILLS);
+  const loggedOnly = r.json;
+  r = await call('admin', 'GET', '/api/admin/notifications/log?page=0&limit=100&status=sent', undefined, HILLS);
+  check('…and narrowed to how they went (here everything is only logged)', loggedOnly.total > 0 && loggedOnly.total === loggedOnly.all && loggedOnly.rows.every((m) => m.status === 'logged') && r.json.total === 0,
+    JSON.stringify({ logged: loggedOnly.total, all: loggedOnly.all, sent: r.json.total }));
   r = await call('admin', 'PUT', '/api/admin/notifications', { on: {}, alerts: { hills: 'not an email' } }, HILLS);
   check('an order alert address must be an email address', r.status === 422 && !!r.json.errors.alert_hills, JSON.stringify(r.json));
   r = await call('admin', 'PUT', '/api/admin/notifications', { on: { order_delivered: { email: false } }, alerts: { hills: 'Orders@Example.test', agro: '' } }, HILLS);
