@@ -69,6 +69,6 @@ exports.checkPincode = async (req, res) => {
     ...quote, pincode, live: shipping.usesShiprocket(settings), qty,
     from: { name: from.name, pincode: from.pincode, city: from.city, state: from.state, seller: !!from.seller_id },
     item_weight: product.weight || settings.default_weight, weight_known: !!product.weight,
-    free_left: quote.free_over > 0 && !quote.free ? quote.free_over - subtotal : 0,
+    free_left: quote.free_over > 0 && !quote.free && !quote.local ? quote.free_over - subtotal : 0,
   });
 };

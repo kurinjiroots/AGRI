@@ -34,6 +34,15 @@ export const stickySummary = { position: { md: 'sticky' }, top: { md: 150 } };
 export function FreeDelivery({ priced }) {
   const money = useMoney();
   const threshold = useSelector((state) => state.store.settings.free_shipping_over);
+  // Everything sent from the customer's own PIN code: free whatever the order comes to
+  if (priced.delivery?.local) {
+    return (
+      <Stack direction="row" spacing={1} data-free-delivery="local" sx={{ mb: 2.5, p: 2, borderRadius: 3, bgcolor: '#eaf6ee', alignItems: 'center' }}>
+        <LocalShippingOutlinedIcon sx={{ color: '#2f8f4e', fontSize: 20 }} />
+        <Typography variant="body2" sx={{ fontWeight: 600 }}>You get free delivery: it is sent from your own PIN code</Typography>
+      </Stack>
+    );
+  }
   if (!threshold) return null;
   const goods = priced.subtotal - (priced.discount || 0);
   const left = threshold - goods;

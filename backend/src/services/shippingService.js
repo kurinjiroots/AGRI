@@ -2,7 +2,8 @@
 // Two ways, chosen under Settings › Shipping in the admin panel:
 //   flat        the fixed fee from the settings, everywhere
 //   shiprocket  Shiprocket's live rate to the customer's pincode; pincodes no courier serves are refused
-// "Free delivery over" applies either way.
+// "Free delivery over" applies either way, and so does free delivery within the PIN code a
+// parcel is sent from (sentWithin).
 //
 // With live rates, an order travels as one parcel per pickup point (pickupModel): each product
 // ships from the point chosen for it, or its owner's main one; the shop's own products from the
@@ -67,6 +68,30 @@ async function parcelsOf(lines, settings) {
   return [...groups.values()].sort((a, b) => rank(a.from) - rank(b.from));
 }
 
+// Delivery within the PIN code a parcel is sent from is free, in both shops and whatever the
+// order comes to (asked for on 5 Dec 2026: "free delivery for shipping to same pincode")
+const sentWithin = (from, to) => PINCODE.test(from.pincode || '') && from.pincode === to;
+
+// With the fixed fee: free when everything in the order is sent from the customer's own PIN code
+async function allSentWithin(lines, settings, to) {
+  if (!PINCODE.test(to)) return false;
+  try {
+    return (await parcelsOf(lines, settings)).every(({ from }) => sentWithin(from, to));
+  } catch {
+    return false;
+  }
+}
+
+// A parcel sent within the customer's own PIN code: free, and delivered even where no courier
+// goes (the shop can take it itself). Couriers are still asked, for when it arrives and what
+// sending it would have cost.
+async function localRate(from, to, grams) {
+  let live = { serviceable: false };
+  try { live = await shiprocket.serviceability(from.pincode, to, grams); } catch { /* not needed to deliver it */ }
+  if (live.serviceable) return { ...live, charge: 0, cost: live.charge };
+  return { serviceable: true, charge: 0, cost: 0, courier: '', etd: '', days: null, options: 0, city: from.city, state: from.state };
+}
+
 // What one parcel holds, for showing: "2 × Wild Hill Honey (500 g)"
 const contents = (lines) => lines.map((line) => ({ name: line.product.name, unit: line.product.unit || '', qty: line.qty, weight: (line.product.weight || 0) * line.qty }));
 
@@ -79,15 +104,19 @@ const contents = (lines) => lines.map((line) => ({ name: line.product.name, unit
 // { from: { name, pincode, city, state, seller_id }, items, weight, charge, courier, etd, days,
 // options, serviceable }, and `to`: { pincode, city, state }. `charge` and `etd` / `days` are then
 // for the whole order: the parcels' charges added up, and the latest arrival.
+// A parcel sent within the customer's own PIN code is free (`local` on the parcel; on the whole
+// quote when every parcel is), with `cost` what a courier would have charged for it.
 // If Shiprocket cannot be reached the fixed fee is used, so the store keeps selling.
 async function quote({ subtotal, lines, pincode }, settings) {
   const free = subtotal === 0 || (settings.free_shipping_over > 0 && subtotal >= settings.free_shipping_over);
   const weight = weightOf(lines, settings);
   const rule = { free, free_over: settings.free_shipping_over || 0, weight };
   const flat = { ...rule, charge: free ? 0 : settings.shipping_fee, serviceable: true };
-  if (!usesShiprocket(settings) || !lines.length) return flat;
-
   const to = String(pincode || '').trim();
+  // The fixed fee, unless everything is sent from the customer's own PIN code
+  const fixed = async () => (lines.length && await allSentWithin(lines, settings, to) ? { ...flat, charge: 0, local: true } : flat);
+  if (!usesShiprocket(settings) || !lines.length) return fixed();
+
   if (!to) return { ...rule, charge: null, pending: true };
   if (!PINCODE.test(to)) return { ...rule, charge: null, serviceable: false, pincode: to, message: 'Enter a valid 6-digit PIN code' };
 
@@ -95,12 +124,15 @@ async function quote({ subtotal, lines, pincode }, settings) {
     const parcels = [];
     for (const { from, lines: held } of await parcelsOf(lines, settings)) {
       const grams = weightOf(held, settings);
+      const local = sentWithin(from, to);
       // No pickup PIN code to price this parcel from: it cannot be delivered yet (`unset`)
-      const live = PINCODE.test(from.pincode || '') ? await shiprocket.serviceability(from.pincode, to, grams) : { serviceable: false, unset: true };
+      const live = !PINCODE.test(from.pincode || '') ? { serviceable: false, unset: true }
+        : local ? await localRate(from, to, grams) : await shiprocket.serviceability(from.pincode, to, grams);
       parcels.push({
         from: { name: from.name, point: from.point, pickup_id: from.pickup_id, pincode: from.pincode, city: from.city, state: from.state, seller_id: from.seller_id },
         items: contents(held), weight: grams, serviceable: live.serviceable,
-        ...(live.serviceable ? { charge: live.charge, courier: live.courier, etd: live.etd, days: live.days, options: live.options || 1 } : {}),
+        ...(live.serviceable ? { charge: live.charge, cost: live.cost ?? live.charge, courier: live.courier, etd: live.etd, days: live.days, options: live.options ?? 1 } : {}),
+        ...(local ? { local: true } : {}),
         ...(live.unset ? { unset: true } : {}),
         _city: live.city, _state: live.state,
       });
@@ -122,14 +154,16 @@ async function quote({ subtotal, lines, pincode }, settings) {
     }
     // The order arrives when its last parcel does
     const last = parcels.reduce((a, b) => ((b.days || 0) > (a.days || 0) ? b : a));
-    const cost = parcels.reduce((sum, p) => sum + p.charge, 0);
+    const charged = parcels.reduce((sum, p) => sum + p.charge, 0);
+    const cost = parcels.reduce((sum, p) => sum + p.cost, 0);
     return {
-      ...rule, charge: free ? 0 : cost, cost, serviceable: true, pincode: to, to: destination, parcels,
+      ...rule, charge: free ? 0 : charged, cost, serviceable: true, pincode: to, to: destination, parcels,
+      ...(parcels.every((p) => p.local) ? { local: true } : {}),
       courier: parcels.length === 1 ? parcels[0].courier : '', etd: last.etd, days: last.days,
     };
   } catch (err) {
     console.error('Shiprocket rate check failed, using the fixed delivery fee:', err.message);
-    return { ...flat, pincode: to, fallback: true };
+    return { ...(await fixed()), pincode: to, fallback: true };
   }
 }
 

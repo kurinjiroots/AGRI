@@ -341,7 +341,7 @@ async function run() {
   const email = `shopper-${Date.now()}@example.test`;
   r = await call('hills', 'POST', '/api/account/register', { name: 'Test Shopper', email, password: 'shopper-password', phone: '9876543210' });
   check('a shopper registers', r.status === 201 || r.status === 200, r.status);
-  r = await call('hills', 'POST', '/api/account/addresses', { label: 'Home', name: 'Test Shopper', phone: '9876543210', address: '12 Hill Road', address2: 'Charring Cross', city: 'Ooty', state: 'Tamil Nadu', pincode: '643001', billing_same: true, is_default_delivery: true });
+  r = await call('hills', 'POST', '/api/account/addresses', { label: 'Home', name: 'Test Shopper', phone: '9876543210', address: '12 Hill Road', address2: 'Fern Hill', city: 'Ooty', state: 'Tamil Nadu', pincode: '643004', billing_same: true, is_default_delivery: true });
   check('the shopper adds an address', r.status === 201 || r.status === 200, r.status);
   const addresses = (await call('hills', 'GET', '/api/account/addresses')).json;
   const addressId = (Array.isArray(addresses) ? addresses : addresses.addresses || [])[0]?.id;
@@ -701,6 +701,16 @@ async function run() {
     && two.charge === two.parcels[0].charge + two.parcels[1].charge && r.json.shipping === two.charge && two.parcels[1].items[0].name === 'Seller Cardamom' && two.parcels[1].weight === 500, JSON.stringify(two).slice(0, 300));
   r = await call('hills', 'POST', '/api/cart', { items: [{ id: honeyProduct.id, qty: 1 }, { id: cardamom.id, qty: 1 }], pincode: '990001' });
   check('a PIN code no courier serves cannot be ordered to', r.json.delivery.serviceable === false && r.json.delivery.charge === null && /990001/.test(r.json.delivery.message), JSON.stringify(r.json.delivery).slice(0, 160));
+  // Delivery within the PIN code a parcel is sent from is free, whatever the order comes to
+  r = await call('hills', 'GET', `/api/shipping/check?pincode=643001&product=${honeyProduct.id}&qty=1`);
+  check('sent within the customer\'s own PIN code, delivery is free', r.status === 200 && r.json.charge === 0 && r.json.local === true && r.json.parcels[0].local === true
+    && r.json.parcels[0].charge === 0 && r.json.free_left === 0 && r.json.serviceable === true, JSON.stringify(r.json).slice(0, 300));
+  r = await call('hills', 'POST', '/api/cart', { items: [{ id: honeyProduct.id, qty: 1 }, { id: cardamom.id, qty: 2 }], pincode: '643001' });
+  const mixed = r.json.delivery;
+  check('…only for the parcel sent from there: the other one is charged', mixed.parcels.length === 2 && mixed.parcels[0].local === true && mixed.parcels[0].charge === 0
+    && !mixed.parcels[1].local && mixed.parcels[1].charge > 0 && mixed.charge === mixed.parcels[1].charge && r.json.shipping === mixed.charge && !mixed.local, JSON.stringify(mixed).slice(0, 300));
+  r = await call('hills', 'POST', '/api/cart', { items: [{ id: cardamom.id, qty: 2 }], pincode: '641001' });
+  check('…and a seller\'s parcel to the seller\'s own PIN code is free too', r.json.shipping === 0 && r.json.delivery.local === true && r.json.total === r.json.subtotal - (r.json.discount || 0) + (r.json.tax_inclusive ? 0 : r.json.tax), JSON.stringify(r.json.delivery).slice(0, 200));
   r = await call('admin', 'GET', '/api/admin/shipping/rate?from=643001&to=643002&weight=500', undefined, HILLS);
   const near = r.json;
   r = await call('admin', 'GET', '/api/admin/shipping/rate?from=643001&to=110001&weight=500', undefined, HILLS);
@@ -941,6 +951,11 @@ async function run() {
   await call('seller', 'DELETE', `/api/seller/products/${cardamom.id}`);
   r = await call('admin', 'PUT', '/api/admin/settings', { ...flatSettings, shipping_fee: (flatSettings.shipping_fee / 100).toFixed(2), free_shipping_over: (flatSettings.free_shipping_over / 100).toFixed(2), delivery_mode: 'flat' }, HILLS);
   check('the fixed delivery fee is back', r.status === 200 && (await call('hills', 'GET', '/api/store')).json.settings.delivery_mode === 'flat');
+  // With the fixed fee too, delivery within the PIN code it is sent from is free
+  const honeyFrom = (await call('hills', 'GET', `/api/shipping/check?pincode=600001&product=${honeyProduct.id}&qty=1`)).json;
+  r = await call('hills', 'GET', `/api/shipping/check?pincode=${honeyFrom.from.pincode}&product=${honeyProduct.id}&qty=1`);
+  check('with the fixed fee, delivery within the PIN code it is sent from is free, and elsewhere costs the fee', honeyFrom.charge === flatSettings.shipping_fee && honeyFrom.charge > 0 && !honeyFrom.local
+    && r.json.charge === 0 && r.json.local === true && r.json.free_left === 0, JSON.stringify({ elsewhere: honeyFrom.charge, from: honeyFrom.from.pincode, there: r.json.charge, local: r.json.local }));
 
   // ---- Pack sizes ----
   r = await call(HOUSE, 'POST', '/api/seller/products', {

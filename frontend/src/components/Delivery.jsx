@@ -95,7 +95,12 @@ function Calculation({ result }) {
           )}
         </span>
       </Row>
-      {result.free_over > 0 && (
+      {result.local && (
+        <Typography variant="caption" component="p" data-free-local sx={{ py: 0.75, borderTop: 1, borderColor: 'divider', color: 'success.dark' }}>
+          Free delivery: it is sent from your own PIN code.
+        </Typography>
+      )}
+      {result.free_over > 0 && !result.local && (
         <Typography variant="caption" component="p" data-free-left sx={{ py: 0.75, borderTop: 1, borderColor: 'divider', color: result.free_left > 0 ? 'text.secondary' : 'success.dark' }}>
           {result.free_left > 0
             ? <>Free delivery on orders over {money(result.free_over)}: add <b>{money(result.free_left)}</b> more.</>
@@ -168,7 +173,11 @@ export function Parcels({ parcels, always = false, title = 'Sent in', courier = 
           <Box key={index} data-parcel={index} sx={{ p: 1.25, borderRadius: 2.5, border: 1, borderColor: 'divider', bgcolor: 'background.paper' }}>
             <Stack direction="row" spacing={1} sx={{ justifyContent: 'space-between', alignItems: 'baseline' }}>
               <Typography variant="body2" sx={{ fontWeight: 600, minWidth: 0, overflowWrap: 'anywhere' }}>From {origin(parcel.from)}</Typography>
-              {parcel.charge !== undefined && <Typography variant="body2" sx={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{parcel.serviceable === false ? 'Not delivered here' : money(parcel.charge)}</Typography>}
+              {parcel.charge !== undefined && (
+                <Typography variant="body2" data-parcel-local={parcel.local ? true : undefined} sx={{ fontWeight: 600, whiteSpace: 'nowrap', color: parcel.local ? 'success.dark' : undefined }}>
+                  {parcel.serviceable === false ? 'Not delivered here' : parcel.local ? 'Free (same PIN code)' : money(parcel.charge)}
+                </Typography>
+              )}
             </Stack>
             <Typography variant="caption" component="p" color="text.secondary">
               {parcel.items.map((item) => `${item.qty} × ${item.name}${item.unit ? ` (${item.unit})` : ''}`).join(', ')}

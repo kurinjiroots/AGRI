@@ -33,6 +33,8 @@ async function items(orderId) {
 // The parcels of a delivery quote (services/shippingService.js), as an order keeps them
 const parcelsFor = (delivery) => ((delivery && delivery.parcels) || []).map((p) => ({
   from: p.from, weight: p.weight, charge: p.charge || 0, courier: p.courier || '', etd: p.etd || '', days: p.days || null,
+  // Sent within the customer's own PIN code, so free
+  ...(p.local ? { local: true } : {}),
   items: p.items.map((i) => ({ name: i.name, unit: i.unit, qty: i.qty })),
 }));
 
