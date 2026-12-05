@@ -232,7 +232,7 @@ export default function RateCalculator() {
   return (
     <>
       <PageHeader title="Rate calculator" subtitle="What each courier charges to send a parcel between two PIN codes, worked out the way Shiprocket does." />
-      {result && result.test && <Alert severity="warning" sx={{ mb: 2.5 }} data-test-mode>Shiprocket test mode: these couriers and rates are made up. Live rates show once the store runs with its Shiprocket login.</Alert>}
+      {result && result.test && <Alert severity="warning" sx={{ mb: 2.5 }} data-test-mode>Delivery is in test and no Shiprocket login is set, so these couriers and rates are made up. The real ones show once the server has the Shiprocket API login.</Alert>}
 
       <Box sx={{ display: 'grid', gap: 2.5, alignItems: 'start', gridTemplateColumns: { xs: '1fr', lg: 'minmax(0, 1.9fr) minmax(300px, 1fr)' }, mb: 2.5 }}>
         <Panel component="form" onSubmit={calculate} noValidate data-rate-calculator>

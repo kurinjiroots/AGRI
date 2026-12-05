@@ -224,10 +224,51 @@ export function CartPincode({ delivery }) {
   );
 }
 
+// A parcel the shop delivers itself (no courier, no tracking number), with its note for the customer
+function OwnDelivery({ parcel, note }) {
+  return (
+    <Box data-tracking="direct" sx={{ p: 2, borderRadius: 3, bgcolor: '#eff6ff', border: '1px solid #cfe0f7' }}>
+      <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', minWidth: 0 }}>
+        <LocalShippingOutlinedIcon sx={{ color: 'info.main' }} />
+        <Box sx={{ minWidth: 0 }}>
+          <Typography sx={{ fontWeight: 600 }}>On its way with our own delivery team{note ? ` · ${note}` : ''}</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>{parcel.note || 'We are bringing it to you ourselves, so there is no tracking number.'}</Typography>
+        </Box>
+      </Stack>
+    </Box>
+  );
+}
+
+// A parcel sent with a courier the shop booked itself: its name and tracking number, and its own
+// tracking page when the shop gave one (our tracking cannot follow it)
+function OtherCourier({ parcel, note }) {
+  return (
+    <Box data-tracking={parcel.awb} data-tracking-courier={parcel.courier} sx={{ p: 2, borderRadius: 3, bgcolor: '#eff6ff', border: '1px solid #cfe0f7' }}>
+      <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', rowGap: 1 }}>
+        <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', minWidth: 0 }}>
+          <LocalShippingOutlinedIcon sx={{ color: 'info.main' }} />
+          <Box sx={{ minWidth: 0 }}>
+            <Typography sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{parcel.courier || 'Courier'} · {parcel.awb}</Typography>
+            <Typography variant="body2" color="text.secondary">{note || (parcel.tracking_url ? 'Tracking number for your parcel' : `Track it on ${parcel.courier || 'the courier'}'s website with this number`)}</Typography>
+          </Box>
+        </Stack>
+        {parcel.tracking_url && <Button component="a" href={parcel.tracking_url} target="_blank" rel="noreferrer" variant="outlined" size="small" data-courier-link>Track with {parcel.courier || 'the courier'}</Button>}
+      </Stack>
+    </Box>
+  );
+}
+
 // On an order: the courier, the tracking number and, on request, where the parcel is. `order` is
-// the order, or one parcel of it ({ awb, courier }); `note` says which parcel it is.
-// `load()` fetches the tracking; it is the customer's or the admin's call.
-export function Tracking({ order, load, note }) {
+// the order, or one parcel of it ({ method, awb, courier, tracking_url, note }); `note` says which
+// parcel it is. `load()` fetches the tracking; it is the customer's or the admin's call.
+export function Tracking({ order, ...rest }) {
+  if (order.method === 'direct') return <OwnDelivery parcel={order} note={rest.note} />;
+  if (order.method === 'other' && order.awb) return <OtherCourier parcel={order} note={rest.note} />;
+  return <CourierTracking order={order} {...rest} />;
+}
+
+// A parcel booked through Shiprocket: where it is, asked for on request
+function CourierTracking({ order, load, note }) {
   const [state, setState] = useState(null); // null, 'loading', { status, url, events } or { error }
 
   async function open() {

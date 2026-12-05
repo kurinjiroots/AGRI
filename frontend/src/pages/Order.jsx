@@ -101,6 +101,8 @@ export default function Order() {
         </Alert>
       )}
       {cancelled && <Alert severity="error"><AlertTitle>This order was cancelled.</AlertTitle></Alert>}
+      {/* Placed while payments were in test (a test customer trying the shop): no real money */}
+      {order.test && <Alert severity="info" data-test-order>A test order: {paid ? 'it was paid' : 'it is paid'} in the payment gateway&rsquo;s test mode, so no real money {paid ? 'was' : 'is'} taken.</Alert>}
 
       <Panel>
         <Stack direction="row" spacing={2} sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', rowGap: 1 }}>
@@ -120,7 +122,7 @@ export default function Order() {
 
         {/* One tracking number per parcel: an order sent from several places travels in several */}
         {(order.shipments?.length ? order.shipments : order.awb ? [{ awb: order.awb, courier: order.courier }] : []).map((shipment, index, all) => (
-          <Box key={shipment.awb} sx={{ mt: index ? 1.5 : 2.5 }}>
+          <Box key={shipment.awb || `parcel-${index}`} sx={{ mt: index ? 1.5 : 2.5 }}>
             <Tracking order={shipment} note={all.length > 1 ? `Parcel ${index + 1} of ${all.length}` : undefined} load={() => orderService.trackOrder(order.token, shipment.awb)} />
           </Box>
         ))}

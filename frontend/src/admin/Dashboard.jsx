@@ -189,17 +189,19 @@ export default function Dashboard() {
         </Stack>
       </Stack>
 
-      {/* Online orders switched off (Settings › Online orders): nothing can be ordered or paid for */}
-      {!data.ordersOpen && (
+      {/* Shoppers cannot order yet (Settings › Online orders): switched off, or payments still in test */}
+      {!data.ordersForEveryone && (
         <Alert severity="info" data-orders-closed sx={{ mb: 0 }}
           action={<Button component={RouterLink} to="/settings/orders" color="inherit" size="small" sx={{ whiteSpace: 'nowrap' }}>Online orders</Button>}>
-          <strong>Online ordering is off.</strong> Shoppers can browse and fill their carts in both shops, but cannot order or pay. Switch it on once the payment gateway takes real payments.
+          <strong>{data.ordersOpen ? 'Online orders are on, but payments are in test.' : 'Online ordering is off.'}</strong> Shoppers can browse and fill their carts in both shops, but cannot order or pay
+          {data.ordersOpen ? ' until payments are live.' : '.'}
+          {data.testCustomers > 0 && ` Your ${data.testCustomers === 1 ? 'test customer' : `${data.testCustomers} test customers`} can order${data.paymentTest ? ' with test payments' : ''}.`}
         </Alert>
       )}
-      {data.ordersOpen && data.paymentProvider === 'razorpay' && data.paymentTest && !data.paymentConfigError && (
-        <Alert severity="warning" data-payment-test sx={{ mb: 0 }}
+      {data.ordersForEveryone && data.paymentProvider !== 'mock' && data.shippingMode !== 'live' && (
+        <Alert severity="warning" data-shipping-test sx={{ mb: 0 }}
           action={<Button component={RouterLink} to="/settings/orders" color="inherit" size="small" sx={{ whiteSpace: 'nowrap' }}>Online orders</Button>}>
-          <strong>Orders are open, but payments are in test mode.</strong> Razorpay's test cards and UPI ids work and no real money moves. Add your live Razorpay keys, or switch online orders off.
+          <strong>Delivery is in test.</strong> Customers are ordering and paying, but a courier booked from an order&rsquo;s page is not really booked. Switch delivery to live.
         </Alert>
       )}
       {data.paymentProvider === 'mock' && (

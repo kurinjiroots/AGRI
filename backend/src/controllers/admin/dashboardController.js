@@ -6,6 +6,7 @@ const Seller = require('../../models/sellerModel');
 const Review = require('../../models/reviewModel');
 const Setting = require('../../models/settingModel');
 const payments = require('../../services/paymentService');
+const ordering = require('../../services/orderingService');
 
 const DAYS = 30;
 const dayKey = (date) => date.toISOString().slice(0, 10);
@@ -75,10 +76,15 @@ exports.show = async (req, res) => {
     lowStock: await Product.lowStock(store),
     recentOrders: await Order.recentPaid(store),
     paymentProvider: payments.PROVIDER,
-    paymentTest: payments.testMode(),
-    paymentConfigError: payments.configError(),
+    paymentTest: await payments.testMode(),
+    paymentConfigError: await payments.configError(),
     // Off: shoppers cannot order yet (Settings › Online orders)
     ordersOpen: await Setting.ordersOpen(),
+    // Whether everyone can order now (switched on and payments live), and how many test customers
+    // can order meanwhile (orderingService)
+    ordersForEveryone: await ordering.forEveryone(),
+    testCustomers: (await Setting.testCustomers()).length,
+    shippingMode: await Setting.shippingMode(),
   });
 };
 

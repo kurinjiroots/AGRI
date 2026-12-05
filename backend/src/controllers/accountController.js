@@ -4,14 +4,19 @@ const bcrypt = require('bcryptjs');
 const Address = require('../models/addressModel');
 const Customer = require('../models/customerModel');
 const Order = require('../models/orderModel');
+const Setting = require('../models/settingModel');
 const notify = require('../services/notifyService');
 const { text, EMAIL } = require('../utils/helpers');
 
 // A mobile number is optional; one that is given must look like one
 const badPhone = (phone) => !!phone && phone.replace(/\D/g, '').length < 10;
 
+// The customer as they see themselves. `tester`: one of the admin's test customers, who can
+// order even while online orders are closed to everyone else (orderingService).
+const publicCustomer = async (customer) => ({ ...Customer.toPublic(customer), tester: await Setting.isTestCustomer(customer.email) });
+
 exports.me = async (req, res) => {
-  res.json({ customer: req.customer ? Customer.toPublic(req.customer) : null });
+  res.json({ customer: req.customer ? await publicCustomer(req.customer) : null });
 };
 
 exports.register = async (req, res) => {
@@ -37,7 +42,7 @@ exports.register = async (req, res) => {
   const customer = await Customer.create({ name, email, passwordHash: await bcrypt.hash(password, 12), store: req.store, phone, offers });
   req.session.customerId = customer.id;
   notify.customerWelcome(customer);
-  res.status(201).json({ customer: Customer.toPublic(customer) });
+  res.status(201).json({ customer: await publicCustomer(customer) });
 };
 
 exports.login = async (req, res) => {
@@ -47,7 +52,7 @@ exports.login = async (req, res) => {
     return res.status(401).json({ error: 'Incorrect email or password' });
   }
   req.session.customerId = customer.id;
-  res.json({ customer: Customer.toPublic(customer) });
+  res.json({ customer: await publicCustomer(customer) });
 };
 
 exports.logout = async (req, res) => {
@@ -68,7 +73,7 @@ exports.updateProfile = async (req, res) => {
   if (values.phone && values.phone.replace(/\D/g, '').length < 7) errors.phone = 'Enter a valid phone number';
   if (Object.keys(errors).length) return res.status(422).json({ error: 'Please check the form', errors });
 
-  res.json({ customer: Customer.toPublic(await Customer.updateProfile(req.customer.id, values)) });
+  res.json({ customer: await publicCustomer(await Customer.updateProfile(req.customer.id, values)) });
 };
 
 // ---- Address book ----

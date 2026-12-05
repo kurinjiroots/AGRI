@@ -29,7 +29,8 @@ import { brand } from '../brand.js';
 export const PENDING_ORDER_KEY = 'pendingOrder';
 
 // Paying needs a signed-in customer; everyone else is sent to sign in first.
-// While online orders are switched off there is nothing to sign in for: the page just says so.
+// While online orders are closed the page just says so, with a way to sign in: the admin's test
+// customers can order all the same once they have.
 export default function Checkout() {
   const { customer, checked } = useSelector((state) => state.account);
   const ordersOpen = useOrdersOpen();
@@ -38,7 +39,10 @@ export default function Checkout() {
       <Box sx={{ maxWidth: 560, mx: 'auto' }}>
         <PageHeader title="Checkout" />
         <OrdersClosed />
-        <Button component={RouterLink} to="/cart" variant="contained" sx={{ mt: 2.5 }}>Back to your cart</Button>
+        <Stack direction="row" spacing={1.5} sx={{ mt: 2.5 }}>
+          <Button component={RouterLink} to="/cart" variant="contained">Back to your cart</Button>
+          {checked && !customer && <Button component={RouterLink} to={signInPath('/checkout')} data-closed-sign-in>Sign in</Button>}
+        </Stack>
       </Box>
     );
   }
@@ -196,7 +200,7 @@ function CheckoutForm({ account }) {
               : paymentProvider === 'mock'
                 ? 'Test mode: no real payment will be taken.'
                 : paymentProvider === 'razorpay'
-                  ? `You will be taken to Razorpay to pay by card, UPI, net banking or wallet.${paymentTest ? ' Test mode: no real payment will be taken.' : ''}`
+                  ? `You will be taken to Razorpay to pay by card, UPI, net banking or wallet.${paymentTest ? ' Test mode: no real payment will be taken. Pay by UPI with the ID success@razorpay.' : ''}`
                   : 'You will be taken to our secure payment page to enter your card details.'}
           </Typography>
         </Panel>

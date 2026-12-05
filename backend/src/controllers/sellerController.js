@@ -119,7 +119,7 @@ exports.removePickup = async (req, res) => {
 // GET /api/seller/shipping/pickups: the pickup addresses saved in Shiprocket, to fill one of the
 // shop's points in from (house account only: sellers' parcels are not booked through Shiprocket)
 exports.shiprocketPickups = async (req, res) => {
-  const missing = shiprocket.TEST ? null : shiprocket.configError();
+  const missing = await shiprocket.configError();
   if (missing) return res.status(422).json({ error: missing });
   try {
     res.json(await shiprocket.pickupLocations());

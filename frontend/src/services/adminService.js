@@ -45,6 +45,8 @@ export const createShipment = (id, key) => post(`/admin/orders/${id}/shipment`, 
 // courierId: a courier from the order's rates (it is entered in Shiprocket first if need be);
 // without it Shiprocket chooses
 export const assignAwb = (id, key, courierId) => post(`/admin/orders/${id}/shipment/awb`, { key, ...(courierId ? { courier_id: courierId } : {}) });
+// Sent without Shiprocket: { key, method: 'direct', note } or { key, method: 'other', courier, awb, tracking_url }
+export const sendManually = (id, body) => post(`/admin/orders/${id}/shipment/manual`, body);
 export const trackShipment = (id, awb) => get(`/admin/orders/${id}/shipment/track${queryOf({ awb })}`);
 // What each courier would charge to send the order: one rate card per parcel (place it is sent from)
 export const orderRates = (id) => get(`/admin/orders/${id}/rates`);

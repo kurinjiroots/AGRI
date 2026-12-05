@@ -6,6 +6,8 @@ import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import MenuItem from '@mui/material/MenuItem';
+import Radio from '@mui/material/Radio';
+import RadioGroup from '@mui/material/RadioGroup';
 import IconButton from '@mui/material/IconButton';
 import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
@@ -37,22 +39,110 @@ const SCOPE = {
   delivery: <>The delivery fee, free delivery limit and pickup points are for the <b>{SHOP}</b> shop only. The way delivery is charged and the usual parcel weight are shared by both shops.</>,
   tax: <>Tax settings are shared by both shops.</>,
   search: <>Everything here is for the <b>{SHOP}</b> shop only: to Google each shop is a site of its own.</>,
-  orders: <>Shared by both shops: they take payments through the same gateway.</>,
+  orders: <>Shared by both shops: they take payments through the same gateway and send parcels through the same Shiprocket account.</>,
 };
 
-// How the payment gateway is set up (from the server's .env), beside the online orders switch.
-// Test keys take no real money, so orders must not be opened with them.
-function GatewayStatus({ payment, open }) {
-  if (!payment) return null;
-  const { provider, test, configError } = payment;
-  const [severity, state, text] = configError
-    ? ['error', 'error', <>The payment gateway is not set up: {configError}. No order can be paid for until it is.</>]
-    : provider === 'mock'
-      ? ['error', 'mock', <>Payments are only pretend (PAYMENT_PROVIDER=mock on the server): no money is taken. Do not take orders like this.</>]
-      : test
-        ? [open ? 'error' : 'warning', 'test', <>{provider === 'razorpay' ? 'Razorpay' : 'The payment gateway'} is using <b>test keys</b>: orders can be “paid” with test cards and no real money is taken. {provider === 'razorpay' && <>Add the live keys as the GitHub secrets <b>RAZORPAY_KEY_ID</b> (rzp_live_…) and <b>RAZORPAY_KEY_SECRET</b>, push, and once this says live keys, switch orders on.</>}</>]
-        : ['success', 'live', <>{provider === 'razorpay' ? 'Razorpay' : 'The payment gateway'} is set up with <b>live keys</b>: real payments are taken.</>];
-  return <Alert severity={severity} data-gateway={state} sx={{ mt: 2 }}>{text}</Alert>;
+// The test customers' emails as typed: one per line (commas and spaces work too)
+const emailsIn = (value) => [...new Set(String(value || '').toLowerCase().split(/[\s,;]+/).filter(Boolean))];
+
+// Who can order with the form as it is (the server's rule: orderingService.js). Everyone, once
+// online orders are on and payments are live; the test customers always.
+function whoCanOrder(form) {
+  const pay = form.payment || {};
+  const mock = pay.provider === 'mock';
+  const payLive = !mock && (pay.modes ? form.payment_mode === 'live' : true);
+  return { mock, payLive, everyone: form.orders_open && (payLive || mock), testers: emailsIn(form.test_customers).length };
+}
+
+// What the settings below add up to, at the top of the page
+function OrderingSummary({ form }) {
+  const { mock, payLive, everyone, testers } = whoCanOrder(form);
+  const testerText = testers
+    ? <> Your {testers === 1 ? 'test customer' : `${testers} test customers`} can order, signed in with that email, {payLive ? <b>and pay real money</b> : 'with test payments'}.</>
+    : <> Add your own email under <b>Test customers</b> to try the checkout yourself.</>;
+  if (everyone && mock) return <Alert severity="warning" data-who-can-order="everyone-mock" sx={{ mb: 3 }}><b>Everyone can order, but payments are only pretend</b> on this server (PAYMENT_PROVIDER=mock): no money is taken.</Alert>;
+  if (everyone) {
+    return (
+      <Alert severity={form.shipping_mode === 'live' ? 'success' : 'warning'} data-who-can-order="everyone" sx={{ mb: 3 }}>
+        <b>Everyone can order in both shops and pays real money.</b>
+        {form.shipping_mode !== 'live' && <> Delivery is still in test, so a courier you book for an order is not really booked: switch delivery to live below.</>}
+      </Alert>
+    );
+  }
+  return (
+    <Alert severity="info" data-who-can-order={testers ? 'testers' : 'nobody'} sx={{ mb: 3 }}>
+      <b>Shoppers cannot order yet:</b> they are told online ordering opens soon.
+      {form.orders_open && !payLive && <> Online orders are on, but payments are in test, so only test customers can order until payments are live.</>}
+      {testerText}
+    </Alert>
+  );
+}
+
+// One of the two choices, test or live, with what it means and whether it can be chosen
+function ModeOption({ value, title, text, status, disabled }) {
+  return (
+    <FormControlLabel value={value} disabled={disabled} data-mode-option={value} sx={{ alignItems: 'flex-start', mr: 0, mb: 1.5, ml: -1 }}
+      control={<Radio sx={{ mt: -0.75 }} />}
+      label={(
+        <Box>
+          <Typography sx={{ fontWeight: 600 }}>{title}</Typography>
+          <Typography variant="body2" color="text.secondary">{text}</Typography>
+          {status}
+        </Box>
+      )} />
+  );
+}
+
+// A line under a choice saying whether what it needs is on the server
+const NeedLine = ({ ok, children }) => (
+  <Typography variant="body2" sx={{ mt: 0.5, fontWeight: 600, color: ok ? 'success.dark' : 'warning.dark' }}>{ok ? '✓ ' : '✗ '}{children}</Typography>
+);
+
+// Test or live payments. Razorpay has both kinds of keys on the server and the admin picks one;
+// the pretend provider and gateways with one key have nothing to choose.
+function PaymentMode({ form, update, error }) {
+  const pay = form.payment || {};
+  if (pay.provider === 'mock') return <Alert severity="warning" data-gateway="mock">Payments on this server are only pretend (PAYMENT_PROVIDER=mock): no money is taken. A real server uses PAYMENT_PROVIDER=razorpay.</Alert>;
+  if (!pay.modes) {
+    return pay.configError
+      ? <Alert severity="error" data-gateway="error">The payment gateway is not set up: {pay.configError}.</Alert>
+      : <Alert severity="success" data-gateway="live">The payment gateway ({pay.provider}) is set up.</Alert>;
+  }
+  const keys = (mode) => pay[`${mode}Keys`] || {};
+  const keyLine = (mode) => (keys(mode).error
+    ? <NeedLine>Not ready: {keys(mode).error}</NeedLine>
+    : <NeedLine ok>Keys in use: {keys(mode).key}</NeedLine>);
+  return (
+    <>
+      <RadioGroup name="payment_mode" value={form.payment_mode} onChange={update} data-payment-mode={form.payment_mode}>
+        <ModeOption value="test" title="Test" status={keyLine('test')}
+          text={<>Razorpay&rsquo;s test keys: no real money moves. On Razorpay&rsquo;s page, pay by UPI with the ID <b>success@razorpay</b>. Only test customers can order.</>} />
+        <ModeOption value="live" title="Live" status={keyLine('live')} disabled={!!keys('live').error && form.payment_mode !== 'live'}
+          text="Razorpay's live keys: customers pay real money into your account. Needs your Razorpay account activated." />
+      </RadioGroup>
+      {error && <Alert severity="error" sx={{ mt: 1 }}>{error}</Alert>}
+    </>
+  );
+}
+
+// Test or live delivery with Shiprocket
+function ShippingMode({ form, update, error }) {
+  const login = !!(form.shipping && form.shipping.login);
+  const loginLine = login
+    ? <NeedLine ok>The Shiprocket API login is set (try it with Test connection under Shipping)</NeedLine>
+    : <NeedLine>No Shiprocket API login yet: SHIPROCKET_EMAIL and SHIPROCKET_PASSWORD</NeedLine>;
+  return (
+    <>
+      <RadioGroup name="shipping_mode" value={form.shipping_mode} onChange={update} data-shipping-mode={form.shipping_mode}>
+        <ModeOption value="test" title="Test" status={login ? loginLine : null}
+          text={login ? 'Delivery charges and PIN code checks are the real ones from Shiprocket, but booking a courier only pretends: nothing is booked or charged, and tracking numbers start with TEST.'
+            : 'Delivery charges, couriers and tracking are made up, and nothing is booked or charged. Tracking numbers start with TEST.'} />
+        <ModeOption value="live" title="Live" status={login ? null : loginLine} disabled={!login && form.shipping_mode !== 'live'}
+          text="Booking a courier from an order's page books it with Shiprocket, and Shiprocket charges your wallet for it." />
+      </RadioGroup>
+      {error && <Alert severity="error" sx={{ mt: 1 }}>{error}</Alert>}
+    </>
+  );
 }
 
 // Characters typed, as Google counts them (Tamil letters too)
@@ -163,6 +253,9 @@ function StoreSettings({ section }) {
     ...settings,
     tax_enabled: !!settings.tax_enabled,
     orders_open: !!settings.orders_open,
+    payment_mode: settings.payment_mode || 'test',
+    shipping_mode: settings.shipping_mode || 'test',
+    test_customers: settings.test_customers || '',
     tax_inclusive: settings.tax_inclusive === false ? '0' : '1',
     commission_rate: String(settings.commission_rate ?? 0),
     delivery_mode: settings.delivery_mode || 'flat',
@@ -202,7 +295,7 @@ function StoreSettingsForm({ initial, section }) {
       // The store reads these too (prices, tax lines), so it picks up the change at once
       dispatch(fetchStore());
       setMessage({ type: 'success', text: section === 'search' && form.google_verification.trim() ? 'Saved. The home page now carries Google’s code: press Verify in Search Console.'
-        : section === 'orders' ? (form.orders_open ? 'Saved. Shoppers can now order and pay in both shops.' : 'Saved. Online ordering is closed in both shops.') : 'Settings saved.' });
+        : section === 'orders' ? (whoCanOrder(form).everyone ? 'Saved. Everyone can now order and pay in both shops.' : 'Saved. Online ordering is closed to shoppers in both shops.') : 'Settings saved.' });
     } catch (err) {
       setErrors(err.data?.errors || {});
       setMessage({ type: 'error', text: err.message });
@@ -283,6 +376,7 @@ function StoreSettingsForm({ initial, section }) {
           <Typography variant="h2" sx={{ mt: 4, mb: 0.5 }}>Shiprocket</Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
             Used to book shipments from an order's page{live ? ' and for the live delivery charge' : ''}. The API login goes in <b>backend/.env</b> as SHIPROCKET_EMAIL and SHIPROCKET_PASSWORD (create an API user in Shiprocket under Settings → API). Restart the server after changing it.
+            Whether couriers are really booked (test or live) is chosen under <Link component={RouterLink} to="/settings/orders">Online orders</Link>.
           </Typography>
           <ShiprocketStatus />
           <Box sx={{ ...formGrid, mt: 2.5 }}>
@@ -295,15 +389,33 @@ function StoreSettingsForm({ initial, section }) {
       )}
       {section === 'orders' && (
         <>
+          <OrderingSummary form={form} />
           <Typography variant="h2" sx={{ mb: 0.5 }}>Take orders on the website</Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
             While this is off, both shops stay open to browse and shoppers can fill their carts, but there is no checkout, no “Buy now” and
-            no paying for an order: they are told online ordering opens soon. There is no cash on delivery. Switch it on once the payment gateway takes real payments.
+            no paying for an order: they are told online ordering opens soon. There is no cash on delivery. Shoppers can order once this is on <b>and</b> payments are live.
           </Typography>
           <FormControlLabel data-orders-switch={form.orders_open ? 'on' : 'off'}
             label={<Typography sx={{ fontWeight: 600 }}>{form.orders_open ? 'Taking orders' : 'Not taking orders'}</Typography>}
             control={<Switch name="orders_open" checked={form.orders_open} onChange={update} />} />
-          <GatewayStatus payment={form.payment} open={form.orders_open} />
+
+          <Typography variant="h2" sx={{ mt: 4, mb: 0.5 }}>Payments: test or live</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+            Both kinds of Razorpay keys are kept on the server (GitHub secrets RAZORPAY_TEST_KEY_ID and RAZORPAY_TEST_KEY_SECRET, RAZORPAY_LIVE_KEY_ID and RAZORPAY_LIVE_KEY_SECRET). This chooses which are used.
+          </Typography>
+          <PaymentMode form={form} update={update} error={errors.payment_mode} />
+
+          <Typography variant="h2" sx={{ mt: 3, mb: 0.5 }}>Delivery: test or live</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>Whether booking a courier with Shiprocket is real.</Typography>
+          <ShippingMode form={form} update={update} error={errors.shipping_mode} />
+
+          <Typography variant="h2" sx={{ mt: 3, mb: 0.5 }}>Test customers</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+            These customers can always order, in either shop, even while online orders are off or payments are in test: use them to try the checkout on the real site.
+            Register in the shop with the email first (each shop has its own accounts), and sign in with it. Their orders are marked <b>Test</b> while payments are in test.
+          </Typography>
+          <TextField name="test_customers" label="Emails, one per line" multiline minRows={2} fullWidth value={form.test_customers} onChange={update}
+            error={!!errors.test_customers} helperText={errors.test_customers || 'Up to 20'} inputProps={{ 'data-test-customers': true }} />
         </>
       )}
       {section === 'search' && (
@@ -456,7 +568,7 @@ const TITLES = {
   tax: ['Taxes', 'Whether tax is charged, at what rate, and how it is shown'],
   delivery: ['Shipping', 'What customers pay for delivery, and booking parcels with Shiprocket'],
   search: ['Google search', 'How the shop shows in Google, and telling Google about it'],
-  orders: ['Online orders', 'Whether shoppers can order and pay on the website'],
+  orders: ['Online orders', 'Who can order, and test or live payments and delivery'],
 };
 
 // One page per section of the settings (see the Settings group in the side menu)

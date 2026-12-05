@@ -243,8 +243,10 @@ SESSION_SECRET=           # a long random string: openssl rand -hex 32
 ADMIN_EMAIL=you@example.com
 ADMIN_PASSWORD=           # used only if that admin does not exist yet
 PAYMENT_PROVIDER=razorpay
-RAZORPAY_KEY_ID=
-RAZORPAY_KEY_SECRET=
+RAZORPAY_TEST_KEY_ID=
+RAZORPAY_TEST_KEY_SECRET=
+RAZORPAY_LIVE_KEY_ID=
+RAZORPAY_LIVE_KEY_SECRET=
 SHIPROCKET_EMAIL=
 SHIPROCKET_PASSWORD=
 ```
@@ -421,20 +423,44 @@ Nothing from the mailbox is stored on the server: each page asks the mail server
 5. **Settings › Notifications › WhatsApp › Send test** sends Meta's own `hello_world` message.
 
 **Shiprocket** can be set the same way: the secrets `SHIPROCKET_EMAIL` and
-`SHIPROCKET_PASSWORD` (the API user), and `SHIPROCKET_MODE` set to `live` to end test mode.
+`SHIPROCKET_PASSWORD` (the API user). Whether couriers are really booked is chosen in the admin
+panel (below); `SHIPROCKET_MODE` is no longer used.
 
-**Razorpay** too: the secrets `RAZORPAY_KEY_ID` (the live key starts `rzp_live_`) and
-`RAZORPAY_KEY_SECRET`, from the Razorpay dashboard (**Account & Settings › API keys**, in live
-mode). The server's `PAYMENT_PROVIDER` stays `razorpay`.
+**Razorpay** too, with both kinds of keys from the Razorpay dashboard (**Account & Settings ›
+API keys**): the secrets `RAZORPAY_TEST_KEY_ID` (starts `rzp_test_`) and
+`RAZORPAY_TEST_KEY_SECRET`, made with the dashboard in Test Mode, and `RAZORPAY_LIVE_KEY_ID`
+(starts `rzp_live_`) and `RAZORPAY_LIVE_KEY_SECRET`, made with Test Mode off once the account is
+activated. The Key Secret is shown only once, when the keys are made. One pair under the older
+names `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` still works, as test or live keys by what its
+key id starts with. The server's `PAYMENT_PROVIDER` stays `razorpay`.
 
-### Online orders on and off
+### Online orders, test and live
 
-Online orders start **off**: shoppers can browse both shops and fill their carts, but there is no
-checkout, no "Buy now" and no paying for an order (the server refuses them too); the shops say
-online ordering opens soon. There is no cash on delivery. Once the live Razorpay keys are in,
-open the admin panel's **Settings › Online orders**: it says whether the gateway has live keys.
-Switch **Take orders on the website** on and save. It is one switch for both shops, and can be
-switched off again at any time.
+Everything is in the admin panel's **Settings › Online orders**, one page for both shops:
+
+- **Take orders on the website** starts **off**: shoppers can browse both shops and fill their
+  carts, but there is no checkout, no "Buy now" and no paying for an order (the server refuses
+  them too); the shops say online ordering opens soon. There is no cash on delivery.
+- **Payments: test or live** picks which Razorpay keys are used. In test no real money moves
+  (on Razorpay's page, pay by UPI with the ID `success@razorpay`). Live can be chosen once the
+  live keys are on the server. Each order remembers which keys it was paid with, and is marked
+  **Test** in the orders list when they were the test keys.
+- **Delivery: test or live** says whether booking a courier is real. In test nothing is booked
+  or charged and tracking numbers start with `TEST`; rates and PIN code checks are still the real
+  ones when the Shiprocket login is set. Live can be chosen once the login is on the server.
+- **Test customers**: emails of customers who can always order, even while orders are off or
+  payments are in test. Register in the shop with that email and sign in to try the checkout.
+
+Shoppers can order only when online orders are **on and payments are live**: with test payments,
+anyone who knows Razorpay's published test cards could "pay" for real goods, so until then only
+the test customers can. The way to open the shops:
+
+1. Add the test keys and the Shiprocket login as secrets, and run the deploy.
+2. Add your own email as a test customer, and place an order in each shop with test payments
+   and test delivery. Book its courier from the order's page.
+3. Add the live keys, run the deploy, switch payments to live and place one small real order
+   as a test customer. Switch delivery to live and book its courier.
+4. Switch **Take orders on the website** on. It can be switched off again at any time.
 
 ### A forgotten admin password
 

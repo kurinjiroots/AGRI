@@ -108,7 +108,8 @@ async function checkPayment(order) {
 async function startPayment(order, baseUrl) {
   const payment = await payments.create(order, await Order.items(order.id), baseUrl);
   if (!payment.url) throw new Error('Payment provider did not return a payment page');
-  await Order.setPaymentRef(order.id, payment.ref, payments.PROVIDER);
+  // The order remembers test or live, so the payment is checked with the same keys later
+  await Order.setPaymentRef(order.id, payment.ref, payments.PROVIDER, payment.mode);
   return payment.url;
 }
 

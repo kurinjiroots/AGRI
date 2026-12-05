@@ -5,11 +5,16 @@ const Banner = require('../models/bannerModel');
 const Product = require('../models/productModel');
 const payments = require('../services/paymentService');
 const orderService = require('../services/orderService');
+const ordering = require('../services/orderingService');
 const shipping = require('../services/shippingService');
 const { text } = require('../utils/helpers');
 
 exports.store = async (req, res) => {
-  res.json({ store: req.store, settings: await Setting.all(req.store), categories: await Category.allPublic(req.store), brands: await Product.brands(req.store), banners: await Banner.listActive(req.store), paymentProvider: payments.PROVIDER, paymentTest: payments.testMode() });
+  const settings = await Setting.all(req.store);
+  // Whether shoppers can order: online orders on and payments live (orderingService). A test
+  // customer is told separately that they can (the account's `tester`).
+  settings.orders_open = await ordering.forEveryone();
+  res.json({ store: req.store, settings, categories: await Category.allPublic(req.store), brands: await Product.brands(req.store), banners: await Banner.listActive(req.store), paymentProvider: payments.PROVIDER, paymentTest: await payments.testMode() });
 };
 
 // ?ids=3,7,12 -> [3, 7, 12]; undefined when the parameter is not sent

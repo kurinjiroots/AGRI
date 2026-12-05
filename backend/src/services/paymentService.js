@@ -1,15 +1,46 @@
 // Card payment providers. Each one exposes:
-//   create(order, items, baseUrl) -> { ref, url }   start a hosted payment page
-//   check(order)                  -> { paid, note } ask the provider whether the order is paid;
-//                                                    `note` says why not, for the admin
+//   create(order, items, baseUrl, mode) -> { ref, url }   start a hosted payment page
+//   check(order, mode)                  -> { paid, note } ask the provider whether the order is
+//                                                          paid; `note` says why not, for the admin
+// `mode` is 'test' or 'live': which of the gateway's keys to use (Razorpay's; the others have one).
 // Payment status is always confirmed by asking the provider directly, never from data the
 // browser or a webhook sends us.
+const Setting = require('../models/settingModel');
 
 const PROVIDER = (process.env.PAYMENT_PROVIDER || 'mock').trim().toLowerCase();
 
-// Razorpay's key pair. The names with RAZOR_PAY_ are accepted too, as some .env files use them.
-const razorpayKeyId = () => (process.env.RAZORPAY_KEY_ID || process.env.RAZOR_PAY_KEY_ID || process.env.RAZOR_PAY_KEY || '').trim();
-const razorpayKeySecret = () => (process.env.RAZORPAY_KEY_SECRET || process.env.RAZOR_PAY_KEY_SECRET || process.env.RAZOR_PAY_SECRET || '').trim();
+// Razorpay's two key pairs, from the Razorpay dashboard (Account & Settings › API keys):
+//   RAZORPAY_TEST_KEY_ID, RAZORPAY_TEST_KEY_SECRET   test keys (rzp_test_…): no real money moves
+//   RAZORPAY_LIVE_KEY_ID, RAZORPAY_LIVE_KEY_SECRET   live keys (rzp_live_…): real payments
+// The admin chooses which are used (Settings › Online orders). A pair under the older names
+// RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET (or RAZOR_PAY_…) counts as test or live keys by what its
+// key id starts with, unless that mode has its own pair.
+const env = (...names) => names.map((name) => String(process.env[name] || '').trim()).find(Boolean) || '';
+const olderPair = () => ({
+  id: env('RAZORPAY_KEY_ID', 'RAZOR_PAY_KEY_ID', 'RAZOR_PAY_KEY'),
+  secret: env('RAZORPAY_KEY_SECRET', 'RAZOR_PAY_KEY_SECRET', 'RAZOR_PAY_SECRET'),
+  names: ['RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET'],
+});
+const modeOfKey = (id) => (id.startsWith('rzp_live_') ? 'live' : 'test');
+const MODES = ['test', 'live'];
+function razorpayKeys(mode) {
+  const names = [`RAZORPAY_${mode.toUpperCase()}_KEY_ID`, `RAZORPAY_${mode.toUpperCase()}_KEY_SECRET`];
+  const own = { id: env(names[0]), secret: env(names[1]), names };
+  if (own.id || own.secret) return own;
+  const older = olderPair();
+  return older.id && modeOfKey(older.id) === mode ? older : own;
+}
+// What is wrong with a mode's keys, or null when they are there and of the right kind
+function razorpayKeyError(mode) {
+  const { id, secret, names } = razorpayKeys(mode);
+  const kind = mode === 'live' ? 'live keys (rzp_live_…)' : 'test keys (rzp_test_…)';
+  if (!id) return `the ${kind} are not set: ${names[0]} and ${names[1]}`;
+  if (!id.startsWith(`rzp_${mode}_`)) return `${names[0]} is not one of Razorpay's ${kind}`;
+  if (!secret) return `${names[1]} (the Key Secret that goes with ${names[0]}) is not set`;
+  return null;
+}
+// The key id with the middle hidden, so the admin can tell which keys are in use
+const maskKey = (id) => (id ? `${id.slice(0, id.indexOf('_', 4) + 1)}…${id.slice(-4)}` : '');
 
 async function api(url, options) {
   const res = await fetch(url, options);
@@ -89,24 +120,20 @@ const providers = {
   },
 
   // Razorpay, through a Payment Link: the customer pays on Razorpay's own page (cards, UPI,
-  // net banking, wallets) and is sent back to the order. Keys from the Razorpay dashboard under
-  // Account & Settings → API Keys. With test keys (rzp_test_…) no real money moves.
+  // net banking, wallets) and is sent back to the order. With the test keys no real money moves.
   razorpay: {
     base: (process.env.RAZORPAY_API_URL || 'https://api.razorpay.com/v1').replace(/\/+$/, ''),
-    configError: () => {
-      if (!razorpayKeyId()) return 'RAZORPAY_KEY_ID is not set in .env';
-      if (!razorpayKeySecret()) return 'RAZORPAY_KEY_SECRET (the Key Secret that goes with your Razorpay Key Id) is not set in .env';
-      return null;
+    modes: true,
+    configError: (mode) => razorpayKeyError(mode),
+    headers: (mode) => {
+      const { id, secret } = razorpayKeys(mode);
+      return { Authorization: 'Basic ' + Buffer.from(`${id}:${secret}`).toString('base64') };
     },
-    testMode: () => razorpayKeyId().startsWith('rzp_test_'),
-    headers: () => ({
-      Authorization: 'Basic ' + Buffer.from(`${razorpayKeyId()}:${razorpayKeySecret()}`).toString('base64'),
-    }),
-    async create(order, items, baseUrl) {
+    async create(order, items, baseUrl, mode) {
       const phone = String(order.phone || '').replace(/\D/g, '').slice(-10);
       const link = await api(`${this.base}/payment_links`, {
         method: 'POST',
-        headers: { ...this.headers(), 'Content-Type': 'application/json' },
+        headers: { ...this.headers(mode), 'Content-Type': 'application/json' },
         body: JSON.stringify({
           amount: order.total,
           currency: order.currency,
@@ -124,9 +151,9 @@ const providers = {
       });
       return { ref: link.id, url: link.short_url };
     },
-    async check(order) {
+    async check(order, mode) {
       if (!order.payment_ref) return NOT_STARTED;
-      const link = await api(`${this.base}/payment_links/${encodeURIComponent(order.payment_ref)}`, { headers: this.headers() });
+      const link = await api(`${this.base}/payment_links/${encodeURIComponent(order.payment_ref)}`, { headers: this.headers(mode) });
       // Paid in full, for this order's amount and currency
       if (link.status === 'paid' && link.amount === order.total && link.amount_paid >= order.total
         && String(link.currency).toUpperCase() === String(order.currency).toUpperCase()) return { paid: true, note: '' };
@@ -193,13 +220,49 @@ function tokenFromWebhook(body) {
   return candidates.find((c) => typeof c === 'string' && c.length > 0) || null;
 }
 
+// Test or live payments now: the admin's choice for Razorpay (Settings › Online orders). The
+// mock provider only pretends, so it is always test; Stripe and Moyasar have one key each,
+// taken as live.
+async function mode() {
+  if (PROVIDER === 'mock') return 'test';
+  return provider.modes ? Setting.paymentMode() : 'live';
+}
+
+// The mode an order's payment was started in, so it is checked with the same keys even after
+// the admin switches. Orders from before the switch existed were paid with the older key pair.
+function modeOf(order) {
+  if (order.payment_mode === 'test' || order.payment_mode === 'live') return order.payment_mode;
+  const older = olderPair();
+  return older.id ? modeOfKey(older.id) : 'test';
+}
+
+// How the gateway is set up, for the admin: the mode in use and, for a gateway with both kinds of
+// keys, whether each pair is there ({ key: masked key id, error }).
+async function status() {
+  const now = await mode();
+  const out = { provider: PROVIDER, mode: now, test: now === 'test', modes: !!provider.modes, configError: provider.configError(now) };
+  if (provider.modes) {
+    for (const each of MODES) out[`${each}Keys`] = { key: maskKey(razorpayKeys(each).id), error: provider.configError(each) };
+  }
+  return out;
+}
+
 module.exports = {
   PROVIDER,
-  configError: () => provider.configError(),
-  // True while no real money can move: the mock provider, or a gateway's test keys
-  testMode: () => PROVIDER === 'mock' || (typeof provider.testMode === 'function' && provider.testMode()),
-  create: (order, items, baseUrl) => provider.create(order, items, baseUrl),
-  check: (order) => provider.check(order),
-  verify: async (order) => (await provider.check(order)).paid,
+  MODES,
+  mode,
+  modeOf,
+  status,
+  // What stops payments from working in `which` mode (the one in use when left out), or null
+  configError: async (which) => provider.configError(which || (await mode())),
+  // True while no real money can move: the mock provider, or test payments
+  testMode: async () => (await mode()) === 'test',
+  // Starts a payment in the mode in use; answers { ref, url, mode }
+  create: async (order, items, baseUrl) => {
+    const now = await mode();
+    return { ...(await provider.create(order, items, baseUrl, now)), mode: now };
+  },
+  check: (order) => provider.check(order, modeOf(order)),
+  verify: async (order) => (await provider.check(order, modeOf(order))).paid,
   tokenFromWebhook,
 };

@@ -4,10 +4,11 @@ import AlertTitle from '@mui/material/AlertTitle';
 import ScheduleOutlinedIcon from '@mui/icons-material/ScheduleOutlined';
 import { brand } from '../brand.js';
 
-// Can shoppers order now? The admin keeps online orders switched off (Settings › Online orders)
-// until the payment gateway takes real payments. Meanwhile shoppers can browse and fill their
-// carts, but there is no checkout, no "Buy now" and no paying. The server refuses orders too.
-export const useOrdersOpen = () => useSelector((state) => state.store.settings.orders_open === true);
+// Can this shopper order now? Everyone can once the admin has switched online orders on and
+// payments are live (Settings › Online orders); the admin's test customers can before that, once
+// signed in. Meanwhile shoppers can browse and fill their carts, but there is no checkout, no
+// "Buy now" and no paying. The server refuses orders too.
+export const useOrdersOpen = () => useSelector((state) => state.store.settings.orders_open === true || state.account.customer?.tester === true);
 
 // Shown where the checkout button would be
 export default function OrdersClosed({ children, sx }) {

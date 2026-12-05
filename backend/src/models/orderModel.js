@@ -40,7 +40,7 @@ const parcelsFor = (delivery) => ((delivery && delivery.parcels) || []).map((p) 
 // its own copy so later edits to the address book do not change past orders.
 // `cart` is a priced cart from orderService.priceCart. `store` is the shop it was placed in.
 // `whatsappUpdates`: the customer is happy to get this order's updates on WhatsApp (checkout).
-async function create({ store = 'agro', customer, delivery, billing, notes, cart, currency, provider, whatsappUpdates = true }) {
+async function create({ store = 'agro', customer, delivery, billing, notes, cart, currency, provider, paymentMode = null, whatsappUpdates = true }) {
   const id = await nextId('orders');
   const lines = [];
   const points = new Map();
@@ -73,7 +73,7 @@ async function create({ store = 'agro', customer, delivery, billing, notes, cart
     // How delivery was worked out (live rates): one parcel per place it is sent from, each with
     // its route, weight, courier and charge; `shipping_cost` is what they cost before free delivery
     parcels: parcelsFor(cart.delivery), shipping_cost: (cart.delivery && cart.delivery.cost) ?? cart.shipping ?? 0,
-    status: 'awaiting_payment', payment_status: 'unpaid', payment_provider: provider, payment_ref: null,
+    status: 'awaiting_payment', payment_status: 'unpaid', payment_provider: provider, payment_mode: paymentMode, payment_ref: null,
     shiprocket_order_id: '', shiprocket_shipment_id: '', awb: '',
     created_at: now(), paid_at: null, shipped_at: null,
     items: lines,
@@ -184,6 +184,13 @@ async function setShipments(id, shipments) {
   } });
 }
 
+// What tracking says for a parcel sent with a courier the shop booked itself (Shiprocket cannot
+// track it): the courier's own tracking page, when the shop gave one. Null for any other parcel.
+function manualShipment(order, awb) {
+  const shipment = (order.shipments || []).find((s) => s.awb === awb && s.method === 'other');
+  return shipment ? { status: `Sent with ${shipment.courier}`, url: shipment.tracking_url || '', events: [], manual: true } : null;
+}
+
 // Every tracking number of the order: one per shipment booked (the single one, for an order from
 // before shipments were kept per pickup point)
 const awbsOf = (order) => {
@@ -191,7 +198,8 @@ const awbsOf = (order) => {
   return list.length ? list : order.awb ? [order.awb] : [];
 };
 
-const setPaymentRef = (id, ref, provider) => O().updateOne({ id }, { $set: { payment_ref: ref, payment_provider: provider } });
+// `mode`: 'test' (no real money) or 'live', the gateway keys the payment was started with
+const setPaymentRef = (id, ref, provider, mode) => O().updateOne({ id }, { $set: { payment_ref: ref, payment_provider: provider, payment_mode: mode } });
 
 // Test payments only: records that the mock payment page was completed
 const setMockPaid = (id) => O().updateOne({ id, payment_status: 'unpaid' }, { $set: { payment_ref: 'mock-paid' } });
@@ -375,6 +383,6 @@ async function topCustomers(limit, days, store) {
 const countToFulfil = (store) => O().countDocuments({ status: 'processing', ...inStore(store) });
 
 module.exports = {
-  findById, findByToken, items, invoiceFor, setSellerItemsStatus, listForSeller, setShipment, setShipments, awbsOf, create, markPaid, setStatus, setPaymentRef, setMockPaid, listByCustomer,
+  findById, findByToken, items, invoiceFor, setSellerItemsStatus, listForSeller, setShipment, setShipments, awbsOf, manualShipment, create, markPaid, setStatus, setPaymentRef, setMockPaid, listByCustomer,
   list, search, filterCounts, listAllByCustomer, recentPaid, paidTotals, countToFulfil, todayTotals, moneySplit, salesByCategory, topCustomers, dailySales, sellerDailySales, statusCounts, topProducts,
 };

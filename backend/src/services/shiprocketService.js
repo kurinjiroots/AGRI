@@ -3,18 +3,30 @@
 //   SHIPROCKET_EMAIL=…   SHIPROCKET_PASSWORD=…
 // SHIPROCKET_API_URL can point somewhere else for testing.
 //
-// SHIPROCKET_MODE=test runs without a Shiprocket account, like PAYMENT_PROVIDER=mock does for
-// payments: nothing is sent to Shiprocket, and rates, tracking numbers and tracking are made up
-// so the whole flow can be tried. PIN codes starting with 99 count as "no courier delivers here".
-// Test rates follow the distance the way real ones do: the same district (first three digits of
-// the PIN code) is cheapest and quickest, the same postal region (first digit) next, then the rest.
+// Test or live delivery is the admin's choice (Settings › Online orders, shipping_mode):
+//   live  everything goes to the Shiprocket account: booking a courier books it, and Shiprocket
+//         charges for it
+//   test  nothing is booked. Entering an order and booking a courier only pretend, with order
+//         ids and tracking numbers that start with TEST (and made-up tracking for them). Rates,
+//         PIN code checks and the pickup addresses still come from the Shiprocket account when
+//         its login is set, so delivery charges are the real ones; without a login they are
+//         made up too, so the whole flow can be tried without an account.
+// Made-up rates: PIN codes starting with 99 count as "no courier delivers here", and prices follow
+// the distance the way real ones do: the same district (first three digits of the PIN code) is
+// cheapest and quickest, the same postal region (first digit) next, then the rest.
+const Setting = require('../models/settingModel');
 
 const BASE = (process.env.SHIPROCKET_API_URL || 'https://apiv2.shiprocket.in/v1/external').replace(/\/+$/, '');
 
-const TEST = (process.env.SHIPROCKET_MODE || '').trim().toLowerCase() === 'test';
-
 const hasLogin = () => !!(process.env.SHIPROCKET_EMAIL && process.env.SHIPROCKET_PASSWORD);
-const configError = () => (TEST || hasLogin() ? null : 'SHIPROCKET_EMAIL and SHIPROCKET_PASSWORD are not set in backend/.env');
+const NO_LOGIN = 'SHIPROCKET_EMAIL and SHIPROCKET_PASSWORD are not set in backend/.env';
+// Nothing is really booked while delivery is in test
+const isTest = async () => (await Setting.shippingMode()) === 'test';
+// Rates, PIN code checks and pickup addresses are made up: in test, with no Shiprocket login
+const madeUp = async () => !hasLogin() && (await isTest());
+const configError = async () => (hasLogin() || (await isTest()) ? null : NO_LOGIN);
+// A tracking number from test mode
+const isTestAwb = (awb) => String(awb || '').startsWith('TEST');
 
 // ---- Test mode: made-up answers in the shapes the real calls give ----
 
@@ -36,7 +48,8 @@ const testMode = {
   serviceability: testRate,
   pickupLocations: () => [{ name: 'Primary', pincode: '643001', city: 'Ooty', state: 'Tamil Nadu', address: 'Test pickup address (test mode)' }],
   createOrder: (order, parcel = {}) => ({ orderId: `TEST-O${order.id}${parcel.ref || ''}`, shipmentId: `TEST-S${order.id}${parcel.ref || ''}` }),
-  assignAwb: (shipmentId, courierId) => ({ awb: `TEST${String(shipmentId).replace(/\D/g, '').padStart(8, '0')}`, courier: TEST_COURIERS[courierId] || TEST_COURIER }),
+  // A courier chosen from real rates keeps its own name (the booking saves the one quoted)
+  assignAwb: (shipmentId, courierId) => ({ awb: `TEST${String(shipmentId).replace(/\D/g, '').padStart(8, '0')}`, courier: TEST_COURIERS[courierId] || (courierId ? '' : TEST_COURIER) }),
   track: () => ({
     status: 'In Transit (test)', url: '',
     events: [
@@ -64,8 +77,7 @@ async function signIn() {
 
 // Calls Shiprocket and answers { status, body }. A refused token is renewed once.
 async function api(path, { method = 'GET', body } = {}, retried = false) {
-  const error = configError();
-  if (error) throw new Error(error);
+  if (!hasLogin()) throw new Error(NO_LOGIN);
   const token = session && session.until > Date.now() ? session.token : await signIn();
   const res = await fetch(BASE + path, {
     method,
@@ -92,10 +104,11 @@ const rates = new Map(); // "from|to|grams" -> { at, answer }
 // options (how many couriers serve the route), city, state (where it is delivered, when known) }.
 // The cheapest courier that serves the route is the one quoted.
 async function serviceability(pickupPincode, deliveryPincode, weightGrams) {
-  const key = `${pickupPincode}|${deliveryPincode}|${Math.round(weightGrams)}`;
+  const fake = await madeUp();
+  const key = `${fake ? 'made-up' : 'real'}|${pickupPincode}|${deliveryPincode}|${Math.round(weightGrams)}`;
   const kept = rates.get(key);
   if (kept && Date.now() - kept.at < RATE_CACHE_MS) return kept.answer;
-  const answer = TEST ? testMode.serviceability(pickupPincode, deliveryPincode, weightGrams) : await liveRate(pickupPincode, deliveryPincode, weightGrams);
+  const answer = fake ? testMode.serviceability(pickupPincode, deliveryPincode, weightGrams) : await liveRate(pickupPincode, deliveryPincode, weightGrams);
   if (rates.size > 2000) rates.clear();
   rates.set(key, { at: Date.now(), answer });
   return answer;
@@ -145,7 +158,7 @@ function modeOf(courier) {
   return /air|express/i.test(`${courier.mode || ''} ${courier.courier_name || ''}`) ? 'air' : 'surface';
 }
 
-// Made-up couriers for test mode: a standard surface one priced like testRate, a quicker and dearer
+// Made-up couriers (test mode without a Shiprocket login): a standard surface one priced like testRate, a quicker and dearer
 // air one, and a slower, cheaper surface one. Cash on delivery adds 2% of the value, ₹35 at least.
 function testCouriers({ from, to, weight, cod, value }) {
   const base = testRate(from, to, weight.applicable);
@@ -205,7 +218,7 @@ async function liveCouriers({ from, to, weight, dims, cod, value }) {
 // cheapest first, cheapest, fastest and recommended (courier ids), city and state delivered to }.
 async function rateCard({ from, to, grams, dims = null, cod = false, value = 0 }) {
   const weight = chargeableWeight(grams, dims);
-  const found = TEST ? testCouriers({ from, to, weight, cod, value }) : await liveCouriers({ from, to, weight, dims, cod, value });
+  const found = (await madeUp()) ? testCouriers({ from, to, weight, cod, value }) : await liveCouriers({ from, to, weight, dims, cod, value });
   const couriers = [...found.couriers].sort((a, b) => a.charge - b.charge || (a.days || 99) - (b.days || 99));
   const quickest = couriers.reduce((best, c) => (c.days && (!best || c.days < best.days || (c.days === best.days && c.charge < best.charge)) ? c : best), null);
   return {
@@ -219,7 +232,7 @@ async function rateCard({ from, to, grams, dims = null, cod = false, value = 0 }
 // [{ name, pincode, city, state, address }]. `name` is what an order's pickup_location
 // must say, exactly.
 async function pickupLocations() {
-  if (TEST) return testMode.pickupLocations();
+  if (await madeUp()) return testMode.pickupLocations();
   const answer = await api('/settings/company/pickup');
   const list = (answer.body.data && answer.body.data.shipping_address) || [];
   if (answer.status >= 400) throw failure(answer, 'list the pickup addresses');
@@ -230,9 +243,9 @@ async function pickupLocations() {
 }
 
 // Confirms the API login works; used by the admin's "Test connection". In test mode too, so the
-// login can be tried before test mode is switched off.
+// login can be tried before delivery goes live.
 const check = async () => {
-  if (!hasLogin()) throw new Error('SHIPROCKET_EMAIL and SHIPROCKET_PASSWORD are not set in backend/.env');
+  if (!hasLogin()) throw new Error(NO_LOGIN);
   session = null;
   await signIn();
 };
@@ -247,7 +260,7 @@ function orderDate(utc) {
 // { orderId, shipmentId }. `parcel` is { weightGrams, pickupLocation, ref }: `ref` follows the
 // order number when an order is sent as several shipments (one per pickup point), e.g. "-2".
 async function createOrder(order, items, parcel) {
-  if (TEST) return testMode.createOrder(order, parcel);
+  if (await isTest()) return testMode.createOrder(order, parcel);
   // What these items cost after their share of any discount code
   const discount = items.reduce((sum, item) => sum + (item.discount || 0), 0);
   const goods = items.reduce((sum, item) => sum + item.price * item.quantity, 0) - discount;
@@ -286,7 +299,7 @@ async function createOrder(order, items, parcel) {
 // `courierId` (a courier_company_id from rateCard) books that courier; without it Shiprocket chooses
 // by the account's courier priority. Answers { awb, courier }.
 async function assignAwb(shipmentId, courierId = null) {
-  if (TEST) return testMode.assignAwb(shipmentId, courierId);
+  if (await isTest()) return testMode.assignAwb(shipmentId, courierId);
   const body = { shipment_id: shipmentId, ...(courierId ? { courier_id: Number(courierId) } : {}) };
   const answer = await api('/courier/assign/awb', { method: 'POST', body });
   const data = (answer.body.response && answer.body.response.data) || {};
@@ -296,9 +309,10 @@ async function assignAwb(shipmentId, courierId = null) {
   return { awb: String(data.awb_code), courier: String(data.courier_name || '') };
 }
 
-// Where the parcel is now. Answers { status, url, events: [{ date, text, place }] }.
+// Where the parcel is now. Answers { status, url, events: [{ date, text, place }] }. A parcel booked
+// in test mode has made-up tracking, and a real one is tracked for real, whatever the mode is now.
 async function track(awb) {
-  if (TEST) return testMode.track(awb);
+  if (isTestAwb(awb)) return testMode.track(awb);
   const answer = await api(`/courier/track/awb/${encodeURIComponent(awb)}`);
   const data = answer.body.tracking_data;
   if (answer.status >= 400 || !data) throw failure(answer, 'track the parcel');
@@ -310,4 +324,4 @@ async function track(awb) {
   };
 }
 
-module.exports = { TEST, hasLogin, configError, serviceability, rateCard, chargeableWeight, pickupLocations, check, createOrder, assignAwb, track };
+module.exports = { isTest, madeUp, isTestAwb, hasLogin, configError, serviceability, rateCard, chargeableWeight, pickupLocations, check, createOrder, assignAwb, track };

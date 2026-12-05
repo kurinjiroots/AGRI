@@ -140,7 +140,8 @@ async function email(entry, message) {
 async function chat(entry, { to, template, params, lang }) {
   const problem = whatsapp.configError();
   if (problem) return { ok: false, error: problem, skipped: true };
-  const base = { ...entry, channel: 'whatsapp', to: whatsapp.toNumber(to) || String(to || ''), template };
+  // `params`: what was filled into the template (names, order number, courier, tracking number)
+  const base = { ...entry, channel: 'whatsapp', to: whatsapp.toNumber(to) || String(to || ''), template, params: (params || []).map(String) };
   try {
     const result = await whatsapp.sendTemplate({ to, template, params, lang });
     await record({ ...base, status: result.logged ? 'logged' : 'sent', error: '' });
@@ -166,10 +167,26 @@ async function claim(orderId, event) {
 const orderUrl = (order, shop) => `${shop.url}/order/${order.token}`;
 const placeLine = (order) => [order.city, order.state].filter(Boolean).join(', ') + (order.pincode ? ` ${order.pincode}` : '');
 const addressLines = (order) => [order.customer_name, order.address, placeLine(order), order.phone ? `Phone ${order.phone}` : ''];
-// The tracking numbers and couriers of an order's parcels
+// The tracking numbers and couriers of an order's parcels. `direct`: the shop delivers some of it
+// itself (no courier, no tracking number), with its `notes` for the customer; `links`: the
+// tracking pages of couriers the shop booked itself [{ courier, url }].
 function tracking(order) {
-  const couriers = [...new Set([...(order.shipments || []).map((s) => s.courier), order.courier].filter(Boolean))];
-  return { awbs: Order.awbsOf(order), courier: couriers.join(', ') };
+  const shipments = order.shipments || [];
+  const own = shipments.filter((s) => s.method === 'direct');
+  const couriers = [...new Set([...shipments.filter((s) => s.method !== 'direct').map((s) => s.courier), own.length ? '' : order.courier].filter(Boolean))];
+  return {
+    awbs: Order.awbsOf(order), courier: couriers.join(', '), direct: own.length > 0, notes: own.map((s) => s.note).filter(Boolean),
+    links: shipments.filter((s) => s.method === 'other' && s.tracking_url).map((s) => ({ courier: s.courier, url: s.tracking_url })),
+    // Each tracking number with its courier (an order from before parcels were kept apart has one)
+    labelled: shipments.some((s) => s.awb) ? shipments.filter((s) => s.awb).map((s) => ({ awb: s.awb, courier: s.courier || '' }))
+      : order.awb ? [{ awb: order.awb, courier: order.courier || '' }] : [],
+  };
+}
+// How the order travels, in words: "with DTDC", "with our own delivery team", or both
+function travelsWith({ courier, direct }) {
+  if (courier && direct) return ` with ${courier}, and partly with our own delivery team`;
+  if (direct) return ' with our own delivery team';
+  return courier ? ` with ${courier}` : '';
 }
 const wantsWhatsApp = (order) => order.whatsapp_updates !== false && !!whatsapp.toNumber(order.phone);
 
@@ -286,17 +303,21 @@ async function tellStatus(order, event, lines, shop, prefs) {
   const entry = { store: shop.store, event, order_id: order.id, customer_id: order.customer_id || null };
   const first = firstName(order.customer_name);
   const link = orderUrl(order, shop);
-  const { awbs, courier } = tracking(order);
+  const sent = tracking(order);
+  const { awbs, direct } = sent;
+  const manyCouriers = new Set(sent.labelled.map((x) => x.courier)).size > 1;
   const phone = shop.settings.whatsapp || shop.contact.phone;
   const write = {
     order_shipped: () => ({
       subject: `Your order ${order.order_no} is on its way`,
-      preheader: awbs.length ? `Tracking number ${awbs.join(', ')}` : 'It has left us.',
+      preheader: awbs.length ? `Tracking number ${awbs.join(', ')}` : direct ? 'We are bringing it to you ourselves.' : 'It has left us.',
       parts: [
         L.heading('Your order is on its way'),
-        L.para(`Good news, ${first}: order ${order.order_no} has left us${courier ? ` with ${courier}` : ''}.${awbs.length > 1 ? ' It travels in several parcels, each with its own tracking number.' : ''}`),
-        ...awbs.map((awb) => L.box('Tracking number', awb, shop.colours)),
-        L.button('Track your order', link, shop.colours.primary),
+        L.para(`Good news, ${first}: order ${order.order_no} has left us${travelsWith(sent)}.${awbs.length > 1 ? ' It travels in several parcels, each with its own tracking number.' : ''}`),
+        ...sent.labelled.map((x) => L.box(manyCouriers && x.courier ? `Tracking number · ${x.courier}` : 'Tracking number', x.awb, shop.colours)),
+        ...(sent.notes.length ? [L.block('From our delivery team', sent.notes)] : []),
+        ...sent.links.map((x) => L.button(`Track with ${x.courier}`, x.url, shop.colours.primary)),
+        L.button(sent.links.length ? 'View your order' : 'Track your order', link, shop.colours.primary),
         ...orderRows(order, lines.filter((line) => line.status !== 'cancelled'), { prices: false, title: 'In this order' }),
         L.block('Delivering to', addressLines(order)),
       ],
@@ -329,7 +350,7 @@ async function tellStatus(order, event, lines, shop, prefs) {
   }
   if (isOn(prefs, event, 'whatsapp') && wantsWhatsApp(order)) {
     const params = {
-      order_shipped: [first, order.order_no, shop.name, courier || 'our courier', awbs.join(', ') || 'on your order page', link],
+      order_shipped: [first, order.order_no, shop.name, travelsWith(sent).replace(/^ with /, '') || 'our courier', awbs.join(', ') || (direct ? 'none needed, we bring it to you' : 'on your order page'), link],
       order_delivered: [first, order.order_no, shop.name, link],
       order_cancelled: [first, order.order_no, shop.name, phone || shop.contact.email],
     }[event];

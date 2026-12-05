@@ -349,6 +349,19 @@ async function run() {
     const now = (await call('admin', 'GET', '/api/admin/settings', undefined, headers)).json;
     return call('admin', 'PUT', '/api/admin/settings', { ...now, shipping_fee: (now.shipping_fee / 100).toFixed(2), free_shipping_over: (now.free_shipping_over / 100).toFixed(2), ...change }, headers);
   };
+  // Test or live payments and delivery, and the test customers (Settings › Online orders)
+  check('payments and delivery start in test, with no test customers', hillsSettings.payment_mode === 'test' && hillsSettings.shipping_mode === 'test' && hillsSettings.test_customers === ''
+    && hillsSettings.shipping && hillsSettings.shipping.login === false, JSON.stringify({ p: hillsSettings.payment_mode, s: hillsSettings.shipping_mode, t: hillsSettings.test_customers, sh: hillsSettings.shipping }));
+  const publicSettings = (await call('hills', 'GET', '/api/store')).json.settings;
+  check('shoppers are never told who the test customers are', !('test_customers' in publicSettings) && publicSettings.payment_mode === 'test', Object.keys(publicSettings).join(','));
+  r = await resaveSettings(HILLS, { payment_mode: 'live' });
+  check('payments cannot go live while they are only pretend', r.status === 422 && /PAYMENT_PROVIDER=mock/.test((r.json.errors || {}).payment_mode || ''), JSON.stringify(r.json));
+  r = await resaveSettings(HILLS, { shipping_mode: 'live' });
+  check('delivery cannot go live without the Shiprocket login', r.status === 422 && /SHIPROCKET_EMAIL/.test((r.json.errors || {}).shipping_mode || ''), JSON.stringify(r.json));
+  r = await resaveSettings(HILLS, { test_customers: 'me@example.test\nnot-an-email' });
+  check('a test customer must be an email address', r.status === 422 && /not-an-email/.test((r.json.errors || {}).test_customers || ''), JSON.stringify(r.json));
+  check('…and nothing is saved then', (await call('admin', 'GET', '/api/admin/settings', undefined, AGRO)).json.test_customers === '');
+
   // While online orders are off nothing can be ordered, whatever the browser sends
   const ordersBefore = ((await call('admin', 'GET', '/api/admin/orders?filter=all', undefined, HILLS)).json || []).length;
   r = await call('hills', 'POST', '/api/checkout', { address_id: addressId, items: [{ id: honeyProduct.id, qty: 2 }] }, { Origin: URLS.hills });
@@ -376,6 +389,19 @@ async function run() {
   check('while online orders are off, an unpaid order cannot be paid', r.status === 503 && r.json.closed === true && !r.json.url, `${r.status} ${JSON.stringify(r.json)}`);
   r = await call('hills', 'POST', `/api/pay/mock/${token}`);
   check('nor paid on the test payment page', r.status === 503 && r.json.closed === true, `${r.status} ${JSON.stringify(r.json)}`);
+  // A test customer can order all the same, to try the checkout on the real site
+  check('a shopper is not a test customer at first', (await call('hills', 'GET', '/api/account')).json.customer.tester === false);
+  r = await resaveSettings(AGRO, { test_customers: `Someone@Example.test, ${email.toUpperCase()}` });
+  check('admin adds test customers (for both shops)', r.status === 200 && (await call('admin', 'GET', '/api/admin/settings', undefined, HILLS)).json.test_customers === `someone@example.test\n${email}`, JSON.stringify(r.json));
+  check('the shopper is then told they are a test customer', (await call('hills', 'GET', '/api/account')).json.customer.tester === true);
+  check('…while the shop stays closed to everyone else', (await call('hills', 'GET', '/api/store')).json.settings.orders_open === false);
+  r = await call('hills', 'POST', '/api/checkout', { address_id: 0, items: [{ id: honeyProduct.id, qty: 1 }] }, { Origin: URLS.hills });
+  check('a test customer gets past the closed checkout', r.status === 422 && !r.json.closed, `${r.status} ${JSON.stringify(r.json)}`);
+  r = await call('hills', 'POST', `/api/orders/${token}/pay`, undefined, { Origin: URLS.hills });
+  check('…and can pay for their order while orders are off', r.status === 200 && String(r.json.url).startsWith(`${URLS.hills}/pay/mock/`), `${r.status} ${JSON.stringify(r.json)}`);
+  r = await resaveSettings(HILLS, { test_customers: '' });
+  r = await call('hills', 'POST', '/api/checkout', { address_id: 0, items: [{ id: honeyProduct.id, qty: 1 }] }, { Origin: URLS.hills });
+  check('taken off the list, they cannot', r.status === 503 && r.json.closed === true, `${r.status} ${JSON.stringify(r.json)}`);
   r = await resaveSettings(HILLS, { orders_open: true });
   check('admin switches online orders back on', r.status === 200 && (await call('hills', 'GET', '/api/store')).json.settings.orders_open === true, JSON.stringify(r.json));
   r = await call('hills', 'POST', `/api/orders/${token}/pay`, undefined, { Origin: URLS.hills });
@@ -383,6 +409,7 @@ async function run() {
 
   r = await call('hills', 'POST', `/api/pay/mock/${token}`);
   check('the test payment completes', r.json.payment_status === 'paid', r.json.payment_status);
+  check('the order says it was a test order', r.json.test === true && ((await call('admin', 'GET', '/api/admin/orders?filter=all', undefined, HILLS)).json || []).find((o) => o.token === token)?.payment_mode === 'test', String(r.json.test));
   check('the order uses the Kurinji Roots delivery fee', r.json.shipping === 6000, r.json.shipping);
   // Razorpay and Stripe confirm a payment only when its currency is the order's
   check('the order is saved in the store\'s currency', r.json.currency === 'INR', String(r.json.currency));
@@ -787,6 +814,38 @@ async function run() {
   check('the shopper sees both parcels\' tracking numbers', r.json.shipments.length === 2 && r.json.shipments[1].awb === secondAwb, JSON.stringify(r.json.shipments));
   check('…and can track each', (await call('hills', 'GET', `/api/orders/${twoPointToken}/track?awb=${secondAwb}`)).status === 200
     && (await call('hills', 'GET', `/api/orders/${twoPointToken}/track?awb=NOTOURS1`)).status === 404);
+
+  // Parcels sent without Shiprocket: one with another courier the shop booked itself, the other by
+  // the shop's own delivery. The customer gets the courier, tracking number and link once shipped.
+  r = await call('hills', 'POST', '/api/checkout', { address_id: (await call('hills', 'GET', '/api/account/addresses')).json[0].id, items: [{ id: honeyProduct.id, qty: 1 }, { id: kumilyCardamom.id, qty: 1 }] }, { Origin: URLS.hills });
+  const manualToken = r.json.token;
+  const manualOrder = (await call('hills', 'POST', `/api/pay/mock/${manualToken}`)).json;
+  const mainKey = `pickup-${shopMain.id}`;
+  const sendManually = (body) => call('admin', 'POST', `/api/admin/orders/${manualOrder.id}/shipment/manual`, body, HILLS);
+  r = await sendManually({ key: mainKey, method: 'other', courier: 'DTDC', awb: '', tracking_url: 'not a link' });
+  check('another courier needs its tracking number, and its link must be a link', r.status === 422 && !!r.json.errors.awb && !!r.json.errors.tracking_url && !r.json.errors.courier, JSON.stringify(r.json));
+  r = await sendManually({ key: mainKey, method: 'other', courier: 'DTDC', awb: 'd 1234 5678 9', tracking_url: 'https://www.dtdc.example/track' });
+  check('a parcel sent with another courier keeps its name and tracking number', r.status === 200 && r.json.shipments[0].method === 'other' && r.json.shipments[0].courier === 'DTDC'
+    && r.json.shipments[0].awb === 'D123456789' && r.json.status === 'processing', JSON.stringify(r.json.shipments || r.json).slice(0, 300));
+  check('…and is not booked through Shiprocket as well', (await call('admin', 'POST', `/api/admin/orders/${manualOrder.id}/shipment/awb`, { key: mainKey }, HILLS)).status === 422
+    && (await call('admin', 'POST', `/api/admin/orders/${manualOrder.id}/shipment`, { key: mainKey }, HILLS)).status === 422);
+  r = await sendManually({ key: kumilyKey, method: 'direct', note: 'Our van brings it on Saturday' });
+  check("the shop delivering the other parcel itself marks the order shipped", r.status === 200 && r.json.shipments[1].method === 'direct' && r.json.shipments[1].note === 'Our van brings it on Saturday'
+    && r.json.status === 'shipped', `${r.status} ${r.json.status}`);
+  r = await call('hills', 'GET', `/api/orders/${manualToken}`);
+  check('the customer sees the courier, tracking number and link, and the own delivery note', r.json.shipments.length === 2 && r.json.shipments[0].courier === 'DTDC' && r.json.shipments[0].awb === 'D123456789'
+    && r.json.shipments[0].tracking_url === 'https://www.dtdc.example/track' && r.json.shipments[1].method === 'direct' && r.json.shipments[1].note === 'Our van brings it on Saturday', JSON.stringify(r.json.shipments));
+  r = await call('hills', 'GET', `/api/orders/${manualToken}/track?awb=D123456789`);
+  check("…and its tracking is the courier's own page", r.status === 200 && r.json.manual === true && r.json.url === 'https://www.dtdc.example/track', JSON.stringify(r.json));
+  const shippedChat = await waitForMessages({ order_id: manualOrder.id, event: 'order_shipped', channel: 'whatsapp' });
+  check('the "order shipped" WhatsApp names the courier, the own delivery and the tracking number', shippedChat.length === 1
+    && shippedChat[0].params[3] === 'DTDC, and partly with our own delivery team' && shippedChat[0].params[4] === 'D123456789', JSON.stringify(shippedChat.map((m) => m.params)));
+  check('…and the email goes too', (await waitForMessages({ order_id: manualOrder.id, event: 'order_shipped', channel: 'email' })).length === 1);
+  r = await sendManually({ key: mainKey, method: 'other', courier: 'DTDC', awb: 'D123456780', tracking_url: '' });
+  check('a typing mistake can be corrected', r.status === 200 && r.json.shipments[0].awb === 'D123456780' && r.json.shipments[0].tracking_url === '' && r.json.status === 'shipped', JSON.stringify(r.json.shipments || r.json).slice(0, 200));
+  await new Promise((done) => setTimeout(done, 400));
+  check('…without telling the customer twice', (await messagesWhere({ order_id: manualOrder.id, event: 'order_shipped' })).length === 2);
+  await call('admin', 'PUT', `/api/admin/orders/${manualOrder.id}/status`, { status: 'cancelled' }, HILLS);
   // The house account processes the shop's own items in the seller panel, as a seller does theirs
   r = await call(HOUSE, 'GET', '/api/seller/orders?page=1&limit=50&status=shipped');
   const houseOrder = (r.json.rows || []).find((o) => o.id === twoPoint.id);
@@ -1262,6 +1321,7 @@ async function run() {
   await checkPasswordReset();
   await checkMailServer();
   checkSetEnv();
+  checkModes();
   checkInvoiceSheets();
 }
 
@@ -1755,6 +1815,31 @@ async function checkMailServer() {
     }
     stand.close();
   }
+}
+
+// Who can order (orderingService), and which Razorpay keys each mode uses (paymentService)
+function checkModes() {
+  const { openToEveryone } = require(path.join(BACKEND, 'src', 'services', 'orderingService'));
+  check('everyone can order only while orders are on and payments are live', openToEveryone({ ordersOpen: true, paymentMode: 'live', provider: 'razorpay' })
+    && !openToEveryone({ ordersOpen: true, paymentMode: 'test', provider: 'razorpay' }) && !openToEveryone({ ordersOpen: false, paymentMode: 'live', provider: 'razorpay' })
+    && openToEveryone({ ordersOpen: true, paymentMode: 'test', provider: 'mock' }) && !openToEveryone({ ordersOpen: false, paymentMode: 'test', provider: 'mock' }));
+  const { spawnSync } = require('child_process');
+  const keys = { RAZORPAY_KEY_ID: '', RAZORPAY_KEY_SECRET: '', RAZOR_PAY_KEY_ID: '', RAZOR_PAY_KEY: '', RAZOR_PAY_KEY_SECRET: '', RAZOR_PAY_SECRET: '',
+    RAZORPAY_TEST_KEY_ID: '', RAZORPAY_TEST_KEY_SECRET: '', RAZORPAY_LIVE_KEY_ID: '', RAZORPAY_LIVE_KEY_SECRET: '' };
+  const ask = (env) => {
+    const script = `const p = require(${JSON.stringify(path.join(BACKEND, 'src', 'services', 'paymentService'))});
+      (async () => console.log(JSON.stringify({ test: await p.configError('test'), live: await p.configError('live'), older: p.modeOf({}), kept: p.modeOf({ payment_mode: 'test' }) })))();`;
+    const result = spawnSync(process.execPath, ['-e', script], { env: { ...process.env, ...keys, PAYMENT_PROVIDER: 'razorpay', ...env }, encoding: 'utf8' });
+    try { return JSON.parse(result.stdout); } catch { return { failed: result.stderr }; }
+  };
+  let got = ask({ RAZORPAY_TEST_KEY_ID: 'rzp_test_abc123', RAZORPAY_TEST_KEY_SECRET: 'secret-one', RAZORPAY_LIVE_KEY_ID: 'rzp_live_xyz789', RAZORPAY_LIVE_KEY_SECRET: 'secret-two' });
+  check('Razorpay keeps test keys and live keys side by side', got.test === null && got.live === null && got.kept === 'test', JSON.stringify(got));
+  got = ask({ RAZORPAY_TEST_KEY_ID: 'rzp_test_abc123', RAZORPAY_TEST_KEY_SECRET: 'secret-one' });
+  check('…and says when the live keys are missing', got.test === null && /RAZORPAY_LIVE_KEY_ID/.test(got.live || ''), JSON.stringify(got));
+  got = ask({ RAZORPAY_LIVE_KEY_ID: 'rzp_test_abc123', RAZORPAY_LIVE_KEY_SECRET: 'secret-one' });
+  check('…or when test keys were put in as the live ones', /is not one of Razorpay's live keys/.test(got.live || ''), JSON.stringify(got));
+  got = ask({ RAZORPAY_KEY_ID: 'rzp_live_old999', RAZORPAY_KEY_SECRET: 'secret-old' });
+  check('a pair under the older names counts as live or test by its key id', got.live === null && /RAZORPAY_TEST_KEY_ID/.test(got.test || '') && got.older === 'live', JSON.stringify(got));
 }
 
 // The deploy writes settings kept as GitHub secrets into the server's .env (scripts/set-env.js)
