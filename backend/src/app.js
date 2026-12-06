@@ -44,8 +44,9 @@ const shopShield = shield([]);
 const adminShield = shield(['https:']);
 app.use((req, res, next) => (siteForHost(req.hostname) === 'admin' ? adminShield : shopShield)(req, res, next));
 // The shop's logo at the top of its emails (services/emailLayout.js; emails sent before it, the
-// shop's icon): mail apps show it from another site, which the policy above would forbid
-app.use(['/email-logo.png', '/apple-touch-icon.png'], (req, res, next) => {
+// shop's icon) and the product photos in them (/uploads holds only product and banner photos):
+// mail apps show them from another site, which the policy above would forbid
+app.use(['/email-logo.png', '/apple-touch-icon.png', '/uploads'], (req, res, next) => {
   res.set('Cross-Origin-Resource-Policy', 'cross-origin');
   next();
 });

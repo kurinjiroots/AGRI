@@ -1482,6 +1482,9 @@ async function run() {
     && (await call('agro', 'GET', '/email-logo.png')).headers['cross-origin-resource-policy'] === 'cross-origin'
     && (await call('hills', 'GET', '/apple-touch-icon.png')).headers['cross-origin-resource-policy'] === 'cross-origin'
     && (await call('hills', 'GET', '/api/store')).headers['cross-origin-resource-policy'] === 'same-origin');
+  const pictured = ((await call('agro', 'GET', '/api/products')).json || []).find((p) => p.image);
+  r = pictured ? await call('agro', 'GET', `/uploads/${pictured.image}`) : { status: 0, headers: {} };
+  check('…and the product photos in the list of what was ordered', r.status === 200 && r.headers['cross-origin-resource-policy'] === 'cross-origin', `${pictured && pictured.image} ${r.status} ${r.headers['cross-origin-resource-policy']}`);
 
   // ---- Contact details ----
   r = await call('agro', 'GET', '/api/store');
@@ -2103,6 +2106,11 @@ async function checkMailServer() {
       && /^Reply-To: <info@example\.test>$/m.test(head) && /^List-Unsubscribe: <https:\/\/kurinjiroots\.com\/u>$/m.test(head), JSON.stringify(head.slice(0, 300)));
     check('…its subject in any language, with a plain text and an HTML version', /^Subject: =\?UTF-8\?B\?/m.test(head) && /multipart\/alternative/.test(head)
       && plain.startsWith('Your order is confirmed') && plain.includes('.A line that starts with a dot') && /text\/html/.test(message), JSON.stringify(plain.slice(0, 80)));
+    const photoRows = L.rows([{ image: 'https://kurinjiroots.com/uploads/a1.jpg', left: 'Wild Hill Honey', right: '₹350.00' }, { image: null, left: 'Farm Green Cardamom', right: '₹480.00' }]).html;
+    const plainRows = L.rows([{ left: 'Items', right: '₹830.00' }, { left: 'Total', right: '₹950.00', strong: true }]).html;
+    check("the items of an order in its emails start with each product's photo, an empty tile for one without; totals have none",
+      photoRows.includes('<img src="https://kurinjiroots.com/uploads/a1.jpg" width="64" alt="Wild Hill Honey"') && (photoRows.match(/<img /g) || []).length === 1
+      && (photoRows.match(/<td width="76"/g) || []).length === 2 && !plainRows.includes('<img') && !plainRows.includes('width="76"'), photoRows.slice(0, 300));
     const agroHtml = L.render({ store: 'agro', shop: 'Kurinji Roots Agro', parts: [] }).html;
     const logoOf = (page) => (page.match(/<img src="([^"]+\/email-logo\.png)"[^>]*alt="([^"]*)"/) || []).slice(1).join(' ');
     check("each shop's emails open with its full logo from its own site, its name in its place while pictures are off",

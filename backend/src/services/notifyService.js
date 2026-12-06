@@ -192,10 +192,20 @@ function travelsWith({ courier, direct, sellerDirect }) {
 }
 const wantsWhatsApp = (order) => order.whatsapp_updates !== false && !!whatsapp.toNumber(order.phone);
 
-// The order's lines and totals, as rows
+// Each line with its product's main photo (`photo`), as a full address on the shop's site, or
+// null when the product has none (or is gone)
+async function withPhotos(lines, shop) {
+  const ids = [...new Set(lines.map((line) => line.product_id).filter(Boolean))];
+  const products = ids.length ? await col('products').find({ id: { $in: ids } }, { projection: { _id: 0, id: 1, image: 1 } }).toArray() : [];
+  const images = new Map(products.filter((p) => p.image).map((p) => [p.id, p.image]));
+  return lines.map((line) => ({ ...line, photo: images.has(line.product_id) ? `${shop.url}/uploads/${encodeURIComponent(images.get(line.product_id))}` : null }));
+}
+
+// The order's lines, each with its photo, and the totals, as rows
 function orderRows(order, lines, { prices = true, title = 'Your order' } = {}) {
   const currency = order.currency || 'INR';
   const items = L.rows(lines.map((line) => ({
+    image: line.photo ?? null,
     left: line.name,
     sub: [line.unit, `Qty ${line.quantity}`, line.status === 'cancelled' ? 'Cancelled' : ''].filter(Boolean).join(' · '),
     right: prices ? money(line.price * line.quantity, currency) : '',
@@ -275,7 +285,7 @@ async function alertSellers(order, lines, shop, prefs) {
         L.heading('You have a new order'),
         L.para(`Order ${order.order_no} in the ${shop.name} shop has ${own.length === 1 ? 'one of your products' : `${own.length} of your products`}, worth ${money(worth, currency)}. Please pack ${own.length === 1 ? 'it' : 'them'} and get ready to send.`),
         L.button('Open it in the seller panel', `${URLS.seller}/orders/${order.id}`, shop.colours.primary),
-        L.rows(own.map((line) => ({ left: line.name, sub: [line.unit, `Qty ${line.quantity}`].filter(Boolean).join(' · '), right: money(line.price * line.quantity, currency) })), { title: 'Your items' }),
+        L.rows(own.map((line) => ({ image: line.photo ?? null, left: line.name, sub: [line.unit, `Qty ${line.quantity}`].filter(Boolean).join(' · '), right: money(line.price * line.quantity, currency) })), { title: 'Your items' }),
         L.block('Send to', addressLines(order)),
       ],
     });
@@ -291,8 +301,8 @@ function orderPaid(orderId) {
     if (!(await claim(orderId, 'order_confirmed'))) return;
     const order = await Order.findById(orderId);
     if (!order) return;
-    const lines = await Order.items(orderId);
     const [prefs, shop] = await Promise.all([preferences(), shopOf(order.store)]);
+    const lines = await withPhotos(await Order.items(orderId), shop);
     await confirmToCustomer(order, lines, shop, prefs);
     await alertStore(order, lines, shop, prefs);
     await alertSellers(order, lines, shop, prefs);
@@ -334,6 +344,7 @@ async function tellStatus(order, event, lines, shop, prefs) {
         L.para(`Hi ${first}, order ${order.order_no} has been delivered. We hope you enjoy it!`),
         L.para('We would love to hear what you think: you can review what you bought from your order page.'),
         L.button('View your order', link, shop.colours.primary),
+        ...orderRows(order, lines.filter((line) => line.status !== 'cancelled'), { prices: false, title: 'In this order' }),
         L.small('Something not right? Just reply to this email and we will help.'),
       ],
     }),
@@ -345,6 +356,8 @@ async function tellStatus(order, event, lines, shop, prefs) {
         L.para(`Hi ${first}, order ${order.order_no} (${money(order.total, order.currency)}) has been cancelled.`),
         L.para(`If you have any questions about it, or about your refund, reply to this email or call us${phone ? ` on ${phone}` : ''}.`),
         L.button('View your order', link, shop.colours.primary),
+        // The whole order is cancelled: its lines are not each marked so
+        ...orderRows(order, lines.map((line) => ({ ...line, status: '' })), { prices: false, title: 'The order' }),
       ],
     }),
   }[event]();
@@ -371,8 +384,8 @@ function orderStatus(orderId, status) {
     const order = await Order.findById(orderId);
     if (!order || order.payment_status !== 'paid' || order.status !== status) return;
     if (!(await claim(orderId, event))) return;
-    const [lines, prefs, shop] = await Promise.all([Order.items(orderId), preferences(), shopOf(order.store)]);
-    await tellStatus(order, event, lines, shop, prefs);
+    const [items, prefs, shop] = await Promise.all([Order.items(orderId), preferences(), shopOf(order.store)]);
+    await tellStatus(order, event, await withPhotos(items, shop), shop, prefs);
   });
 }
 

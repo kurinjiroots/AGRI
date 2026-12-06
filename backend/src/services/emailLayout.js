@@ -35,11 +35,23 @@ function box(label, value, colours) {
   };
 }
 
-// Rows of [left, right], e.g. the items of an order; `strong` rows (totals) in bold
+// A product's photo at the start of its row, 64 px wide; an empty tile of the same size for a
+// product without one, so the names stay in line
+const PHOTO = 64;
+const photoCell = (image, alt) => `<td width="${PHOTO + 12}" valign="top" style="width:${PHOTO + 12}px;padding:9px 12px 9px 0;border-bottom:1px solid #eef0f3">`
+  + (image
+    ? `<img src="${esc(image)}" width="${PHOTO}" alt="${esc(alt)}" style="display:block;width:${PHOTO}px;max-width:${PHOTO}px;height:auto;border:0;border-radius:8px;background:#f3f4f7;font-size:10px;color:#9ca3af">`
+    : `<div style="width:${PHOTO}px;height:${Math.round(PHOTO * 0.75)}px;border-radius:8px;background:#f3f4f7"></div>`)
+  + '</td>';
+
+// Rows of [left, right], e.g. the items of an order; `strong` rows (totals) in bold. Rows with an
+// `image` key (a full https address, or null when there is none) start with the product's photo.
 function rows(list, { title = '' } = {}) {
-  const cells = list.map(({ left, sub = '', right = '', strong = false }) => `<tr>`
-    + `<td style="padding:9px 0;border-bottom:1px solid #eef0f3;font-size:14px;color:#1f2430;${strong ? 'font-weight:bold;' : ''}">${esc(left)}${sub ? `<div style="font-size:12px;color:#6b7280;margin-top:2px">${esc(sub)}</div>` : ''}</td>`
-    + `<td align="right" style="padding:9px 0 9px 12px;border-bottom:1px solid #eef0f3;font-size:14px;color:#1f2430;white-space:nowrap;${strong ? 'font-weight:bold;' : ''}">${esc(right)}</td></tr>`).join('');
+  const pictures = list.some((row) => 'image' in row);
+  const cells = list.map(({ left, sub = '', right = '', strong = false, image = null }) => `<tr>`
+    + (pictures ? photoCell(image, left) : '')
+    + `<td valign="${pictures ? 'top' : 'middle'}" style="padding:9px 0;border-bottom:1px solid #eef0f3;font-size:14px;color:#1f2430;${strong ? 'font-weight:bold;' : ''}">${esc(left)}${sub ? `<div style="font-size:12px;color:#6b7280;margin-top:2px">${esc(sub)}</div>` : ''}</td>`
+    + `<td align="right" valign="${pictures ? 'top' : 'middle'}" style="padding:9px 0 9px 12px;border-bottom:1px solid #eef0f3;font-size:14px;color:#1f2430;white-space:nowrap;${strong ? 'font-weight:bold;' : ''}">${esc(right)}</td></tr>`).join('');
   return {
     html: `${title ? `<div style="margin:6px 0 4px;font-size:13px;font-weight:bold;color:#6b7280;text-transform:uppercase;letter-spacing:.05em">${esc(title)}</div>` : ''}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 18px">${cells}</table>`,
     text: `${title ? `${title}\n` : ''}${list.map(({ left, sub, right }) => `- ${left}${sub ? ` (${sub})` : ''}${right ? `: ${right}` : ''}`).join('\n')}`,
