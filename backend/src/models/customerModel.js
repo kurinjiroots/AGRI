@@ -98,4 +98,7 @@ async function giveEachAShop() {
   return without.length;
 }
 
-module.exports = { findById, findByEmail, create, updateProfile, setOffers, setPassword, count, countNew, listForAdmin, search, findForAdmin, toPublic, giveEachAShop };
+// A few customers by id, as the admin picks them (e.g. for a discount code): { id, store, name, email, phone, offers }
+const briefs = async (ids) => (ids.length ? (await C().find({ id: { $in: ids } }, PUBLIC).sort({ name: 1 }).toArray()).map(toPublic) : []);
+
+module.exports = { briefs, findById, findByEmail, create, updateProfile, setOffers, setPassword, count, countNew, listForAdmin, search, findForAdmin, toPublic, giveEachAShop };

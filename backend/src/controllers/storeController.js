@@ -5,6 +5,7 @@ const Banner = require('../models/bannerModel');
 const Product = require('../models/productModel');
 const payments = require('../services/paymentService');
 const orderService = require('../services/orderService');
+const coupons = require('../services/couponService');
 const ordering = require('../services/orderingService');
 const shipping = require('../services/shippingService');
 const { text } = require('../utils/helpers');
@@ -41,10 +42,16 @@ exports.product = async (req, res) => {
   res.json(product);
 };
 
-// `coupon` is a discount code typed in the cart; whether it applies comes back with the prices
+// `coupon` is a discount code typed in the cart; whether it applies comes back with the prices.
+// `offers` are the codes meant for this shopper, to apply with a tap (couponService.offersFor).
 exports.priceCart = async (req, res) => {
   const body = req.body || {};
-  res.json(await orderService.priceCart(body.items, text(body.pincode, 10), req.store, { coupon: text(body.coupon, 40), customerId: req.customer ? req.customer.id : null }));
+  const customerId = req.customer ? req.customer.id : null;
+  const [cart, settings] = await Promise.all([
+    orderService.priceCart(body.items, text(body.pincode, 10), req.store, { coupon: text(body.coupon, 40), customerId }),
+    Setting.all(req.store),
+  ]);
+  res.json({ ...cart, offers: await coupons.offersFor(req.store, customerId, settings.currency) });
 };
 
 // "Can you deliver to my pincode?" for one product, from its page: ?pincode=643212&product=12&qty=1

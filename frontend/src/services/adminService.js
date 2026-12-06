@@ -106,6 +106,8 @@ export const listCoupons = () => get('/admin/coupons');
 export const createCoupon = (values) => post('/admin/coupons', values);
 export const updateCoupon = (id, values) => put(`/admin/coupons/${id}`, values);
 export const deleteCoupon = (id) => del(`/admin/coupons/${id}`);
+// Emails a code for chosen customers to them: { sending: [names], skipped: [names] }
+export const sendCoupon = (id) => post(`/admin/coupons/${id}/send`, {});
 
 // Emails and WhatsApp messages the store sends by itself (Settings › Notifications):
 // { email, whatsapp (each { ready, mode, error, … }), events [{ key, label, when, to, channels, on }],

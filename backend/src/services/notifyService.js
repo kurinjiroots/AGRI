@@ -20,6 +20,7 @@ const Campaign = require('../models/campaignModel');
 const mail = require('./mailService');
 const whatsapp = require('./whatsappService');
 const L = require('./emailLayout');
+const coupons = require('./couponService');
 
 // ---- What is sent, and when ----
 
@@ -91,6 +92,9 @@ function money(minor, currency = 'INR') {
 }
 
 const firstName = (name) => String(name || '').trim().split(/\s+/)[0] || 'there';
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+// A day ("2026-12-31") in words: "31 December 2026"
+const dayWords = (day) => { const [y, m, d] = String(day).split('-').map(Number); return `${d} ${MONTHS[m - 1]} ${y}`; };
 const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
 // The shop a message is from: its name, address, colours and contact details
@@ -398,11 +402,18 @@ function customerWelcome(customer) {
     const entry = { store: shop.store, event: 'customer_welcome', customer_id: customer.id };
     const first = firstName(customer.name);
     if (isOn(prefs, 'customer_welcome', 'email')) {
+      // The shop's code for new customers, when it has one open
+      const offer = await coupons.welcomeOffer(shop.store, shop.settings.currency);
       const { html, text } = L.render({
-        store: shop.store, shop: shop.name, contact: shop.contact, preheader: 'Your account is ready.',
+        store: shop.store, shop: shop.name, contact: shop.contact, preheader: offer ? `Your welcome gift: ${offer.message}.` : 'Your account is ready.',
         parts: [
           L.heading(`Welcome to ${shop.name}, ${first}!`),
           L.para('Your account is ready. Sign in with this email address to shop, follow your orders and keep your delivery addresses.'),
+          ...(offer ? [
+            L.para(`As a welcome, here is ${offer.message}:`),
+            L.box('Your welcome code', offer.code, shop.colours),
+            L.small(`Enter it in your cart or at checkout${offer.ends_at ? `, by ${dayWords(offer.ends_at)}` : ''}.`),
+          ] : []),
           L.button('Start shopping', shop.url, shop.colours.primary),
           ...(customer.marketing_opt_in ? [L.small('You asked to hear about our offers and sales: we will only write when there is something worth your while. You can stop them at any time from your account.')] : []),
           L.small('Did not sign up? Just ignore this email.'),
@@ -535,6 +546,34 @@ async function sendOffer(offer, store) {
   return campaign;
 }
 
+// A discount code for chosen customers, emailed to them (`people`: customerModel.briefs, those who
+// asked for offers), one at a time in the background. Each is in the notifications log.
+function sendCoupon(coupon, people) {
+  later('discount code', async () => {
+    for (const person of people) {
+      const shop = await shopOf(person.store);
+      const links = unsubscribeLinks(person);
+      const message = coupons.describe(coupon, shop.settings.currency);
+      const { html, text } = L.render({
+        store: shop.store, shop: shop.name, contact: shop.contact, preheader: `${message[0].toUpperCase()}${message.slice(1)}, just for you.`,
+        parts: [
+          L.heading(`An offer just for you, ${firstName(person.name)}`),
+          L.para(`Thank you for shopping with ${shop.name}. Here is ${message}, only for your account:`),
+          L.box('Your code', coupon.code, shop.colours),
+          L.small(`Sign in with ${person.email} and enter it in your cart or at checkout${coupon.ends_at ? `, by ${dayWords(coupon.ends_at)}` : ''}.${coupon.once_per_customer ? ' It can be used once.' : ''}`),
+          L.button('Shop now', shop.url, shop.colours.primary),
+        ],
+        footer: [{ text: `You get these emails because you asked ${shop.name} for offers and sales.`, url: links.page, link: 'Unsubscribe' }],
+      });
+      await email({ store: shop.store, event: 'coupon_offer', customer_id: person.id }, {
+        to: person.email, subject: `An offer just for you: ${coupon.code}`, html, text, ...fromShop(shop), sender: 'offers',
+        headers: { 'List-Unsubscribe': `<${links.oneClick}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' },
+      });
+      await pause(mail.status().mode === 'log' ? 0 : 400);
+    }
+  });
+}
+
 // ---- Tests from the admin panel ----
 
 // A test from one of the two mailboxes (`sender`: orders, or offers for registration and offers)
@@ -563,5 +602,5 @@ async function tidy() {
 
 module.exports = {
   EVENTS, TEMPLATES, preferences, savePreferences, orderPaid, orderStatus, customerWelcome, sellerWelcome,
-  checkUnsubscribe, unsubscribeToken, audienceCounts, offerTest, sendOffer, testEmail, testWhatsApp, tidy, money,
+  checkUnsubscribe, unsubscribeToken, audienceCounts, offerTest, sendOffer, sendCoupon, testEmail, testWhatsApp, tidy, money,
 };

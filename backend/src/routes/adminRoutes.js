@@ -88,6 +88,7 @@ router.get('/coupons', coupons.list);
 router.post('/coupons', coupons.create);
 router.put('/coupons/:id', coupons.update);
 router.delete('/coupons/:id', coupons.remove);
+router.post('/coupons/:id/send', coupons.send);
 
 // Emails and WhatsApp messages: which go out, tests, and the log
 router.get('/notifications', notifications.show);

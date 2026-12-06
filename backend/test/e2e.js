@@ -1165,6 +1165,48 @@ async function run() {
   r = await call('hills', 'POST', '/api/cart', { items: [{ id: sized.id, variant: small.id, qty: 1 }], coupon: 'ONCEONLY' });
   check('a once-per-customer code cannot be used twice', r.json.coupon && !r.json.coupon.valid && /already/.test(r.json.coupon.message), JSON.stringify(r.json.coupon));
 
+  // Codes for new customers only, and for chosen customers only
+  const oneSmall = [{ id: sized.id, variant: small.id, qty: 1 }];
+  r = await call('admin', 'POST', '/api/admin/coupons', { code: 'FIRSTBUY', type: 'percent', value: '10', store: 'hills', audience: 'new' }, HILLS);
+  check('a code can be for new customers only', r.status === 201 && r.json.audience === 'new' && r.json.customer_ids.length === 0, JSON.stringify(r.json));
+  r = await call('hills', 'POST', '/api/cart', { items: oneSmall, coupon: 'FIRSTBUY' });
+  check('…which a customer with a paid order cannot use, nor is offered', !r.json.coupon.valid && /new customers/.test(r.json.coupon.message) && !r.json.offers.some((o) => o.code === 'FIRSTBUY'), JSON.stringify(r.json.coupon));
+  r = await call('hills', 'POST', '/api/checkout', { address_id: shopperAddress, items: oneSmall, coupon: 'FIRSTBUY' }, { Origin: URLS.hills });
+  check('…not even at checkout', r.status === 409 && /new customers/.test(r.json.errors.coupon), `${r.status} ${JSON.stringify(r.json.errors)}`);
+  const NEWCOMER = local(HOSTS.hills);
+  r = await call(NEWCOMER, 'POST', '/api/cart', { items: oneSmall, coupon: 'FIRSTBUY' });
+  check('a shopper not signed in sees it apply (checked again at checkout) and offered in the cart', r.json.coupon.valid && r.json.discount === Math.round(r.json.subtotal / 10)
+    && r.json.offers.some((o) => o.code === 'FIRSTBUY' && o.audience === 'new' && o.message === '10% off your first order'), JSON.stringify({ coupon: r.json.coupon, offers: r.json.offers }));
+  const shopperAccount = (await call('hills', 'GET', '/api/account')).json.customer;
+  const shopperId = shopperAccount.id;
+  check('a code for chosen customers needs them chosen', (await call('admin', 'POST', '/api/admin/coupons', { code: 'NOBODY', type: 'amount', value: '20', store: 'hills', audience: 'chosen', customer_ids: [] }, HILLS)).json.errors.customer_ids
+    && (await call('admin', 'POST', '/api/admin/coupons', { code: 'NOBODY', type: 'amount', value: '20', store: 'agro', audience: 'chosen', customer_ids: [shopperId] }, HILLS)).status === 422);
+  r = await call('admin', 'POST', '/api/admin/coupons', { code: 'JUSTYOU', type: 'amount', value: '20', store: 'hills', audience: 'chosen', customer_ids: [shopperId, 999999] }, HILLS);
+  const justYou = r.json;
+  check('…and keeps only real customers of its shop', r.status === 201 && justYou.audience === 'chosen' && JSON.stringify(justYou.customer_ids) === JSON.stringify([shopperId]), JSON.stringify(r.json));
+  r = await call(NEWCOMER, 'POST', '/api/cart', { items: oneSmall, coupon: 'JUSTYOU' });
+  check('a shopper not signed in is asked to sign in for it, and not offered it', !r.json.coupon.valid && /Sign in/.test(r.json.coupon.message) && !r.json.offers.some((o) => o.code === 'JUSTYOU'), JSON.stringify(r.json.coupon));
+  r = await call('hills', 'POST', '/api/cart', { items: oneSmall, coupon: 'JUSTYOU' });
+  check('the chosen customer can use it, and their cart offers it', r.json.coupon.valid && r.json.discount === Math.min(2000, r.json.subtotal) && /just for you/.test(r.json.coupon.message)
+    && r.json.offers.some((o) => o.code === 'JUSTYOU' && o.audience === 'chosen' && o.message === '₹20.00 off your order'), JSON.stringify({ coupon: r.json.coupon, offers: r.json.offers }));
+  r = await call(NEWCOMER, 'POST', '/api/account/register', { name: 'New Comer', email: 'newcomer@example.test', password: 'newcomer-password' });
+  r = await call(NEWCOMER, 'POST', '/api/cart', { items: oneSmall, coupon: 'JUSTYOU' });
+  check('another customer cannot', !r.json.coupon.valid && /not available on your account/.test(r.json.coupon.message), JSON.stringify(r.json.coupon));
+  r = await call(NEWCOMER, 'POST', '/api/cart', { items: oneSmall, coupon: 'FIRSTBUY' });
+  check('…while a new customer can use the code for new customers, offered in their cart', r.json.coupon.valid && r.json.offers.map((o) => o.code).join() === 'FIRSTBUY', JSON.stringify({ coupon: r.json.coupon, offers: r.json.offers }));
+  await call(NEWCOMER, 'POST', '/api/account/logout');
+  r = await call('admin', 'GET', '/api/admin/coupons', undefined, HILLS);
+  const listedCode = r.json.find((c) => c.code === 'JUSTYOU');
+  check('the admin sees who a code is for', listedCode.customers.length === 1 && listedCode.customers[0].id === shopperId && listedCode.customers[0].name === shopperAccount.name
+    && r.json.find((c) => c.code === 'HILLS10').audience === 'all', JSON.stringify(listedCode.customers));
+  r = await call('admin', 'POST', `/api/admin/coupons/${justYou.id}/send`, {}, HILLS);
+  check('emailing it goes to the chosen customers who asked for offers, and skips the others', r.status === 200
+    && (shopperAccount.offers ? r.json.sending.join() === shopperAccount.name && !r.json.skipped.length : r.json.skipped.join() === shopperAccount.name && !r.json.sending.length), JSON.stringify(r.json));
+  const firstBuy = (await call('admin', 'GET', '/api/admin/coupons', undefined, HILLS)).json.find((c) => c.code === 'FIRSTBUY');
+  check('…and only a code for chosen customers is sent', (await call('admin', 'POST', `/api/admin/coupons/${firstBuy.id}/send`, {}, HILLS)).status === 422);
+  // Out of the way of the checks that follow
+  for (const id of [firstBuy.id, justYou.id]) await call('admin', 'DELETE', `/api/admin/coupons/${id}`, undefined, HILLS);
+
   r = await call('hills', 'GET', '/api/account/reviews');
   const bought = (r.json || []).find((x) => x.product.slug === sized.slug);
   check('My reviews lists what the buyer bought, not yet reviewed', !!bought && bought.review === null && !!bought.bought_at, JSON.stringify(r.json).slice(0, 160));

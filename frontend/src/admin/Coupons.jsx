@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useSelector } from 'react-redux';
+import Autocomplete from '@mui/material/Autocomplete';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
@@ -22,13 +23,66 @@ import Typography from '@mui/material/Typography';
 import AddIcon from '@mui/icons-material/Add';
 import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
-import { createCoupon, deleteCoupon, listCoupons, updateCoupon } from '../services/adminService.js';
+import ForwardToInboxOutlinedIcon from '@mui/icons-material/ForwardToInboxOutlined';
+import { createCoupon, deleteCoupon, listCoupons, listCustomers, sendCoupon, updateCoupon } from '../services/adminService.js';
 import { ErrorAlert, Loading, PageHeader, TablePanel } from '../components/ui.jsx';
-import { confirmAction, notifySuccess } from '../utils/alerts.js';
+import { confirmAction, notifyError, notifyInfo, notifySuccess } from '../utils/alerts.js';
 import { formatMoney } from '../utils/format.js';
 import { currentStore, storeLabel } from '../site.js';
 
-const BLANK = { code: '', type: 'percent', value: '', min_order: '', max_discount: '', starts_at: '', ends_at: '', usage_limit: '', once_per_customer: false, active: true, store: '' };
+const BLANK = { code: '', type: 'percent', value: '', min_order: '', max_discount: '', starts_at: '', ends_at: '', usage_limit: '', once_per_customer: false, active: true, store: '', audience: 'all', customers: [] };
+
+// Who may use a code
+const AUDIENCES = [
+  ['all', 'Everyone', 'Anyone who has the code'],
+  ['new', 'New customers', 'Only on a customer’s first order. The welcome email and the cart show it to new shoppers.'],
+  ['chosen', 'Chosen customers', 'Only the customers you pick, signed in. Their cart shows it, and you can email it to them.'],
+];
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+// "For Asha Kumar, Ravi K and 3 more"
+const namesOf = (customers) => {
+  const names = customers.map((c) => c.name || c.email);
+  return names.length > 3 ? `${names.slice(0, 2).join(', ')} and ${names.length - 2} more` : names.join(', ');
+};
+
+// Picks customers of the shop being managed, found by name, email or phone as the admin types
+function CustomerPicker({ value, onChange, error }) {
+  const [typed, setTyped] = useState('');
+  const [options, setOptions] = useState([]);
+  const [loading, setLoading] = useState(false);
+  useEffect(() => {
+    let live = true;
+    setLoading(true);
+    const timer = setTimeout(() => {
+      listCustomers({ q: typed, page: 0, limit: 20 })
+        .then((found) => { if (live) setOptions(found.rows || []); })
+        .catch(() => { if (live) setOptions([]); })
+        .finally(() => { if (live) setLoading(false); });
+    }, 250);
+    return () => { live = false; clearTimeout(timer); };
+  }, [typed]);
+  return (
+    <Autocomplete multiple value={value} options={options} loading={loading} filterOptions={(x) => x} filterSelectedOptions
+      onChange={(event, picked) => onChange(picked)} onInputChange={(event, text, reason) => { if (reason === 'input' || reason === 'clear') setTyped(text); }}
+      isOptionEqualToValue={(a, b) => a.id === b.id} getOptionLabel={(c) => c.name || c.email || `#${c.id}`}
+      noOptionsText={typed ? 'No customer found' : 'No customers yet'}
+      renderOption={(props, c) => {
+        const { key, ...rest } = props;
+        return (
+          <li key={key} {...rest} data-customer-option={c.id}>
+            <Box>
+              <Typography>{c.name || c.email}</Typography>
+              <Typography variant="body2" color="text.secondary">{[c.email, c.phone].filter(Boolean).join(' · ')}</Typography>
+            </Box>
+          </li>
+        );
+      }}
+      renderInput={(params) => (
+        <TextField {...params} label="Customers" placeholder={value.length ? '' : 'Search by name, email or phone'} error={!!error}
+          helperText={error || `Customers of ${storeLabel(currentStore())}. Only they can use the code, signed in to their account.`} data-customer-picker />
+      )} />
+  );
+}
 const rupees = (minor) => (minor ? (minor / 100).toFixed(2) : '');
 
 // What the code does, in a few words: "10% off, up to ₹200, on orders over ₹500"
@@ -54,6 +108,7 @@ function CouponDialog({ open, coupon, onClose, onSaved }) {
     setForm(coupon ? {
       ...coupon, value: coupon.type === 'percent' ? String(coupon.value) : rupees(coupon.value), min_order: rupees(coupon.min_order), max_discount: rupees(coupon.max_discount),
       starts_at: coupon.starts_at || '', ends_at: coupon.ends_at || '', usage_limit: coupon.usage_limit ? String(coupon.usage_limit) : '',
+      audience: coupon.audience || 'all', customers: coupon.customers || [],
     } : { ...BLANK, store: currentStore() });
   }, [open, coupon]);
 
@@ -71,7 +126,8 @@ function CouponDialog({ open, coupon, onClose, onSaved }) {
     setBusy(true);
     setError('');
     try {
-      const values = { ...form, once_per_customer: form.once_per_customer ? '1' : '0', active: form.active ? '1' : '0' };
+      const { customers, ...rest } = form;
+      const values = { ...rest, customer_ids: form.audience === 'chosen' ? customers.map((c) => c.id) : [], once_per_customer: form.once_per_customer ? '1' : '0', active: form.active ? '1' : '0' };
       const saved = coupon ? await updateCoupon(coupon.id, values) : await createCoupon(values);
       notifySuccess(coupon ? 'Code saved' : `Code ${saved.code} created`);
       onSaved();
@@ -96,6 +152,16 @@ function CouponDialog({ open, coupon, onClose, onSaved }) {
             select: true,
             children: [<MenuItem key={store} value={store}>{storeLabel(store)} only</MenuItem>, <MenuItem key="both" value="both">Both shops</MenuItem>],
           })}
+          {field('audience', 'Who can use it', {
+            select: true, className: 'wide', helperText: (AUDIENCES.find(([key]) => key === form.audience) || AUDIENCES[0])[2],
+            children: AUDIENCES.map(([key, label]) => <MenuItem key={key} value={key} data-audience={key}>{label}</MenuItem>),
+          })}
+          {form.audience === 'chosen' && (
+            <Box className="wide">
+              <CustomerPicker value={form.customers} error={errors.customer_ids}
+                onChange={(customers) => { setForm((now) => ({ ...now, customers })); if (errors.customer_ids) setErrors({ ...errors, customer_ids: undefined }); }} />
+            </Box>
+          )}
           {field('type', 'Discount', {
             select: true,
             children: [<MenuItem key="percent" value="percent">A percentage off</MenuItem>, <MenuItem key="amount" value="amount">An amount off</MenuItem>],
@@ -136,6 +202,23 @@ export default function Coupons() {
     await updateCoupon(coupon.id, { ...coupon, value: coupon.type === 'percent' ? coupon.value : rupees(coupon.value), min_order: rupees(coupon.min_order), max_discount: rupees(coupon.max_discount), active: coupon.active ? '0' : '1', once_per_customer: coupon.once_per_customer ? '1' : '0' });
     load();
   }
+  // Emails a code for chosen customers to them (those who asked for offers)
+  async function send(coupon) {
+    const n = coupon.customers.length;
+    if (!await confirmAction({
+      title: `Email ${coupon.code} to ${plural(n, 'customer')}?`,
+      text: 'Each gets an email with the code. Customers who have not asked for offer emails are skipped: they still see it in their cart when signed in.',
+      confirmText: 'Send', icon: 'question', danger: false,
+    })) return;
+    try {
+      const { sending, skipped } = await sendCoupon(coupon.id);
+      if (!skipped.length) notifySuccess(`Emailing ${coupon.code} to ${plural(sending.length, 'customer')}`);
+      else notifyInfo(sending.length ? `Emailing ${coupon.code} to ${plural(sending.length, 'customer')}` : 'Nobody was emailed',
+        `Not emailed, as they have not asked for offers: ${skipped.join(', ')}. They see the code in their cart when signed in.`);
+    } catch (err) {
+      notifyError(err.message);
+    }
+  }
   async function remove(coupon) {
     if (!await confirmAction({ title: `Delete ${coupon.code}?`, text: 'Shoppers will no longer be able to use it. Orders that used it keep their discount.' })) return;
     await deleteCoupon(coupon.id);
@@ -163,7 +246,16 @@ export default function Coupons() {
                 return (
                   <TableRow key={c.id} data-coupon-row={c.code} hover>
                     <TableCell><Typography sx={{ fontWeight: 800, fontFamily: 'monospace', fontSize: '1rem' }}>{c.code}</Typography>{c.store === 'both' && <Chip size="small" label="Both shops" sx={{ mt: 0.5 }} />}</TableCell>
-                    <TableCell>{describe(c, currency)}{c.once_per_customer && <Typography variant="body2" color="text.secondary">Once per customer</Typography>}</TableCell>
+                    <TableCell data-coupon-audience={c.audience}>
+                      {describe(c, currency)}
+                      {c.audience === 'new' && <Typography variant="body2" sx={{ color: 'primary.main', fontWeight: 600 }}>New customers: first order only</Typography>}
+                      {c.audience === 'chosen' && (
+                        <Typography variant="body2" sx={{ color: 'primary.main', fontWeight: 600 }}>
+                          For {plural(c.customers.length, 'chosen customer')}{c.customers.length ? `: ${namesOf(c.customers)}` : ''}
+                        </Typography>
+                      )}
+                      {c.once_per_customer && <Typography variant="body2" color="text.secondary">Once per customer</Typography>}
+                    </TableCell>
                     <TableCell><Typography variant="body2">{c.starts_at || 'Now'} – {c.ends_at || 'no end'}</Typography></TableCell>
                     <TableCell align="right">{c.used}{c.usage_limit ? ` / ${c.usage_limit}` : ''}</TableCell>
                     <TableCell>
@@ -172,6 +264,9 @@ export default function Coupons() {
                       )}
                     </TableCell>
                     <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                      {c.audience === 'chosen' && c.customers.length > 0 && (
+                        <Tooltip title="Email it to them"><IconButton onClick={() => send(c)} aria-label={`Email ${c.code} to its customers`} data-coupon-send={c.code}><ForwardToInboxOutlinedIcon /></IconButton></Tooltip>
+                      )}
                       <Tooltip title="Edit"><IconButton onClick={() => setDialog(c)} aria-label={`Edit ${c.code}`}><EditOutlinedIcon /></IconButton></Tooltip>
                       <Tooltip title="Delete"><IconButton onClick={() => remove(c)} aria-label={`Delete ${c.code}`}><DeleteOutlinedIcon /></IconButton></Tooltip>
                     </TableCell>
