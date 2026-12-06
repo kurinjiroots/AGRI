@@ -19,14 +19,16 @@ const COURIERS = ['DTDC', 'India Post (Speed Post)', 'Professional Couriers', 'S
 
 const METHODS = [['shiprocket', 'Shiprocket'], ['direct', 'Own delivery'], ['other', 'Other courier']];
 
-// The choice of how a parcel not yet on its way is sent, with what that way needs below it
-export function SendChoice({ shipment, busy, shiprocket, onSave }) {
-  const [method, setMethod] = useState(shipment.method === 'direct' || shipment.method === 'other' ? shipment.method : 'shiprocket');
+// The choice of how a parcel not yet on its way is sent, with what that way needs below it.
+// `methods`: the ways offered (a seller's parcels: own delivery or another courier only).
+export function SendChoice({ shipment, busy, shiprocket, onSave, methods = METHODS }) {
+  const offered = methods.map(([value]) => value);
+  const [method, setMethod] = useState(offered.includes(shipment.method) ? shipment.method : offered.includes('shiprocket') ? 'shiprocket' : offered[offered.length - 1]);
   return (
     <Box data-send-choice={shipment.key} sx={{ mt: 1.5, pt: 1.5, borderTop: '1px dashed', borderColor: 'divider' }}>
       <Typography variant="body2" sx={{ fontWeight: 600, mb: 1 }}>How is it sent?</Typography>
       <ToggleButtonGroup exclusive size="small" color="primary" value={method} onChange={(event, value) => value && setMethod(value)} sx={{ mb: 1.5, flexWrap: 'wrap' }}>
-        {METHODS.map(([value, label]) => <ToggleButton key={value} value={value} data-send-method={value} sx={{ px: 2, textTransform: 'none', fontWeight: 600 }}>{label}</ToggleButton>)}
+        {methods.map(([value, label]) => <ToggleButton key={value} value={value} data-send-method={value} sx={{ px: 2, textTransform: 'none', fontWeight: 600 }}>{label}</ToggleButton>)}
       </ToggleButtonGroup>
       {method === 'shiprocket' ? shiprocket : <ManualForm key={method} method={method} shipment={shipment} busy={busy} onSave={onSave} />}
     </Box>

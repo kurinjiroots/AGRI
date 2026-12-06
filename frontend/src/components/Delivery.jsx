@@ -223,15 +223,17 @@ export function CartPincode({ delivery }) {
   );
 }
 
-// A parcel the shop delivers itself (no courier, no tracking number), with its note for the customer
+// A parcel the shop delivers itself (no courier, no tracking number), with its note for the customer;
+// or one a seller delivers themselves (`seller` on the customer's order page, `seller_id` in the panels)
 function OwnDelivery({ parcel, note }) {
+  const seller = !!(parcel.seller || parcel.seller_id);
   return (
-    <Box data-tracking="direct" sx={{ p: 2, borderRadius: 3, bgcolor: '#eff6ff', border: '1px solid #cfe0f7' }}>
+    <Box data-tracking="direct" data-tracking-seller={seller || undefined} sx={{ p: 2, borderRadius: 3, bgcolor: '#eff6ff', border: '1px solid #cfe0f7' }}>
       <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', minWidth: 0 }}>
         <LocalShippingOutlinedIcon sx={{ color: 'info.main' }} />
         <Box sx={{ minWidth: 0 }}>
-          <Typography sx={{ fontWeight: 600 }}>On its way with our own delivery team{note ? ` · ${note}` : ''}</Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>{parcel.note || 'We are bringing it to you ourselves, so there is no tracking number.'}</Typography>
+          <Typography sx={{ fontWeight: 600 }}>On its way with {seller ? 'the seller’s own delivery' : 'our own delivery team'}{note ? ` · ${note}` : ''}</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>{parcel.note || (seller ? 'The seller is bringing it to you themselves, so there is no tracking number.' : 'We are bringing it to you ourselves, so there is no tracking number.')}</Typography>
         </Box>
       </Stack>
     </Box>

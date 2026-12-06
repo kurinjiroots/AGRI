@@ -175,7 +175,8 @@ function tracking(order) {
   const own = shipments.filter((s) => s.method === 'direct');
   const couriers = [...new Set([...shipments.filter((s) => s.method !== 'direct').map((s) => s.courier), own.length ? '' : order.courier].filter(Boolean))];
   return {
-    awbs: Order.awbsOf(order), courier: couriers.join(', '), direct: own.length > 0, notes: own.map((s) => s.note).filter(Boolean),
+    // `direct`: the shop delivers some of it itself; `sellerDirect`: a seller does, for their items
+    awbs: Order.awbsOf(order), courier: couriers.join(', '), direct: own.some((s) => !s.seller_id), sellerDirect: own.some((s) => !!s.seller_id), notes: own.map((s) => s.note).filter(Boolean),
     links: shipments.filter((s) => s.method === 'other' && s.tracking_url).map((s) => ({ courier: s.courier, url: s.tracking_url })),
     // Each tracking number with its courier (an order from before parcels were kept apart has one)
     labelled: shipments.some((s) => s.awb) ? shipments.filter((s) => s.awb).map((s) => ({ awb: s.awb, courier: s.courier || '' }))
@@ -183,9 +184,10 @@ function tracking(order) {
   };
 }
 // How the order travels, in words: "with DTDC", "with our own delivery team", or both
-function travelsWith({ courier, direct }) {
-  if (courier && direct) return ` with ${courier}, and partly with our own delivery team`;
-  if (direct) return ' with our own delivery team';
+function travelsWith({ courier, direct, sellerDirect }) {
+  const byHand = [direct && 'our own delivery team', sellerDirect && 'the seller’s own delivery'].filter(Boolean).join(' and ');
+  if (courier && byHand) return ` with ${courier}, and partly with ${byHand}`;
+  if (byHand) return ` with ${byHand}`;
   return courier ? ` with ${courier}` : '';
 }
 const wantsWhatsApp = (order) => order.whatsapp_updates !== false && !!whatsapp.toNumber(order.phone);
@@ -304,7 +306,9 @@ async function tellStatus(order, event, lines, shop, prefs) {
   const first = firstName(order.customer_name);
   const link = orderUrl(order, shop);
   const sent = tracking(order);
-  const { awbs, direct } = sent;
+  const { awbs } = sent;
+  // Some of it comes by hand, so without a tracking number
+  const direct = sent.direct || sent.sellerDirect;
   const manyCouriers = new Set(sent.labelled.map((x) => x.courier)).size > 1;
   const phone = shop.settings.whatsapp || shop.contact.phone;
   const write = {

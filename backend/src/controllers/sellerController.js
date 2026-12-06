@@ -9,6 +9,7 @@ const Order = require('../models/orderModel');
 const Setting = require('../models/settingModel');
 const Pickup = require('../models/pickupModel');
 const shiprocket = require('../services/shiprocketService');
+const Shipments = require('../services/shipmentService');
 const { removeImage, MAX_PHOTOS } = require('../middleware/upload');
 const { readProduct, readPhotos } = require('./admin/productController');
 const { isStore } = require('../config/sites');
@@ -212,7 +213,7 @@ exports.createProduct = async (req, res) => {
   }
   const photos = readPhotos(body, [], added);
   discard(added.filter((name) => !photos.includes(name)));
-  res.status(201).json(await Product.create({ ...values, store, active: 1, featured: 0, seller_id: Seller.ownerOf(req.seller), approval: 'pending' }, photos));
+  res.status(201).json(await Product.create({ ...values, store, active: 1, featured: 0, seller_id: Seller.ownerOf(req.seller), approval: 'pending' }, photos, req.seller.name));
 };
 
 // What shoppers read about a product, and the shop it is in. Changing any of it sends the product
@@ -249,7 +250,7 @@ exports.updateProduct = async (req, res) => {
   const googleText = ['seo_title', 'seo_description'].some((field) => next[field] !== undefined && next[field] !== (product[field] || ''));
   const changed = DESCRIBED.some((field) => (next[field] ?? null) !== (product[field] ?? null)) || sizesOf(next.variants) !== sizesOf(product.variants)
     || photos.join('|') !== product.images.join('|') || googleText;
-  await Product.update(product.id, { ...values, featured: product.featured, active: product.active }, photos);
+  await Product.update(product.id, { ...values, featured: product.featured, active: product.active }, photos, req.seller.name);
   if (changed && product.approval !== 'pending') await Product.setApproval(product.id, 'pending', '');
   discard([...product.images, ...added].filter((name) => !photos.includes(name)));
   res.json(await Product.findById(product.id));
@@ -290,11 +291,90 @@ exports.orders = async (req, res) => {
   res.json({ ...pageOfRows(rows, list), all: status ? counts[status] : counts.all, counts });
 };
 
-// One of the seller's orders, as in the list: their own items only (the shop's, for the house account)
+// One of the seller's orders, as in the list (their own items only: the shop's, for the house
+// account), with their parcels (`shipments`: one per pickup point their items are sent from, and how
+// each is on its way). The house account also gets what the admin's order page shows for sending
+// the shop's parcels: the delivery quoted at checkout (`parcels`), what the customer paid for
+// delivery (`shipping`), whether sellers send some of it (`sellers_too`), and test orders.
+async function orderView(owner, id) {
+  const part = await Order.findForSeller(id, owner);
+  if (!part) return null;
+  const order = await Order.findById(id);
+  const items = await Order.items(id);
+  const parcels = await Shipments.parcelsOf(order, owner, items);
+  return {
+    ...part, shipments: parcels.map(Shipments.shown),
+    ...(owner === null ? { parcels: order.parcels || [], shipping: order.shipping || 0, sellers_too: items.some((item) => item.seller_id && item.status !== 'cancelled'), payment_mode: order.payment_mode || null } : {}),
+  };
+}
+
 exports.order = async (req, res) => {
-  const order = (await Order.listForSeller(Seller.ownerOf(req.seller))).find((o) => o.id === Number(req.params.id));
+  const order = await orderView(Seller.ownerOf(req.seller), Number(req.params.id));
   if (!order) return res.status(404).json({ error: 'Order not found' });
   res.json(order);
+};
+
+// Runs one of the shipment service's actions on one of the seller's orders, as the seller (the
+// shop, for the house account), then answers with the order as orderView gives it
+const shipAct = (work) => async (req, res) => {
+  const owner = Seller.ownerOf(req.seller);
+  const id = Number(req.params.id);
+  if (!(await Order.findForSeller(id, owner))) return res.status(404).json({ error: 'Order not found' });
+  try {
+    await work(await Order.findById(id), req.body || {}, owner);
+  } catch (err) {
+    if (!(err instanceof Shipments.Refused)) throw err;
+    return res.status(err.status).json({ error: err.message, ...(err.errors ? { errors: err.errors } : {}) });
+  }
+  res.json(await orderView(owner, id));
+};
+
+// Sent without Shiprocket, one of the seller's parcels ({ key }): delivered by hand ({ method:
+// 'direct', note }) or with a courier they booked themselves ({ method: 'other', courier, awb,
+// tracking_url }), which the customer is given. Their items are marked shipped once every parcel
+// of theirs is on its way. Sent again, it corrects what was typed.
+exports.sendManually = shipAct((order, body, owner) => Shipments.sendManually(order, body, owner));
+
+// The house account books the shop's parcels through Shiprocket, on the shop's wallet, as the
+// admin panel does: entered in Shiprocket ({ key }), then a courier booked ({ key, courier_id }:
+// one chosen from the rates; Shiprocket chooses without it)
+exports.createShipment = shipAct((order, body) => Shipments.createShipment(order, body.key));
+exports.assignAwb = shipAct((order, body) => Shipments.bookCourier(order, body));
+
+// What each courier charges to send the order (house account)
+exports.orderRates = async (req, res) => {
+  const id = Number(req.params.id);
+  if (!(await Order.findForSeller(id, null))) return res.status(404).json({ error: 'Order not found' });
+  try {
+    res.json(await Shipments.rates(await Order.findById(id)));
+  } catch (err) {
+    if (!(err instanceof Shipments.Refused)) throw err;
+    res.status(err.status).json({ error: err.message });
+  }
+};
+
+// Where one of the seller's parcels is (?awb=; the shop's, for the house account)
+exports.trackShipment = async (req, res) => {
+  const owner = Seller.ownerOf(req.seller);
+  const id = Number(req.params.id);
+  if (!(await Order.findForSeller(id, owner))) return res.status(404).json({ error: 'Order not found' });
+  try {
+    res.json(await Shipments.track(await Order.findById(id), req.query.awb, owner));
+  } catch (err) {
+    if (!(err instanceof Shipments.Refused)) throw err;
+    res.status(err.status).json({ error: err.message });
+  }
+};
+
+// The house account cancels an order, as the admin can: every line, the sellers' too; the shop's
+// own items go back into stock. The customer is refunded from the payment provider.
+exports.cancelOrder = async (req, res) => {
+  const id = Number(req.params.id);
+  if (!(await Order.findForSeller(id, null))) return res.status(404).json({ error: 'Order not found' });
+  const order = await Order.findById(id);
+  if (order.status === 'cancelled') return res.status(422).json({ error: 'This order is already cancelled' });
+  await Order.setStatus(order, 'cancelled');
+  res.json(await orderView(null, id));
 };
 
 // The seller moves their own items of an order on: shipped, then delivered. The house account
@@ -303,11 +383,11 @@ exports.setOrderStatus = async (req, res) => {
   const status = (req.body || {}).status;
   if (!['processing', 'shipped', 'delivered'].includes(status)) return res.status(422).json({ error: 'Choose a valid status' });
   const owner = Seller.ownerOf(req.seller);
-  const order = (await Order.listForSeller(owner)).find((o) => o.id === Number(req.params.id));
+  const order = await Order.findForSeller(Number(req.params.id), owner);
   if (!order) return res.status(404).json({ error: 'Order not found' });
   if (order.status === 'cancelled') return res.status(422).json({ error: 'This order was cancelled' });
   await Order.setSellerItemsStatus(order.id, owner, status);
-  res.json((await Order.listForSeller(owner)).find((o) => o.id === order.id));
+  res.json(await orderView(owner, order.id));
 };
 
 // ---- Earnings ----

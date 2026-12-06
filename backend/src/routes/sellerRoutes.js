@@ -34,6 +34,15 @@ router.delete('/products/:id', seller.removeProduct);
 router.get('/orders', seller.orders);
 router.get('/orders/:id', seller.order);
 router.put('/orders/:id/status', seller.setOrderStatus);
+// Sending one's own parcels: by hand, or with a courier booked directly (with its tracking number)
+router.post('/orders/:id/shipment/manual', seller.sendManually);
+router.get('/orders/:id/shipment/track', seller.trackShipment);
+// The house account sends the shop's parcels as the admin panel does: through Shiprocket on the
+// shop's wallet, with the couriers' rates, and can cancel an order
+router.post('/orders/:id/shipment', seller.houseOnly, seller.createShipment);
+router.post('/orders/:id/shipment/awb', seller.houseOnly, seller.assignAwb);
+router.get('/orders/:id/rates', seller.houseOnly, seller.orderRates);
+router.put('/orders/:id/cancel', seller.houseOnly, seller.cancelOrder);
 
 router.get('/earnings', seller.notHouse, seller.earnings);
 

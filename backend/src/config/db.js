@@ -38,6 +38,16 @@ const INDEXES = {
   reviews: [[{ id: 1 }, { unique: true }], [{ product_id: 1, customer_id: 1 }, { unique: true }], [{ product_id: 1, status: 1, created_at: -1 }], [{ store: 1, created_at: -1 }], [{ store: 1, status: 1, created_at: -1 }]],
   // Where parcels are picked up from: the shop's own places (per shop) and each seller's
   pickups: [[{ id: 1 }, { unique: true }], [{ seller_id: 1, store: 1 }]],
+  // Stock and accounts, each shop's own (models/stockModel.js, accountsModel.js): loose stock and
+  // packing materials, every movement in and out, packing, suppliers and their bills, offline
+  // sales and expenses
+  stock_items: [[{ id: 1 }, { unique: true }], [{ store: 1, name: 1 }]],
+  stock_moves: [[{ id: 1 }, { unique: true }], [{ store: 1, day: -1, id: -1 }], [{ 'item.kind': 1, 'item.id': 1 }], [{ ref_type: 1, ref_id: 1 }]],
+  packings: [[{ id: 1 }, { unique: true }], [{ store: 1, day: -1 }], [{ product_id: 1 }]],
+  suppliers: [[{ id: 1 }, { unique: true }], [{ store: 1, name: 1 }]],
+  purchases: [[{ id: 1 }, { unique: true }], [{ store: 1, day: -1 }], [{ supplier_id: 1 }]],
+  sales: [[{ id: 1 }, { unique: true }], [{ store: 1, day: -1 }]],
+  expenses: [[{ id: 1 }, { unique: true }], [{ store: 1, day: -1 }]],
 };
 
 // Indexes from before that would now be wrong: one account per email across both shops

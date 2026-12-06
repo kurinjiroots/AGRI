@@ -328,7 +328,7 @@ async function fillMissingCodes() {
 }
 
 // `photos` is the product's photo filenames, the main one first. `v.store` is the shop it is sold in.
-async function create(values, photos) {
+async function create(values, photos, by = '') {
   const id = await nextId('products');
   const v = await withCodes(withSizeTotals(values), id, values.store || 'agro');
   const slug = await uniqueSlug(v.name, async (s) => !!(await P().findOne({ slug: s })));
@@ -342,13 +342,18 @@ async function create(values, photos) {
     variants: v.variants, rating: null, rating_count: 0,
     store: v.store || 'agro', images: photos, image: photos[0] || null, created_at: now(),
   });
+  // The shop's own stock starts with what the form says there is (its cost not known yet)
+  if (!v.seller_id) await stockTyped(id, null, v, 'opening', by);
   return findById(id);
 }
 
 // Without `v.store` the product stays in the shop it is in. Codes left empty keep the ones it had.
-async function update(id, values, photos) {
-  const before = await P().findOne({ id }, { projection: { _id: 0, store: 1, sku: 1, barcode: 1, variants: 1 } });
+// A pack size keeps its average cost (stockModel), which the form does not send.
+async function update(id, values, photos, by = '') {
+  const before = await P().findOne({ id }, { projection: { _id: 0, store: 1, sku: 1, barcode: 1, variants: 1, stock: 1, seller_id: 1 } });
   const v = await withCodes(withSizeTotals(values), id, values.store || (before && before.store) || 'agro', before);
+  const costs = new Map(((before && before.variants) || []).map((s) => [s.id, s.cost || 0]));
+  v.variants = v.variants.map((s) => ({ ...s, cost: costs.get(s.id) || 0 }));
   const set = { ...Object.fromEntries(FIELDS.map((field) => [field, v[field] ?? null])), weight: v.weight ?? null, variants: v.variants, images: photos, image: photos[0] || null, updated_at: now() };
   for (const field of TEXT_FIELDS) set[field] = v[field] || '';
   for (const field of SEO_FIELDS) if (v[field] !== undefined) set[field] = v[field] || '';
@@ -356,7 +361,21 @@ async function update(id, values, photos) {
   // Only a form that chose a pickup point changes it
   if (v.pickup_id !== undefined) set.pickup_id = v.pickup_id;
   await P().updateOne({ id }, { $set: set });
+  if (before && !before.seller_id) await stockTyped(id, before, v, 'edit', by);
   return findById(id);
+}
+
+// Stock of the shop's own product typed in its form, recorded with the stock's movements
+// (stockModel): the difference from before for the product, or for each of its pack sizes
+async function stockTyped(id, before, v, type, by) {
+  const Stock = require('./stockModel');
+  const slots = (p) => (p && (p.variants || []).length ? new Map(p.variants.map((s) => [s.id, s.stock || 0])) : new Map([[null, (p && p.stock) || 0]]));
+  const was = before ? slots(before) : new Map();
+  const note = type === 'opening' ? 'Added in the product form' : 'Stock typed in the product form';
+  for (const [variantId, stock] of slots(v)) {
+    const qty = stock - (was.get(variantId) || 0);
+    if (qty) await Stock.record({ type, ref: { kind: 'product', id, variant_id: variantId }, qty, note, by });
+  }
 }
 
 // Only a product nobody has ordered may be deleted (see isOrdered)

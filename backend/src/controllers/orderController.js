@@ -27,10 +27,12 @@ async function publicOrder(order) {
     pay_within: orderService.PAY_WITHIN_MINUTES, cancel_reason: status === 'cancelled' ? order.cancel_reason || '' : '',
     // How delivery was worked out: one parcel per place it is sent from
     parcels,
-    // The shop's parcels on their way so far: booked with a courier (its name and tracking number,
-    // and its tracking page for a courier the shop booked itself), or delivered by the shop itself
+    // The parcels on their way so far, the shop's and then the sellers' (`seller`): booked with a
+    // courier (its name and tracking number, and its tracking page for a courier booked directly),
+    // or delivered by hand
     shipments: (order.shipments || []).filter((x) => x.awb || x.method === 'direct').map((x) => ({
       method: x.method || 'shiprocket', awb: x.awb || '', courier: x.courier || '', point: x.point || '', tracking_url: x.tracking_url || '', note: x.note || '',
+      ...(x.seller_id ? { seller: true } : {}),
     })),
     items, invoice: await Order.invoiceFor(order, items) };
 }

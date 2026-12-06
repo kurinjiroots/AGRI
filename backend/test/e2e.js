@@ -883,6 +883,59 @@ async function run() {
   check('…without telling the customer twice', (await messagesWhere({ order_id: manualOrder.id, event: 'order_shipped' })).length === 2);
   await call('admin', 'PUT', `/api/admin/orders/${manualOrder.id}/status`, { status: 'cancelled' }, HILLS);
 
+  // Processing in the seller panel: a seller sends their own parcel with a courier they booked
+  // themselves, and the customer gets its tracking number; the house account sends the shop's
+  // parcel as the admin does, on the shop's Shiprocket. A seller cannot book on the shop's wallet.
+  r = await call('hills', 'POST', '/api/checkout', { address_id: (await call('hills', 'GET', '/api/account/addresses')).json[0].id, items: [{ id: honeyProduct.id, qty: 1 }, { id: cardamom.id, qty: 1 }] }, { Origin: URLS.hills });
+  const sharedToken = r.json.token;
+  const shared = (await call('hills', 'POST', `/api/pay/mock/${sharedToken}`)).json;
+  const sellerKey = `seller-${seller.id}-${salem.id}`;
+  const sellerShip = (body, who = 'seller') => call(who, 'POST', `/api/seller/orders/${shared.id}/shipment/manual`, body);
+  r = await call('seller', 'GET', `/api/seller/orders/${shared.id}`);
+  check("a seller's order says how their own parcel goes, from the point it is sent from", r.status === 200 && r.json.shipments.length === 1 && r.json.shipments[0].key === sellerKey
+    && r.json.shipments[0].point === 'Salem godown' && r.json.shipments[0].method === null && r.json.shipments[0].items[0].name === 'Seller Cardamom' && r.json.parcels === undefined, JSON.stringify(r.json.shipments || r.json).slice(0, 300));
+  check("a seller cannot book on the shop's Shiprocket, see the shop's rates or cancel the order", (await call('seller', 'POST', `/api/seller/orders/${shared.id}/shipment`, {})).status === 403
+    && (await call('seller', 'POST', `/api/seller/orders/${shared.id}/shipment/awb`, { courier_id: 2 })).status === 403 && (await call('seller', 'GET', `/api/seller/orders/${shared.id}/rates`)).status === 403
+    && (await call('seller', 'PUT', `/api/seller/orders/${shared.id}/cancel`)).status === 403);
+  check("…nor send the shop's parcel", (await sellerShip({ key: mainKey, method: 'direct' })).status === 404);
+  r = await sellerShip({ method: 'other', courier: 'DTDC', awb: '' });
+  check("the seller's courier needs its tracking number", r.status === 422 && !!r.json.errors.awb, JSON.stringify(r.json));
+  r = await sellerShip({ key: sellerKey, method: 'other', courier: 'Professional Couriers', awb: 'pc 5551 2345', tracking_url: 'https://www.tpcindia.example/track' });
+  check("the seller sends their parcel with a courier they booked: their items are shipped, the order waits for the shop's", r.status === 200 && r.json.status === 'shipped' && r.json.order_status === 'processing'
+    && r.json.shipments[0].method === 'other' && r.json.shipments[0].awb === 'PC55512345' && !!r.json.shipments[0].sent_at, JSON.stringify(r.json).slice(0, 300));
+  r = await call('admin', 'GET', `/api/admin/orders/${shared.id}`, undefined, HILLS);
+  check("the admin sees the seller's parcel on its way, and the shop's still to send", r.json.status === 'processing' && r.json.seller_shipments.length === 1 && r.json.seller_shipments[0].courier === 'Professional Couriers'
+    && r.json.seller_shipments[0].seller_name === seller.name && r.json.shipments.length === 1 && r.json.shipments[0].key === mainKey && !r.json.shipments[0].awb, JSON.stringify([r.json.shipments, r.json.seller_shipments]).slice(0, 300));
+  r = await call(HOUSE, 'GET', `/api/seller/orders/${shared.id}`);
+  check("the house account's order has the shop's parcel, the delivery charged at checkout, and that a seller sends the rest", r.status === 200 && r.json.shipments.length === 1 && r.json.shipments[0].key === mainKey
+    && r.json.sellers_too === true && r.json.parcels.length === 2 && typeof r.json.shipping === 'number', JSON.stringify(r.json).slice(0, 300));
+  r = await call(HOUSE, 'GET', `/api/seller/orders/${shared.id}/rates`);
+  check("…and every parcel's courier rates", r.status === 200 && r.json.parcels.length === 2 && r.json.parcels[0].key === mainKey && !!r.json.parcels[0].card && r.json.parcels[1].from.seller_id === seller.id, JSON.stringify(r.json).slice(0, 200));
+  check("the house account cannot send a seller's parcel", (await sellerShip({ key: sellerKey, method: 'direct' }, HOUSE)).status === 404);
+  r = await call(HOUSE, 'POST', `/api/seller/orders/${shared.id}/shipment/awb`, { key: mainKey, courier_id: 2 });
+  check("the house account books the shop's parcel with a courier from the rates, and the order is shipped", r.status === 200 && r.json.shipments[0].courier === 'Test Air Express' && !!r.json.shipments[0].awb
+    && r.json.status === 'shipped' && r.json.order_status === 'shipped', JSON.stringify(r.json).slice(0, 300));
+  const houseAwb = r.json.shipments[0].awb;
+  r = await call('hills', 'GET', `/api/orders/${sharedToken}`);
+  check("the customer gets both parcels' couriers and tracking numbers, the seller's marked so", r.json.status === 'shipped' && r.json.shipments.length === 2 && r.json.shipments[0].awb === houseAwb && !r.json.shipments[0].seller
+    && r.json.shipments[1].courier === 'Professional Couriers' && r.json.shipments[1].awb === 'PC55512345' && r.json.shipments[1].seller === true, JSON.stringify(r.json.shipments));
+  r = await call('hills', 'GET', `/api/orders/${sharedToken}/track?awb=PC55512345`);
+  check("…and the seller's courier's own tracking page", r.status === 200 && r.json.manual === true && r.json.url === 'https://www.tpcindia.example/track', JSON.stringify(r.json));
+  const sharedChat = await waitForMessages({ order_id: shared.id, event: 'order_shipped', channel: 'whatsapp' });
+  check('the "order shipped" WhatsApp names both couriers and both tracking numbers', sharedChat.length === 1 && sharedChat[0].params[3].includes('Test Air Express') && sharedChat[0].params[3].includes('Professional Couriers')
+    && sharedChat[0].params[4] === `${houseAwb}, PC55512345`, JSON.stringify(sharedChat.map((m) => m.params)));
+  check('the seller tracks their own parcel, not the shop\'s', (await call('seller', 'GET', `/api/seller/orders/${shared.id}/shipment/track?awb=PC55512345`)).status === 200
+    && (await call('seller', 'GET', `/api/seller/orders/${shared.id}/shipment/track?awb=${houseAwb}`)).status === 404);
+  r = await sellerShip({ key: sellerKey, method: 'other', courier: 'Professional Couriers', awb: 'PC55512346', tracking_url: '' });
+  check('the seller corrects a typing mistake, keeping the shop\'s parcel as it was', r.status === 200 && r.json.shipments[0].awb === 'PC55512346'
+    && (await call('admin', 'GET', `/api/admin/orders/${shared.id}`, undefined, HILLS)).json.shipments[0].awb === houseAwb, JSON.stringify(r.json.shipments));
+  r = await call('hills', 'POST', '/api/checkout', { address_id: (await call('hills', 'GET', '/api/account/addresses')).json[0].id, items: [{ id: honeyProduct.id, qty: 1 }] }, { Origin: URLS.hills });
+  const toCancel = (await call('hills', 'POST', `/api/pay/mock/${r.json.token}`)).json;
+  r = await call(HOUSE, 'PUT', `/api/seller/orders/${toCancel.id}/cancel`);
+  check('the house account cancels an order, as the admin can', r.status === 200 && r.json.status === 'cancelled' && (await call('admin', 'GET', `/api/admin/orders/${toCancel.id}`, undefined, HILLS)).json.status === 'cancelled', `${r.status} ${JSON.stringify(r.json).slice(0, 160)}`);
+  check('…once', (await call(HOUSE, 'PUT', `/api/seller/orders/${toCancel.id}/cancel`)).status === 422);
+  await call('admin', 'PUT', `/api/admin/orders/${shared.id}/status`, { status: 'cancelled' }, HILLS);
+
   // An order not paid within 15 minutes is checked with the payment gateway one last time and, if
   // still not paid, cancelled (the test server looks every second: UNPAID_CHECK_SECONDS)
   const placeUnpaid = async () => (await call('hills', 'POST', '/api/checkout', { address_id: (await call('hills', 'GET', '/api/account/addresses')).json[0].id, items: [{ id: honeyProduct.id, qty: 1 }] }, { Origin: URLS.hills })).json.token;
@@ -1158,6 +1211,146 @@ async function run() {
   check('another shop does not show them', (await call('agro', 'GET', '/api/reviews')).json.length === 0);
   r = await call('admin', 'PUT', `/api/admin/reviews/${review.id}`, { status: 'hidden' }, HILLS);
   check('admin hides a review and the stars follow', r.status === 200 && (await call('hills', 'GET', `/api/products/${sized.slug}`)).json.rating_count === 0);
+
+  // ---- Stock and accounts: loose tea bought by the kg, packed, sold online, at the counter and wholesale ----
+  {
+    const today = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+    const stockPage = async () => (await call('admin', 'GET', '/api/admin/stock', undefined, HILLS)).json;
+    const sizeRow = async (variant) => (await stockPage()).products.find((p) => p.product_id === sized.id && p.variant_id === variant);
+    const LARGE = `product:${sized.id}:${large.id}`;
+    const SMALL = `product:${sized.id}:${small.id}`;
+    let page = await stockPage();
+    check('the stock page lists the shop\'s own products by pack size', !!page.products.find((p) => p.product_id === sized.id && p.variant_id === large.id) && !page.products.some((p) => p.product_id === sellerProduct.id), JSON.stringify(page.products.slice(0, 2)));
+    r = await call('admin', 'GET', `/api/admin/stock/moves?page=0&item=${encodeURIComponent(LARGE)}`, undefined, HILLS);
+    const opening = r.json.rows.find((m) => m.type === 'opening');
+    const sold = r.json.rows.find((m) => m.type === 'order' && m.ref_id === sizedOrderId);
+    check('stock typed when the product was added, and the online order that took it, are in its record', !!opening && opening.qty === 3 && !!sold && sold.qty === -2 && sold.ref_no.startsWith('AR'), JSON.stringify(r.json.rows.map((m) => [m.type, m.qty])));
+    const largeBefore = (await sizeRow(large.id)).stock;
+
+    // Loose stock and packing materials
+    r = await call('admin', 'POST', '/api/admin/stock/items', { name: 'Darmona Premium Tea (loose)', kind: 'loose', stock: '10', cost: '400', low_at: '5' }, HILLS);
+    const tea = r.json;
+    check('loose tea is added with the kg there are and what a kg cost', r.status === 201 && tea.unit === 'kg' && tea.stock === 10000 && tea.cost === 40000 && tea.low_at === 5000, JSON.stringify(r.json));
+    check('…not twice under one name', (await call('admin', 'POST', '/api/admin/stock/items', { name: 'darmona premium tea (LOOSE)', kind: 'loose' }, HILLS)).status === 422);
+    r = await call('admin', 'POST', '/api/admin/stock/items', { name: 'Stock Without Cost', kind: 'loose', stock: '3' }, HILLS);
+    check('stock comes with what it cost', r.status === 422 && !!r.json.errors.cost, JSON.stringify(r.json));
+    r = await call('admin', 'POST', '/api/admin/stock/items', { name: '100 g pouch', kind: 'material', stock: '200', cost: '3' }, HILLS);
+    const pouch = r.json;
+    check('a packing material is counted in pieces', r.status === 201 && pouch.unit === 'pcs' && pouch.stock === 200 && pouch.cost === 300, JSON.stringify(r.json));
+    check('another shop has its own stock', !(await call('admin', 'GET', '/api/admin/stock', undefined, AGRO)).json.items.some((i) => i.id === tea.id)
+      && (await call('admin', 'POST', '/api/admin/stock/out', { ref: `item:${tea.id}`, qty: '1', reason: 'sample' }, AGRO)).status === 404);
+
+    // A supplier's bill: 10 kg at ₹500 + 5% GST, ₹200 transport, ₹1,000 paid
+    check('a supplier needs a name, and a GSTIN has 15 characters', (await call('admin', 'POST', '/api/admin/suppliers', { name: 'X', gstin: '12AB' }, HILLS)).status === 422
+      && (await call('admin', 'POST', '/api/admin/suppliers', { gstin: '' }, HILLS)).status === 422);
+    r = await call('admin', 'POST', '/api/admin/suppliers', { name: 'Darmona Tea Estate', phone: '9876511111', gstin: '33abcde1234f1z5' }, HILLS);
+    const supplier = r.json;
+    check('a supplier is added', r.status === 201 && supplier.gstin === '33ABCDE1234F1Z5', JSON.stringify(r.json));
+    r = await call('admin', 'POST', '/api/admin/purchases', { supplier_id: supplier.id, lines: [{ ref: `item:${tea.id}`, qty: '', rate: '500' }] }, HILLS);
+    check('a bill line needs its quantity', r.status === 422 && !!r.json.errors['lines.0'], JSON.stringify(r.json));
+    r = await call('admin', 'POST', '/api/admin/purchases', {
+      supplier_id: supplier.id, bill_no: 'DT-101', day: '2026-12-01', other: '200', paid_now: '1000', method: 'upi',
+      lines: [{ ref: `item:${tea.id}`, qty: '10', rate: '500', gst_rate: '5' }],
+    }, HILLS);
+    const bill = r.json;
+    check('the bill adds up: goods, GST and transport, with what was paid', r.status === 201 && bill.amount === 500000 && bill.gst === 25000 && bill.other === 20000 && bill.total === 545000 && bill.paid === 100000
+      && bill.lines[0].landed === 52000, JSON.stringify(r.json).slice(0, 300));
+    page = await stockPage();
+    let teaNow = page.items.find((i) => i.id === tea.id);
+    check('the tea comes into stock, its average cost now ₹460 a kg (with the transport)', teaNow.stock === 20000 && teaNow.cost === 46000, `${teaNow.stock} ${teaNow.cost}`);
+    check('the supplier is owed the rest', (await call('admin', 'GET', '/api/admin/suppliers', undefined, HILLS)).json.find((s) => s.id === supplier.id).due === 445000);
+    check('more cannot be paid than is owed', (await call('admin', 'POST', `/api/admin/purchases/${bill.id}/payments`, { amount: '5000' }, HILLS)).status === 422);
+
+    // Packing: 5.1 kg of tea (0.1 kg lost) and 50 pouches into 50 packs of 100 g
+    r = await call('admin', 'GET', `/api/admin/stock/packing?ref=${encodeURIComponent(LARGE)}`, undefined, HILLS);
+    check('packing suggests the grams in a pack from its size', r.status === 200 && r.json.grams_each === 100 && r.json.last === null, JSON.stringify(r.json));
+    r = await call('admin', 'POST', '/api/admin/stock/packings', { item_id: tea.id, ref: LARGE, packs: '500', grams_each: '100' }, HILLS);
+    check('there must be enough tea to pack', r.status === 422 && /Only 20 kg/.test(r.json.errors.packs), JSON.stringify(r.json));
+    r = await call('admin', 'POST', '/api/admin/stock/packings', { item_id: tea.id, ref: LARGE, packs: '50', grams_each: '100', used: '4' }, HILLS);
+    check('the packs cannot hold more than was used', r.status === 422 && !!r.json.errors.used, JSON.stringify(r.json));
+    r = await call('admin', 'POST', '/api/admin/stock/packings', { item_id: tea.id, ref: LARGE, packs: '50', grams_each: '100', used: '5.1', materials: [{ item_id: pouch.id, qty: '50' }] }, HILLS);
+    const packing = r.json;
+    check('a pack costs its tea (lost tea included) and its pouch: ₹49.92', r.status === 201 && packing.used === 5100 && packing.loose_cost === 234600 && packing.material_cost === 15000 && packing.cost_each === 4992, JSON.stringify(r.json));
+    const largeCost = Math.round((largeBefore * 0 + 50 * 4992) / (largeBefore + 50));
+    let largeRow = await sizeRow(large.id);
+    page = await stockPage();
+    check('the packs are in stock at their cost; the tea and pouches have gone out', largeRow.stock === largeBefore + 50 && largeRow.cost === largeCost
+      && page.items.find((i) => i.id === tea.id).stock === 14900 && page.items.find((i) => i.id === pouch.id).stock === 150, JSON.stringify(largeRow));
+    check('the next packing suggests the same again', (await call('admin', 'GET', `/api/admin/stock/packing?ref=${encodeURIComponent(LARGE)}`, undefined, HILLS)).json.last.id === packing.id);
+
+    // The pack size keeps its cost when the product is saved in the seller panel
+    r = await call('admin', 'PUT', '/api/admin/stock/cost', { ref: SMALL, cost: '30' }, HILLS);
+    check('a cost can be set for stock from before costs were kept', r.status === 200 && r.json.cost === 3000, JSON.stringify(r.json).slice(0, 200));
+    const smallBefore = (await sizeRow(small.id)).stock;
+    r = await call(HOUSE, 'PUT', `/api/seller/products/${sized.id}`, {
+      store: 'hills', name: 'Hill Pepper in Sizes', category_id: honey.id, description: 'Pepper in two pack sizes.', tax_rate: '5',
+      variants: [{ id: small.id, label: '50 g', price: '60', mrp: '70', stock: String(smallBefore + 6), sku: 'KR-PEP-50', barcode: '8901234500050' }, { id: large.id, label: '100 g', price: '110', stock: String(largeRow.stock), weight: '120', sku: 'KR-PEP-100', barcode: '8901234500100' }],
+    });
+    const smallRow = await sizeRow(small.id);
+    largeRow = await sizeRow(large.id);
+    r = await call('admin', 'GET', `/api/admin/stock/moves?page=0&type=edit&item=${encodeURIComponent(SMALL)}`, undefined, HILLS);
+    check('saving the product keeps each size\'s cost, and the stock typed is recorded', smallRow.cost === 3000 && largeRow.cost === largeCost && smallRow.stock === smallBefore + 6 && r.json.rows[0] && r.json.rows[0].qty === 6 && r.json.rows[0].value === 18000,
+      JSON.stringify({ smallRow, moves: r.json.rows && r.json.rows.slice(0, 1) }));
+
+    // Sold at the counter and wholesale
+    r = await call('admin', 'POST', '/api/admin/sales', { kind: 'counter', lines: [{ ref: LARGE, qty: '1000', price: '110' }] }, HILLS);
+    check('nothing is sold that is not in stock', r.status === 422 && /Only \d+ packs/.test(r.json.errors['lines.0']), JSON.stringify(r.json));
+    check('loose tea is not sold at the counter, and materials not at all', (await call('admin', 'POST', '/api/admin/sales', { kind: 'counter', lines: [{ ref: `item:${tea.id}`, qty: '1', price: '700' }] }, HILLS)).status === 422
+      && (await call('admin', 'POST', '/api/admin/sales', { kind: 'wholesale', buyer_name: 'A', lines: [{ ref: `item:${pouch.id}`, qty: '1', price: '5' }] }, HILLS)).status === 422);
+    r = await call('admin', 'POST', '/api/admin/sales', { kind: 'counter', lines: [{ ref: LARGE, qty: '3', price: '110' }], method: 'upi' }, HILLS);
+    const counter = r.json;
+    check('a counter sale is paid there and then, its goods out of stock at their cost', r.status === 201 && counter.no === `CS-${String(counter.id).padStart(4, '0')}` && counter.paid === counter.total
+      && counter.amount + counter.gst === counter.total && (!counter.inclusive || counter.total === 33000) && counter.lines[0].cost === 3 * largeCost && counter.payments[0].method === 'upi', JSON.stringify(r.json).slice(0, 300));
+    check('wholesale says who bought it', (await call('admin', 'POST', '/api/admin/sales', { kind: 'wholesale', lines: [{ ref: `item:${tea.id}`, qty: '1', price: '700' }] }, HILLS)).status === 422);
+    r = await call('admin', 'POST', '/api/admin/sales', { kind: 'wholesale', buyer_name: 'Ooty Tea Stall', inclusive: '0', paid_now: '500', lines: [{ ref: `item:${tea.id}`, qty: '2', price: '700', gst_rate: '5' }] }, HILLS);
+    const wholesale = r.json;
+    check('2 kg of loose tea sold wholesale at ₹700 a kg + GST, ₹500 paid', r.status === 201 && wholesale.amount === 140000 && wholesale.gst === 7000 && wholesale.total === 147000 && wholesale.paid === 50000 && wholesale.lines[0].cost === 92000, JSON.stringify(r.json).slice(0, 300));
+    check('…and the buyer pays the rest later', (await call('admin', 'POST', `/api/admin/sales/${wholesale.id}/payments`, { amount: '970', method: 'bank' }, HILLS)).json.paid === 147000);
+
+    // Taken out without being sold, and a count
+    check('more cannot be taken out than there is', (await call('admin', 'POST', '/api/admin/stock/out', { ref: LARGE, qty: '1000', reason: 'damaged' }, HILLS)).status === 422);
+    r = await call('admin', 'POST', '/api/admin/stock/out', { ref: LARGE, qty: '2', reason: 'damaged', note: 'Torn pouches' }, HILLS);
+    check('damaged packs go out at their cost', r.status === 201 && r.json.qty === -2 && r.json.value === -2 * largeCost, JSON.stringify(r.json));
+    r = await call('admin', 'POST', '/api/admin/stock/out', { ref: `item:${tea.id}`, qty: '0.1', reason: 'sample' }, HILLS);
+    check('a 100 g sample of loose tea goes out at ₹46', r.status === 201 && r.json.qty === -100 && r.json.value === -4600, JSON.stringify(r.json));
+    r = await call('admin', 'POST', '/api/admin/stock/count', { ref: `item:${pouch.id}`, counted: '148' }, HILLS);
+    check('a count records the difference', r.status === 201 && r.json.qty === -2 && r.json.balance === 148 && r.json.value === -600, JSON.stringify(r.json));
+
+    // Expenses
+    check('an expense says what it was for', (await call('admin', 'POST', '/api/admin/expenses', { amount: '100' }, HILLS)).status === 422);
+    r = await call('admin', 'POST', '/api/admin/expenses', { category: 'rent', payee: 'Shop owner', amount: '5000', gst: '900', method: 'bank', day: today }, HILLS);
+    check('an expense is added with the GST paid on it', r.status === 201 && r.json.total === 590000, JSON.stringify(r.json));
+
+    // The accounts
+    r = await call('admin', 'GET', `/api/admin/accounts/report?from=2026-01-01&to=${today}`, undefined, HILLS);
+    const a = r.json;
+    check('profit and loss: what was sold, what it cost, and what was spent', r.status === 200 && a.income.counter === counter.amount && a.income.wholesale === 140000 && a.income.online > 0
+      && a.cost.counter === 3 * largeCost && a.cost.wholesale === 92000 && a.expenses.damaged === 2 * largeCost && a.expenses.sample === 4600 && a.expenses.count === 600
+      && a.expenses.categories.find((c) => c.key === 'rent').amount === 500000 && a.net === a.income.total - a.cost.total - a.expenses.total && a.gross === a.income.total - a.cost.total,
+    JSON.stringify(a).slice(0, 400));
+    check('GST: collected on sales, paid on the bill and the rent', a.gst.purchases === 25000 && a.gst.expenses === 90000 && a.gst.input === 115000 && a.gst.payable === a.gst.output - a.gst.input, JSON.stringify(a.gst));
+    check('who owes what, and what the stock is worth', a.owed.suppliers === 445000 && a.owed.buyers === 0 && a.stock.loose === Math.round((12800 * 46000) / 1000) && a.stock.materials === 148 * 300, JSON.stringify({ owed: a.owed, stock: a.stock }));
+    check('money in and out in the period', a.money.sales === counter.total + 147000 && a.money.suppliers === 100000 && a.money.expenses === 590000, JSON.stringify(a.money));
+    check('the days of a report are in order', (await call('admin', 'GET', '/api/admin/accounts/report?from=2026-12-05&to=2026-12-01', undefined, HILLS)).status === 422);
+
+    // Taking things back
+    r = await call('admin', 'DELETE', `/api/admin/stock/packings/${packing.id}`, undefined, HILLS);
+    check('a packing whose packs have been sold cannot be undone', r.status === 409, r.status);
+    check('a bill with payments against it cannot be deleted', (await call('admin', 'DELETE', `/api/admin/purchases/${bill.id}`, undefined, HILLS)).status === 409);
+    r = await call('admin', 'POST', '/api/admin/purchases', { supplier_id: supplier.id, lines: [{ ref: `item:${pouch.id}`, qty: '100', rate: '2.50' }] }, HILLS);
+    const pouchBill = r.json;
+    check('a bill for packing materials', r.status === 201 && pouchBill.total === 25000 && (await stockPage()).items.find((i) => i.id === pouch.id).stock === 248);
+    r = await call('admin', 'DELETE', `/api/admin/purchases/${pouchBill.id}`, undefined, HILLS);
+    const pouchNow = (await stockPage()).items.find((i) => i.id === pouch.id);
+    check('a bill deleted takes its goods back out, and the average goes back', r.status === 200 && pouchNow.stock === 148 && pouchNow.cost === 300, JSON.stringify(pouchNow));
+    const largeAfterSales = (await sizeRow(large.id)).stock;
+    r = await call('admin', 'DELETE', `/api/admin/sales/${counter.id}`, undefined, HILLS);
+    check('a sale deleted puts its goods back', r.status === 200 && (await sizeRow(large.id)).stock === largeAfterSales + 3);
+    r = await call('admin', 'GET', '/api/admin/stock/moves?page=0&q=DT-101', undefined, HILLS);
+    check('the record of movements is searched by bill number', r.json.total === 1 && r.json.rows[0].type === 'purchase', JSON.stringify(r.json.rows));
+    r = await call('admin', 'GET', '/api/admin/stock/moves?page=0&type=packing', undefined, HILLS);
+    check('…and filtered by kind', r.json.total === 2 && r.json.rows.every((m) => m.type === 'packing'), String(r.json.total));
+  }
 
   // ---- Emails and WhatsApp messages (written to the log only: MAIL_MODE=log, WHATSAPP_MODE=log) ----
   const welcomed = await waitForMessages({ event: 'customer_welcome', store: 'hills', to: email, channel: 'email' });

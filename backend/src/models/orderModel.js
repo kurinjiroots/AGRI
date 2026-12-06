@@ -85,9 +85,24 @@ async function create({ store = 'agro', customer, delivery, billing, notes, cart
   return findById(id);
 }
 
+// Takes the order's items out of stock (direction -1) or puts them back (+1). The shop's own go
+// through its stock records (stockModel), so each sale carries what the goods cost; a seller's
+// stock is theirs and simply changes.
 async function adjustStock(orderId, direction) {
+  const Stock = require('./stockModel');
+  const order = await O().findOne({ id: orderId }, { projection: { store: 1, order_no: 1 } });
   for (const item of await items(orderId)) {
-    if (item.product_id) await Product.adjustStock(item.product_id, direction * item.quantity, item.variant_id ?? null);
+    if (!item.product_id) continue;
+    if (item.seller_id) {
+      await Product.adjustStock(item.product_id, direction * item.quantity, item.variant_id ?? null);
+      continue;
+    }
+    const moved = await Stock.move({
+      store: order.store, type: direction < 0 ? 'order' : 'order_return', ref: { kind: 'product', id: item.product_id, variant_id: item.variant_id ?? null },
+      qty: direction * item.quantity, ref_type: 'order', ref_id: orderId, ref_no: order.order_no, by: 'Online order',
+    });
+    // A product or size deleted since: its stock is no longer kept
+    if (!moved) await Product.adjustStock(item.product_id, direction * item.quantity, item.variant_id ?? null);
   }
 }
 
@@ -155,20 +170,26 @@ async function listForSeller(sellerId, q = '') {
     { items: { $elemMatch: { seller_id: sellerId, $or: ['name', 'sku', 'barcode'].map((field) => ({ [field]: containing(word) })) } } },
     ...(numberOf(word) !== null ? [{ id: numberOf(word) }] : []),
   ]);
-  const orders = await O().find({ 'items.seller_id': sellerId, payment_status: 'paid', ...found }, {
-    projection: { _id: 0, id: 1, order_no: 1, store: 1, created_at: 1, paid_at: 1, currency: 1, status: 1, customer_name: 1, phone: 1, address: 1, city: 1, state: 1, pincode: 1, notes: 1, items: 1 },
-  }).sort({ id: -1 }).limit(500).toArray();
-  return orders.map(({ items: all, status: orderStatus, ...order }) => {
-    const lines = all.filter((line) => (line.seller_id ?? null) === sellerId).map((line) => ({ ...line, order_id: order.id }));
-    const live = lines.filter((line) => line.status !== 'cancelled');
-    let status = 'cancelled';
-    if (orderStatus !== 'cancelled' && live.length) {
-      status = live.every((l) => l.status === 'delivered') ? 'delivered' : live.every((l) => l.status !== 'processing') ? 'shipped' : 'processing';
-    }
-    const total = live.reduce((sum, l) => sum + l.price * l.quantity, 0);
-    const commission = live.reduce((sum, l) => sum + l.commission, 0);
-    return { ...order, order_status: orderStatus, status, items: lines, total, commission, earning: total - commission };
-  });
+  const orders = await O().find({ 'items.seller_id': sellerId, payment_status: 'paid', ...found }, { projection: SELLER_PART }).sort({ id: -1 }).limit(500).toArray();
+  return orders.map((order) => sellerPart(order, sellerId));
+}
+const SELLER_PART = { _id: 0, id: 1, order_no: 1, store: 1, created_at: 1, paid_at: 1, currency: 1, status: 1, customer_name: 1, phone: 1, address: 1, city: 1, state: 1, pincode: 1, notes: 1, items: 1 };
+function sellerPart({ items: all, status: orderStatus, ...order }, sellerId) {
+  const lines = all.filter((line) => (line.seller_id ?? null) === sellerId).map((line) => ({ ...line, order_id: order.id }));
+  const live = lines.filter((line) => line.status !== 'cancelled');
+  let status = 'cancelled';
+  if (orderStatus !== 'cancelled' && live.length) {
+    status = live.every((l) => l.status === 'delivered') ? 'delivered' : live.every((l) => l.status !== 'processing') ? 'shipped' : 'processing';
+  }
+  const total = live.reduce((sum, l) => sum + l.price * l.quantity, 0);
+  const commission = live.reduce((sum, l) => sum + l.commission, 0);
+  return { ...order, order_status: orderStatus, status, items: lines, total, commission, earning: total - commission };
+}
+// One paid order with something of this seller's (sellerId null: the shop's own), as listForSeller
+// gives it, or null
+async function findForSeller(orderId, sellerId) {
+  const order = await O().findOne({ id: orderId, 'items.seller_id': sellerId, payment_status: 'paid' }, { projection: SELLER_PART });
+  return order ? sellerPart(order, sellerId) : null;
 }
 
 // The invoice of an order (services/invoiceService.js): issued once a paid order has been shipped,
@@ -408,7 +429,7 @@ async function topCustomers(limit, days, store) {
 const countToFulfil = (store) => O().countDocuments({ status: 'processing', ...inStore(store) });
 
 module.exports = {
-  findById, findByToken, items, invoiceFor, setSellerItemsStatus, listForSeller, setShipment, setShipments, awbsOf, manualShipment, create, markPaid, setStatus, setPaymentRef, setMockPaid, listByCustomer,
+  findById, findByToken, items, invoiceFor, setSellerItemsStatus, listForSeller, findForSeller, setShipment, setShipments, awbsOf, manualShipment, create, markPaid, setStatus, setPaymentRef, setMockPaid, listByCustomer,
   lapsedUnpaid, cancelUnpaid,
   list, search, filterCounts, listAllByCustomer, recentPaid, paidTotals, countToFulfil, todayTotals, moneySplit, salesByCategory, topCustomers, dailySales, sellerDailySales, statusCounts, topProducts,
 };

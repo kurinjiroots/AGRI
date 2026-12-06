@@ -2,8 +2,10 @@
 // and their earnings. A seller sells in either shop, Agro or Kurinji Roots, choosing the shop per product.
 // Only the store opens seller accounts (admin panel). Sellers add and edit their products; the store
 // approves them and switches them on and off. The store's own "house" account signs in here too, to
-// add and edit the shop's own products: it has no orders or earnings (those are in the admin panel).
-import { useCallback, useEffect, useState } from 'react';
+// add and edit the shop's own products and send their orders as the admin panel does (Shiprocket on the
+// shop's wallet, own delivery or another courier); its money is in the admin panel. Sellers send their
+// own parcels by their own delivery or with a courier they booked, giving the customer the tracking number.
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { Link as RouterLink, Navigate, Route, Routes, useLocation, useParams, useSearchParams } from 'react-router';
 import Alert from '@mui/material/Alert';
@@ -61,6 +63,7 @@ import { Enter } from '../components/motion.jsx';
 import { ErrorAlert, Loading, PageHeader, Panel, StatusChip, TablePanel } from '../components/ui.jsx';
 import { admin as look, adminTheme, ease } from '../theme.js';
 import { StatCard } from '../admin/Dashboard.jsx';
+import { OrderShipping } from '../admin/OrderShipping.jsx';
 import { AreaChart } from '../admin/charts.jsx';
 import { AdminEmpty, NoMatches, OrderTile, Pager, TabLabel, TableToolbar, useServerTable, useTable } from '../admin/tableTools.jsx';
 import * as sellerService from '../services/sellerService.js';
@@ -166,7 +169,7 @@ function SellerPickups() {
 }
 
 // The house account looks after the shop's own pickup points. Each shop has its own, so a tab per
-// shop. Couriers are booked from the admin panel with each point's name in Shiprocket.
+// shop. Couriers are booked (here or in the admin panel) with each point's name in Shiprocket.
 function HousePickups({ stores }) {
   const [store, setStore] = useState(stores[0]);
   const api = {
@@ -182,7 +185,7 @@ function HousePickups({ stores }) {
         </Tabs>
       )}
       <PickupPoints key={store} api={api} shop chooseFrom={sellerService.getPickupLocations}
-        intro={<>Where couriers collect the <b>{storeLabel(store)}</b> shop&rsquo;s own parcels. Each product ships from the main point unless another is chosen on its page, and shoppers see delivery worked out from there. An order with products from more than one place travels as one parcel from each, booked in the admin panel with the point&rsquo;s name in Shiprocket.</>} />
+        intro={<>Where couriers collect the <b>{storeLabel(store)}</b> shop&rsquo;s own parcels. Each product ships from the main point unless another is chosen on its page, and shoppers see delivery worked out from there. An order with products from more than one place travels as one parcel from each, booked with the point&rsquo;s name in Shiprocket.</>} />
     </Panel>
   );
 }
@@ -249,8 +252,8 @@ function HouseDashboard({ seller, data, reload }) {
         <Button component={RouterLink} to="/products/new" variant="contained" startIcon={<AddIcon />}>Add product</Button>
       )} />
       <Alert severity="info" sx={{ mb: 2.5 }} data-house-note>
-        This is the shop&rsquo;s own account. Add and edit the shop&rsquo;s products and its pickup points here, and mark their orders shipped and delivered under Orders.
-        The admin panel approves the products, books couriers with Shiprocket, and has the money.
+        This is the shop&rsquo;s own account. Add and edit the shop&rsquo;s products and its pickup points here, and send their orders under Orders: book a courier with Shiprocket, deliver it yourselves or enter another courier&rsquo;s tracking number.
+        The admin panel approves the products and has the money.
       </Alert>
       <HousePickups stores={seller.stores?.length ? seller.stores : STORES.map((store) => store.id)} />
       <Box sx={{ display: 'grid', gap: 2.5, mb: 3, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(3, minmax(0, 1fr))' } }}>
@@ -410,8 +413,13 @@ function EditProduct() {
 
 // ---- Orders ----
 
-// The seller's part of an order: what comes next, and the button that does it
-const NEXT = { processing: ['shipped', 'Mark shipped'], shipped: ['delivered', 'Mark delivered'] };
+// The seller's part of an order: what comes next by hand, and the button that does it. Items are
+// marked shipped only by sending their parcel (the Shipment panel on the order's page: own delivery
+// or another courier, and Shiprocket for the house account), so the customer is always told how it
+// travels; and not put back to processing once sent, as they could not be marked shipped again.
+const NEXT = { shipped: ['delivered', 'Mark delivered'] };
+// The step back after a mistake
+const BACK = { delivered: ['shipped', 'Not delivered yet'] };
 const STAGES = [['processing', 'Paid, to be packed'], ['shipped', 'Shipped'], ['delivered', 'Delivered']];
 const ORDER_FILTERS = [['processing', 'Waiting to ship'], ['shipped', 'Shipped'], ['delivered', 'Delivered'], ['cancelled', 'Cancelled'], ['all', 'All']];
 // What to say when a tab has no orders. "good" ones are tabs you want to be empty.
@@ -446,7 +454,7 @@ function OrderActions({ order, onChanged }) {
   const [anchor, setAnchor] = useState(null);
   const [busy, setBusy] = useState(false);
   const next = NEXT[order.status];
-  const others = order.status === 'cancelled' ? [] : ['processing', 'shipped', 'delivered'].filter((s) => s !== order.status && s !== next?.[0]);
+  const back = BACK[order.status];
 
   async function change(status) {
     setAnchor(null);
@@ -463,7 +471,7 @@ function OrderActions({ order, onChanged }) {
       </Tooltip>
       <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }}>
         <MenuItem component={RouterLink} to={`/orders/${order.id}`}>View order</MenuItem>
-        {others.map((status) => <MenuItem key={status} onClick={() => change(status)}>{status === 'processing' ? 'Not shipped yet' : `Mark as ${STATUS_LABELS[status].toLowerCase()}`}</MenuItem>)}
+        {back && <MenuItem onClick={() => change(back[0])}>{back[1]}</MenuItem>}
       </Menu>
     </Stack>
   );
@@ -537,8 +545,8 @@ function Orders() {
   return (
     <>
       <PageHeader title="Orders" subtitle={house
-        ? 'Paid orders with the shop’s own products, in both shops. Sellers send their own items in the same order. Couriers are booked with Shiprocket in the admin panel, which marks the items shipped here too.'
-        : 'Paid orders that include your products. You see and send only your own items.'} />
+        ? 'Paid orders with the shop’s own products, in both shops. Sellers send their own items in the same order. Open an order to send its parcels: with Shiprocket on the shop’s wallet, by your own delivery or with another courier. The admin panel can do the same.'
+        : 'Paid orders that include your products. You see and send only your own items: open an order to enter its courier and tracking number, which the customer is given.'} />
 
       <Box data-order-tiles sx={{ display: 'grid', gap: 2, mb: 3, gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(4, minmax(0, 1fr))' } }}>
         <OrderTile to="/orders?filter=processing" active={filter === 'processing'} icon={<Inventory2OutlinedIcon />} label="Waiting to ship" color="#d97706"
@@ -573,9 +581,13 @@ function Orders() {
   );
 }
 
-// One order: how far it has got, the seller's items in it and where they go
+// One order: how far it has got, the seller's items in it, where they go and how they are sent.
+// The house account sends the shop's parcels as the admin panel does (Shiprocket on the shop's
+// wallet, with the couriers' rates, own delivery or another courier) and can cancel the order; a
+// seller sends their own by their own delivery or with a courier they booked themselves.
 function OrderView() {
   const { id } = useParams();
+  const dispatch = useDispatch();
   const house = useSelector((state) => state.seller.seller?.house);
   const move = useMoveOrder();
   const [order, setOrder] = useState(null);
@@ -583,6 +595,19 @@ function OrderView() {
   const [busy, setBusy] = useState(false);
   const load = useCallback(() => sellerService.getOrder(id).then(setOrder).catch(setError), [id]);
   useEffect(() => { load(); }, [load]);
+  // Each call answers with the order as it is now
+  const shipping = useMemo(() => ({
+    createShipment: (key) => sellerService.createShipment(id, key),
+    assignAwb: (key, courierId) => sellerService.assignAwb(id, key, courierId),
+    sendManually: (key, body) => sellerService.sendShipmentManually(id, { key, ...body }),
+    rates: () => sellerService.orderRates(id),
+    track: (awb) => sellerService.trackShipment(id, awb),
+  }), [id]);
+  // A parcel sent may move the items to shipped: the "to ship" count in the menu follows
+  const shipped = useCallback((updated) => {
+    setOrder(updated);
+    dispatch(fetchSellerDashboard());
+  }, [dispatch]);
 
   if (error) return <ErrorAlert>{error.message}</ErrorAlert>;
   if (!order) return <Loading />;
@@ -598,10 +623,31 @@ function OrderView() {
     setBusy(false);
   }
 
+  // The whole order, the sellers' items too, as the admin panel cancels it
+  async function cancel() {
+    const agreed = await confirmAction({
+      title: `Cancel order ${order.order_no}?`,
+      text: `Every item in it is cancelled${order.sellers_too ? ', the sellers’ too' : ''}, and the shop’s own go back into stock. Refund the customer from your payment provider.`,
+      confirmText: 'Cancel order', cancelText: 'Keep order',
+    });
+    if (!agreed) return;
+    setBusy(true);
+    try {
+      shipped(await sellerService.cancelOrder(id));
+      notifySuccess(`Order ${order.order_no}: cancelled`);
+    } catch (err) {
+      notifyError(err.message);
+    }
+    setBusy(false);
+  }
+
   return (
     <>
       <Button component={RouterLink} to="/orders" startIcon={<ArrowBackIcon />} size="small" sx={{ mb: 1, ml: -0.5 }}>Orders</Button>
       <PageHeader title={`Order ${order.order_no}`} subtitle={`Paid ${formatDate(order.paid_at || order.created_at)} in the ${storeLabel(order.store || 'agro')} shop`} action={<StatusChip status={order.status} />} />
+      {order.payment_mode === 'test' && (
+        <Alert severity="warning" sx={{ mb: 2.5 }} data-test-order>A test order: paid with the payment gateway&rsquo;s test keys, so no real money was taken. Do not send real goods for it.</Alert>
+      )}
       <Stack spacing={2.5}>
         {cancelled ? <Alert severity="warning">This order was cancelled. Nothing in it is to be sent.</Alert> : (
           <Panel data-order-progress>
@@ -610,9 +656,10 @@ function OrderView() {
                 {STAGES.map(([status, text]) => <Step key={status}><StepLabel>{text}</StepLabel></Step>)}
               </Stepper>
               <Stack direction="row" spacing={1} sx={{ flexShrink: 0, justifyContent: 'center' }}>
-                {order.status === 'shipped' && <Button disabled={busy} onClick={() => change('processing')}>Not shipped yet</Button>}
                 {next ? <Button variant="contained" size="large" disabled={busy} onClick={() => change(next[0])}>{next[1]}</Button>
-                  : <Typography color="success.main" sx={{ fontWeight: 600, textAlign: 'center' }}>Delivered</Typography>}
+                  : order.status === 'processing'
+                    ? <Typography variant="body2" sx={{ color: 'text.secondary', textAlign: 'center', maxWidth: { md: 260 } }} data-ship-hint>Marked shipped once {(order.shipments || []).length > 1 ? 'its parcels are' : 'the parcel is'} sent: see Shipment below.</Typography>
+                    : <Typography color="success.main" sx={{ fontWeight: 600, textAlign: 'center' }}>Delivered</Typography>}
               </Stack>
             </Stack>
           </Panel>
@@ -650,6 +697,18 @@ function OrderView() {
             {order.notes && <Alert severity="info" sx={{ mt: 1.5 }}>Note from the customer: {order.notes}</Alert>}
           </Panel>
         </Box>
+        <OrderShipping order={order} api={shipping} canShip={!cancelled} shiprocket={!!house} onChanged={shipped} />
+        {house && !cancelled && (
+          <Panel data-order-panel="cancel">
+            <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} sx={{ alignItems: { md: 'center' }, justifyContent: 'space-between' }}>
+              <Box>
+                <Typography variant="h2">Cancel order</Typography>
+                <Typography variant="body2" color="text.secondary">Cancels every item in the order{order.sellers_too ? ', the sellers’ too' : ''}. Refund the customer from your payment provider afterwards.</Typography>
+              </Box>
+              <Button variant="outlined" color="error" disabled={busy} onClick={cancel} sx={{ flexShrink: 0 }} data-cancel-order>Cancel order</Button>
+            </Stack>
+          </Panel>
+        )}
       </Stack>
     </>
   );

@@ -18,6 +18,8 @@ const pickups = require('../controllers/admin/pickupController');
 const notifications = require('../controllers/admin/notificationController');
 const inbox = require('../controllers/admin/inboxController');
 const reviews = require('../controllers/reviewController');
+const stock = require('../controllers/admin/stockController');
+const accounts = require('../controllers/admin/accountsController');
 
 const router = express.Router();
 
@@ -105,6 +107,40 @@ router.get('/inbox/message', inbox.message);
 router.put('/inbox/message/seen', inbox.setSeen);
 router.get('/inbox/attachment', inbox.attachment);
 router.post('/inbox/send', inbox.send);
+
+// Stock: loose stock and packing materials, the shop's own products, packing, stock taken out,
+// counts and the record of every movement (each shop its own)
+router.get('/stock', stock.show);
+router.post('/stock/items', stock.createItem);
+router.put('/stock/items/:id', stock.updateItem);
+router.post('/stock/out', stock.takeOut);
+router.post('/stock/count', stock.count);
+router.put('/stock/cost', stock.setCost);
+router.get('/stock/moves', stock.moves);
+router.get('/stock/packing', stock.lastPacking);
+router.post('/stock/packings', stock.pack);
+router.delete('/stock/packings/:id', stock.unpack);
+// Accounts: suppliers and their bills, sales outside the website, expenses, profit and loss
+router.get('/accounts/options', accounts.options);
+router.get('/accounts/report', accounts.report);
+router.get('/suppliers', accounts.suppliers);
+router.post('/suppliers', accounts.createSupplier);
+router.put('/suppliers/:id', accounts.updateSupplier);
+router.get('/purchases', accounts.purchases);
+router.post('/purchases', accounts.createPurchase);
+router.get('/purchases/:id', accounts.purchase);
+router.put('/purchases/:id', accounts.updatePurchase);
+router.delete('/purchases/:id', accounts.deletePurchase);
+router.post('/purchases/:id/payments', accounts.payPurchase);
+router.get('/sales', accounts.sales);
+router.post('/sales', accounts.createSale);
+router.get('/sales/:id', accounts.sale);
+router.delete('/sales/:id', accounts.deleteSale);
+router.post('/sales/:id/payments', accounts.paySale);
+router.get('/expenses', accounts.expenses);
+router.post('/expenses', accounts.createExpense);
+router.put('/expenses/:id', accounts.updateExpense);
+router.delete('/expenses/:id', accounts.deleteExpense);
 
 router.get('/reviews', reviews.adminList);
 router.put('/reviews/:id', reviews.adminSetStatus);

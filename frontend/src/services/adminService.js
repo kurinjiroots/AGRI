@@ -142,3 +142,54 @@ export const sendInboxEmail = (email) => post('/admin/inbox/send', email);
 // { status, q, page, limit } -> { rows, total, all, page, limit }
 export const listReviews = (params) => get(`/admin/reviews${queryOf(params)}`);
 export const setReviewStatus = (id, status) => put(`/admin/reviews/${id}`, { status });
+
+// Stock (each shop its own). Something in stock is named by a reference: "item:4" (loose stock or a
+// packing material), "product:12" or "product:12:3" (a pack size of the shop's own product).
+// Quantities by weight are typed in kg and kept in grams; amounts are typed in rupees.
+// { items, products, worth, packings, types }
+export const getStock = () => get('/admin/stock');
+// { name, kind: 'loose' | 'material', unit: 'kg' | 'pcs', low_at, stock, cost }
+export const createStockItem = (values) => post('/admin/stock/items', values);
+export const updateStockItem = (id, values) => put(`/admin/stock/items/${id}`, values);
+// Taken out without being sold: { ref, qty, reason: 'sample' | 'own_use' | 'damaged', note, day }
+export const takeOutStock = (values) => post('/admin/stock/out', values);
+// What is really there: { ref, counted, note, day }
+export const countStock = (values) => post('/admin/stock/count', values);
+export const setStockCost = (ref, cost) => put('/admin/stock/cost', { ref, cost });
+// The record of movements: { q, type, item, from, to, page, limit } -> { rows, total, all, page, limit }
+export const listStockMoves = (params) => get(`/admin/stock/moves${queryOf(params)}`);
+// What to suggest for packing a pack size: { last, grams_each }
+export const getPackingSuggestion = (ref) => get(`/admin/stock/packing${queryOf({ ref })}`);
+// { item_id, ref, packs, grams_each, used, materials: [{ item_id, qty }], note, day }
+export const packStock = (values) => post('/admin/stock/packings', values);
+export const undoPacking = (id) => del(`/admin/stock/packings/${id}`);
+
+// Accounts: { methods, categories, types, currency, tax: { enabled, inclusive, rate } }
+export const getAccountOptions = () => get('/admin/accounts/options');
+// Profit and loss between two days, "YYYY-MM-DD" (this month when left out)
+export const getAccountsReport = (from, to) => get(`/admin/accounts/report${queryOf({ from, to })}`);
+export const listSuppliers = () => get('/admin/suppliers');
+export const createSupplier = (values) => post('/admin/suppliers', values);
+export const updateSupplier = (id, values) => put(`/admin/suppliers/${id}`, values);
+// Suppliers' bills: { q, supplier, state: 'due' | 'paid', page, limit }
+export const listPurchases = (params) => get(`/admin/purchases${queryOf(params)}`);
+export const getPurchase = (id) => get(`/admin/purchases/${id}`);
+// { supplier_id, bill_no, day, lines: [{ ref, qty, rate, gst_rate }], other, paid_now, method, note }
+export const createPurchase = (values) => post('/admin/purchases', values);
+export const updatePurchase = (id, values) => put(`/admin/purchases/${id}`, values);
+export const deletePurchase = (id) => del(`/admin/purchases/${id}`);
+// { amount, method, day, note }
+export const payPurchase = (id, payment) => post(`/admin/purchases/${id}/payments`, payment);
+// Sales outside the website: { q, kind: 'counter' | 'wholesale', state: 'due', page, limit }
+export const listSales = (params) => get(`/admin/sales${queryOf(params)}`);
+export const getSale = (id) => get(`/admin/sales/${id}`);
+// { kind, buyer_name, buyer_phone, buyer_gstin, buyer_address, inclusive, lines: [{ ref, qty, price, gst_rate }], paid_now, on_credit, method, day, note }
+export const createSale = (values) => post('/admin/sales', values);
+export const deleteSale = (id) => del(`/admin/sales/${id}`);
+export const paySale = (id, payment) => post(`/admin/sales/${id}/payments`, payment);
+// Expenses: { q, category, from, to, page, limit }
+export const listExpenses = (params) => get(`/admin/expenses${queryOf(params)}`);
+// { day, category, payee, amount, gst, method, bill_no, note }
+export const createExpense = (values) => post('/admin/expenses', values);
+export const updateExpense = (id, values) => put(`/admin/expenses/${id}`, values);
+export const deleteExpense = (id) => del(`/admin/expenses/${id}`);

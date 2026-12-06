@@ -1,0 +1,353 @@
+// Sending an order's parcels, on the admin panel's order page and in the seller panel. The shop's
+// own parcels (admin panel, and the shop's own account in the seller panel) go through Shiprocket
+// on the shop's wallet, by the shop's own delivery, or with a courier the shop booked itself; a
+// seller sends their own parcels by their own delivery or with a courier they booked themselves.
+//
+// `api` does the work on the server, each call answering with the order as it is now (the page
+// shows it from there): { createShipment(key), assignAwb(key, courierId), sendManually(key, body),
+// rates(), track(awb) }.
+import { useCallback, useEffect, useState } from 'react';
+import { Link as RouterLink } from 'react-router';
+import Alert from '@mui/material/Alert';
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import Chip from '@mui/material/Chip';
+import Link from '@mui/material/Link';
+import Stack from '@mui/material/Stack';
+import Typography from '@mui/material/Typography';
+import LocalShippingOutlinedIcon from '@mui/icons-material/LocalShippingOutlined';
+import CalculateOutlinedIcon from '@mui/icons-material/CalculateOutlined';
+import { formatMoney, formatWeight } from '../utils/format.js';
+import { Parcels, Tracking } from '../components/Delivery.jsx';
+import { Panel } from '../components/ui.jsx';
+import { confirmAction, notifyError, notifySuccess } from '../utils/alerts.js';
+import { CourierList, calculatorLink } from './RateCalculator.jsx';
+import { ManualForm, SendChoice } from './ShipManually.jsx';
+
+const placeLine = (place) => [place.pincode, [place.city, place.state].filter(Boolean).join(', ')].filter(Boolean).join(' · ');
+// On its way: booked with a courier (a tracking number), or delivered by hand
+const onItsWay = (x) => !!x.awb || x.method === 'direct';
+const byHand = (x) => x.method === 'direct' || x.method === 'other';
+
+// What each courier would charge to send this order, worked out on the server from the order
+// itself: its products' weights, the pickup PIN code (the shop's, or a seller's) and the delivery
+// PIN code. One rate card per parcel. `auto`: work it out as soon as the page opens.
+// `onShipWith(parcel, courier)` books one of the shop's parcels with a courier chosen from its card
+// (when the order can be shipped); `booking` while it does. `request` ({ key }) is a parcel's
+// "Choose courier": the rates are worked out if they are not yet and the page goes to that parcel.
+// `calculator`: each parcel links to the admin panel's rate calculator.
+export function OrderRates({ order, load: fetchRates, auto, onShipWith = null, booking = false, request = null, calculator = false }) {
+  const money = (minor) => formatMoney(minor, order.currency);
+  const [rates, setRates] = useState(null);
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [goTo, setGoTo] = useState(null);
+
+  const load = useCallback(async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setRates(await fetchRates());
+    } catch (err) {
+      setError(err.message);
+    }
+    setBusy(false);
+  }, [fetchRates]);
+  // Worked out again when a parcel is booked, so its card says with whom
+  const bookedNow = (order.shipments || []).map((x) => x.awb).join();
+  const shown = rates !== null;
+  useEffect(() => { if (auto || shown) load(); }, [auto, order.id, bookedNow]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!request) return;
+    setGoTo(request.key);
+    if (!shown) load();
+  }, [request]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!rates || !goTo) return;
+    document.querySelector(`[data-order-rate-key="${goTo}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    setGoTo(null);
+  }, [rates, goTo]);
+
+  const parcels = rates ? rates.parcels : [];
+  const priced = parcels.filter((p) => p.card && p.card.serviceable && p.card.couriers.length);
+  const cheapest = priced.length === parcels.length && parcels.length ? priced.reduce((sum, p) => sum + p.card.couriers[0].charge, 0) : null;
+
+  return (
+    <Panel data-order-panel="rates">
+      <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} sx={{ alignItems: { md: 'center' }, justifyContent: 'space-between', mb: rates || error ? 2 : 0 }}>
+        <Box>
+          <Typography variant="h2">Courier rates</Typography>
+          <Typography variant="body2" color="text.secondary">
+            What each courier charges to send this order, from its products' weights and the pickup and delivery PIN codes. Prepaid.
+          </Typography>
+        </Box>
+        <Button variant={rates ? 'text' : 'outlined'} disabled={busy} onClick={load} startIcon={<CalculateOutlinedIcon />} sx={{ flexShrink: 0 }} data-order-rates-load>
+          {busy ? 'Working out…' : rates ? 'Check again' : 'Check courier rates'}
+        </Button>
+      </Stack>
+      {error && <Alert severity="error">{error}</Alert>}
+      {rates && (
+        <Stack spacing={2.5} data-order-rates={parcels.length}>
+          {rates.test && <Alert severity="warning" data-test-mode>Delivery is in test and no Shiprocket login is set, so these couriers and rates are made up. The real ones show once the server has the Shiprocket API login.</Alert>}
+          {rates.testBooking && !rates.test && (
+            <Alert severity="info" data-test-booking>Delivery is in test (Settings › Online orders): these rates are real, but booking a courier here only pretends. Nothing is booked or charged, and the tracking number starts with TEST.</Alert>
+          )}
+          <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 1 }} data-order-rates-summary>
+            <Chip variant="outlined" label={<>Customer paid for delivery: <b>{rates.charged ? money(rates.charged) : 'Free'}</b></>} />
+            {cheapest !== null && <Chip color="success" variant="outlined" label={<>Cheapest courier{parcels.length > 1 ? 's' : ''} now: <b>{money(cheapest)}</b></>} data-cheapest={cheapest} />}
+            {parcels.length > 1 && <Chip variant="outlined" label={`${parcels.length} parcels: one from each place the items are sent from`} />}
+          </Stack>
+          {parcels.map((parcel) => (
+            <Box key={`${parcel.from.seller_id || 'shop'}-${parcel.from.pickup_id || ''}`} data-order-rate-parcel={parcel.from.seller_id || 'shop'} data-order-rate-point={parcel.from.point || ''} data-order-rate-key={parcel.key || undefined}
+              sx={{ border: 1, borderColor: parcel.booked ? 'success.light' : 'divider', borderRadius: 2.5, overflow: 'hidden', scrollMarginTop: 80 }}>
+              <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} sx={{ p: 2, bgcolor: 'action.hover', justifyContent: 'space-between', alignItems: { md: 'flex-start' } }}>
+                <Box sx={{ minWidth: 0 }}>
+                  <Typography sx={{ fontWeight: 700 }}>
+                    From {parcel.from.name || 'the shop'}{parcel.from.point ? ` · ${parcel.from.point}` : ''}{parcel.from.seller_id ? ' (seller)' : ''}
+                  </Typography>
+                  <Typography variant="body2" color="text.secondary">
+                    {placeLine(parcel.from) || 'No pickup PIN code'} → {placeLine(rates.to)}
+                  </Typography>
+                  <Box component="ul" sx={{ m: 0, mt: 1, pl: 2.25, '& li': { fontSize: '.88rem' } }}>
+                    {parcel.items.map((item) => (
+                      <li key={`${item.name}-${item.unit}`}>
+                        {item.qty} × {item.name}{item.unit ? ` (${item.unit})` : ''}: {formatWeight(item.weight)}
+                        {item.guessed && <Typography component="span" variant="body2" sx={{ color: 'warning.main' }}> (no weight on the product: the store's usual weight is used)</Typography>}
+                      </li>
+                    ))}
+                  </Box>
+                  <Typography variant="body2" sx={{ mt: 1 }}>
+                    Parcel weight <b>{formatWeight(parcel.weight)}</b>
+                    {parcel.card ? <> · charged as <b>{(parcel.card.weight.applicable / 1000).toFixed(2)} kg</b></> : null}
+                    {' '}· value <b>{money(parcel.value)}</b>
+                  </Typography>
+                </Box>
+                {calculator && /^\d{6}$/.test(parcel.from.pincode || '') && (
+                  <Button component={RouterLink} to={calculatorLink({ from: parcel.from.pincode, to: rates.to.pincode, grams: parcel.weight, value: parcel.value })}
+                    size="small" variant="outlined" sx={{ flexShrink: 0 }} data-open-calculator>Open in rate calculator</Button>
+                )}
+              </Stack>
+              {parcel.booked && (
+                <Alert severity="success" icon={<LocalShippingOutlinedIcon />} sx={{ m: 2, mb: 0 }} data-parcel-booked={parcel.booked.courier || parcel.booked.method}>
+                  {parcel.booked.method === 'direct' ? 'On its way with your own delivery.' : (
+                    <>{parcel.booked.method === 'other' ? 'Sent with' : 'Booked with'} <b>{parcel.booked.courier || 'a courier'}</b>{parcel.booked.charge !== null && parcel.booked.charge !== undefined ? ` for ${money(parcel.booked.charge)}` : ''}. Tracking number {parcel.booked.awb}.</>
+                  )}
+                </Alert>
+              )}
+              {!parcel.booked && parcel.key && onShipWith && parcel.card && parcel.card.serviceable && (
+                <Typography variant="body2" color="text.secondary" sx={{ px: 2, pt: 1.5 }} data-ship-with-hint>
+                  Choose the courier for this parcel: &ldquo;Ship with this&rdquo; enters it in Shiprocket and books that courier.
+                </Typography>
+              )}
+              {parcel.from.seller_id && onShipWith && (
+                <Typography variant="body2" color="text.secondary" sx={{ px: 2, pt: 1.5 }} data-seller-parcel-note>
+                  The seller sends this parcel themselves, so these rates are for reference only.
+                </Typography>
+              )}
+              {parcel.error ? <Alert severity="warning" sx={{ m: 2 }}>{parcel.error}</Alert>
+                : !parcel.card.serviceable ? <Alert severity="error" sx={{ m: 2 }}>No courier delivers from {parcel.from.pincode} to {rates.to.pincode}{parcel.card.message ? `: ${parcel.card.message}` : ''}.</Alert>
+                  : <CourierList card={parcel.card} busy={booking} bookedId={parcel.booked ? parcel.booked.courier_id ?? null : null}
+                    onPick={!parcel.booked && parcel.key && onShipWith ? (courier) => onShipWith(parcel, courier) : null} />}
+            </Box>
+          ))}
+          <Typography variant="body2" color="text.secondary">
+            The weights are the products' weights as they are now. Packing in a bigger box? {calculator ? 'Open the rate calculator and add the box size' : 'Add the box size in the admin panel’s rate calculator'}: couriers charge for the volumetric weight when it is more.
+          </Typography>
+        </Stack>
+      )}
+    </Panel>
+  );
+}
+
+// The parcels sellers send of an order, for the admin: who sends each, and how far it has got
+function SellerParcels({ shipments, api }) {
+  if (!shipments || !shipments.length) return null;
+  return (
+    <Box data-seller-shipments={shipments.length} sx={{ mt: 2 }}>
+      <Typography sx={{ fontWeight: 700, mb: 1 }}>Sent by sellers</Typography>
+      <Stack spacing={1.5}>
+        {shipments.map((shipment) => (
+          <Box key={shipment.key} data-seller-shipment={shipment.key} sx={{ p: 2, borderRadius: 2.5, border: 1, borderColor: onItsWay(shipment) ? '#cfe0f7' : 'divider' }}>
+            <Typography sx={{ fontWeight: 600 }}>{shipment.seller_name || 'A seller'}{shipment.point ? ` · ${shipment.point}` : ''}{shipment.city ? ` · ${shipment.city}` : ''}</Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere', mb: onItsWay(shipment) ? 1.5 : 0 }}>
+              {shipment.items.map((item) => `${item.qty} × ${item.name}${item.unit ? ` (${item.unit})` : ''}`).join(', ')}
+              {!onItsWay(shipment) && ' · not sent yet'}
+            </Typography>
+            {onItsWay(shipment) && <Tracking order={shipment} load={() => api.track(shipment.awb)} />}
+          </Box>
+        ))}
+      </Stack>
+    </Box>
+  );
+}
+
+const SELLER_METHODS = [['direct', 'Own delivery'], ['other', 'Other courier']];
+
+// The Shipment panel and, with Shiprocket, the Courier rates panel of an order. `canShip`: the
+// order is paid and not cancelled. `shiprocket`: the shop's parcels (booked through Shiprocket,
+// with the couriers' rates); without it, a seller's own (own delivery or another courier only).
+// `calculator`: link to the admin panel's rate calculator. `onChanged()` runs after each change.
+export function OrderShipping({ order, api, canShip, shiprocket = true, calculator = false, onChanged }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const [editing, setEditing] = useState(null); // the key of the parcel whose details are being corrected
+  const [ratesRequest, setRatesRequest] = useState(null);
+  const shipments = order.shipments || [];
+  const several = shipments.length > 1;
+  const booked = shipments.filter(onItsWay).length;
+  const sellersToo = order.sellers_too ?? (order.items || []).some((item) => item.seller_id);
+  const whose = shiprocket ? 'The shop’s items go' : 'Your items go';
+
+  // Runs one call to the server; its error is shown on the panel. Resolves to the order, or null.
+  async function run(call) {
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await call();
+      onChanged?.(updated);
+      return updated;
+    } catch (err) {
+      setError(err.message);
+      notifyError(err.message);
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // Booking the courier is the step Shiprocket charges for, so it asks first. An order sent from
+  // several pickup points is booked parcel by parcel, and marked shipped once every one is.
+  async function bookCourier(shipment) {
+    const agreed = await confirmAction({
+      title: several ? `Book a courier for the parcel from ${shipment.point || 'the shop'}?` : 'Book a courier for this order?',
+      text: `Shiprocket picks the courier, charges your Shiprocket wallet and arranges the pickup${several ? ' from this place' : ''}. ${several ? 'The order is marked shipped once every parcel is booked.' : 'The order is then marked shipped.'}`,
+      confirmText: 'Book courier', icon: 'question', danger: false,
+    });
+    if (agreed) run(() => api.assignAwb(shipment.key, null));
+  }
+
+  // A courier chosen from a parcel's rates: the parcel is entered in Shiprocket if it is not yet
+  // and booked with that courier, in one step
+  async function shipWith(parcel, courier) {
+    const agreed = await confirmAction({
+      title: `Ship with ${courier.name}?`,
+      text: `${courier.name} charges ${formatMoney(courier.charge, order.currency)}${courier.etd ? ` and expects to deliver by ${courier.etd}` : ''}. `
+        + `The parcel${several ? ` from ${parcel.from.point || 'the shop'}` : ''} goes to Shiprocket, the courier is booked and charged to your Shiprocket wallet, and the pickup is arranged. `
+        + (several ? 'The order is marked shipped once every parcel is booked.' : 'The order is then marked shipped.'),
+      confirmText: `Book ${courier.name}`, icon: 'question', danger: false,
+    });
+    if (!agreed) return;
+    const updated = await run(() => api.assignAwb(parcel.key, courier.id));
+    const shipment = updated && (updated.shipments || []).find((x) => x.key === parcel.key);
+    if (updated) notifySuccess(`Booked with ${shipment?.courier || courier.name}${shipment?.awb ? `. Tracking number ${shipment.awb}` : ''}`);
+  }
+
+  // Sent without Shiprocket (own delivery, or a courier booked directly), or corrected. Throws the
+  // server's error, so the form shows its field errors.
+  async function saveManual(shipment, body) {
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await api.sendManually(shipment.key, body);
+      onChanged?.(updated);
+      const saved = (updated.shipments || []).find((x) => x.key === shipment.key) || {};
+      notifySuccess(editing ? 'Shipment details saved' : saved.method === 'direct' ? 'Marked as on its way with your own delivery' : `Sent with ${saved.courier}. Tracking number ${saved.awb}`);
+      setEditing(null);
+    } catch (err) {
+      notifyError(err.message);
+      throw err;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const state = !shipments.length ? (shiprocket ? 'Every item in this order is sent by its seller, so there is nothing for the shop to ship.' : 'Nothing of yours is left to send in this order.')
+    : several ? `${whose} in ${shipments.length} parcels, one from each pickup point they are sent from. ${booked} of ${shipments.length} on their way.`
+      : shipments[0].method === 'direct' ? 'On its way with your own delivery.'
+        : shipments[0].awb ? `${shipments[0].method === 'other' ? 'Sent with' : 'Booked with'} ${shipments[0].courier || 'a courier'}. Tracking number ${shipments[0].awb}.`
+          : shipments[0].shiprocket_shipment_id ? `In Shiprocket as shipment ${shipments[0].shiprocket_shipment_id}. Book a courier to get the tracking number.`
+            : `Not sent yet. Parcel weight ${((shipments[0].weight || 0) / 1000).toFixed(2)} kg${sellersToo && shiprocket ? ' (the shop’s own items)' : ''}.`;
+
+  return (
+    <>
+      {canShip && (
+        <Panel data-order-panel="shipment" data-shipments={shipments.length}>
+          <Box sx={{ mb: shipments.length ? 2 : 0 }}>
+            <Typography variant="h2">Shipment</Typography>
+            <Typography variant="body2" color="text.secondary" data-shipment-state>{state}</Typography>
+          </Box>
+          {error && <Alert severity="error" sx={{ mb: 2 }} data-shipment-error>{error}</Alert>}
+          <Stack spacing={1.5}>
+            {shipments.map((shipment, index) => (
+              <Box key={shipment.key} data-shipment={shipment.key} data-shipment-method={shipment.method || ''} sx={{ p: 2, borderRadius: 2.5, border: 1, borderColor: onItsWay(shipment) ? '#cfe0f7' : 'divider' }}>
+                <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} sx={{ alignItems: { md: 'center' }, justifyContent: 'space-between' }}>
+                  <Box sx={{ minWidth: 0 }}>
+                    <Typography sx={{ fontWeight: 600 }}>
+                      {several ? `Parcel ${index + 1} · ` : ''}From {shipment.point || (shiprocket ? 'the shop' : 'your pickup point')}{shipment.city || shipment.pincode ? ` · ${[shipment.city, shipment.pincode].filter(Boolean).join(' ')}` : ''}
+                    </Typography>
+                    <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+                      {shipment.items.map((item) => `${item.qty} × ${item.name}${item.unit ? ` (${item.unit})` : ''}`).join(', ')}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary" data-shipment-detail>
+                      {[formatWeight(shipment.weight || 0), shiprocket && shipment.location && !byHand(shipment) && `Shiprocket pickup “${shipment.location}”`,
+                        shipment.awb ? (shipment.charge !== null && shipment.charge !== undefined ? `${shipment.courier || 'Courier'} chosen here for ${formatMoney(shipment.charge, order.currency)}` : null)
+                          : shipment.shiprocket_shipment_id && !onItsWay(shipment) ? `In Shiprocket as ${shipment.shiprocket_shipment_id}` : null].filter(Boolean).join(' · ')}
+                    </Typography>
+                  </Box>
+                  {/* Own delivery or another courier: their details can be corrected */}
+                  {onItsWay(shipment) && byHand(shipment) && editing !== shipment.key && (
+                    <Button variant="outlined" size="small" disabled={busy} onClick={() => setEditing(shipment.key)} sx={{ flexShrink: 0 }} data-edit-shipment={shipment.key}>Edit details</Button>
+                  )}
+                </Stack>
+                {!onItsWay(shipment) && (
+                  <SendChoice shipment={shipment} busy={busy} onSave={saveManual} methods={shiprocket ? undefined : SELLER_METHODS} shiprocket={shiprocket && (
+                    <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+                      <Button variant="contained" disabled={busy} startIcon={<LocalShippingOutlinedIcon />} onClick={() => setRatesRequest({ key: shipment.key })} data-choose-courier={shipment.key}>Choose courier</Button>
+                      {!shipment.shiprocket_shipment_id && <Button variant="outlined" disabled={busy} onClick={() => run(() => api.createShipment(shipment.key))} data-create-shipment={shipment.key}>Create shipment only</Button>}
+                      {shipment.shiprocket_shipment_id && <Button variant="outlined" disabled={busy} onClick={() => bookCourier(shipment)} data-book-courier={shipment.key}>Let Shiprocket choose</Button>}
+                    </Stack>
+                  )} />
+                )}
+                {editing === shipment.key && (
+                  <Box sx={{ mt: 1.5, pt: 1.5, borderTop: '1px dashed', borderColor: 'divider' }}>
+                    <ManualForm method={shipment.method} shipment={shipment} busy={busy} onSave={saveManual} onCancel={() => setEditing(null)} />
+                  </Box>
+                )}
+                {onItsWay(shipment) && editing !== shipment.key && <Box sx={{ mt: 1.5 }}><Tracking order={shipment} load={() => api.track(shipment.awb)} /></Box>}
+              </Box>
+            ))}
+          </Stack>
+          <SellerParcels shipments={order.seller_shipments} api={api} />
+          {/* How the delivery charge was worked out at checkout: one parcel per place it is sent from */}
+          {shiprocket && order.parcels && order.parcels.length > 0 && (
+            <Box data-order-parcels sx={{ mt: 2 }}>
+              <Parcels parcels={order.parcels} always courier title="Delivery charged for" />
+              {order.parcels.some((p) => p.from && p.from.seller_id) && (
+                <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>Sellers send their own parcels. The shipments created here hold only the shop's own items.</Typography>
+              )}
+            </Box>
+          )}
+          {shipments.length > 0 && !shipments.some((x) => x.shiprocket_shipment_id || onItsWay(x)) && (
+            <Typography variant="body2" color="text.secondary" data-shipment-hint sx={{ mt: 1.5 }}>
+              {shiprocket ? (
+                <>
+                  With <b>Shiprocket</b>, &ldquo;Choose courier&rdquo; shows what each courier charges for {several ? 'that parcel' : 'this order'}: pick one and it is sent to your Shiprocket account and booked with that courier, which gives the tracking number.
+                  {' '}&ldquo;Create shipment only&rdquo; sends it to Shiprocket without booking{calculator ? <> (<Link component={RouterLink} to="/settings/delivery">Shipping settings</Link>)</> : ''}.
+                  {' '}<b>Own delivery</b> is for parcels you deliver yourself; <b>Other courier</b> for one you booked yourself (DTDC, India Post…): type its name and tracking number.
+                </>
+              ) : (
+                <>
+                  <b>Own delivery</b> is for parcels you deliver yourself; <b>Other courier</b> for one you booked yourself (DTDC, India Post…): type its name and tracking number, and the customer can follow the parcel.
+                </>
+              )}
+              {' '}The customer is told the order is on its way, with the courier and tracking number, once every parcel is.
+            </Typography>
+          )}
+        </Panel>
+      )}
+      {shiprocket && order.status !== 'cancelled' && (
+        <OrderRates order={order} load={api.rates} auto={canShip && order.status === 'processing'} onShipWith={canShip ? shipWith : null} booking={busy} request={ratesRequest} calculator={calculator} />
+      )}
+    </>
+  );
+}

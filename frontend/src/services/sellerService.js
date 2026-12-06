@@ -30,9 +30,20 @@ export const deleteProduct = (id) => del(`/seller/products/${id}`);
 
 // { status, q, page, limit } -> { rows, total, all, counts, page, limit }
 export const listOrders = (params) => get(`/seller/orders${queryOf(params)}`);
-// status: shipped, delivered, or processing to take a step back
-// One order, with only the seller's items (the shop's, for the house account)
+// One order, with only the seller's items (the shop's, for the house account) and their parcels
+// (`shipments`, each with its `key`)
 export const getOrder = (id) => get(`/seller/orders/${id}`);
+// status: shipped, delivered, or processing to take a step back
 export const setOrderStatus = (id, status) => put(`/seller/orders/${id}/status`, { status });
+// Sending one's own parcel without Shiprocket ({ key, method: 'direct', note } or { key, method:
+// 'other', courier, awb, tracking_url }), and where a parcel is. Each answers with the order.
+export const sendShipmentManually = (id, body) => post(`/seller/orders/${id}/shipment/manual`, body);
+export const trackShipment = (id, awb) => get(`/seller/orders/${id}/shipment/track${queryOf({ awb })}`);
+// The house account only: the shop's parcels through Shiprocket, as in the admin panel, the
+// couriers' rates, and cancelling the order
+export const createShipment = (id, key) => post(`/seller/orders/${id}/shipment`, { key });
+export const assignAwb = (id, key, courierId) => post(`/seller/orders/${id}/shipment/awb`, { key, ...(courierId ? { courier_id: courierId } : {}) });
+export const orderRates = (id) => get(`/seller/orders/${id}/rates`);
+export const cancelOrder = (id) => put(`/seller/orders/${id}/cancel`);
 
 export const getEarnings = () => get('/seller/earnings');

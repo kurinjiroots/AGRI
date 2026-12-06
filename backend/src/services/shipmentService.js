@@ -1,0 +1,353 @@
+// How an order's parcels are sent, for the admin panel and the seller panel alike.
+//
+// The shop's own items (seller_id null) travel as one parcel per pickup point they are sent from,
+// booked through Shiprocket (on the shop's wallet), delivered by the shop itself, or sent with a
+// courier the shop booked itself: the admin panel and the shop's own account in the seller panel
+// both do this. Each seller sends their own items, one parcel per pickup point of theirs, by their
+// own delivery or a courier they booked themselves (never on the shop's Shiprocket wallet).
+//
+// An order keeps every parcel on its way in `shipments`: the shop's first ({ key: 'pickup-<id>' or
+// 'shop', … }), then the sellers' ({ key: 'seller-<id>-<point>', seller_id, … }). The customer is
+// given all of them: on their order page and in the "order shipped" email and WhatsApp message.
+//
+// The actions throw a Refused error (status, message and maybe field errors) when they cannot be done.
+const Order = require('../models/orderModel');
+const Setting = require('../models/settingModel');
+const Product = require('../models/productModel');
+const Pickup = require('../models/pickupModel');
+const shiprocket = require('./shiprocketService');
+const shipping = require('./shippingService');
+const { text } = require('../utils/helpers');
+const { now } = require('../config/db');
+
+class Refused extends Error {
+  constructor(status, message, errors) {
+    super(message);
+    this.status = status;
+    if (errors) this.errors = errors;
+  }
+}
+
+// The fields a parcel's shipment keeps
+const FIELDS = ['method', 'shiprocket_order_id', 'shiprocket_shipment_id', 'awb', 'courier', 'courier_id', 'charge', 'tracking_url', 'note', 'sent_at'];
+const saved = (shipment = {}) => ({
+  shiprocket_order_id: shipment.shiprocket_order_id || '', shiprocket_shipment_id: shipment.shiprocket_shipment_id || '', awb: shipment.awb || '', courier: shipment.courier || '',
+  method: shipment.method || (shipment.shiprocket_shipment_id ? 'shiprocket' : null),
+  tracking_url: shipment.tracking_url || '', note: shipment.note || '', sent_at: shipment.sent_at || null,
+  // The courier chosen on the order's page and what Shiprocket quoted for it (none when Shiprocket chose)
+  courier_id: shipment.courier_id || null, charge: shipment.charge ?? null,
+});
+
+// The shop's own items of an order (sellers send theirs), one group per pickup point they are sent
+// from (each item's point as it was when ordered; one deleted since goes to the main point), each
+// with its shipment so far: [{ key, pickup_id, point, location, pincode, city, items, weight,
+// method, shiprocket_order_id, shiprocket_shipment_id, awb, courier, tracking_url, note, sent_at }].
+// `method` is how the parcel goes (null until chosen): 'shiprocket' (booked through Shiprocket),
+// 'direct' (the shop delivers it itself: no tracking number, `note` for the customer) or 'other'
+// (another courier the shop booked itself: `courier`, `awb` and maybe `tracking_url`, typed in).
+async function shopShipments(order, items, settings) {
+  const own = items.filter((item) => !item.seller_id && item.status !== 'cancelled');
+  const points = await Pickup.list(Pickup.shopOf(order.store));
+  const groups = new Map();
+  for (const item of own) {
+    const point = points.find((p) => p.id === item.pickup_id) || points[0] || null;
+    const key = point ? `pickup-${point.id}` : 'shop';
+    if (!groups.has(key)) {
+      groups.set(key, {
+        key, pickup_id: point ? point.id : null, point: point ? point.name : '', location: (point && point.location) || settings.pickup_location || 'Primary',
+        pincode: point ? point.pincode : settings.pickup_pincode || '', city: point ? point.city : settings.pickup_city || '', items: [],
+      });
+    }
+    groups.get(key).items.push(item);
+  }
+  const list = [...groups.values()];
+  // An order shipped before shipments were kept per pickup point has its one shipment on the order
+  const kept = (order.shipments || []).filter((x) => !x.seller_id);
+  const before = kept.length ? kept : order.shiprocket_shipment_id && list.length ? [{ key: list[0].key, shiprocket_order_id: order.shiprocket_order_id, shiprocket_shipment_id: order.shiprocket_shipment_id, awb: order.awb, courier: order.courier }] : [];
+  const sellerItems = items.some((item) => item.seller_id);
+  for (const group of list) {
+    // The weight worked out at checkout for this parcel, else the order's when it is the only one,
+    // else the products' weights as they are now
+    const quoted = (order.parcels || []).find((parcel) => parcel.from && !parcel.from.seller_id && (parcel.from.pickup_id ?? null) === group.pickup_id);
+    let weight = quoted ? quoted.weight : list.length === 1 && !sellerItems ? order.weight : 0;
+    if (!weight) weight = await weightNow(group.items, settings);
+    Object.assign(group, { weight }, saved(before.find((x) => x.key === group.key)));
+  }
+  return list;
+}
+
+// The products' weights as they are now (the size bought), the store's usual weight for one without
+async function weightNow(items, settings) {
+  let weight = 0;
+  for (const item of items) {
+    const found = item.product_id ? await Product.findById(item.product_id) : null;
+    const sized = found ? Product.inSize(found, item.variant_id) || found : null;
+    weight += ((sized && sized.weight) || settings.default_weight) * item.quantity;
+  }
+  return weight;
+}
+
+// One seller's items of an order, one group per pickup point of theirs they are sent from (the
+// seller's main point for an item without one, or whose point was deleted since), each with its
+// shipment so far, as shopShipments. Sellers send without Shiprocket: `method` is 'direct' or 'other'.
+async function sellerShipments(order, items, sellerId) {
+  const own = items.filter((item) => item.seller_id === sellerId && item.status !== 'cancelled');
+  const points = await Pickup.list(Pickup.sellerOf(sellerId));
+  const groups = new Map();
+  for (const item of own) {
+    const point = points.find((p) => p.id === item.pickup_id) || points[0] || null;
+    const key = `seller-${sellerId}-${point ? point.id : 'main'}`;
+    if (!groups.has(key)) groups.set(key, { key, seller_id: sellerId, pickup_id: point ? point.id : null, point: point ? point.name : '', pincode: point ? point.pincode : '', city: point ? point.city : '', items: [] });
+    groups.get(key).items.push(item);
+  }
+  const kept = (order.shipments || []).filter((x) => x.seller_id === sellerId);
+  const settings = await Setting.all(order.store);
+  const list = [...groups.values()];
+  for (const group of list) Object.assign(group, { weight: await weightNow(group.items, settings) }, saved(kept.find((x) => x.key === group.key)));
+  return list;
+}
+
+// The parcels of whoever sends them: the shop's (owner null) or one seller's
+const parcelsOf = async (order, owner, items) => {
+  const lines = items || await Order.items(order.id);
+  return owner === null ? shopShipments(order, lines, await Setting.all(order.store)) : sellerShipments(order, lines, owner);
+};
+
+// A parcel on its way: booked with a courier (a tracking number), or being delivered by hand
+const sent = (group) => !!group.awb || group.method === 'direct';
+// Sent without Shiprocket: by hand, or with a courier booked directly
+const manual = (group) => group.method === 'direct' || group.method === 'other';
+
+// Keeps the shipments of `groups` (all of one owner's parcels: the shop's, or one seller's) with
+// `fields` given to the one for `key`, and every other owner's as they were. The shop's go first.
+async function saveShipment(order, groups, key, fields) {
+  const owner = groups.length ? groups[0].seller_id ?? null : null;
+  const mine = groups.map((g) => ({
+    key: g.key, ...(owner !== null ? { seller_id: owner } : {}), pickup_id: g.pickup_id, point: g.point,
+    ...Object.fromEntries(FIELDS.map((name) => [name, g[name]])),
+    ...(g.key === key ? fields : {}),
+  })).filter((x) => x.shiprocket_shipment_id || manual(x));
+  // An order from before shipments were kept per pickup point keeps nothing else of the shop's
+  const others = (order.shipments || []).filter((x) => (x.seller_id ?? null) !== owner);
+  const shipments = owner === null ? [...mine, ...others] : [...others.filter((x) => !x.seller_id), ...others.filter((x) => x.seller_id), ...mine];
+  await Order.setShipments(order.id, shipments);
+  order.shipments = shipments;
+  return shipments;
+}
+
+const shippable = (order) => order.payment_status === 'paid' && order.status !== 'cancelled';
+const mustShip = (order) => { if (!shippable(order)) throw new Refused(422, 'Only a paid order that is not cancelled can be shipped'); };
+
+// Enters one of the shop's parcels (a group of shopShipments) in Shiprocket and keeps its ids. The
+// first parcel keeps the order number; the others add -2, -3…
+async function enter(order, groups, group, settings) {
+  const index = groups.indexOf(group);
+  const made = await shiprocket.createOrder(order, group.items, { weightGrams: group.weight || settings.default_weight, pickupLocation: group.location, ref: index ? `-${index + 1}` : '' });
+  Object.assign(group, { shiprocket_order_id: made.orderId, shiprocket_shipment_id: made.shipmentId, awb: '', courier: '' });
+  await saveShipment(order, groups, group.key, {});
+}
+
+// What the goods in a parcel were paid for
+const valueOf = (items) => items.reduce((sum, item) => sum + item.price * item.quantity - (item.discount || 0), 0);
+
+// Shiprocket's own errors are passed on as a 502
+async function viaShiprocket(work) {
+  try {
+    return await work();
+  } catch (err) {
+    if (err instanceof Refused) throw err;
+    console.error('Shiprocket:', err.message);
+    throw new Refused(502, err.message);
+  }
+}
+
+// Step 1: enter one of the shop's parcels in Shiprocket. Nothing is charged yet. One shipment per
+// pickup point the shop's items are sent from, each picked up from that point's address in
+// Shiprocket. `key` says which (the first not yet entered when left out).
+async function createShipment(order, key) {
+  mustShip(order);
+  const settings = await Setting.all(order.store);
+  const groups = await shopShipments(order, await Order.items(order.id), settings);
+  if (!groups.length) throw new Refused(422, 'Every item in this order is sent by its seller, so there is nothing for the shop to ship');
+  const group = key ? groups.find((g) => g.key === key) : groups.find((g) => !g.shiprocket_shipment_id);
+  if (!group) throw new Refused(key ? 404 : 422, key ? 'Nothing in this order is sent from that pickup point' : 'This order is already in Shiprocket');
+  if (manual(group)) throw new Refused(422, `This parcel is already on its way ${group.method === 'direct' ? 'with your own delivery' : `with ${group.courier}`}`);
+  if (group.shiprocket_shipment_id) throw new Refused(422, groups.length > 1 ? 'This parcel is already in Shiprocket' : 'This order is already in Shiprocket');
+  await viaShiprocket(() => enter(order, groups, group, settings));
+}
+
+// What each courier would charge to send this order, worked out from the order itself: one parcel
+// per place it is sent from (the shop's pickup address, or a seller's), its weight from the
+// products' own weights as they are now (the store's usual weight for a product without one), its
+// value from what was paid for the goods, prepaid, to the order's PIN code. Answers { test, to,
+// charged (what the customer paid for delivery), parcels: [{ from, items, weight, value, card }] },
+// `card` as the rate calculator's (shiprocket.rateCard), or `error` when that parcel cannot be priced.
+async function rates(order) {
+  if (!shipping.PINCODE.test(order.pincode || '')) throw new Refused(422, 'This order\'s delivery address has no 6-digit PIN code');
+  const missing = await shiprocket.configError();
+  if (missing) throw new Refused(422, missing);
+  const settings = await Setting.all(order.store);
+  const items = (await Order.items(order.id)).filter((item) => item.status !== 'cancelled');
+  if (!items.length) throw new Refused(422, 'This order has no items left to send');
+
+  // Each line with its product's weight now (the size bought, for a product with sizes)
+  const lines = [];
+  for (const item of items) {
+    const found = item.product_id ? await Product.findById(item.product_id) : null;
+    const sized = found ? Product.inSize(found, item.variant_id) || found : null;
+    const weight = sized && sized.weight ? sized.weight : null;
+    // Sent from the pickup point it was ordered from (the product's own now, for an older order)
+    const pickupId = item.pickup_id !== undefined ? item.pickup_id : found ? found.pickup_id ?? null : null;
+    lines.push({ item, qty: item.quantity, product: { name: item.name, unit: item.unit, seller_id: item.seller_id || null, weight, store: order.store, pickup_id: pickupId } });
+  }
+  // The shop's own parcels as they are booked (shopShipments), to say which can be booked from here
+  const groups = await shopShipments(order, items, settings);
+  const parcels = [];
+  for (const { from, lines: held } of await shipping.parcelsOf(lines, settings)) {
+    const grams = shipping.weightOf(held, settings);
+    const value = valueOf(held.map((line) => line.item));
+    const parcel = {
+      from: { name: from.name, point: from.point, pickup_id: from.pickup_id, pincode: from.pincode, city: from.city, state: from.state, seller_id: from.seller_id },
+      items: held.map((line) => ({ name: line.item.name, unit: line.item.unit || '', qty: line.qty, weight: (line.product.weight || settings.default_weight) * line.qty, guessed: !line.product.weight })),
+      weight: grams, value,
+    };
+    // One of the shop's: `key` books it with a courier chosen from its card (bookCourier), `booked`
+    // says with whom once it is
+    if (!from.seller_id) {
+      const group = groups.find((g) => g.pickup_id === (from.pickup_id ?? null)) || (groups.length === 1 ? groups[0] : null);
+      if (group) {
+        parcel.key = group.key;
+        parcel.booked = sent(group) ? { method: group.method, awb: group.awb, courier: group.courier, courier_id: group.courier_id, charge: group.charge } : null;
+      }
+    }
+    if (!shipping.PINCODE.test(from.pincode || '')) parcel.error = from.seller_id ? 'This seller has no pickup point yet' : 'The shop has no pickup point yet: add one in the seller panel, signed in with the shop’s own account';
+    else {
+      try {
+        parcel.card = await shiprocket.rateCard({ from: from.pincode, to: order.pincode, grams, cod: false, value });
+      } catch (err) {
+        parcel.error = err.message;
+      }
+    }
+    parcels.push(parcel);
+  }
+  // `test`: the rates are made up (no Shiprocket login); `testBooking`: booking only pretends
+  return { test: await shiprocket.madeUp(), testBooking: await shiprocket.isTest(), to: { pincode: order.pincode, city: order.city || '', state: order.state || '' }, charged: order.shipping || 0, parcels };
+}
+
+// Step 2: book a courier for one of the shop's parcels (Shiprocket charges the shop's wallet for
+// this) and ask for the pickup. `key` says which (the first entered but not booked when left
+// out). `courier_id` books the courier chosen from the order's courier rates (a courier_company_id
+// from rateCard), after checking it still serves the route, and enters the parcel in Shiprocket
+// first when it is not yet; without it the parcel must be entered already and Shiprocket chooses
+// the courier. The shop's items are marked shipped once every parcel of the shop's has its
+// tracking number, and the order with them when nothing of a seller's is still to be sent.
+async function bookCourier(order, { key, courier_id: chosen } = {}) {
+  mustShip(order);
+  const settings = await Setting.all(order.store);
+  const groups = await shopShipments(order, await Order.items(order.id), settings);
+  const courierId = chosen === undefined || chosen === null || chosen === '' ? null : Number(chosen);
+  if (courierId !== null && !(Number.isInteger(courierId) && courierId > 0)) throw new Refused(422, 'Choose a courier from the rates');
+  const group = key ? groups.find((g) => g.key === key) : groups.find((g) => g.shiprocket_shipment_id && !g.awb) || groups.find((g) => !sent(g));
+  if (key && !group) throw new Refused(404, 'Nothing in this order is sent from that pickup point');
+  if (group && manual(group)) throw new Refused(422, `This parcel is already on its way ${group.method === 'direct' ? 'with your own delivery' : `with ${group.courier}`}`);
+  if (!group || (!group.shiprocket_shipment_id && courierId === null)) throw new Refused(422, 'Create the shipment in Shiprocket first');
+  if (group.awb) throw new Refused(422, groups.length > 1 ? 'A courier is already booked for this parcel' : 'A courier is already booked for this order');
+  await viaShiprocket(async () => {
+    // The chosen courier's price for this parcel now, which also says it still serves the route
+    let quote = null;
+    if (courierId !== null) {
+      if (!shipping.PINCODE.test(group.pincode || '')) throw new Refused(422, 'This parcel\'s pickup point has no PIN code');
+      if (!shipping.PINCODE.test(order.pincode || '')) throw new Refused(422, 'This order\'s delivery address has no 6-digit PIN code');
+      const card = await shiprocket.rateCard({ from: group.pincode, to: order.pincode, grams: group.weight || settings.default_weight, cod: false, value: valueOf(group.items) });
+      quote = (card.couriers || []).find((c) => c.id === courierId);
+      if (!quote) throw new Refused(422, 'That courier does not serve this route now. Check the rates again and choose another.');
+      if (!group.shiprocket_shipment_id) await enter(order, groups, group, settings);
+    }
+    const booked = await shiprocket.assignAwb(group.shiprocket_shipment_id, courierId);
+    Object.assign(group, { method: 'shiprocket', awb: booked.awb, courier: booked.courier || (quote ? quote.name : ''), courier_id: courierId, charge: quote ? quote.charge : null, sent_at: now() });
+    await saveShipment(order, groups, group.key, {});
+    await allSent(order, groups, null);
+  });
+}
+
+// One owner's items are on their way once every parcel of theirs is (its tracking number, or
+// delivered by hand); the order with them when nothing of anyone else's is still to be sent. That
+// is when the customer hears it has shipped, with every courier and tracking number. The shop's
+// items move on while the order waits to be sent; a seller's while all of theirs do.
+async function allSent(order, groups, owner) {
+  if (!groups.every(sent)) return;
+  if (owner === null) {
+    if (order.status === 'processing') await Order.setSellerItemsStatus(order.id, null, 'shipped');
+    return;
+  }
+  const lines = (await Order.items(order.id)).filter((item) => item.seller_id === owner && item.status !== 'cancelled');
+  if (lines.length && lines.every((item) => item.status === 'processing')) await Order.setSellerItemsStatus(order.id, owner, 'shipped');
+}
+
+const AWB = /^[A-Za-z0-9-]{4,40}$/;
+// Sent without Shiprocket, for one of `owner`'s parcels (the shop's: null; a seller's: their id).
+// `key` says which (the first not yet sent when left out). { method: 'direct' } delivered by hand,
+// with an optional { note } for the customer ("Our van brings it on Saturday"); { method: 'other',
+// courier, awb, tracking_url } it went with a courier booked directly, whose name and tracking
+// number the customer is given (and the courier's tracking page, when given). Sent again, it
+// corrects what was typed; the customer is not told twice.
+async function sendManually(order, body = {}, owner = null) {
+  mustShip(order);
+  const method = body.method === 'direct' || body.method === 'other' ? body.method : null;
+  if (!method) throw new Refused(422, 'Choose your own delivery or another courier');
+  const groups = await parcelsOf(order, owner);
+  if (!groups.length) throw new Refused(422, owner === null ? 'Every item in this order is sent by its seller, so there is nothing for the shop to ship' : 'None of your items in this order are still to be sent');
+  const group = body.key ? groups.find((g) => g.key === body.key) : groups.find((g) => !sent(g));
+  if (!group) throw new Refused(body.key ? 404 : 422, body.key ? 'Nothing in this order is sent from that pickup point' : 'Every parcel of this order is already on its way');
+  if (group.method === 'shiprocket' && group.awb) throw new Refused(422, 'This parcel is already booked with a courier through Shiprocket');
+
+  const errors = {};
+  const fields = { method, note: '', courier: '', awb: '', tracking_url: '' };
+  if (method === 'direct') fields.note = text(body.note, 200);
+  else {
+    fields.courier = text(body.courier, 60);
+    fields.awb = String(body.awb ?? '').replace(/\s+/g, '').toUpperCase();
+    fields.tracking_url = text(body.tracking_url, 300);
+    if (fields.courier.length < 2) errors.courier = 'Enter the courier\'s name';
+    if (!AWB.test(fields.awb)) errors.awb = 'Enter the tracking (AWB) number: letters and digits, 4 to 40';
+    if (fields.tracking_url && !/^https?:\/\/[^\s]+$/i.test(fields.tracking_url)) errors.tracking_url = 'Enter the address of the courier\'s tracking page, starting with https://';
+  }
+  if (Object.keys(errors).length) throw new Refused(422, 'Please check the shipment details', errors);
+
+  // The Shiprocket ids stay, so a parcel entered there and then sent another way can be found there
+  Object.assign(group, fields, { courier_id: null, charge: null, sent_at: group.sent_at || now() });
+  await saveShipment(order, groups, group.key, {});
+  await allSent(order, groups, owner);
+}
+
+// Where a parcel is, from the courier: `awb` one of the order's tracking numbers (its first when
+// left out). A courier booked directly is not asked: its tracking page is given instead. `owner`
+// (a seller's id) keeps to that seller's own parcels.
+async function track(order, awb, owner) {
+  const shipments = (order && order.shipments) || [];
+  const awbs = owner === undefined ? (order ? Order.awbsOf(order) : []) : shipments.filter((x) => (x.seller_id ?? null) === owner).map((x) => x.awb).filter(Boolean);
+  const wanted = awb || awbs[0];
+  if (!wanted || !awbs.includes(wanted)) throw new Refused(404, 'No tracking number for this order yet');
+  const other = Order.manualShipment(order, wanted);
+  if (other) return other;
+  return viaShiprocket(() => shiprocket.track(wanted));
+}
+
+// The sellers' parcels of an order, for the admin's page: who sends each and how far it has got
+async function sellersParcels(order, items) {
+  const sellerIds = [...new Set(items.filter((item) => item.seller_id && item.status !== 'cancelled').map((item) => item.seller_id))];
+  const list = [];
+  for (const sellerId of sellerIds) {
+    const name = (items.find((item) => item.seller_id === sellerId) || {}).seller_name || '';
+    for (const group of await sellerShipments(order, items, sellerId)) list.push({ ...group, seller_name: name });
+  }
+  return list;
+}
+
+// A parcel as the panels show it: its items as name, unit and quantity
+const shown = ({ items: held, ...group }) => ({ ...group, items: held.map((item) => ({ name: item.name, unit: item.unit || '', qty: item.quantity })) });
+
+module.exports = {
+  Refused, shopShipments, sellerShipments, sellersParcels, parcelsOf, shown, sent, manual,
+  createShipment, rates, bookCourier, sendManually, track,
+};

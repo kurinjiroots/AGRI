@@ -43,6 +43,11 @@ import CampaignOutlinedIcon from '@mui/icons-material/CampaignOutlined';
 import NotificationsActiveOutlinedIcon from '@mui/icons-material/NotificationsActiveOutlined';
 import MailOutlineIcon from '@mui/icons-material/MailOutlined';
 import TravelExploreOutlinedIcon from '@mui/icons-material/TravelExploreOutlined';
+import WarehouseOutlinedIcon from '@mui/icons-material/WarehouseOutlined';
+import LocalMallOutlinedIcon from '@mui/icons-material/LocalMallOutlined';
+import PointOfSaleOutlinedIcon from '@mui/icons-material/PointOfSaleOutlined';
+import PaymentsOutlinedIcon from '@mui/icons-material/PaymentsOutlined';
+import AccountBalanceOutlinedIcon from '@mui/icons-material/AccountBalanceOutlined';
 import { adminLogin, adminLogout, fetchAdmin } from '../slices/adminAuthSlice.js';
 import { getInboxUnread } from '../services/adminService.js';
 import { fetchDashboard } from '../slices/adminDashboardSlice.js';
@@ -67,6 +72,11 @@ import RateCalculator from './RateCalculator.jsx';
 import Offers from './Offers.jsx';
 import Notifications from './Notifications.jsx';
 import Inbox from './Inbox.jsx';
+import Stock from './Stock.jsx';
+import Purchases from './Purchases.jsx';
+import OfflineSales from './OfflineSales.jsx';
+import Expenses from './Expenses.jsx';
+import Accounts from './Accounts.jsx';
 import { brand } from '../brand.js';
 import PasswordField from '../components/PasswordField.jsx';
 
@@ -92,6 +102,13 @@ const NAV = [
     { to: '/categories', label: 'Categories', icon: <CategoryOutlinedIcon /> },
     { to: '/reviews', label: 'Reviews', icon: <RateReviewOutlinedIcon />, badge: 'pendingReviews' },
     { to: '/sellers', label: 'Sellers', icon: <StoreMallDirectoryOutlinedIcon />, badge: 'pendingSellers' },
+  ] },
+  { group: 'Inventory & accounts', items: [
+    { to: '/stock', label: 'Stock', icon: <WarehouseOutlinedIcon /> },
+    { to: '/purchases', label: 'Purchases', icon: <LocalMallOutlinedIcon /> },
+    { to: '/sales', label: 'Offline sales', icon: <PointOfSaleOutlinedIcon /> },
+    { to: '/expenses', label: 'Expenses', icon: <PaymentsOutlinedIcon /> },
+    { to: '/accounts', label: 'Accounts', icon: <AccountBalanceOutlinedIcon /> },
   ] },
   { group: 'Marketing', items: [
     { to: '/banner', label: 'Home banners', icon: <ImageOutlinedIcon /> },
@@ -379,6 +396,11 @@ function Shell() {
               <Route path="settings/notifications" element={<Notifications />} />
               <Route path="settings/search" element={<Settings section="search" />} />
               <Route path="inbox" element={<Inbox />} />
+              <Route path="stock" element={<Stock />} />
+              <Route path="purchases" element={<Purchases />} />
+              <Route path="sales" element={<OfflineSales />} />
+              <Route path="expenses" element={<Expenses />} />
+              <Route path="accounts" element={<Accounts />} />
               <Route path="rate-calculator" element={<RateCalculator />} />
               {/* Any other address (one typed by hand, or /login or /register signed in from) opens the dashboard, as in the seller panel */}
               <Route path="*" element={<Navigate to="/" replace />} />
