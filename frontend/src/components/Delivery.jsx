@@ -163,6 +163,11 @@ export function PincodeCheck({ product, qty = 1 }) {
   );
 }
 
+// Where a parcel is sent from: the pickup point's name and its town. (Named `fromPlace`, not
+// `origin`: a missing `origin` helper still compiled, as `origin` is also the browser's own
+// window.origin, and every page listing parcels went blank.)
+const fromPlace = (from) => [from?.name, from ? placeOf(from) : ''].filter(Boolean).join(' · ') || 'the shop';
+
 // The parcels an order travels in, one for each place it is sent from (the shop or a seller), with
 // what is in each, its weight, arrival and charge. Shown only when there is more than one,
 // or `always`. `courier`: name the courier the charge was worked out with (for the admin; the
@@ -177,7 +182,7 @@ export function Parcels({ parcels, always = false, title = 'Sent in', courier = 
         {parcels.map((parcel, index) => (
           <Box key={index} data-parcel={index} sx={{ p: 1.25, borderRadius: 2.5, border: 1, borderColor: 'divider', bgcolor: 'background.paper' }}>
             <Stack direction="row" spacing={1} sx={{ justifyContent: 'space-between', alignItems: 'baseline' }}>
-              <Typography variant="body2" sx={{ fontWeight: 600, minWidth: 0, overflowWrap: 'anywhere' }}>From {origin(parcel.from)}</Typography>
+              <Typography variant="body2" sx={{ fontWeight: 600, minWidth: 0, overflowWrap: 'anywhere' }}>From {fromPlace(parcel.from)}</Typography>
               {parcel.charge !== undefined && (
                 <Typography variant="body2" data-parcel-local={parcel.local ? true : undefined} sx={{ fontWeight: 600, whiteSpace: 'nowrap', color: parcel.local ? 'success.dark' : undefined }}>
                   {parcel.serviceable === false ? 'Not delivered here' : parcel.local && !parcel.charge ? 'Free (same PIN code)' : parcel.charge === 0 ? 'Free' : money(parcel.charge)}
@@ -185,7 +190,7 @@ export function Parcels({ parcels, always = false, title = 'Sent in', courier = 
               )}
             </Stack>
             <Typography variant="caption" component="p" color="text.secondary">
-              {parcel.items.map((item) => `${item.qty} × ${item.name}${item.unit ? ` (${item.unit})` : ''}`).join(', ')}
+              {(parcel.items || []).map((item) => `${item.qty} × ${item.name}${item.unit ? ` (${item.unit})` : ''}`).join(', ')}
             </Typography>
             <Typography variant="caption" component="p" color="text.secondary">
               {[parcel.weight ? formatWeight(parcel.weight) : '', courier ? parcel.courier : '', parcel.days ? `about ${parcel.days} day${parcel.days === 1 ? '' : 's'}` : '', parcel.etd ? `by ${parcel.etd}` : ''].filter(Boolean).join(' · ')}

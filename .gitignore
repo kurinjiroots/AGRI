@@ -21,6 +21,8 @@ data/
 frontend/dist/
 # The logo packs to send out: made from brand/ by brand/source/pack.js (npm run build there)
 brand/logo-pack/
+# The reels made from brand/ by brand/reels/make.js (videos, kept out of the repository)
+brand/reels/videos/
 dist/
 build/
 
