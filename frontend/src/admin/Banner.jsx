@@ -29,7 +29,7 @@ import PhotoCameraOutlinedIcon from '@mui/icons-material/PhotoCameraOutlined';
 import { useCategoryTree, useLoad } from '../hooks.js';
 import { flatCategories } from '../utils/format.js';
 import { deleteBanner, fetchBanners, reorderBanners, saveBanner } from '../slices/adminBannerSlice.js';
-import { fetchAdminProducts } from '../slices/adminProductSlice.js';
+import { listProducts } from '../services/adminService.js';
 import { BannerSlide } from '../components/HomeBanner.jsx';
 import { ErrorAlert, Loading, PageHeader, Panel } from '../components/ui.jsx';
 import { confirmAction, notifySuccess } from '../utils/alerts.js';
@@ -74,9 +74,54 @@ function destinationOf(link) {
   return { type: 'custom' };
 }
 
+// A product shoppers can open (switched on), found by the server as the admin types: by name,
+// brand, SKU or barcode. `slug` is the one the link points at now.
+function ProductPicker({ name, slug, error, onChange }) {
+  const [typed, setTyped] = useState('');
+  const [options, setOptions] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [saved, setSaved] = useState(null); // { slug, name } of the product the link points at
+  useEffect(() => {
+    let live = true;
+    setLoading(true);
+    const timer = setTimeout(() => {
+      listProducts({ q: typed, show: 'active', page: 0, limit: 20 })
+        .then((found) => { if (live) setOptions((found.rows || []).map((p) => ({ slug: p.slug, name: p.name, sku: p.sku || '' }))); })
+        .catch(() => { if (live) setOptions([]); })
+        .finally(() => { if (live) setLoading(false); });
+    }, typed ? 250 : 0);
+    return () => { live = false; clearTimeout(timer); };
+  }, [typed]);
+  // The name of the product a saved link points at (asked for by its address)
+  useEffect(() => {
+    if (!slug || (saved && saved.slug === slug)) return undefined;
+    let live = true;
+    listProducts({ q: slug, show: 'active', page: 0, limit: 10 })
+      .then((found) => {
+        const product = (found.rows || []).find((p) => p.slug === slug);
+        if (live) setSaved(product ? { slug, name: product.name } : { slug, name: `${slug} (not on sale)` });
+      })
+      .catch(() => { if (live) setSaved({ slug, name: slug }); });
+    return () => { live = false; };
+  }, [slug, saved]);
+  const value = slug ? (saved && saved.slug === slug ? saved : { slug, name: slug }) : null;
+  return (
+    <Autocomplete options={options} value={value} loading={loading} filterOptions={(x) => x}
+      getOptionLabel={(option) => option.name} isOptionEqualToValue={(option, chosen) => option.slug === chosen.slug}
+      onInputChange={(event, text, reason) => { if (reason === 'input' || reason === 'clear') setTyped(text); }}
+      onChange={(event, chosen) => { if (chosen) setSaved(chosen); onChange(chosen ? productLink(chosen.slug) : ''); }}
+      noOptionsText={typed ? 'No product found' : 'No products on sale yet'}
+      renderOption={(props, option) => {
+        const { key, ...rest } = props;
+        return <li key={key} {...rest} data-product-option={option.slug}>{option.name}{option.sku ? <Typography component="span" variant="body2" color="text.secondary" sx={{ ml: 1 }}>{option.sku}</Typography> : null}</li>;
+      }}
+      renderInput={(params) => <TextField {...params} name={`${name}_product`} label="Product" size="medium" placeholder="Type to search" error={!!error} helperText={error ? 'Choose a product' : ''} />} />
+  );
+}
+
 // Chooses where a button goes: a kind of destination, then the category, product or address.
 // `value` is the link that is saved, e.g. "/shop?category=seeds".
-function LinkPicker({ name, value, error, categories, products, onChange }) {
+function LinkPicker({ name, value, error, categories, onChange }) {
   const current = destinationOf(value);
   // Kept separately because "a particular category" has no link until a category is picked
   const [type, setType] = useState(current.type);
@@ -90,7 +135,6 @@ function LinkPicker({ name, value, error, categories, products, onChange }) {
   const slug = current.type === type ? current.slug || '' : '';
   // A saved category or product that has since been deleted is still shown, marked as missing
   if (type === 'category' && slug && !categoryOptions.some((option) => option.slug === slug)) categoryOptions.unshift({ slug, label: `${slug} (no longer exists)` });
-  const product = type === 'product' && slug ? products.find((p) => p.slug === slug) || { slug, name: `${slug} (not on sale)` } : null;
 
   return (
     <Box data-link-picker={name} sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, alignItems: 'start' }}>
@@ -105,9 +149,7 @@ function LinkPicker({ name, value, error, categories, products, onChange }) {
         </TextField>
       )}
       {type === 'product' && (
-        <Autocomplete options={products} value={product} getOptionLabel={(option) => option.name} isOptionEqualToValue={(option, chosen) => option.slug === chosen.slug}
-          onChange={(event, chosen) => onChange(chosen ? productLink(chosen.slug) : '')} noOptionsText="No product found"
-          renderInput={(params) => <TextField {...params} name={`${name}_product`} label="Product" size="medium" placeholder="Type to search" error={!!error} helperText={error ? 'Choose a product' : ''} />} />
+        <ProductPicker name={name} slug={slug} error={error} onChange={onChange} />
       )}
       {type === 'custom' && (
         <TextField name={name} label="Address" size="medium" value={value} onChange={(event) => onChange(event.target.value)} placeholder="/account or https://…"
@@ -212,9 +254,6 @@ function BannerForm({ banner, onClose, onSaved }) {
     ? { ...Object.fromEntries(FIELDS.map((name) => [name, banner[name] ?? ''])), active: !!banner.active, text_place: banner.text_place || 'over', button_link: banner.button_link || '/shop', button2_link: banner.button2_link || '/shop' }
     : EMPTY));
   const categories = useCategoryTree();
-  // Products a button can point at: only the ones shoppers can open
-  const { data: allProducts } = useLoad(fetchAdminProducts, (state) => state.adminProducts.list);
-  const products = useMemo(() => (allProducts || []).filter((p) => p.active), [allProducts]);
   const [file, setFile] = useState(null);
   const [removeImage, setRemoveImage] = useState(false);
   const [errors, setErrors] = useState({});
@@ -331,7 +370,7 @@ function BannerForm({ banner, onClose, onSaved }) {
               <Typography sx={{ fontWeight: 600, mb: 1.5 }}>{title}</Typography>
               <Stack spacing={2}>
                 {field(`${key}_text`, 'Button text', 'Leave empty for no button')}
-                <LinkPicker name={`${key}_link`} value={form[`${key}_link`]} error={errors[`${key}_link`]} categories={categories} products={products}
+                <LinkPicker name={`${key}_link`} value={form[`${key}_link`]} error={errors[`${key}_link`]} categories={categories}
                   onChange={(link) => setForm((now) => ({ ...now, [`${key}_link`]: link }))} />
               </Stack>
             </Box>

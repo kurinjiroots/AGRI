@@ -22,6 +22,7 @@ import SearchOffIcon from '@mui/icons-material/SearchOff';
 import TuneIcon from '@mui/icons-material/Tune';
 import { useCategoryTree, useLoad, useMoney } from '../hooks.js';
 import { fetchProducts } from '../slices/productSlice.js';
+import { listBrands } from '../services/productService.js';
 import { ProductGrid, ProductGridSkeleton } from '../components/ProductCard.jsx';
 import { EmptyState, ErrorAlert } from '../components/ui.jsx';
 import { displayFont, ease, panel } from '../theme.js';
@@ -89,7 +90,9 @@ export default function Shop() {
   const brand = params.get('brand') || '';
   const sort = params.get('sort') || 'newest';
 
-  const { data: products, error, loading } = useLoad(fetchProducts, (state) => state.products.list, { category, q, sort, brand });
+  // The brands ticked in the panel: the server lists only their products
+  const [picked, setPicked] = useState([]);
+  const { data: products, error, loading } = useLoad(fetchProducts, (state) => state.products.list, { category, q, sort, brand, brands: picked.join('|') });
 
   // Changing category, search or sort must not flash an empty page: the last list that
   // loaded stays on screen (dimmed) until the next one arrives. `id` counts the swaps.
@@ -111,7 +114,6 @@ export default function Shop() {
   const [price, setPrice] = useState(null);
   const [inStock, setInStock] = useState(false);
   const [onOffer, setOnOffer] = useState(false);
-  const [picked, setPicked] = useState([]); // the brands ticked in the panel
   const [brandSearch, setBrandSearch] = useState('');
   const [drawer, setDrawer] = useState(false);
   // Categories opened or closed by hand with their + / − button: { id: true | false }
@@ -119,21 +121,32 @@ export default function Shop() {
   // Another category, brand or search starts without the previous one's filters
   useEffect(() => { setPrice(null); setInStock(false); setOnOffer(false); setPicked([]); setBrandSearch(''); }, [category, q, brand]);
 
-  // The brands among the products that loaded, most products first
-  const listBrands = useMemo(() => {
-    const counts = new Map();
-    for (const p of list || []) if (p.brand) counts.set(p.brand, (counts.get(p.brand) || 0) + 1);
-    return [...counts].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0]));
-  }, [list]);
+  // The brands of this page's products (its category and search), most products first, asked of
+  // the server, and again as the shopper types in the brand search: { brands: [{ name, count }], all }
+  const [brandsFound, setBrandsFound] = useState(null);
+  const brandTyped = brandSearch.trim();
+  useEffect(() => {
+    if (brand) return undefined;
+    let live = true;
+    const wait = setTimeout(() => {
+      listBrands({ category, q, search: brandTyped })
+        .then((found) => { if (live) setBrandsFound({ ...found, for: `${category}|${q}` }); })
+        .catch(() => { if (live) setBrandsFound(null); });
+    }, brandTyped ? 250 : 0);
+    return () => { live = false; clearTimeout(wait); };
+  }, [category, q, brand, brandTyped]);
+  const brandsHere = brandsFound && brandsFound.for === `${category}|${q}` ? brandsFound : { brands: [], all: 0 };
 
   const top = useMemo(() => Math.max(1, Math.ceil(Math.max(0, ...(list || []).map((p) => p.price)) / 100)), [list]);
   const range = price ? [Math.min(price[0], top), Math.min(price[1], top)] : [0, top];
   const narrowed = range[0] > 0 || range[1] < top;
   const visible = useMemo(() => (list || []).filter((p) => (!inStock || p.stock > 0) && (!onOffer || discountOf(p) > 0)
-    && (!picked.length || picked.includes(p.brand)) && p.price >= range[0] * 100 && p.price <= range[1] * 100),
+    && p.price >= range[0] * 100 && p.price <= range[1] * 100),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [list, inStock, onOffer, picked, range[0], range[1]]);
-  const active = (narrowed ? 1 : 0) + (inStock ? 1 : 0) + (onOffer ? 1 : 0) + picked.length;
+    [list, inStock, onOffer, range[0], range[1]]);
+  // The filters that narrow the loaded list here (the brands ticked are listed by the server)
+  const narrowing = (narrowed ? 1 : 0) + (inStock ? 1 : 0) + (onOffer ? 1 : 0);
+  const active = narrowing + picked.length;
   const clear = () => { setPrice(null); setInStock(false); setOnOffer(false); setPicked([]); };
   const toggleBrand = (name) => setPicked((now) => (now.includes(name) ? now.filter((b) => b !== name) : [...now, name]));
 
@@ -176,13 +189,14 @@ export default function Shop() {
       </FilterSection>
 
       {/* Brands among the products shown. Opened through a brand link, the brand is already fixed. */}
-      {!brand && listBrands.length > 0 && (
+      {!brand && brandsHere.all > 0 && (
         <FilterSection title="Brands">
-          {listBrands.length > 8 && (
+          {brandsHere.all > 8 && (
             <TextField value={brandSearch} onChange={(event) => setBrandSearch(event.target.value)} placeholder="Search brands" sx={{ mb: 1 }} slotProps={{ htmlInput: { 'aria-label': 'Search brands' } }} />
           )}
-          <Box sx={{ maxHeight: 216, overflowY: 'auto', scrollbarWidth: 'thin' }}>
-            {listBrands.filter(([name]) => name.toLowerCase().includes(brandSearch.trim().toLowerCase())).map(([name, count]) => (
+          <Box sx={{ maxHeight: 216, overflowY: 'auto', scrollbarWidth: 'thin' }} data-brand-list>
+            {brandTyped && !brandsHere.brands.length && <Typography variant="body2" color="text.secondary" sx={{ py: 0.5 }}>No brand found</Typography>}
+            {brandsHere.brands.map(({ name, count }) => (
               <FormControlLabel key={name} sx={{ display: 'flex', ml: -0.75, mr: 0 }} data-filter-brand={name}
                 label={<Box component="span" sx={{ fontSize: '.92rem' }}>{name} <Box component="span" sx={{ color: 'text.secondary' }}>({count})</Box></Box>}
                 control={<Checkbox size="small" checked={picked.includes(name)} onChange={() => toggleBrand(name)} sx={{ py: 0.5 }} />} />
@@ -233,7 +247,7 @@ export default function Shop() {
           <Box sx={{ minWidth: 0 }}>
             <Typography variant="h1" sx={{ fontSize: flat ? { xs: '1.9rem', md: '2.6rem' } : { xs: '1.35rem', md: '1.6rem' }, overflowWrap: 'anywhere' }}>{title}</Typography>
             <Typography variant="body2" color="text.secondary" data-shop-count>
-              {list ? `${visible.length} product${visible.length === 1 ? '' : 's'}${active ? ` of ${list.length}` : ''}` : 'Loading…'}
+              {list ? `${visible.length} product${visible.length === 1 ? '' : 's'}${narrowing ? ` of ${list.length}` : ''}` : 'Loading…'}
               {path.length > 1 ? ` in ${path.slice(0, -1).map((c) => c.name).join(' › ')}` : ''}
             </Typography>
             {brand && <Chip size="small" color="primary" variant="outlined" label={`Brand: ${brand}`} data-brand-chip component={RouterLink} to={withoutBrand} clickable onDelete={() => {}} deleteIcon={<CloseIcon />} sx={{ mt: 0.75 }} />}

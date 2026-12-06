@@ -75,21 +75,44 @@ const SORTS = {
   name: { name: 1 },
 };
 
-// The products on sale in one shop (`store`: agro or hills).
-// `ids` limits the list to those products, e.g. the ones in a wishlist
-async function listPublic({ store = 'agro', category, q, featured, sort, ids, brand } = {}) {
-  if (ids && !ids.length) return [];
+// What the shop's lists are narrowed to: the shop, on sale, a category (with everything inside it),
+// a brand, the brands ticked (`brands`) and the words searched for (each found in the name,
+// description or brand). Brand names ignore capitals.
+async function shownWhere({ store, category, q, brand, brands }) {
   const and = [{ store }, await onSale()];
-  if (ids) and.push({ id: { $in: ids } });
-  // A category also lists the products of everything inside it
   if (category) and.push({ category_id: { $in: await withInside(category) } });
   if (brand) and.push({ brand: exactly(brand) });
-  if (q) and.push({ $or: [{ name: containing(q) }, { description: containing(q) }, { brand: containing(q) }] });
+  if (brands && brands.length) and.push({ $or: brands.map((name) => ({ brand: exactly(name) })) });
+  const words = await matchWords(q, ['name', 'description', 'brand']);
+  if (words.$and) and.push(words);
+  return and;
+}
+
+// The products on sale in one shop (`store`: agro or hills).
+// `ids` limits the list to those products, e.g. the ones in a wishlist
+// `limit`: at most that many (200 at most), e.g. the few the search box suggests as it is typed
+async function listPublic({ store = 'agro', category, q, featured, sort, ids, brand, brands, limit = 200 } = {}) {
+  if (ids && !ids.length) return [];
+  const and = await shownWhere({ store, category, q, brand, brands });
+  if (ids) and.push({ id: { $in: ids } });
   if (featured) and.push({ featured: 1 });
-  let cursor = P().find({ $and: and }, PUBLIC).sort(SORTS[sort] || SORTS.newest).limit(200);
+  let cursor = P().find({ $and: and }, PUBLIC).sort(SORTS[sort] || SORTS.newest).limit(Math.min(200, Math.max(1, Math.floor(Number(limit)) || 200)));
   // By name ignores capitals, as shoppers expect
   if (sort === 'name') cursor = cursor.collation({ locale: 'en', strength: 2 });
   return decorateAll(await cursor.toArray());
+}
+
+// The brands of the products a shop page lists (its category and search), most products first,
+// those whose name has `search` in it: { brands: [{ name, count }], all } (`all`: how many brands
+// there are without the search). For the Brands filter of the shop page, searched as it is typed.
+async function brandsShown({ store = 'agro', category, q, search }) {
+  const and = [...await shownWhere({ store, category, q }), { brand: { $nin: ['', null] } }];
+  const grouped = (more) => [{ $match: { $and: [...and, ...more] } }, { $group: { _id: { $toLower: '$brand' }, name: { $min: '$brand' }, count: { $sum: 1 } } }];
+  const [found, counted] = await Promise.all([
+    P().aggregate([...grouped(search ? [{ brand: containing(search) }] : []), { $sort: { count: -1, _id: 1 } }, { $limit: 100 }]).toArray(),
+    search ? P().aggregate([...grouped([]), { $count: 'n' }]).toArray() : null,
+  ]);
+  return { brands: found.map(({ name, count }) => ({ name, count })), all: counted ? (counted[0] ? counted[0].n : 0) : found.length };
 }
 
 const findPublicBySlug = async (slug, store = 'agro') => {
@@ -176,7 +199,12 @@ async function search({ store, seller, owner, stores, category, show }, list) {
   const result = await pageOf(P(), { scope, where, list, cap: 5000, shape });
   if (!list.paged) return result;
   // (A seller's product is on sale once the store has approved it too)
-  return { ...result, on_sale: await P().countDocuments({ ...scope, active: YES, ...(mine ? { approval: 'approved' } : {}) }) };
+  // …and how many are switched off (the store can delete those: services/productRemovalService.js)
+  const [onSale, switchedOff] = await Promise.all([
+    P().countDocuments({ ...scope, active: YES, ...(mine ? { approval: 'approved' } : {}) }),
+    P().countDocuments({ ...scope, ...SHOWN.hidden }),
+  ]);
+  return { ...result, on_sale: onSale, switched_off: switchedOff };
 }
 
 // The brands on sale in a shop, with the main category each sells in: [{ name, category_id, products }].
@@ -439,6 +467,6 @@ const lowStock = (store) => P().find({ active: 1, stock: { $lte: 5 }, store }, {
   .sort({ stock: 1, name: 1 }).limit(10).toArray();
 
 module.exports = {
-  listPublic, findPublicBySlug, findActiveById, forSitemap, anyWithPhoto, listAll, search, brands, setApproval, countPending, stockCounts, findById, findShown, create, update, remove, isOrdered, setActive, setFeatured, setFreeDelivery, usingCodes, fillMissingCodes, isGtin, gtinCheckDigit, adjustStock, countActive, lowStock,
+  listPublic, brandsShown, findPublicBySlug, findActiveById, forSitemap, anyWithPhoto, listAll, search, brands, setApproval, countPending, stockCounts, findById, findShown, create, update, remove, isOrdered, setActive, setFeatured, setFreeDelivery, usingCodes, fillMissingCodes, isGtin, gtinCheckDigit, adjustStock, countActive, lowStock,
   inSize, withSizeTotals, setRating, onSale,
 };

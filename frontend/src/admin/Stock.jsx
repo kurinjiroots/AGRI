@@ -1,7 +1,7 @@
 // Stock: what the shop has and what it cost. Loose stock (tea by the kg) is packed into the packs
 // sold; packing materials go into them; online orders, counter and wholesale sales, samples, own
 // use and damage take stock out. Every movement is recorded with its value (Movements).
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -34,11 +34,11 @@ import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import WarehouseOutlinedIcon from '@mui/icons-material/WarehouseOutlined';
 import { useMoney } from '../hooks.js';
-import { countStock, createStockItem, getPackingSuggestion, listStockMoves, packStock, setStockCost, takeOutStock, undoPacking, updateStockItem } from '../services/adminService.js';
+import { countStock, createStockItem, getPackingSuggestion, listStockMoves, listStockProducts, packStock, setStockCost, takeOutStock, undoPacking, updateStockItem } from '../services/adminService.js';
 import { ErrorAlert, Loading, PageHeader, Panel, TablePanel } from '../components/ui.jsx';
 import { confirmAction, notifyError, notifySuccess } from '../utils/alerts.js';
 import { currentStore, storeLabel } from '../site.js';
-import { AdminEmpty, NoMatches, Pager, TableToolbar, useServerTable, useTable } from './tableTools.jsx';
+import { AdminEmpty, NoMatches, Pager, TableToolbar, useServerTable } from './tableTools.jsx';
 import { ExportButton } from './ExportMenu.jsx';
 import { moveColumns, STOCK_PRODUCT_COLUMNS, stockReport } from './exportColumns.js';
 import { choiceName, fieldErrors, KG, per, qtyText, refOfItem, refOfProduct, rupees, StockSelect, stockChoices, todayIndia, useAccountOptions, useStock } from './stockTools.jsx';
@@ -350,19 +350,28 @@ function CostDialog({ open, choice, onClose, onSaved }) {
 }
 
 // ---- The tabs ----
+// The list is searched by the server, a page at a time, and asked for again when the stock changes
 function ProductsTab({ stock, open, showMoves }) {
   const money = useMoney();
-  const rows = stock.products;
-  const table = useTable(rows, { pageSize: 25 });
-  if (!rows.length) return <AdminEmpty title="No products of the shop's own yet" text="The shop's own products are added in the seller panel with the house account. Sellers' products are their own stock." />;
+  const table = useServerTable(listStockProducts, { pageSize: 25 });
+  const { reload } = table;
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) { first.current = false; return; }
+    reload();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stock]);
+  if (!stock.products.length) return <AdminEmpty title="No products of the shop's own yet" text="The shop's own products are added in the seller panel with the house account. Sellers' products are their own stock." />;
+  if (table.error && !table.rows) return <ErrorAlert>{table.error.message}</ErrorAlert>;
+  if (!table.rows) return <Loading />;
   return (
     <TablePanel>
-      <TableToolbar {...table.search} placeholder="Search products…" download={async () => ({ title: 'Packed products in stock', columns: STOCK_PRODUCT_COLUMNS, rows: table.filtered })} />
-      {!table.filtered.length && <NoMatches onClear={() => table.setQuery('')} />}
-      <Table size="small" sx={{ display: table.filtered.length ? 'table' : 'none' }}>
+      <TableToolbar {...table.search} placeholder="Search by name, pack size, SKU or barcode…" download={async () => ({ title: 'Packed products in stock', columns: STOCK_PRODUCT_COLUMNS, rows: await table.everyRow() })} />
+      {table.total === 0 && <NoMatches onClear={() => table.setQuery('')} />}
+      <Table size="small" sx={{ display: table.total ? 'table' : 'none' }}>
         <TableHead><TableRow><TableCell>Product</TableCell><TableCell align="right">In stock</TableCell><TableCell align="right">Cost each</TableCell><TableCell align="right">Value</TableCell><TableCell align="right">Sold at</TableCell><TableCell align="right">Margin</TableCell><TableCell /></TableRow></TableHead>
         <TableBody>
-          {table.visible.map((p) => {
+          {table.rows.map((p) => {
             const ref = refOfProduct(p);
             const choice = { ref, kind: 'product', name: p.name, label: p.label, unit: 'pcs', stock: p.stock, cost: p.cost };
             const margin = p.cost && p.price ? Math.round(((p.price - p.cost) / p.price) * 100) : null;

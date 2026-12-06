@@ -617,6 +617,32 @@ async function run() {
   }
   r = await call('agro', 'GET', '/api/products?sort=price_desc');
   check('Agro lists its products most expensive first', r.json.length > 1 && r.json[0].price >= r.json[r.json.length - 1].price);
+  check('…and as few as asked for (the search box suggests a few as it is typed)', (await call('agro', 'GET', '/api/products?limit=1')).json.length === 1);
+  r = await call('hills', 'GET', '/api/products?q=honey%20wild');
+  check('the shop search finds each word, in any order', r.json.some((p) => p.id === honeyProduct.id), JSON.stringify(r.json.map((p) => p.name)));
+
+  // Brands: the shop page's Brands filter is searched by the server, and the brands ticked are listed by it
+  const honeyForm2 = (await call(HOUSE, 'GET', `/api/seller/products/${honeyProduct.id}`)).json;
+  const withBrand = async (brandName) => {
+    const p = honeyForm2;
+    await call(HOUSE, 'PUT', `/api/seller/products/${honeyProduct.id}`, { store: p.store, name: p.name, category_id: p.category_id || '', unit: p.unit || '', price: (p.price / 100).toFixed(2), stock: String(p.stock), description: p.description || '',
+      tax_rate: String(p.tax_rate), hsn: p.hsn || '', brand: brandName, mrp: p.mrp ? (p.mrp / 100).toFixed(2) : '', weight: p.weight ? String(p.weight) : '', sku: p.sku || '', barcode: p.barcode || '' });
+    await call('admin', 'PUT', `/api/admin/products/${honeyProduct.id}/approval`, { approval: 'approved' }, HILLS);
+  };
+  await withBrand('Nilgiri Bee Farm');
+  r = await call('hills', 'GET', '/api/brands');
+  check('the shop lists the brands of its products, with how many each has', r.json.brands.some((b) => b.name === 'Nilgiri Bee Farm' && b.count === 1) && r.json.all >= 1, JSON.stringify(r.json));
+  r = await call('hills', 'GET', '/api/brands?search=bee');
+  const allBrands = r.json.all;
+  check('…searched by the server as the shopper types', r.json.brands.length === 1 && r.json.brands[0].name === 'Nilgiri Bee Farm', JSON.stringify(r.json));
+  r = await call('hills', 'GET', '/api/brands?search=nothing-like-it');
+  check('…saying how many there are when none is found', r.json.brands.length === 0 && r.json.all === allBrands, JSON.stringify(r.json));
+  r = await call('hills', 'GET', `/api/brands?category=${honey.slug}&q=honey`);
+  check('…for the products of the category and search being looked at', r.json.brands.some((b) => b.name === 'Nilgiri Bee Farm'), JSON.stringify(r.json));
+  r = await call('hills', 'GET', `/api/products?brands=${encodeURIComponent('nilgiri bee farm|Nobody')}`);
+  check('the products of the brands ticked come from the server', r.json.length === 1 && r.json[0].id === honeyProduct.id, JSON.stringify(r.json.map((p) => p.name)));
+  await withBrand('');
+  check('…and a brand no product has any more is not listed', !(await call('hills', 'GET', '/api/brands')).json.brands.some((b) => b.name === 'Nilgiri Bee Farm') && await inShop(honeyProduct));
   r = await call('hills', 'GET', `/api/shipping/check?pincode=643001&product=${honeyProduct.id}&qty=1`);
   check('the delivery check answers for a pincode', r.status === 200 && r.json.pincode === '643001', r.status);
 
@@ -1177,6 +1203,13 @@ async function run() {
   r = await call(NEWCOMER, 'POST', '/api/cart', { items: oneSmall, coupon: 'FIRSTBUY' });
   check('a shopper not signed in sees it apply (checked again at checkout) and offered in the cart', r.json.coupon.valid && r.json.discount === Math.round(r.json.subtotal / 10)
     && r.json.offers.some((o) => o.code === 'FIRSTBUY' && o.audience === 'new' && o.message === '10% off your first order'), JSON.stringify({ coupon: r.json.coupon, offers: r.json.offers }));
+  check('…each offer saying what it takes off this cart, for the shop to apply the best one by itself', r.json.offers.find((o) => o.code === 'FIRSTBUY').discount === Math.round(r.json.subtotal / 10), JSON.stringify(r.json.offers));
+  r = await call('admin', 'POST', '/api/admin/coupons', { code: 'FIRSTBIG', type: 'amount', value: '50', min_order: '100000', store: 'hills', audience: 'new' }, HILLS);
+  const firstBig = r.json;
+  r = await call(NEWCOMER, 'POST', '/api/cart', { items: oneSmall });
+  const big = r.json.offers.find((o) => o.code === 'FIRSTBIG');
+  check('…nothing under its minimum order (so it is shown, not applied)', !!big && big.discount === 0 && big.min_order === 10000000 && !r.json.coupon, JSON.stringify(r.json.offers));
+  await call('admin', 'DELETE', `/api/admin/coupons/${firstBig.id}`, undefined, HILLS);
   const shopperAccount = (await call('hills', 'GET', '/api/account')).json.customer;
   const shopperId = shopperAccount.id;
   check('a code for chosen customers needs them chosen', (await call('admin', 'POST', '/api/admin/coupons', { code: 'NOBODY', type: 'amount', value: '20', store: 'hills', audience: 'chosen', customer_ids: [] }, HILLS)).json.errors.customer_ids
@@ -1188,7 +1221,7 @@ async function run() {
   check('a shopper not signed in is asked to sign in for it, and not offered it', !r.json.coupon.valid && /Sign in/.test(r.json.coupon.message) && !r.json.offers.some((o) => o.code === 'JUSTYOU'), JSON.stringify(r.json.coupon));
   r = await call('hills', 'POST', '/api/cart', { items: oneSmall, coupon: 'JUSTYOU' });
   check('the chosen customer can use it, and their cart offers it', r.json.coupon.valid && r.json.discount === Math.min(2000, r.json.subtotal) && /just for you/.test(r.json.coupon.message)
-    && r.json.offers.some((o) => o.code === 'JUSTYOU' && o.audience === 'chosen' && o.message === '₹20.00 off your order'), JSON.stringify({ coupon: r.json.coupon, offers: r.json.offers }));
+    && r.json.offers.some((o) => o.code === 'JUSTYOU' && o.audience === 'chosen' && o.message === '₹20.00 off your order' && o.discount === Math.min(2000, r.json.subtotal)), JSON.stringify({ coupon: r.json.coupon, offers: r.json.offers }));
   r = await call(NEWCOMER, 'POST', '/api/account/register', { name: 'New Comer', email: 'newcomer@example.test', password: 'newcomer-password' });
   r = await call(NEWCOMER, 'POST', '/api/cart', { items: oneSmall, coupon: 'JUSTYOU' });
   check('another customer cannot', !r.json.coupon.valid && /not available on your account/.test(r.json.coupon.message), JSON.stringify(r.json.coupon));
@@ -1263,6 +1296,14 @@ async function run() {
     const SMALL = `product:${sized.id}:${small.id}`;
     let page = await stockPage();
     check('the stock page lists the shop\'s own products by pack size', !!page.products.find((p) => p.product_id === sized.id && p.variant_id === large.id) && !page.products.some((p) => p.product_id === sellerProduct.id), JSON.stringify(page.products.slice(0, 2)));
+    r = await call('admin', 'GET', '/api/admin/stock/products?page=0&limit=5&q=hill%20pepper%20100', undefined, HILLS);
+    check('its list is searched by the server, down to the pack size', r.json.total === 1 && r.json.rows.length === 1 && r.json.rows[0].product_id === sized.id && r.json.rows[0].variant_id === large.id
+      && r.json.all === page.products.length, JSON.stringify(r.json).slice(0, 240));
+    r = await call('admin', 'GET', '/api/admin/stock/products?page=0&q=KR-PEP-50', undefined, HILLS);
+    check('…by a pack size\'s SKU', r.json.total === 1 && r.json.rows[0].variant_id === small.id, JSON.stringify(r.json.rows));
+    r = await call('admin', 'GET', '/api/admin/stock/products?page=0&limit=1', undefined, HILLS);
+    check('…a page at a time', r.json.rows.length === 1 && r.json.total === page.products.length, JSON.stringify(r.json).slice(0, 160));
+    check('…and never lists a seller\'s products', !(await call('admin', 'GET', `/api/admin/stock/products?page=0&q=${encodeURIComponent(sellerProduct.name)}`, undefined, HILLS)).json.rows.some((p) => p.product_id === sellerProduct.id));
     r = await call('admin', 'GET', `/api/admin/stock/moves?page=0&item=${encodeURIComponent(LARGE)}`, undefined, HILLS);
     const opening = r.json.rows.find((m) => m.type === 'opening');
     const sold = r.json.rows.find((m) => m.type === 'order' && m.ref_id === sizedOrderId);
@@ -1527,6 +1568,60 @@ async function run() {
   const pictured = ((await call('agro', 'GET', '/api/products')).json || []).find((p) => p.image);
   r = pictured ? await call('agro', 'GET', `/uploads/${pictured.image}`) : { status: 0, headers: {} };
   check('…and the product photos in the list of what was ordered', r.status === 200 && r.headers['cross-origin-resource-policy'] === 'cross-origin', `${pictured && pictured.image} ${r.status} ${r.headers['cross-origin-resource-policy']}`);
+
+  // ---- Switched-off products deleted for good, with their orders (test products and test orders) ----
+  {
+    r = await call(HOUSE, 'POST', '/api/seller/products', { store: 'hills', name: 'Test Tea To Delete', category_id: honey.id, unit: '100 g', price: '100', stock: '10', tax_rate: '5' });
+    const doomed = r.json;
+    await call('admin', 'PUT', `/api/admin/products/${doomed.id}/approval`, { approval: 'approved' }, HILLS);
+    await call('admin', 'PUT', `/api/admin/products/${doomed.id}/active`, { active: true }, HILLS);
+    await call('admin', 'PUT', `/api/admin/products/${honeyProduct.id}/active`, { active: true }, HILLS);
+    const honeyStock = async () => (await call('admin', 'GET', `/api/admin/products/${honeyProduct.id}`, undefined, HILLS)).json.stock;
+    const honeyBefore = await honeyStock();
+    await call('admin', 'POST', '/api/admin/coupons', { code: 'GOESWITHIT', type: 'amount', value: '5', store: 'hills' }, HILLS);
+    // A test order of it and of a product that stays, paid with a code, asked about in a support request
+    r = await call('hills', 'POST', '/api/checkout', { address_id: shopperAddress, items: [{ id: doomed.id, qty: 2 }, { id: honeyProduct.id, qty: 1 }], coupon: 'GOESWITHIT' }, { Origin: URLS.hills });
+    const testOrder = r.json;
+    await call('hills', 'POST', `/api/pay/mock/${testOrder.token}`);
+    const orderNo = (await call('hills', 'GET', `/api/orders/${testOrder.token}`)).json.order_no;
+    const testOrderId = (await call('hills', 'GET', `/api/orders/${testOrder.token}`)).json.id;
+    r = await call('hills', 'POST', '/api/account/support', { topic: 'Order', subject: 'About my test order', body: 'Is it coming?', order_id: testOrderId });
+    const ticketId = r.json.id;
+    const usedNow = async () => ((await call('admin', 'GET', '/api/admin/coupons', undefined, HILLS)).json.find((c) => c.code === 'GOESWITHIT') || {}).used;
+    const logged = async () => (await call('admin', 'GET', `/api/admin/notifications/log?page=0&q=${orderNo}`, undefined, HILLS)).json.total;
+    for (let i = 0; i < 30 && !(await logged()); i++) await new Promise((done) => setTimeout(done, 100));
+    check('a test order is placed and paid (taking stock, counting its code, with emails about it)', !!orderNo && await honeyStock() === honeyBefore - 1 && await usedNow() === 1 && await logged() > 0, `${orderNo} ${honeyBefore} ${await usedNow()}`);
+
+    r = await call('admin', 'GET', '/api/admin/products?page=0', undefined, HILLS);
+    const offBefore = r.json.switched_off;
+    check('an on-sale product cannot be deleted (it is switched off first)', (await call('admin', 'POST', '/api/admin/products/delete', { ids: [doomed.id], confirm: 'DELETE' }, HILLS)).json.products === 0);
+    await call('admin', 'PUT', `/api/admin/products/${doomed.id}/active`, { active: false }, HILLS);
+    check('the products list counts the switched-off products', (await call('admin', 'GET', '/api/admin/products?page=0', undefined, HILLS)).json.switched_off === offBefore + 1);
+    r = await call('admin', 'GET', `/api/admin/products/removal?ids=${doomed.id}`, undefined, HILLS);
+    const listed = r.json.products.find((p) => p.id === doomed.id);
+    const going = r.json.orders.find((o) => o.order_no === orderNo);
+    check('before deleting, the admin sees the switched-off products and every order that has the ones chosen',
+      r.status === 200 && !!listed && listed.orders === 1 && JSON.stringify(r.json.chosen) === JSON.stringify([doomed.id]) && r.json.orders.length === 1 && !!going
+      && going.payment_status === 'paid' && going.lines.find((l) => l.name === 'Test Tea To Delete').going === true && going.lines.find((l) => l.name === 'Wild Hill Honey').going === false,
+      JSON.stringify(r.json).slice(0, 300));
+    check('…only the switched-off ones', !r.json.products.some((p) => p.id === honeyProduct.id));
+    check('…in the shop being managed', !(await call('admin', 'GET', '/api/admin/products/removal', undefined, AGRO)).json.products.some((p) => p.id === doomed.id));
+    check('nothing is deleted without DELETE typed', (await call('admin', 'POST', '/api/admin/products/delete', { ids: [doomed.id], confirm: 'yes' }, HILLS)).status === 422
+      && (await call('admin', 'GET', `/api/admin/products/${doomed.id}`, undefined, HILLS)).status === 200);
+    check('…nor from the other shop', (await call('admin', 'POST', '/api/admin/products/delete', { ids: [doomed.id], confirm: 'DELETE' }, AGRO)).json.products === 0);
+    r = await call('admin', 'POST', '/api/admin/products/delete', { ids: [doomed.id], confirm: 'DELETE' }, HILLS);
+    check('the switched-off product is deleted for good, with its order', r.status === 200 && r.json.products === 1 && r.json.orders === 1
+      && (await call('admin', 'GET', `/api/admin/products/${doomed.id}`, undefined, HILLS)).status === 404 && (await call('hills', 'GET', `/api/orders/${testOrder.token}`)).status === 404, JSON.stringify(r.json));
+    check('…the stock the order took of the product that stays is back', await honeyStock() === honeyBefore, `${await honeyStock()} vs ${honeyBefore}`);
+    check('…its stock movements are gone', !(await call('admin', 'GET', `/api/admin/stock/moves?page=0&q=${orderNo}`, undefined, HILLS)).json.rows.length);
+    check('…its code counts as unused again', await usedNow() === 0);
+    check('…the log of the emails about it is gone', await logged() === 0);
+    r = await call('hills', 'GET', `/api/account/support/${ticketId}`);
+    check('…and the support request about it stays, no longer linked to it', r.status === 200 && !r.json.order_id, JSON.stringify(r.json).slice(0, 160));
+    check('…and the products list no longer counts it', (await call('admin', 'GET', '/api/admin/products?page=0', undefined, HILLS)).json.switched_off === offBefore);
+    const goesWithIt = (await call('admin', 'GET', '/api/admin/coupons', undefined, HILLS)).json.find((c) => c.code === 'GOESWITHIT');
+    await call('admin', 'DELETE', `/api/admin/coupons/${goesWithIt.id}`, undefined, HILLS);
+  }
 
   // ---- Contact details ----
   r = await call('agro', 'GET', '/api/store');

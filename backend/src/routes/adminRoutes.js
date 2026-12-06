@@ -35,6 +35,9 @@ router.get('/dashboard', dashboard.show);
 router.get('/dashboard/period', dashboard.period);
 
 router.get('/products', products.list);
+// Switched-off products deleted for good, with their orders (preview first)
+router.get('/products/removal', products.removalPreview);
+router.post('/products/delete', products.remove);
 router.get('/products/:id', products.show);
 router.put('/products/:id/approval', products.setApproval);
 router.put('/products/:id/active', products.setActive);
@@ -117,6 +120,7 @@ router.put('/stock/items/:id', stock.updateItem);
 router.post('/stock/out', stock.takeOut);
 router.post('/stock/count', stock.count);
 router.put('/stock/cost', stock.setCost);
+router.get('/stock/products', stock.products);
 router.get('/stock/moves', stock.moves);
 router.get('/stock/packing', stock.lastPacking);
 router.post('/stock/packings', stock.pack);

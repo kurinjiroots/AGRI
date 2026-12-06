@@ -437,7 +437,7 @@ async function topCustomers(limit, days, store) {
 const countToFulfil = (store) => O().countDocuments({ status: 'processing', ...inStore(store) });
 
 module.exports = {
-  findById, findByToken, items, invoiceFor, setSellerItemsStatus, listForSeller, findForSeller, setShipment, setShipments, awbsOf, manualShipment, create, markPaid, setStatus, setPaymentRef, setMockPaid, listByCustomer,
+  findById, findByToken, items, invoiceFor, adjustStock, setSellerItemsStatus, listForSeller, findForSeller, setShipment, setShipments, awbsOf, manualShipment, create, markPaid, setStatus, setPaymentRef, setMockPaid, listByCustomer,
   lapsedUnpaid, cancelUnpaid,
   list, search, filterCounts, listAllByCustomer, recentPaid, paidTotals, countToFulfil, todayTotals, moneySplit, salesByCategory, topCustomers, dailySales, sellerDailySales, statusCounts, topProducts,
 };

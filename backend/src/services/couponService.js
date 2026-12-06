@@ -13,6 +13,14 @@ function describe(coupon, currency) {
   return `${whatOff(coupon, currency)} ${on}${coupon.min_order ? ` over ${rupees(coupon.min_order, currency)}` : ''}`;
 }
 
+// What a code takes off a cart whose goods cost `subtotal` (0 under its minimum order)
+function amountOff(coupon, subtotal) {
+  if (coupon.min_order && subtotal < coupon.min_order) return 0;
+  let discount = coupon.type === 'percent' ? Math.round((subtotal * coupon.value) / 100) : coupon.value;
+  if (coupon.max_discount) discount = Math.min(discount, coupon.max_discount);
+  return Math.max(0, Math.min(discount, subtotal));
+}
+
 // Switched on, within its dates and not used up
 const isOpen = (coupon, today = todayInIndia()) => !!coupon.active && (!coupon.starts_at || today >= coupon.starts_at)
   && (!coupon.ends_at || today <= coupon.ends_at) && !(coupon.usage_limit && coupon.used >= coupon.usage_limit);
@@ -38,17 +46,17 @@ async function evaluate(rawCode, { store, subtotal, customerId = null, currency 
   if (coupon.audience === 'new' && customerId && !(await Coupon.isNewCustomer(customerId))) return no('This code is for new customers: it works on a first order only');
   if (coupon.min_order && subtotal < coupon.min_order) return no(`Add ${rupees(coupon.min_order - subtotal, currency)} more to use this code (minimum order ${rupees(coupon.min_order, currency)})`);
   if (coupon.once_per_customer && customerId && await Coupon.usesBy(code, customerId)) return no('You have already used this code');
-  let discount = coupon.type === 'percent' ? Math.round((subtotal * coupon.value) / 100) : coupon.value;
-  if (coupon.max_discount) discount = Math.min(discount, coupon.max_discount);
-  discount = Math.max(0, Math.min(discount, subtotal));
+  const discount = amountOff(coupon, subtotal);
   const forWhom = coupon.audience === 'new' ? ', first order' : coupon.audience === 'chosen' ? ', just for you' : '';
   return { ok: true, code, discount, once: !!coupon.once_per_customer, message: `${code}: ${whatOff(coupon, currency)}${forWhom}` };
 }
 
-// The codes the cart offers a shopper, to apply with a tap: [{ code, message, audience }]. Those for
+// The codes the cart offers a shopper: [{ code, message, audience, discount, min_order }]. Those for
 // new customers (to a shopper not signed in, too: checked at checkout) and those chosen for them.
-// Never the codes for everyone: those are given out by the shop.
-async function offersFor(store, customerId, currency = 'INR') {
+// Never the codes for everyone: those are given out by the shop. `discount` is what the code takes
+// off this cart (0 while it is under the code's minimum order): the shop applies the best one by
+// itself for a signed-in shopper.
+async function offersFor(store, customerId, currency = 'INR', subtotal = 0) {
   const today = todayInIndia();
   const codes = (await Coupon.forAudience(store, customerId)).filter((c) => isOpen(c, today));
   if (!codes.length) return [];
@@ -57,7 +65,7 @@ async function offersFor(store, customerId, currency = 'INR') {
   for (const c of codes) {
     if (c.audience === 'new' && !isNew) continue;
     if (c.once_per_customer && customerId && await Coupon.usesBy(c.code, customerId)) continue;
-    offers.push({ code: c.code, audience: c.audience, message: describe(c, currency) });
+    offers.push({ code: c.code, audience: c.audience, message: describe(c, currency), discount: amountOff(c, subtotal), min_order: c.min_order || 0 });
   }
   return offers;
 }

@@ -25,6 +25,7 @@ import TextField from '@mui/material/TextField';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import DeleteOutlineIcon from '@mui/icons-material/DeleteOutlined';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import StarIcon from '@mui/icons-material/Star';
 import StarBorderIcon from '@mui/icons-material/StarBorder';
@@ -40,6 +41,7 @@ import { ErrorAlert, Loading, PageHeader, Panel, TablePanel } from '../component
 import { askText, notifySuccess } from '../utils/alerts.js';
 import { AdminEmpty, NoMatches, Pager, TableToolbar, useServerTable } from './tableTools.jsx';
 import { PRODUCT_COLUMNS, productSizes } from './exportColumns.js';
+import RemoveProducts from './RemoveProducts.jsx';
 import { brand } from '../brand.js';
 
 // "Seeds › Field Crops › Paddy": the product's category with the ones above it
@@ -141,14 +143,23 @@ export function ProductList() {
   const { data: categories } = useLoad(fetchAdminCategories, (state) => state.adminCategories.list);
   const categoryOptions = useMemo(() => flatCategories(categoryTree(categories || [])).filter((c) => c.product_count > 0), [categories]);
   const clearFilters = () => { table.setQuery(''); setCategory('all'); setStatus('all'); };
+  // Deleting switched-off products for good, with their orders: { only: id } for one, { only: null } for all
+  const [removing, setRemoving] = useState(null);
 
   return (
     <>
-      <PageHeader title="Products" subtitle={products ? `${table.all} in the catalogue, ${table.data.on_sale} on sale` : undefined} />
+      <PageHeader title="Products" subtitle={products ? `${table.all} in the catalogue, ${table.data.on_sale} on sale` : undefined}
+        action={products && table.data.switched_off > 0 ? (
+          <Button variant="outlined" color="error" startIcon={<DeleteOutlineIcon />} onClick={() => setRemoving({ only: null })} data-remove-open>
+            Delete switched-off products ({table.data.switched_off})
+          </Button>
+        ) : null} />
       <Alert severity="info" sx={{ mb: 2 }} data-products-note>
         Products are added and edited in the <SellerPanelLink />: sellers add their own, and the shop&rsquo;s own are added there with the house account (see Sellers).
-        Here you approve them, switch them on or off and feature them. Nothing is deleted: a product that is switched off leaves the shop but stays for the order records.
+        Here you approve them, switch them on or off and feature them. A product that is switched off leaves the shop but stays for the order records,
+        until you delete it for good, with its orders (for test products and test orders).
       </Alert>
+      <RemoveProducts open={!!removing} only={removing ? removing.only : null} onClose={() => setRemoving(null)} onDone={() => table.reload()} />
       {(error || actions.error) && <ErrorAlert>{error?.message || actions.error}</ErrorAlert>}
       {!products && !error && <Loading />}
       {products && table.all === 0 && (
@@ -230,6 +241,11 @@ export function ProductList() {
                       </span>
                     </Tooltip>
                     <Tooltip title="View"><IconButton component={RouterLink} to={`/products/${p.id}`} aria-label={`View ${p.name}`}><VisibilityOutlinedIcon /></IconButton></Tooltip>
+                    {!p.active && (
+                      <Tooltip title="Delete for good, with its orders">
+                        <IconButton color="error" aria-label={`Delete ${p.name} for good`} onClick={() => setRemoving({ only: p.id })} data-remove-one={p.id}><DeleteOutlineIcon /></IconButton>
+                      </Tooltip>
+                    )}
                   </TableCell>
                 </TableRow>
               ))}

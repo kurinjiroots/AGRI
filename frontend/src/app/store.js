@@ -1,7 +1,7 @@
 import { configureStore } from '@reduxjs/toolkit';
 import store from '../slices/storeSlice.js';
 import products from '../slices/productSlice.js';
-import cart, { CART_KEY, COUPON_KEY, PINCODE_KEY } from '../slices/cartSlice.js';
+import cart, { CART_KEY, COUPON_AUTO_KEY, COUPON_KEY, DECLINED_KEY, PINCODE_KEY } from '../slices/cartSlice.js';
 import wishlist, { WISHLIST_KEY } from '../slices/wishlistSlice.js';
 import account from '../slices/accountSlice.js';
 import orders from '../slices/orderSlice.js';
@@ -26,19 +26,22 @@ export const reduxStore = configureStore({
 });
 
 // Keep the cart and the wishlist across visits
-// `write` turns the value into the text that is stored (JSON unless told otherwise)
-function persist(key, select, write = JSON.stringify) {
+// `write` turns the value into the text that is stored (JSON unless told otherwise); `storage`
+// is localStorage unless told otherwise (sessionStorage: for this visit only)
+function persist(key, select, write = JSON.stringify, storage = () => localStorage) {
   let saved = select(reduxStore.getState());
   reduxStore.subscribe(() => {
     const value = select(reduxStore.getState());
     if (value === saved) return;
     saved = value;
     try {
-      localStorage.setItem(key, write(value));
+      storage().setItem(key, write(value));
     } catch { /* storage unavailable: it lasts for this visit only */ }
   });
 }
 persist(CART_KEY, (state) => state.cart.items);
 persist(COUPON_KEY, (state) => state.cart.coupon);
+persist(COUPON_AUTO_KEY, (state) => state.cart.couponAuto);
+persist(DECLINED_KEY, (state) => state.cart.couponDeclined, JSON.stringify, () => sessionStorage);
 persist(WISHLIST_KEY, (state) => state.wishlist.ids);
 persist(PINCODE_KEY, (state) => state.cart.pincode, (value) => value);

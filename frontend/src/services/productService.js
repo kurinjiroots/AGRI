@@ -2,6 +2,9 @@ import { get } from './http.js';
 
 // params: { category, q, sort, featured }
 export const listProducts = (params = {}) => get('/products?' + new URLSearchParams(params));
+// The brands of a shop page's products ({ category, q }), those whose name has `search` in it:
+// { brands: [{ name, count }], all }
+export const listBrands = (params = {}) => get('/brands?' + new URLSearchParams(params));
 export const getProduct = (slug) => get(`/products/${encodeURIComponent(slug)}`);
 
 // The approved reviews of a product: { summary: { rating, count, stars }, reviews }

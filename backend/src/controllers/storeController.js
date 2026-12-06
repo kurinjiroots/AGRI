@@ -31,8 +31,23 @@ exports.products = async (req, res) => {
     category: req.query.category ? String(req.query.category) : '',
     q: text(req.query.q, 80),
     brand: text(req.query.brand, 80),
+    brands: brandsOf(req.query.brands),
     featured: !!req.query.featured,
     sort: req.query.sort,
+    limit: req.query.limit,
+  }));
+};
+
+// ?brands=Darmona|Hill Farm -> ['Darmona', 'Hill Farm'] (the brands ticked on the shop page)
+const brandsOf = (value) => [...new Set(String(value || '').split('|').map((b) => b.trim().slice(0, 80)).filter(Boolean))].slice(0, 30);
+
+// The brands of a shop page's products, searched as the shopper types in the Brands filter
+exports.brands = async (req, res) => {
+  res.json(await Product.brandsShown({
+    store: req.store,
+    category: req.query.category ? String(req.query.category) : '',
+    q: text(req.query.q, 80),
+    search: text(req.query.search, 80),
   }));
 };
 
@@ -43,7 +58,7 @@ exports.product = async (req, res) => {
 };
 
 // `coupon` is a discount code typed in the cart; whether it applies comes back with the prices.
-// `offers` are the codes meant for this shopper, to apply with a tap (couponService.offersFor).
+// `offers` are the codes meant for this shopper, with what each takes off this cart (couponService.offersFor).
 exports.priceCart = async (req, res) => {
   const body = req.body || {};
   const customerId = req.customer ? req.customer.id : null;
@@ -51,7 +66,7 @@ exports.priceCart = async (req, res) => {
     orderService.priceCart(body.items, text(body.pincode, 10), req.store, { coupon: text(body.coupon, 40), customerId }),
     Setting.all(req.store),
   ]);
-  res.json({ ...cart, offers: await coupons.offersFor(req.store, customerId, settings.currency) });
+  res.json({ ...cart, offers: await coupons.offersFor(req.store, customerId, settings.currency, cart.subtotal) });
 };
 
 // "Can you deliver to my pincode?" for one product, from its page: ?pincode=643212&product=12&qty=1

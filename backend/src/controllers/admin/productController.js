@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const Product = require('../../models/productModel');
 const Category = require('../../models/categoryModel');
 const Seller = require('../../models/sellerModel');
+const Removal = require('../../services/productRemovalService');
 const { toMinor, text } = require('../../utils/helpers');
 const { readList } = require('../../utils/listQuery');
 
@@ -177,6 +178,23 @@ exports.list = async (req, res) => {
 const detail = async (id) => {
   const product = await Product.findShown(id);
   return product && { ...product, ordered: await Product.isOrdered(id) };
+};
+
+// Deleting switched-off products for good, with every order that has any of them (test products and
+// test orders): first what would go (?ids=1,2; all the switched-off ones without it), then the
+// deletion itself, which the admin confirms by typing DELETE. See services/productRemovalService.js.
+const idsOf = (value) => [...new Set(String(value ?? '').split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+exports.removalPreview = async (req, res) => {
+  res.json(await Removal.preview(req.store, req.query.ids === undefined ? null : idsOf(req.query.ids)));
+};
+exports.remove = async (req, res) => {
+  const body = req.body || {};
+  const ids = idsOf(Array.isArray(body.ids) ? body.ids.join(',') : body.ids);
+  if (String(body.confirm || '').trim() !== 'DELETE') return res.status(422).json({ error: 'Type DELETE to confirm' });
+  if (!ids.length) return res.status(422).json({ error: 'Choose the products to delete' });
+  const done = await Removal.remove(req.store, ids);
+  console.log(`[products] ${req.store}: deleted ${done.products} switched-off products and ${done.orders} orders`);
+  res.json(done);
 };
 
 exports.show = async (req, res) => {

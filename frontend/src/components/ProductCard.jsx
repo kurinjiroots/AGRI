@@ -123,7 +123,7 @@ export function AddToCartButton({ product, move = false, ...props }) {
 }
 
 // "From ₹60" for a product in several sizes at different prices
-const fromPrice = (product) => {
+export const fromPrice = (product) => {
   const sizes = product.variants || [];
   return sizes.length > 1 && new Set(sizes.map((s) => s.price)).size > 1;
 };

@@ -18,7 +18,7 @@
 // `day` is the day it counts for in the accounts (India time), "YYYY-MM-DD".
 // Sellers' products are their own stock, not the shop's: nothing here is about them.
 const { col, nextId, now, PUBLIC } = require('../config/db');
-const { matchWords, readList, pageOf } = require('../utils/listQuery');
+const { matchWords, readList, pageOf, pageOfRows, wordsOf } = require('../utils/listQuery');
 
 const ITEMS = () => col('stock_items');
 const MOVES = () => col('stock_moves');
@@ -62,17 +62,35 @@ const updateItem = (id, values) => ITEMS().updateOne({ id }, { $set: values });
 // ---- The shop's own products ----
 // Each of the shop's own products, a row per pack size: { product_id, variant_id, name, label,
 // stock, cost, price, tax_rate, hsn, active, has_sizes, value }
-async function productsOf(store) {
-  const products = await PRODUCTS().find({ store, seller_id: null }, { projection: { _id: 0, id: 1, name: 1, unit: 1, stock: 1, cost: 1, price: 1, tax_rate: 1, hsn: 1, active: 1, variants: 1, approval: 1 } })
+// `where` narrows the products (a search); `words` keeps only the rows each word is found in (the
+// product's name or brand, or the pack size's label, SKU or barcode)
+async function productsOf(store, where = {}, words = []) {
+  const products = await PRODUCTS().find({ $and: [{ store, seller_id: null }, where] }, { projection: { _id: 0, id: 1, name: 1, unit: 1, brand: 1, sku: 1, barcode: 1, stock: 1, cost: 1, price: 1, tax_rate: 1, hsn: 1, active: 1, variants: 1, approval: 1 } })
     .sort({ name: 1 }).toArray();
+  const has = (texts) => { const all = texts.filter(Boolean).join(' ').toLowerCase(); return words.every((w) => all.includes(w.toLowerCase())); };
   const rows = [];
   for (const p of products) {
     const sizes = p.variants || [];
     const base = { product_id: p.id, name: p.name, tax_rate: p.tax_rate ?? null, hsn: p.hsn || '', active: p.active, has_sizes: sizes.length > 0 };
-    if (!sizes.length) rows.push({ ...base, variant_id: null, label: p.unit || '', stock: p.stock || 0, cost: p.cost || 0, price: p.price });
-    for (const s of sizes) rows.push({ ...base, variant_id: s.id, label: s.label, stock: s.stock || 0, cost: s.cost || 0, price: s.price });
+    // A product in pack sizes: each size has its own SKU and barcode
+    const own = [p.name, p.brand];
+    if (!sizes.length && has([...own, p.unit, p.sku, p.barcode])) rows.push({ ...base, variant_id: null, label: p.unit || '', stock: p.stock || 0, cost: p.cost || 0, price: p.price });
+    for (const s of sizes) if (has([...own, s.label, s.sku, s.barcode])) rows.push({ ...base, variant_id: s.id, label: s.label, stock: s.stock || 0, cost: s.cost || 0, price: s.price });
   }
   return rows.map((r) => ({ ...r, value: valueOf(r.stock, r.cost, 'pcs') }));
+}
+
+// The Stock page's list of the shop's own products (each pack size a row), searched by the
+// database and a page at a time: { rows, total, all, page, limit }
+const STOCK_SEARCHED = ['name', 'unit', 'brand', 'sku', 'barcode', 'variants.label', 'variants.sku', 'variants.barcode'];
+async function productPage(store, query = {}) {
+  const list = readList({ ...query, page: query.page ?? 0 });
+  const words = wordsOf(list.q);
+  const [rows, everything] = await Promise.all([
+    productsOf(store, await matchWords(list.q, STOCK_SEARCHED), words),
+    words.length ? productsOf(store) : null,
+  ]);
+  return { ...pageOfRows(rows, list), all: (everything || rows).length };
 }
 
 // What a reference points at, as stock: { ref, kind, name, label, unit, stock, cost, store, item | product }.
@@ -248,6 +266,6 @@ const lastPacking = (shop, productId, variantId) => PACKINGS().find({ store: sho
 
 module.exports = {
   KG, TYPES, WRITE_OFFS, today, valueOf,
-  findItem, itemsOf, itemNamed, createItem, updateItem, productsOf, resolve, move, record, setCost, moves, movesFor, worth, valueByType,
+  findItem, itemsOf, itemNamed, createItem, updateItem, productsOf, productPage, resolve, move, record, setCost, moves, movesFor, worth, valueByType,
   pack, unpack, findPacking, packingsOf, lastPacking,
 };

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useSelector } from 'react-redux';
 import { Link as RouterLink, Outlet, useLocation, useNavigate } from 'react-router';
 import AppBar from '@mui/material/AppBar';
+import Autocomplete from '@mui/material/Autocomplete';
 import Badge from '@mui/material/Badge';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -37,17 +38,37 @@ import { selectCartCount } from '../slices/cartSlice.js';
 import { displayFont, ease } from '../theme.js';
 import { categoryPath, flatCategories } from '../utils/format.js';
 import AccountMenu from './AccountMenu.jsx';
+import { fromPrice } from './ProductCard.jsx';
+import { listProducts } from '../services/productService.js';
 import { Enter } from './motion.jsx';
 import Footer from './Footer.jsx';
 import { brand } from '../brand.js';
 
+// The search box of the header. As the shopper types, the server suggests a few products (open one
+// with a tap); Enter or the button shows every product found.
 function SearchBox({ sx }) {
   const navigate = useNavigate();
+  const money = useMoney();
   const [query, setQuery] = useState('');
+  const [found, setFound] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const typed = query.trim();
+  useEffect(() => {
+    if (typed.length < 2) { setFound([]); setLoading(false); return undefined; }
+    let live = true;
+    setLoading(true);
+    const wait = setTimeout(() => {
+      listProducts({ q: typed, limit: 6 })
+        .then((list) => { if (live) setFound(list); })
+        .catch(() => { if (live) setFound([]); })
+        .finally(() => { if (live) setLoading(false); });
+    }, 250);
+    return () => { live = false; clearTimeout(wait); };
+  }, [typed]);
 
   function search(event) {
     event.preventDefault();
-    navigate(query.trim() ? `/shop?q=${encodeURIComponent(query.trim())}` : '/shop');
+    navigate(typed ? `/shop?q=${encodeURIComponent(typed)}` : '/shop');
   }
 
   return (
@@ -58,8 +79,32 @@ function SearchBox({ sx }) {
         '&:focus-within': { borderColor: 'primary.main', bgcolor: 'background.paper', boxShadow: `0 0 0 4px rgba(${brand.rgb.primary},.12)` },
         ...sx,
       }}>
-      <InputBase type="search" placeholder={shopCopy.search} value={query} onChange={(e) => setQuery(e.target.value)}
-        sx={{ flex: 1 }} inputProps={{ 'aria-label': 'Search products' }} />
+      <Autocomplete freeSolo fullWidth value={null} options={found} filterOptions={(x) => x} inputValue={query} loading={loading} sx={{ flex: 1 }}
+        onInputChange={(event, text, reason) => { if (reason !== 'reset') setQuery(text); }}
+        getOptionLabel={(option) => (typeof option === 'string' ? option : option.name)}
+        onChange={(event, chosen) => { if (chosen && typeof chosen === 'object') { setQuery(''); navigate(`/product/${chosen.slug}`); } }}
+        slotProps={{ paper: { sx: { mt: 1.25, borderRadius: 3, boxShadow: '0 12px 32px rgba(0,0,0,.12)' } }, popper: { sx: { minWidth: 300 } } }}
+        renderOption={(props, product) => {
+          const { key, ...rest } = props;
+          return (
+            <li key={key} {...rest} data-suggestion={product.slug}>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, width: '100%' }}>
+                <Box sx={{ width: 44, height: 44, flexShrink: 0, borderRadius: 2, overflow: 'hidden', bgcolor: 'background.default' }}>
+                  {product.image && <Box component="img" src={`/uploads/${product.image}`} alt="" loading="lazy" sx={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />}
+                </Box>
+                <Box sx={{ flex: 1, minWidth: 0 }}>
+                  <Typography noWrap sx={{ fontWeight: 600, fontSize: '.95rem' }}>{product.name}</Typography>
+                  {product.brand && <Typography noWrap variant="body2" color="text.secondary">{product.brand}</Typography>}
+                </Box>
+                <Typography sx={{ fontWeight: 700, fontSize: '.92rem', whiteSpace: 'nowrap' }}>{fromPrice(product) ? 'From ' : ''}{money(product.price)}</Typography>
+              </Box>
+            </li>
+          );
+        }}
+        renderInput={(params) => (
+          <InputBase ref={params.slotProps.input.ref} type="search" placeholder={shopCopy.search} sx={{ width: '100%' }}
+            inputProps={{ ...params.slotProps.htmlInput, 'aria-label': 'Search products' }} />
+        )} />
       <IconButton type="submit" color="primary" aria-label="Search"><SearchIcon /></IconButton>
     </Paper>
   );

@@ -131,6 +131,8 @@ exports.setCost = async (req, res) => {
 
 // ---- The record of movements ----
 exports.moves = async (req, res) => res.json(await Stock.moves(req.store, req.query));
+// The shop's own products in stock, searched and a page at a time (?q, ?page, ?limit)
+exports.products = async (req, res) => res.json(await Stock.productPage(req.store, req.query));
 
 // ---- Packing ----
 // What to suggest for packing a pack size: the last packing of it, and the grams in its label

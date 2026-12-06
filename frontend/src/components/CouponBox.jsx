@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import Box from '@mui/material/Box';
 import ButtonBase from '@mui/material/ButtonBase';
@@ -9,7 +9,7 @@ import Typography from '@mui/material/Typography';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import LocalOfferOutlinedIcon from '@mui/icons-material/LocalOfferOutlined';
 import { alpha } from '@mui/material/styles';
-import { setCoupon } from '../slices/cartSlice.js';
+import { autoApplyCoupon, dropAutoCoupon, setCoupon } from '../slices/cartSlice.js';
 
 // The codes meant for this shopper (`offers` of the priced cart: for new customers, and those the
 // shop chose them for), each applied with a tap
@@ -39,6 +39,34 @@ function Offers({ offers, signedIn, onApply }) {
   );
 }
 
+// The best of the shopper's offers for this cart (what it takes off), applied for them once they
+// are signed in (in the cart and at checkout), unless they typed a code of their own or took that
+// offer off in this visit. An offer applied for them that stops applying (the cart went under its
+// minimum order, say) comes off by itself, and the next best one fitting the cart goes on.
+function useAutoApply(result) {
+  const dispatch = useDispatch();
+  const { coupon: saved, couponAuto: auto, couponDeclined: declined, priced } = useSelector((state) => state.cart);
+  const me = useSelector((state) => (state.account.customer ? state.account.customer.id : null));
+  // Offers that went on but did not apply, for the cart total they were tried at: not tried again
+  const tried = useRef(new Set());
+  useEffect(() => {
+    if (!priced || priced.pricedFor !== me) return; // priced for someone else (they just signed in or out)
+    if (saved) {
+      if (auto && result && result.code === saved && !result.valid) {
+        tried.current.add(`${saved}@${priced.subtotal}`);
+        dispatch(dropAutoCoupon());
+      }
+      return;
+    }
+    if (!me) return;
+    const best = (priced.offers || [])
+      .filter((offer) => offer.discount > 0 && !declined.includes(offer.code) && !tried.current.has(`${offer.code}@${priced.subtotal}`))
+      .sort((a, b) => b.discount - a.discount)[0];
+    if (best) dispatch(autoApplyCoupon(best.code));
+  }, [dispatch, priced, me, saved, auto, declined, result]);
+  return auto;
+}
+
 // The discount code box of the cart and checkout. The code is kept with the cart; the server says
 // whether it applies (`coupon` of the priced cart) and the totals show what it takes off.
 export default function CouponBox({ result }) {
@@ -46,16 +74,17 @@ export default function CouponBox({ result }) {
   const saved = useSelector((state) => state.cart.coupon);
   const offers = useSelector((state) => state.cart.priced?.offers) || [];
   const signedIn = useSelector((state) => !!state.account.customer);
+  const auto = useAutoApply(result);
   const [typed, setTyped] = useState(saved);
   useEffect(() => { setTyped(saved); }, [saved]);
 
   const applied = saved && result && result.valid;
   if (applied) {
     return (
-      <Stack direction="row" spacing={1} data-coupon="applied" sx={{ alignItems: 'center', p: 1.5, borderRadius: 3, bgcolor: '#eaf6ee', border: '1px dashed #2f8f4e' }}>
+      <Stack direction="row" spacing={1} data-coupon="applied" data-coupon-auto={auto ? 'yes' : 'no'} sx={{ alignItems: 'center', p: 1.5, borderRadius: 3, bgcolor: '#eaf6ee', border: '1px dashed #2f8f4e' }}>
         <CheckCircleIcon sx={{ color: '#2f8f4e' }} />
         <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography sx={{ fontWeight: 700, color: '#1d6b37' }}>{result.code} applied</Typography>
+          <Typography sx={{ fontWeight: 700, color: '#1d6b37' }}>{result.code} applied{auto ? ' for you' : ''}</Typography>
           {/* The message starts "CODE: …"; the line above already names the code */}
           <Typography variant="body2" color="text.secondary" data-coupon-message>{String(result.message || '').replace(`${result.code}: `, '')}</Typography>
         </Box>

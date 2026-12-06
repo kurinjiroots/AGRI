@@ -1,12 +1,16 @@
 // Cart: { [key]: quantity }, kept in the browser. The server prices it.
 // The key is the product's id, or "<id>:<size>" for one of the pack sizes of a product that has
-// them (see cartKey). `coupon` is a discount code the shopper typed; the server says if it applies.
+// them (see cartKey). `coupon` is a discount code the shopper typed, or one of their offers the shop
+// applied for them (`couponAuto`); the server says if it applies. `couponDeclined` are the offers they
+// took off in this visit: those are not applied for them again.
 import { createSelector, createSlice } from '@reduxjs/toolkit';
 import * as cartService from '../services/cartService.js';
 import { thunk } from './helpers.js';
 
 export const CART_KEY = 'cart';
 export const COUPON_KEY = 'coupon';
+export const COUPON_AUTO_KEY = 'coupon_auto';
+export const DECLINED_KEY = 'coupon_declined'; // kept for the visit only (sessionStorage)
 
 // The cart key of a product, in a pack size or not
 export const cartKey = (id, variant) => (variant === null || variant === undefined || variant === '' ? String(id) : `${id}:${variant}`);
@@ -17,9 +21,9 @@ const fromKey = (key) => {
 // The key of a line the server priced
 export const lineKey = (line) => cartKey(line.product.id, line.product.variant_id);
 
-function readSaved(key, fallback) {
+function readSaved(key, fallback, storage = () => localStorage) {
   try {
-    const saved = JSON.parse(localStorage.getItem(key));
+    const saved = JSON.parse(storage().getItem(key));
     return saved ?? fallback;
   } catch {
     return fallback;
@@ -49,10 +53,12 @@ export const selectCartCount = createSelector(selectCartItems, (items) =>
 export const selectInCart = (id, variant) => (state) => state.cart.items[cartKey(id, variant)] || 0;
 
 // Asks the server for current prices and totals for the cart, with the delivery charge to the
-// pincode last given and the discount code, if one was entered
-export const priceCart = thunk('cart/price', (arg, { getState }) => {
-  const { cart } = getState();
-  return cartService.priceCart(selectCartList(getState()), cart.pincode, cart.coupon);
+// pincode last given and the discount code, if one was entered. `pricedFor` is the shopper signed
+// in when it was asked (null: nobody), as the offers are theirs.
+export const priceCart = thunk('cart/price', async (arg, { getState }) => {
+  const { cart, account } = getState();
+  const priced = await cartService.priceCart(selectCartList(getState()), cart.pincode, cart.coupon);
+  return { ...priced, pricedFor: account.customer ? account.customer.id : null };
 });
 
 const savedCart = readSaved(CART_KEY, {});
@@ -62,6 +68,8 @@ const cartSlice = createSlice({
     items: savedCart && typeof savedCart === 'object' ? savedCart : {},
     pincode: readSavedPincode(), // where it is going, for the delivery charge
     coupon: typeof readSaved(COUPON_KEY, '') === 'string' ? readSaved(COUPON_KEY, '') : '',
+    couponAuto: readSaved(COUPON_AUTO_KEY, false) === true,
+    couponDeclined: [].concat(readSaved(DECLINED_KEY, [], () => sessionStorage)).filter((c) => typeof c === 'string'),
     priced: null, // { lines, subtotal, discount, coupon, shipping, total } from the server
     error: null,
     changed: false, // the server had to change the cart (sold out, less stock than requested)
@@ -83,8 +91,24 @@ const cartSlice = createSlice({
     setPincode: (state, { payload }) => {
       state.pincode = payload || '';
     },
+    // A code the shopper typed or tapped, or '' when they take the code off
     setCoupon: (state, { payload }) => {
+      const code = String(payload || '').trim().toUpperCase();
+      if (!code && state.coupon && state.couponAuto && !state.couponDeclined.includes(state.coupon)) state.couponDeclined.push(state.coupon);
+      if (code) state.couponDeclined = state.couponDeclined.filter((c) => c !== code);
+      state.coupon = code;
+      state.couponAuto = false;
+    },
+    // One of their offers, applied for them (the best one for this cart)
+    autoApplyCoupon: (state, { payload }) => {
       state.coupon = String(payload || '').trim().toUpperCase();
+      state.couponAuto = true;
+    },
+    // An offer applied for them that no longer applies: taken off quietly
+    dropAutoCoupon: (state) => {
+      if (!state.couponAuto) return;
+      state.coupon = '';
+      state.couponAuto = false;
     },
     // Replace the cart with what the server says is actually available
     cartAdjusted: (state, { payload: lines }) => {
@@ -94,6 +118,8 @@ const cartSlice = createSlice({
     clearCart: (state) => {
       state.items = {};
       state.coupon = '';
+      state.couponAuto = false;
+      state.couponDeclined = [];
       state.priced = null;
       state.changed = false;
     },
@@ -119,5 +145,5 @@ const cartSlice = createSlice({
   },
 });
 
-export const { addItem, setQty, setPincode, setCoupon, cartAdjusted, clearCart } = cartSlice.actions;
+export const { addItem, setQty, setPincode, setCoupon, autoApplyCoupon, dropAutoCoupon, cartAdjusted, clearCart } = cartSlice.actions;
 export default cartSlice.reducer;

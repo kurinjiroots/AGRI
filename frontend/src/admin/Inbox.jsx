@@ -321,7 +321,15 @@ export default function Inbox() {
       .finally(() => setListBusy(false));
   }, [folder, q, page]);
   useEffect(() => { load(); }, [load]);
-  useEffect(() => { setSearch(q); }, [q]);
+  // The box follows the address (another folder clears it), unless only spaces differ
+  useEffect(() => { setSearch((now) => (now.trim() === q ? now : q)); }, [q]);
+  // The mailbox is searched as the admin types, once the typing pauses
+  useEffect(() => {
+    const typed = search.trim();
+    if (typed === q) return undefined;
+    const wait = setTimeout(() => go({ q: typed, page: null, open: null }), 500);
+    return () => clearTimeout(wait);
+  }, [search, q, go]);
 
   useEffect(() => {
     if (!open) {
@@ -393,7 +401,7 @@ export default function Inbox() {
               <TextField size="small" fullWidth placeholder="Search emails" value={search} onChange={(event) => setSearch(event.target.value)} inputProps={{ 'aria-label': 'Search emails', name: 'q' }}
                 InputProps={{
                   startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment>,
-                  endAdornment: q ? <InputAdornment position="end"><IconButton size="small" aria-label="Clear the search" onClick={() => go({ q: null, page: null, open: null })}><CloseIcon fontSize="small" /></IconButton></InputAdornment> : null,
+                  endAdornment: q || search ? <InputAdornment position="end"><IconButton size="small" aria-label="Clear the search" onClick={() => { setSearch(''); go({ q: null, page: null, open: null }); }}><CloseIcon fontSize="small" /></IconButton></InputAdornment> : null,
                 }} />
               <Tooltip title="Check for new emails">
                 <span><IconButton aria-label="Check for new emails" onClick={load} disabled={listBusy}><RefreshIcon /></IconButton></span>

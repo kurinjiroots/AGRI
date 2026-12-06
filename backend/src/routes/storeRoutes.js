@@ -10,6 +10,7 @@ const router = express.Router();
 
 router.get('/store', store.store);
 router.get('/products', store.products);
+router.get('/brands', store.brands);
 router.get('/products/:slug', store.product);
 // Reviews: anyone can read the approved ones; buyers write theirs from their account
 router.get('/products/:slug/reviews', reviews.list);

@@ -16,6 +16,10 @@ export const getDashboardPeriod = (days) => get(`/admin/dashboard/period?days=${
 // Without `params` every product of the shop; with { q, category, show, seller, page, limit } one page
 // of the list: { rows, total, all, on_sale, page, limit } (the lists' search, filters and pages)
 export const listProducts = (params) => get(`/admin/products${queryOf(params)}`);
+// Switched-off products deleted for good, with every order that has any of them: what would go
+// ({ products, chosen, orders }; `ids` the chosen ones, all when not given), then the deletion
+export const productRemoval = (ids) => get(`/admin/products/removal${ids ? `?ids=${ids.join(',')}` : ''}`);
+export const deleteProducts = (ids, confirm) => post('/admin/products/delete', { ids, confirm });
 export const getProduct = (id) => get(`/admin/products/${id}`);
 export const setProductActive = (id, active) => put(`/admin/products/${id}/active`, { active });
 export const setProductFeatured = (id, featured) => put(`/admin/products/${id}/featured`, { featured });
@@ -160,6 +164,7 @@ export const countStock = (values) => post('/admin/stock/count', values);
 export const setStockCost = (ref, cost) => put('/admin/stock/cost', { ref, cost });
 // The record of movements: { q, type, item, from, to, page, limit } -> { rows, total, all, page, limit }
 export const listStockMoves = (params) => get(`/admin/stock/moves${queryOf(params)}`);
+export const listStockProducts = (params) => get(`/admin/stock/products${queryOf(params)}`);
 // What to suggest for packing a pack size: { last, grams_each }
 export const getPackingSuggestion = (ref) => get(`/admin/stock/packing${queryOf({ ref })}`);
 // { item_id, ref, packs, grams_each, used, materials: [{ item_id, qty }], note, day }
