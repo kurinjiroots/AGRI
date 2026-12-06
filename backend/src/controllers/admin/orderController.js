@@ -19,7 +19,8 @@ const detail = async ({ invoice_suppliers, ...order }) => {
 // answer is one page: { rows, total, all, page, limit }.
 exports.list = async (req, res) => {
   const customer = Number(req.query.customer) || null;
-  res.json(await Order.search({ filter: req.query.filter, store: req.store, customer }, readList(req.query)));
+  // ?lines=1: with each order's lines (downloading the list)
+  res.json(await Order.search({ filter: req.query.filter, store: req.store, customer, lines: req.query.lines === '1' }, readList(req.query)));
 };
 
 // { total, paid, processing, shipped, delivered, cancelled, unpaid, processingValue, unpaidValue, currency }

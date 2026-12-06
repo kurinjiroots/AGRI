@@ -13,6 +13,8 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useMoney } from '../hooks.js';
 import { getAccountsReport } from '../services/adminService.js';
+import { ExportButton } from './ExportMenu.jsx';
+import { accountsReport } from './exportColumns.js';
 import { ErrorAlert, Loading, PageHeader, Panel } from '../components/ui.jsx';
 import { currentStore, storeLabel } from '../site.js';
 import { todayIndia } from './stockTools.jsx';
@@ -93,6 +95,7 @@ export default function Accounts() {
                 <TextField size="small" type="date" label="To" value={custom.to} onChange={(e) => setCustom({ ...custom, to: e.target.value })} slotProps={{ inputLabel: { shrink: true } }} />
               </>
             )}
+            <ExportButton size="small" disabled={!r} report={async () => accountsReport(r)} />
           </Stack>
         )} />
       {error && <ErrorAlert>{error}</ErrorAlert>}

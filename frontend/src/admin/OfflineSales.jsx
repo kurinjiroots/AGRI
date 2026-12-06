@@ -33,6 +33,7 @@ import { createSale, deleteSale, getSale, listSales, paySale } from '../services
 import { ErrorAlert, Loading, PageHeader, TablePanel } from '../components/ui.jsx';
 import { confirmAction, notifyError, notifySuccess } from '../utils/alerts.js';
 import { AdminEmpty, NoMatches, Pager, TableToolbar, useServerTable } from './tableTools.jsx';
+import { saleColumns } from './exportColumns.js';
 import { fieldErrors, KG, linesText, MethodSelect, PaidChip, per, qtyText, rupees, StockSelect, stockChoices, todayIndia, useAccountOptions, useStock } from './stockTools.jsx';
 import { PaymentForm, Payments } from './Purchases.jsx';
 
@@ -260,6 +261,7 @@ function SaleView({ id, onClose, onChanged }) {
 
 export default function OfflineSales() {
   const money = useMoney();
+  const options = useAccountOptions();
   const [kind, setKind] = useState('');
   const [state, setState] = useState('');
   const [version, setVersion] = useState(0);
@@ -276,7 +278,8 @@ export default function OfflineSales() {
         <AdminEmpty icon={<PointOfSaleOutlinedIcon />} title="No offline sales yet" text="Record what is sold outside the website, so stock and profit stay right." />
       ) : (
         <TablePanel>
-          <TableToolbar {...table.search} placeholder="Search by number, buyer, item…">
+          <TableToolbar {...table.search} placeholder="Search by number, buyer, item…"
+            download={async () => ({ title: 'Offline sales', subtitle: [kind === 'counter' ? 'Counter' : kind === 'wholesale' ? 'Wholesale' : '', state === 'due' ? 'Still owed' : state === 'paid' ? 'Paid' : ''].filter(Boolean).join(' · ') || undefined, columns: saleColumns(options && options.methods), rows: await table.everyRow() })}>
             <TextField select size="small" label="Kind" value={kind} onChange={(e) => setKind(e.target.value)} fullWidth={false}
               slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
               <MenuItem value="">Every sale</MenuItem>

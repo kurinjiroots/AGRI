@@ -17,6 +17,8 @@ import { Link as RouterLink } from 'react-router';
 import { admin, ease, panel } from '../theme.js';
 import { formatDate, STATUS_LABELS } from '../utils/format.js';
 import { brand } from '../brand.js';
+import { everyRow } from '../utils/report.js';
+import { ExportButton } from './ExportMenu.jsx';
 
 const words = (value) => String(value ?? '').toLowerCase();
 
@@ -132,6 +134,8 @@ export function useServerTable(load, { filters = {}, pageSize = 10 } = {}) {
     rows: data ? data.rows : null,
     total, all,
     reload: () => setVersion((n) => n + 1),
+    // Every row the search and filters leave, not only this page: for downloading the list
+    everyRow: (more = {}) => everyRow(load, { ...filters, q: typed, ...more }),
     pager: { count: total, page: data && data.page !== undefined ? data.page : page, rowsPerPage, onPage: setPage, onRowsPerPage: setRowsPerPage },
     // Everything the search box needs, in one piece: <TableToolbar {...table.search} />
     search: { query, onQuery: setQuery, shown: total, total: all, busy },
@@ -140,9 +144,15 @@ export function useServerTable(load, { filters = {}, pageSize = 10 } = {}) {
 
 // The strip above a table: a search box across the full width, with any filters (children)
 // after it. `shown` and `total` say how many rows the search has left; `busy` that the
-// server is being asked.
-export function TableToolbar({ query, onQuery, shown, total, busy = false, placeholder = 'Search this list…', children }) {
+// server is being asked. `download` adds the Download button (Excel or PDF): an async function
+// giving the report of what the list shows (ExportMenu.jsx); the search typed is noted on it.
+export function TableToolbar({ query, onQuery, shown, total, busy = false, placeholder = 'Search this list…', download = null, children }) {
   const counted = query.trim() !== '' && shown !== undefined && total !== undefined && !busy;
+  const searched = query.trim();
+  const report = download && (async () => {
+    const spec = await download();
+    return searched ? { ...spec, subtitle: [spec.subtitle, `Search: “${searched}”`].filter(Boolean).join(' · ') } : spec;
+  });
   return (
     <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} data-table-toolbar
       sx={{ p: 2, alignItems: { md: 'center' }, borderBottom: 1, borderColor: 'divider' }}>
@@ -160,7 +170,12 @@ export function TableToolbar({ query, onQuery, shown, total, busy = false, place
         )}
         {query && <IconButton size="small" aria-label="Clear search" onClick={() => onQuery('')}><CloseIcon fontSize="small" /></IconButton>}
       </Stack>
-      {children && <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 1.5, flexShrink: 0, '& .MuiTextField-root': { minWidth: 170 } }}>{children}</Stack>}
+      {(children || report) && (
+        <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 1.5, flexShrink: 0, alignItems: 'center', '& .MuiTextField-root': { minWidth: 170 } }}>
+          {children}
+          {report && <ExportButton report={report} disabled={shown === 0} />}
+        </Stack>
+      )}
     </Stack>
   );
 }

@@ -31,6 +31,8 @@ import { createPurchase, createSupplier, deletePurchase, getPurchase, listPurcha
 import { ErrorAlert, Loading, PageHeader, TablePanel } from '../components/ui.jsx';
 import { confirmAction, notifyError, notifySuccess } from '../utils/alerts.js';
 import { AdminEmpty, NoMatches, Pager, TableToolbar, useServerTable } from './tableTools.jsx';
+import { ExportButton } from './ExportMenu.jsx';
+import { billColumns, SUPPLIER_COLUMNS } from './exportColumns.js';
 import { fieldErrors, KG, linesText, MethodSelect, PaidChip, per, qtyText, rupees, StockSelect, stockChoices, todayIndia, useAccountOptions, useStock } from './stockTools.jsx';
 
 const BLANK_LINE = { ref: '', qty: '', rate: '', gst_rate: '' };
@@ -346,6 +348,7 @@ function BillView({ id, onClose, onChanged }) {
 // ---- The page ----
 function Bills({ reloadKey, onOpen }) {
   const money = useMoney();
+  const options = useAccountOptions();
   const [state, setState] = useState('');
   const table = useServerTable(listPurchases, { filters: { state, v: reloadKey }, pageSize: 25 });
   return (
@@ -355,7 +358,8 @@ function Bills({ reloadKey, onOpen }) {
         <AdminEmpty icon={<LocalMallOutlinedIcon />} title="No bills yet" text="Enter each supplier's bill: its goods go into stock at what they cost, and what is still owed is kept." />
       ) : (
         <TablePanel>
-          <TableToolbar {...table.search} placeholder="Search by supplier, bill number, item…">
+          <TableToolbar {...table.search} placeholder="Search by supplier, bill number, item…"
+            download={async () => ({ title: 'Suppliers’ bills', subtitle: state === 'due' ? 'Still to pay' : state === 'paid' ? 'Paid' : undefined, columns: billColumns(options && options.methods), rows: await table.everyRow() })}>
             <TextField select size="small" label="Paid" value={state} onChange={(e) => setState(e.target.value)} fullWidth={false}
               slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
               <MenuItem value="">Every bill</MenuItem>
@@ -396,7 +400,10 @@ function Suppliers({ reloadKey }) {
   if (!suppliers) return <Loading />;
   return (
     <>
-      <Box sx={{ mb: 1.5 }}><Button startIcon={<AddIcon />} onClick={() => setEditing(null)}>New supplier</Button></Box>
+      <Stack direction="row" sx={{ mb: 1.5, justifyContent: 'space-between', alignItems: 'center', gap: 1 }}>
+        <Button startIcon={<AddIcon />} onClick={() => setEditing(null)}>New supplier</Button>
+        {suppliers.length > 0 && <ExportButton size="small" report={async () => ({ title: 'Suppliers', subtitle: 'What each has billed and what is still owed', columns: SUPPLIER_COLUMNS, rows: suppliers })} />}
+      </Stack>
       {!suppliers.length ? <AdminEmpty title="No suppliers yet" text="Add the people you buy from: their bills, what has been paid and what is owed are kept for each." /> : (
         <TablePanel>
           <Table size="small">

@@ -48,6 +48,7 @@ const TestChip = () => (
 import { confirmAction, notifyError, notifyInfo, notifySuccess } from '../utils/alerts.js';
 import { BackLink } from './Products.jsx';
 import { AdminEmpty, NoMatches, OrderTile, Pager, TabLabel, TableToolbar, useServerTable } from './tableTools.jsx';
+import { orderReport } from './exportColumns.js';
 import { currentStore, siteUrl, storeLabel } from '../site.js';
 
 const FILTERS = [
@@ -260,7 +261,8 @@ export function OrderList() {
       )}
       {orders && table.all > 0 && (
         <OrderTable orders={orders} onChanged={changed}
-          toolbar={<TableToolbar {...table.search} placeholder="Search by order number, customer, phone, town, product or SKU…" />}
+          toolbar={<TableToolbar {...table.search} placeholder="Search by order number, customer, phone, town, product or SKU…"
+            download={async () => orderReport(await table.everyRow({ lines: 1 }), 'Orders', `Showing: ${(FILTERS.find(([value]) => value === filter) || [])[1] || 'All'}`)} />}
           footer={<Pager {...table.pager} />}
           empty={table.total === 0 && <NoMatches onClear={() => table.setQuery('')} />} />
       )}

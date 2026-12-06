@@ -21,6 +21,7 @@ import WhatsAppIcon from '@mui/icons-material/WhatsApp';
 import * as adminService from '../services/adminService.js';
 import { ErrorAlert, Loading, PageHeader, Panel, TablePanel } from '../components/ui.jsx';
 import { NoMatches, Pager, TableToolbar, useServerTable } from './tableTools.jsx';
+import { messageLogColumns } from './exportColumns.js';
 import { notifySuccess } from '../utils/alerts.js';
 import { formatDate } from '../utils/format.js';
 import { STORES } from '../site.js';
@@ -181,7 +182,8 @@ function Log({ events, version }) {
       {log && table.all === 0 && <Typography color="text.secondary">Nothing sent yet.</Typography>}
       {log && table.all > 0 && (
         <TablePanel>
-          <TableToolbar {...table.search} placeholder="Search by email, mobile number, subject or error…">
+          <TableToolbar {...table.search} placeholder="Search by email, mobile number, subject or error…"
+            download={async () => ({ title: 'Messages sent', columns: messageLogColumns(label), rows: await table.everyRow() })}>
             <TextField select size="small" label="Status" value={status} onChange={(event) => setStatus(event.target.value)}
               slotProps={{ select: { native: true }, inputLabel: { shrink: true }, htmlInput: { 'data-log-status': true } }}>
               {STATUS_FILTERS.map(([value, text]) => <option key={value || 'all'} value={value}>{text}</option>)}

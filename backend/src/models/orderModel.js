@@ -296,9 +296,17 @@ const searchMore = (word) => {
 
 // One page of the admin's order list: the orders of one shop under one of the FILTERS, or
 // (with `customer`) all of one customer's orders, in either shop, that match the search `q`
-async function search({ filter, store, customer }, list) {
+// `lines`: each order with its lines, and their sellers' names (downloading the list)
+async function search({ filter, store, customer, lines = false }, list) {
   const scope = customer ? { customer_id: customer, ...(FILTERS[filter] || {}) } : { ...(FILTERS[filter] || FILTERS.paid), ...inStore(store) };
-  return pageOf(O(), { scope, where: await matchWords(list.q, SEARCHED, searchMore), project: { items: 0 }, list, cap: 500 });
+  return pageOf(O(), { scope, where: await matchWords(list.q, SEARCHED, searchMore), project: lines ? {} : { items: 0 }, list, cap: 500, shape: lines ? withSellerNames : undefined });
+}
+
+async function withSellerNames(orders) {
+  const ids = [...new Set(orders.flatMap((order) => (order.items || []).map((line) => line.seller_id)).filter(Boolean))];
+  const sellers = ids.length ? await col('sellers').find({ id: { $in: ids } }, { projection: { id: 1, name: 1 } }).toArray() : [];
+  const names = new Map(sellers.map((s) => [s.id, s.name]));
+  return orders.map((order) => ({ ...order, items: (order.items || []).map((line) => ({ ...line, seller_name: line.seller_id ? names.get(line.seller_id) ?? null : null })) }));
 }
 
 const listAllByCustomer = (customerId) => O().find({ customer_id: customerId }, NO_LINES).sort({ id: -1 }).toArray();

@@ -39,6 +39,7 @@ import { ProductImage } from '../components/ProductCard.jsx';
 import { ErrorAlert, Loading, PageHeader, Panel, TablePanel } from '../components/ui.jsx';
 import { askText, notifySuccess } from '../utils/alerts.js';
 import { AdminEmpty, NoMatches, Pager, TableToolbar, useServerTable } from './tableTools.jsx';
+import { PRODUCT_COLUMNS, productSizes } from './exportColumns.js';
 import { brand } from '../brand.js';
 
 // "Seeds › Field Crops › Paddy": the product's category with the ones above it
@@ -156,7 +157,8 @@ export function ProductList() {
       )}
       {products && table.all > 0 && (
         <TablePanel>
-          <TableToolbar {...table.search} placeholder="Search by name, SKU, barcode, brand, category or seller…">
+          <TableToolbar {...table.search} placeholder="Search by name, SKU, barcode, brand, category or seller…"
+            download={async () => ({ title: 'Products', subtitle: 'One row for each size', columns: PRODUCT_COLUMNS, rows: productSizes(await table.everyRow()) })}>
             <TextField select name="filter_category" label="Category" value={category} onChange={(event) => setCategory(event.target.value)} fullWidth={false}>
               <MenuItem value="all">All categories</MenuItem>
               {categoryOptions.map((c) => <MenuItem key={c.id} value={String(c.id)}>{c.path}</MenuItem>)}

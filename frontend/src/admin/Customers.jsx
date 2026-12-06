@@ -24,6 +24,7 @@ import { StatCard } from './Dashboard.jsx';
 import { OrderTable } from './Orders.jsx';
 import { BackLink } from './Products.jsx';
 import { AdminEmpty, NoMatches, Pager, TableToolbar, useServerTable } from './tableTools.jsx';
+import { CUSTOMER_COLUMNS, orderReport } from './exportColumns.js';
 import { brand } from '../brand.js';
 import { currentStore, storeLabel } from '../site.js';
 
@@ -46,7 +47,8 @@ export function CustomerList() {
       {customers && table.all === 0 && <AdminEmpty title="No customers yet" text={`Customers appear here when they create an account in ${storeLabel(currentStore())}. Each shop has its own customers.`} />}
       {customers && table.all > 0 && (
         <TablePanel>
-          <TableToolbar {...table.search} placeholder="Search by name, email, phone, town or PIN code…" />
+          <TableToolbar {...table.search} placeholder="Search by name, email, phone, town or PIN code…"
+            download={async () => ({ title: 'Customers', subtitle: `Registered in ${storeLabel(currentStore())}`, columns: CUSTOMER_COLUMNS, rows: await table.everyRow() })} />
           {table.total === 0 && <NoMatches onClear={() => table.setQuery('')} />}
           <Table sx={{ display: table.total === 0 ? 'none' : 'table' }}>
             <TableHead>
@@ -147,7 +149,8 @@ export function CustomerDetail() {
         {orderTable.error && <ErrorAlert>{orderTable.error.message}</ErrorAlert>}
         {!orderTable.rows && !orderTable.error && <Loading />}
         {orderTable.rows && (orderTable.all > 0 ? (
-          <OrderTable orders={orderTable.rows} toolbar={<TableToolbar {...orderTable.search} placeholder="Search this customer's orders…" />} footer={<Pager {...orderTable.pager} />}
+          <OrderTable orders={orderTable.rows} toolbar={<TableToolbar {...orderTable.search} placeholder="Search this customer's orders…"
+            download={async () => orderReport(await orderTable.everyRow({ lines: 1 }), `Orders of ${customer.name}`, customer.email)} />} footer={<Pager {...orderTable.pager} />}
             empty={orderTable.total === 0 && <NoMatches onClear={() => orderTable.setQuery('')} />} />
         ) : <Panel><Typography color="text.secondary">This customer has not placed an order yet.</Typography></Panel>)}
       </Box>

@@ -18,6 +18,7 @@ import { listReviews, setReviewStatus } from '../services/adminService.js';
 import { fetchDashboard } from '../slices/adminDashboardSlice.js';
 import { ErrorAlert, Loading, PageHeader, Panel } from '../components/ui.jsx';
 import { AdminEmpty, NoMatches, Pager, TableToolbar, useServerTable } from './tableTools.jsx';
+import { REVIEW_COLUMNS } from './exportColumns.js';
 import { notifyError, notifySuccess } from '../utils/alerts.js';
 import { formatDate } from '../utils/format.js';
 import { currentStore, siteUrl, storeLabel } from '../site.js';
@@ -83,7 +84,8 @@ export default function Reviews() {
       ) : (
         <Stack spacing={1.5}>
           <Panel sx={{ p: 0, overflow: 'hidden', '& [data-table-toolbar]': { borderBottom: 0 } }}>
-            <TableToolbar {...table.search} placeholder="Search by what it says, who wrote it, or the product…" />
+            <TableToolbar {...table.search} placeholder="Search by what it says, who wrote it, or the product…"
+              download={async () => ({ title: 'Customer reviews', columns: REVIEW_COLUMNS, rows: await table.everyRow() })} />
           </Panel>
           {table.total === 0 && <Panel sx={{ p: 0 }}><NoMatches onClear={() => table.setQuery('')} /></Panel>}
           {reviews.map((r) => {

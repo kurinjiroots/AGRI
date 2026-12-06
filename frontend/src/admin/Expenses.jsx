@@ -29,6 +29,7 @@ import { createExpense, deleteExpense, listExpenses, updateExpense } from '../se
 import { ErrorAlert, Loading, PageHeader, TablePanel } from '../components/ui.jsx';
 import { confirmAction, notifyError, notifySuccess } from '../utils/alerts.js';
 import { AdminEmpty, NoMatches, Pager, TableToolbar, useServerTable } from './tableTools.jsx';
+import { expenseColumns } from './exportColumns.js';
 import { fieldErrors, MethodSelect, rupees, todayIndia, useAccountOptions } from './stockTools.jsx';
 
 function ExpenseDialog({ open, expense, onClose, onSaved }) {
@@ -108,7 +109,8 @@ export default function Expenses() {
         <AdminEmpty icon={<PaymentsOutlinedIcon />} title="No expenses yet" text="Add the shop's running costs, so the profit and loss is complete." />
       ) : (
         <TablePanel>
-          <TableToolbar {...table.search} placeholder="Search by who was paid, bill number, note…">
+          <TableToolbar {...table.search} placeholder="Search by who was paid, bill number, note…"
+            download={async () => ({ title: 'Expenses', subtitle: category ? (options && options.categories[category]) || category : undefined, columns: expenseColumns(options && options.categories, options && options.methods), rows: await table.everyRow() })}>
             <TextField select size="small" label="What for" value={category} onChange={(e) => setCategory(e.target.value)} fullWidth={false}
               slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
               <MenuItem value="">Everything</MenuItem>

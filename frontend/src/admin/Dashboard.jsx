@@ -30,6 +30,8 @@ import { formatMoney, STATUS_LABELS } from '../utils/format.js';
 import { AreaChart, Donut, Sparkline } from './charts.jsx';
 import { OrderTable } from './Orders.jsx';
 import { Pager, useTable } from './tableTools.jsx';
+import { ExportButton } from './ExportMenu.jsx';
+import { salesReport } from './exportColumns.js';
 import { brand } from '../brand.js';
 
 const STATUS_COLORS = { awaiting_payment: '#94a3b8', processing: '#f59e0b', shipped: '#3b82f6', delivered: '#16a34a', cancelled: '#ef4444' };
@@ -226,6 +228,7 @@ export default function Dashboard() {
         <Typography variant="body2" color="text.secondary" sx={{ ml: { md: 'auto' } }}>
           {sales.orders} paid order{sales.orders === 1 ? '' : 's'} {inWords}
         </Typography>
+        <ExportButton size="small" label="Sales report" report={async () => salesReport(sales, inWords)} />
       </Paper>
 
       {/* The period's four figures. "Waiting to ship" is under Needs your attention and today's sales are the Today period, so neither repeats here. */}

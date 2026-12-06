@@ -28,6 +28,7 @@ import { categoryTree, flatCategories } from '../utils/format.js';
 import { ErrorAlert, Loading, PageHeader, Panel, TablePanel } from '../components/ui.jsx';
 import { confirmAction, notifySuccess } from '../utils/alerts.js';
 import { AdminEmpty, NoMatches, Pager, TableToolbar, useServerTable } from './tableTools.jsx';
+import { CATEGORY_COLUMNS } from './exportColumns.js';
 import * as adminService from '../services/adminService.js';
 import GoogleFields from '../components/GoogleFields.jsx';
 
@@ -132,7 +133,7 @@ export default function Categories() {
       {categories && categories.length === 0 && <AdminEmpty title="No categories yet" text="Add a main category above. It becomes an entry in the store's menu bar." />}
       {rows.length > 0 && table.rows && (
         <TablePanel>
-          <TableToolbar {...table.search} placeholder="Search categories…" />
+          <TableToolbar {...table.search} placeholder="Search categories…" download={async () => ({ title: 'Categories', columns: CATEGORY_COLUMNS, rows: await table.everyRow() })} />
           {table.total === 0 && <NoMatches onClear={() => table.setQuery('')} />}
           <Table sx={{ display: table.total === 0 ? 'none' : 'table' }}>
             <TableHead>

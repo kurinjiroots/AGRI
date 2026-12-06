@@ -27,6 +27,7 @@ import { ReplyBox, SupportStatusChip, Thread } from '../components/Support.jsx';
 import { ErrorAlert, Loading, PageHeader, Panel, Row, TablePanel } from '../components/ui.jsx';
 import { BackLink } from './Products.jsx';
 import { AdminEmpty, NoMatches, Pager, TableToolbar, useServerTable } from './tableTools.jsx';
+import { SUPPORT_COLUMNS } from './exportColumns.js';
 
 const FILTERS = [['open', 'Needs reply'], ['answered', 'Answered'], ['closed', 'Closed'], ['all', 'All requests']];
 const initial = (name) => name.trim().charAt(0).toUpperCase();
@@ -55,7 +56,8 @@ export function SupportList() {
       )}
       {tickets && table.all > 0 && (
         <TablePanel>
-          <TableToolbar {...table.search} placeholder="Search by subject, customer, order number or message…" />
+          <TableToolbar {...table.search} placeholder="Search by subject, customer, order number or message…"
+            download={async () => ({ title: 'Support requests', columns: SUPPORT_COLUMNS, rows: await table.everyRow() })} />
           {table.total === 0 && <NoMatches onClear={() => table.setQuery('')} />}
           <Table sx={{ display: table.total === 0 ? 'none' : 'table' }}>
             <TableHead>

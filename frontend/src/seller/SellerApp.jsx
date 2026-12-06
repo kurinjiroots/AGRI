@@ -66,6 +66,8 @@ import { StatCard } from '../admin/Dashboard.jsx';
 import { OrderShipping } from '../admin/OrderShipping.jsx';
 import { AreaChart } from '../admin/charts.jsx';
 import { AdminEmpty, NoMatches, OrderTile, Pager, TabLabel, TableToolbar, useServerTable, useTable } from '../admin/tableTools.jsx';
+import { ExportButton } from '../admin/ExportMenu.jsx';
+import { earningsReport, PRODUCT_COLUMNS, productSizes, sellerOrderColumns } from '../admin/exportColumns.js';
 import * as sellerService from '../services/sellerService.js';
 import { EMPTY, formValues, ProductForm } from './ProductForm.jsx';
 import { BUSINESS_NAME, siteUrl, storeLabel, STORES } from '../site.js';
@@ -337,7 +339,8 @@ function Products() {
       {products && table.all === 0 && <Panel><Typography color="text.secondary">You have not added a product yet.</Typography></Panel>}
       {products && table.all > 0 && (
         <TablePanel>
-          <TableToolbar {...table.search} placeholder="Search by name, SKU, barcode or category…" />
+          <TableToolbar {...table.search} placeholder="Search by name, SKU, barcode or category…"
+            download={async () => ({ title: 'My products', columns: PRODUCT_COLUMNS.filter((column) => column.label !== 'Sold by'), rows: productSizes(await table.everyRow()) })} />
           {table.total === 0 && <NoMatches onClear={() => table.setQuery('')} />}
           <Table sx={{ display: table.total === 0 ? 'none' : 'table' }}>
             <TableHead>
@@ -573,7 +576,8 @@ function Orders() {
       )}
       {orders && table.all > 0 && (
         <OrderTable orders={orders} onChanged={table.reload}
-          toolbar={<TableToolbar {...table.search} placeholder="Search by order number, customer, town, product or SKU…" />}
+          toolbar={<TableToolbar {...table.search} placeholder="Search by order number, customer, town, product or SKU…"
+            download={async () => ({ title: 'Orders', subtitle: `Showing: ${(ORDER_FILTERS.find(([value]) => value === filter) || [])[1] || 'All'}`, columns: sellerOrderColumns(house), rows: await table.everyRow() })} />}
           footer={<Pager {...table.pager} />}
           empty={table.total === 0 && <NoMatches onClear={() => table.setQuery('')} />} />
       )}
@@ -719,13 +723,15 @@ function OrderView() {
 function Earnings() {
   const { data, error } = useLoad(fetchSellerEarnings, (state) => state.seller.earnings);
   const payoutTable = useTable(data?.payouts);
+  const seller = useSelector((state) => state.seller.seller);
   if (error) return <ErrorAlert>{error.message}</ErrorAlert>;
   if (!data) return <Loading />;
   const money = (minor) => formatMoney(minor, data.currency);
 
   return (
     <>
-      <PageHeader title="Earnings" subtitle={`The store keeps ${data.commission}% of what you sell as commission. The rest is yours once the items are delivered.`} />
+      <PageHeader title="Earnings" subtitle={`The store keeps ${data.commission}% of what you sell as commission. The rest is yours once the items are delivered.`}
+        action={<ExportButton report={async () => earningsReport(data, seller?.name)} />} />
       <Box sx={{ display: 'grid', gap: 2.5, mb: 3, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(4, minmax(0, 1fr))' } }}>
         <StatCard icon={<ReceiptLongOutlinedIcon />} label="Sales" value={money(data.money.sales)}>
           <Typography variant="body2" color="text.secondary">Commission {money(data.money.commission)}</Typography>

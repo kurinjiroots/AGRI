@@ -41,6 +41,8 @@ import PickupPoints from '../components/PickupPoints.jsx';
 import { StatCard } from './Dashboard.jsx';
 import { BackLink } from './Products.jsx';
 import { AdminEmpty, NoMatches, Pager, TableToolbar, useServerTable, useTable } from './tableTools.jsx';
+import { ExportButton } from './ExportMenu.jsx';
+import { PAYOUT_COLUMNS, PRODUCT_COLUMNS, productSizes, sellerColumns } from './exportColumns.js';
 import { currentStore, siteUrl, storeLabel, STORES, switchAdminStore } from '../site.js';
 import { brand } from '../brand.js';
 
@@ -210,7 +212,8 @@ export function SellerList() {
       {sellers && table.all === 0 && <AdminEmpty title="No sellers yet" text="Add the first one with Add seller." />}
       {sellers && table.all > 0 && (
         <TablePanel>
-          <TableToolbar {...table.search} placeholder="Search by business, contact, email, phone or GSTIN…" />
+          <TableToolbar {...table.search} placeholder="Search by business, contact, email, phone or GSTIN…"
+            download={async () => ({ title: 'Sellers', subtitle: 'Sales, commission and what is owed: both shops', columns: sellerColumns(data.commission), rows: await table.everyRow() })} />
           {table.total === 0 && <NoMatches onClear={() => table.setQuery('')} />}
           <Table sx={{ display: table.total === 0 ? 'none' : 'table' }}>
             <TableHead>
@@ -400,7 +403,12 @@ export function SellerDetail() {
       </Panel>
 
       <Box>
-        <Typography variant="h2" sx={{ mb: 1.5 }}>Payouts {seller.payouts.length > 0 && <Box component="span" sx={{ color: 'text.secondary', fontWeight: 400 }}>({seller.payouts.length})</Box>}</Typography>
+        <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', gap: 1, mb: 1.5 }}>
+          <Typography variant="h2">Payouts {seller.payouts.length > 0 && <Box component="span" sx={{ color: 'text.secondary', fontWeight: 400 }}>({seller.payouts.length})</Box>}</Typography>
+          {seller.payouts.length > 0 && (
+            <ExportButton size="small" report={async () => ({ title: `Payouts to ${seller.name}`, subtitle: `Sales ${money(seller.money.sales)} · commission ${money(seller.money.commission)} · owed now ${money(seller.money.due)}`, columns: PAYOUT_COLUMNS, rows: seller.payouts })} />
+          )}
+        </Stack>
         {seller.payouts.length === 0 ? <Panel><Typography color="text.secondary">No payouts recorded yet.</Typography></Panel> : (
           <TablePanel>
             <Table>
@@ -427,7 +435,8 @@ export function SellerDetail() {
         {!productTable.rows && !productTable.error && <Loading />}
         {productTable.rows && (productTable.all === 0 ? <Panel><Typography color="text.secondary">{seller.house ? 'No products of the shop’s own yet.' : 'This seller has not added a product yet.'}</Typography></Panel> : (
           <TablePanel>
-            <TableToolbar {...productTable.search} placeholder="Search this seller's products…" />
+            <TableToolbar {...productTable.search} placeholder="Search this seller's products…"
+              download={async () => ({ title: `Products of ${seller.name}`, subtitle: 'One row for each size', columns: PRODUCT_COLUMNS, rows: productSizes(await productTable.everyRow()) })} />
             {productTable.total === 0 && <NoMatches onClear={() => productTable.setQuery('')} />}
             <Table sx={{ display: productTable.total === 0 ? 'none' : 'table' }}>
               <TableHead><TableRow><TableCell>Product</TableCell><TableCell>Shop</TableCell><TableCell>Status</TableCell><TableCell align="right">Price</TableCell><TableCell align="right">Stock</TableCell></TableRow></TableHead>

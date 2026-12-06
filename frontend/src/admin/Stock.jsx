@@ -39,6 +39,8 @@ import { ErrorAlert, Loading, PageHeader, Panel, TablePanel } from '../component
 import { confirmAction, notifyError, notifySuccess } from '../utils/alerts.js';
 import { currentStore, storeLabel } from '../site.js';
 import { AdminEmpty, NoMatches, Pager, TableToolbar, useServerTable, useTable } from './tableTools.jsx';
+import { ExportButton } from './ExportMenu.jsx';
+import { moveColumns, STOCK_PRODUCT_COLUMNS, stockReport } from './exportColumns.js';
 import { choiceName, fieldErrors, KG, per, qtyText, refOfItem, refOfProduct, rupees, StockSelect, stockChoices, todayIndia, useAccountOptions, useStock } from './stockTools.jsx';
 
 const OUT_REASONS = [['sample', 'A sample', 'Given away to try'], ['own_use', 'Own use', 'Used by the shop or at home'], ['damaged', 'Damaged or expired', 'Torn, spoilt or past its date']];
@@ -355,7 +357,7 @@ function ProductsTab({ stock, open, showMoves }) {
   if (!rows.length) return <AdminEmpty title="No products of the shop's own yet" text="The shop's own products are added in the seller panel with the house account. Sellers' products are their own stock." />;
   return (
     <TablePanel>
-      <TableToolbar {...table.search} placeholder="Search products…" />
+      <TableToolbar {...table.search} placeholder="Search products…" download={async () => ({ title: 'Packed products in stock', columns: STOCK_PRODUCT_COLUMNS, rows: table.filtered })} />
       {!table.filtered.length && <NoMatches onClear={() => table.setQuery('')} />}
       <Table size="small" sx={{ display: table.filtered.length ? 'table' : 'none' }}>
         <TableHead><TableRow><TableCell>Product</TableCell><TableCell align="right">In stock</TableCell><TableCell align="right">Cost each</TableCell><TableCell align="right">Value</TableCell><TableCell align="right">Sold at</TableCell><TableCell align="right">Margin</TableCell><TableCell /></TableRow></TableHead>
@@ -480,7 +482,8 @@ function MovesTab({ types, item, clearItem }) {
       {table.error && <ErrorAlert>{table.error.message}</ErrorAlert>}
       {!table.rows ? (!table.error && <Loading />) : table.all === 0 ? <AdminEmpty title="No movements yet" text="Bills, packing, sales and everything else that moves stock is listed here." /> : (
         <TablePanel>
-          <TableToolbar {...table.search} placeholder="Search by name, bill or order number, note…">
+          <TableToolbar {...table.search} placeholder="Search by name, bill or order number, note…"
+            download={async () => ({ title: item ? `Stock movements of ${item.name}` : 'Stock movements', subtitle: type && types ? `Kind: ${types[type] || type}` : undefined, columns: moveColumns(types), rows: await table.everyRow() })}>
             {item && <Chip label={`Only ${item.name}`} onDelete={clearItem} sx={{ alignSelf: 'center' }} data-moves-item />}
             <TextField select size="small" label="Kind" value={type} onChange={(event) => setType(event.target.value)} fullWidth={false}
               slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
@@ -536,6 +539,7 @@ export default function Stock() {
       <PageHeader title="Stock" subtitle={`What ${storeLabel(currentStore())} has, what it cost, and every movement in and out.`}
         action={(
           <Stack direction="row" spacing={1}>
+            <ExportButton report={async () => stockReport(stock)} />
             <Button variant="outlined" startIcon={<AddIcon />} onClick={() => open('item', null)}>Loose stock or material</Button>
             <Button variant="contained" onClick={() => open('pack', '')} data-open-pack>Pack</Button>
           </Stack>
