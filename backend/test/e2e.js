@@ -957,6 +957,35 @@ async function run() {
   r = await call('admin', 'GET', `/api/admin/orders/${shared.id}`, undefined, HILLS);
   check("the admin sees the seller's parcel on its way, and the shop's still to send", r.json.status === 'processing' && r.json.seller_shipments.length === 1 && r.json.seller_shipments[0].courier === 'Professional Couriers'
     && r.json.seller_shipments[0].seller_name === seller.name && r.json.shipments.length === 1 && r.json.shipments[0].key === mainKey && !r.json.shipments[0].awb, JSON.stringify([r.json.shipments, r.json.seller_shipments]).slice(0, 300));
+
+  // An order keeps what it was placed with: renaming the seller, or changing the product's weight
+  // or category, afterwards does not change it. (An order placed before its lines kept these goes
+  // by the seller and product as they are now.)
+  const sellerParcelNow = async () => (await call('seller', 'GET', `/api/seller/orders/${shared.id}`)).json.shipments[0];
+  const categoryReport = async () => { let rows; await inDb(async () => { rows = await require('../src/models/orderModel').salesByCategory(100, null, 'hills'); }); return JSON.stringify(rows); };
+  const otherCategory = hillsCats.find((c) => c.id !== honey.id && !c.parent_id);
+  const weighedAtFirst = (await sellerParcelNow()).weight;
+  const reportAtFirst = await categoryReport();
+  const changeLater = (name, weight, categoryId) => inDb(async () => {
+    const { col } = require('../src/config/db');
+    await col('sellers').updateOne({ id: seller.id }, { $set: { name } });
+    await col('products').updateOne({ id: cardamom.id }, { $set: { weight, category_id: categoryId } });
+  });
+  await changeLater('Renamed Spice Co', 900, otherCategory.id);
+  r = await call('admin', 'GET', `/api/admin/orders/${shared.id}`, undefined, HILLS);
+  check("an order keeps its seller's name as it was when it was placed", r.json.seller_shipments[0].seller_name === seller.name
+    && r.json.items.find((i) => i.product_id === cardamom.id).seller_name === seller.name, JSON.stringify([r.json.seller_shipments[0].seller_name, r.json.items.map((i) => i.seller_name)]));
+  check("…its parcel's weight as the product weighed then (250 g)", weighedAtFirst === 250 && (await sellerParcelNow()).weight === 250, `${weighedAtFirst} -> ${(await sellerParcelNow()).weight}`);
+  check('…and its sales stay in the category they were made in', !!otherCategory && (await categoryReport()) === reportAtFirst, `${reportAtFirst} -> ${await categoryReport()}`);
+  await inDb(async () => {
+    const { col } = require('../src/config/db');
+    await col('orders').updateOne({ id: shared.id }, { $unset: { 'items.$[].seller_name': '', 'items.$[].weight': '', 'items.$[].category_id': '' } });
+  });
+  r = await call('admin', 'GET', `/api/admin/orders/${shared.id}`, undefined, HILLS);
+  check('an older order without them goes by the seller and product as they are now', r.json.seller_shipments[0].seller_name === 'Renamed Spice Co' && (await sellerParcelNow()).weight === 900
+    && (await categoryReport()) !== reportAtFirst, JSON.stringify([r.json.seller_shipments[0].seller_name, (await sellerParcelNow()).weight]));
+  await changeLater(seller.name, 250, honey.id);
+  check('…the same again once they are changed back', (await categoryReport()) === reportAtFirst && (await sellerParcelNow()).weight === 250);
   r = await call(HOUSE, 'GET', `/api/seller/orders/${shared.id}`);
   check("the house account's order has the shop's parcel, the delivery charged at checkout, and that a seller sends the rest", r.status === 200 && r.json.shipments.length === 1 && r.json.shipments[0].key === mainKey
     && r.json.sellers_too === true && r.json.parcels.length === 2 && typeof r.json.shipping === 'number', JSON.stringify(r.json).slice(0, 300));
@@ -1207,6 +1236,16 @@ async function run() {
   check("…from the shop's pickup PIN code to the order's, for what the goods cost, with every courier", !!rateParcel && !!rateParcel.card && rateParcel.from.pincode === '643001' && /^\d{6}$/.test(r.json.to.pincode)
     && rateParcel.value === 28000 - 2800 && rateParcel.card.weight.applicable === 1000 && rateParcel.card.couriers.length === 3 && r.json.charged === 6000,
   JSON.stringify(rateParcel && rateParcel.card && { value: rateParcel.value, applicable: rateParcel.card.weight.applicable, couriers: rateParcel.card.couriers.length, charged: r.json.charged }));
+  const sizeWeights = (weights) => inDb(async () => {
+    const { col } = require('../src/config/db');
+    const product = await col('products').findOne({ id: sized.id });
+    await col('products').updateOne({ id: sized.id }, { $set: { variants: product.variants.map((v) => ({ ...v, weight: weights(v) })) } });
+  });
+  const sizesWeighed = (await call('admin', 'GET', `/api/admin/products/${sized.id}`, undefined, HILLS)).json.variants.map((v) => [v.id, v.weight ?? null]);
+  await sizeWeights(() => 2000);
+  r = await call('admin', 'GET', `/api/admin/orders/${sizedOrderId}/rates`, undefined, HILLS);
+  check("…with the sizes' weights as they were when it was ordered, not as they are now", r.status === 200 && r.json.parcels[0].weight === 740, JSON.stringify(r.json.parcels && r.json.parcels[0] && r.json.parcels[0].items));
+  await sizeWeights((v) => (sizesWeighed.find(([id]) => id === v.id) || [])[1] ?? null);
   await call('admin', 'PUT', '/api/admin/settings', { ...beforeRates, ...ratesMoney }, HILLS);
   check('the shop keeps the pickup point its address made', (await shopPoints()).some((point) => point.pincode === '643001' && point.is_default === 1), JSON.stringify(await shopPoints()));
   r = await call('admin', 'GET', `/api/admin/products/${sized.id}`, undefined, HILLS);

@@ -20,14 +20,24 @@ const inStore = (store) => (STORES.includes(store) ? { store } : {});
 const findById = (id) => O().findOne({ id }, NO_LINES);
 const findByToken = (token) => O().findOne({ token: String(token || '') }, NO_LINES);
 
-// The lines of an order, each with the name of its seller (none for the store's own products)
+// The names of sellers by id
+async function sellerNames(ids) {
+  const wanted = [...new Set(ids.filter(Boolean))];
+  const sellers = wanted.length ? await col('sellers').find({ id: { $in: wanted } }, { projection: { id: 1, name: 1 } }).toArray() : [];
+  return new Map(sellers.map((s) => [s.id, s.name]));
+}
+
+// Each line with its seller's name (none for the store's own products): the one kept when the
+// order was placed, else (an order placed before lines kept it) the seller's name now
+async function namingSellers(lines) {
+  const names = await sellerNames(lines.filter((line) => line.seller_name === undefined).map((line) => line.seller_id));
+  return lines.map((line) => ({ ...line, seller_name: !line.seller_id ? null : line.seller_name !== undefined ? line.seller_name : names.get(line.seller_id) ?? null }));
+}
+
+// The lines of an order, each with the name of its seller
 async function items(orderId) {
   const order = await O().findOne({ id: orderId }, { projection: { _id: 0, items: 1 } });
-  const lines = (order && order.items) || [];
-  const sellerIds = [...new Set(lines.map((l) => l.seller_id).filter(Boolean))];
-  const sellers = sellerIds.length ? await col('sellers').find({ id: { $in: sellerIds } }, { projection: { id: 1, name: 1 } }).toArray() : [];
-  const names = new Map(sellers.map((s) => [s.id, s.name]));
-  return lines.map((line) => ({ ...line, order_id: orderId, seller_name: line.seller_id ? names.get(line.seller_id) ?? null : null }));
+  return (await namingSellers((order && order.items) || [])).map((line) => ({ ...line, order_id: orderId }));
 }
 
 // The parcels of a delivery quote (services/shippingService.js), as an order keeps them
@@ -48,6 +58,7 @@ async function create({ store = 'agro', customer, delivery, billing, notes, cart
   const id = await nextId('orders');
   const lines = [];
   const points = new Map();
+  const sellers = await sellerNames(cart.lines.map((line) => line.product.seller_id));
   for (const line of cart.lines) {
     // The pickup point it is sent from (pickupModel), as it was when the order was placed
     const point = await Pickup.forProduct(line.product, points);
@@ -59,6 +70,11 @@ async function create({ store = 'agro', customer, delivery, billing, notes, cart
       sku: line.product.sku || '', barcode: line.product.barcode || '',
       seller_id: line.product.seller_id || null, commission: line.commission || 0, status: 'processing',
       pickup_id: point ? point.id : null, pickup_name: point ? point.name : '',
+      // Kept as they were, so renaming the seller, or changing the product's weight or category,
+      // later does not change this order: `weight` is one of the size bought, in grams (null when
+      // the product had none, so the store's usual weight is used)
+      seller_name: line.product.seller_id ? sellers.get(line.product.seller_id) ?? null : null,
+      weight: line.product.weight || null, category_id: line.product.category_id ?? null,
     });
   }
   await O().insertOne({
@@ -303,10 +319,9 @@ async function search({ filter, store, customer, lines = false }, list) {
 }
 
 async function withSellerNames(orders) {
-  const ids = [...new Set(orders.flatMap((order) => (order.items || []).map((line) => line.seller_id)).filter(Boolean))];
-  const sellers = ids.length ? await col('sellers').find({ id: { $in: ids } }, { projection: { id: 1, name: 1 } }).toArray() : [];
-  const names = new Map(sellers.map((s) => [s.id, s.name]));
-  return orders.map((order) => ({ ...order, items: (order.items || []).map((line) => ({ ...line, seller_name: line.seller_id ? names.get(line.seller_id) ?? null : null })) }));
+  const named = await namingSellers(orders.flatMap((order) => order.items || []));
+  let at = 0;
+  return orders.map((order) => ({ ...order, items: (order.items || []).map(() => named[at++]) }));
 }
 
 const listAllByCustomer = (customerId) => O().find({ customer_id: customerId }, NO_LINES).sort({ id: -1 }).toArray();
@@ -404,14 +419,16 @@ async function salesByCategory(limit, days, store) {
   const byProduct = await O().aggregate([
     { $match: { ...SOLD, ...within(days), ...inStore(store) } },
     { $unwind: '$items' },
-    { $group: { _id: '$items.product_id', revenue: { $sum: { $multiply: ['$items.price', '$items.quantity'] } }, quantity: { $sum: '$items.quantity' } } },
+    // The category a line was sold in (kept on it), else (an older order) the product's now
+    { $group: { _id: { product: '$items.product_id', category: '$items.category_id' }, revenue: { $sum: { $multiply: ['$items.price', '$items.quantity'] } }, quantity: { $sum: '$items.quantity' } } },
   ]).toArray();
-  const products = new Map((await col('products').find({ id: { $in: byProduct.map((r) => r._id).filter(Boolean) } }, { projection: { id: 1, category_id: 1 } }).toArray()).map((p) => [p.id, p.category_id]));
+  const older = byProduct.filter((r) => r._id.category === undefined).map((r) => r._id.product).filter(Boolean);
+  const products = new Map((older.length ? await col('products').find({ id: { $in: older } }, { projection: { id: 1, category_id: 1 } }).toArray() : []).map((p) => [p.id, p.category_id]));
   const categories = new Map((await col('categories').find({}, { projection: { id: 1, name: 1, parent_id: 1 } }).toArray()).map((c) => [c.id, c]));
   const totals = new Map();
   for (const row of byProduct) {
     // The top-most category above the product's own
-    let c = categories.get(products.get(row._id));
+    let c = categories.get(row._id.category !== undefined ? row._id.category : products.get(row._id.product));
     for (let up = 0; c && c.parent_id && categories.get(c.parent_id) && up < 3; up++) c = categories.get(c.parent_id);
     const name = c ? c.name : 'Other';
     const t = totals.get(name) || { name, revenue: 0, quantity: 0 };

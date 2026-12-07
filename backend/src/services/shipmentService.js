@@ -67,23 +67,29 @@ async function shopShipments(order, items, settings) {
   const sellerItems = items.some((item) => item.seller_id);
   for (const group of list) {
     // The weight worked out at checkout for this parcel, else the order's when it is the only one,
-    // else the products' weights as they are now
+    // else its lines' own weights (weightOf)
     const quoted = (order.parcels || []).find((parcel) => parcel.from && !parcel.from.seller_id && (parcel.from.pickup_id ?? null) === group.pickup_id);
     let weight = quoted ? quoted.weight : list.length === 1 && !sellerItems ? order.weight : 0;
-    if (!weight) weight = await weightNow(group.items, settings);
+    if (!weight) weight = await weightOf(group.items, settings);
     Object.assign(group, { weight }, saved(before.find((x) => x.key === group.key)));
   }
   return list;
 }
 
-// The products' weights as they are now (the size bought), the store's usual weight for one without
-async function weightNow(items, settings) {
+// The weight of one of an order's lines, for one: the one it was ordered with (kept on the line;
+// null when the product had none), else (an order placed before lines kept it) the product's now,
+// the size bought. Null when there is none, so the store's usual weight is used.
+async function lineWeight(item) {
+  if (item.weight !== undefined) return item.weight || null;
+  const found = item.product_id ? await Product.findById(item.product_id) : null;
+  const sized = found ? Product.inSize(found, item.variant_id) || found : null;
+  return (sized && sized.weight) || null;
+}
+
+// The weight of some of an order's lines, the store's usual weight for one without
+async function weightOf(items, settings) {
   let weight = 0;
-  for (const item of items) {
-    const found = item.product_id ? await Product.findById(item.product_id) : null;
-    const sized = found ? Product.inSize(found, item.variant_id) || found : null;
-    weight += ((sized && sized.weight) || settings.default_weight) * item.quantity;
-  }
+  for (const item of items) weight += ((await lineWeight(item)) || settings.default_weight) * item.quantity;
   return weight;
 }
 
@@ -103,7 +109,7 @@ async function sellerShipments(order, items, sellerId) {
   const kept = (order.shipments || []).filter((x) => x.seller_id === sellerId);
   const settings = await Setting.all(order.store);
   const list = [...groups.values()];
-  for (const group of list) Object.assign(group, { weight: await weightNow(group.items, settings) }, saved(kept.find((x) => x.key === group.key)));
+  for (const group of list) Object.assign(group, { weight: await weightOf(group.items, settings) }, saved(kept.find((x) => x.key === group.key)));
   return list;
 }
 
@@ -178,7 +184,7 @@ async function createShipment(order, key) {
 
 // What each courier would charge to send this order, worked out from the order itself: one parcel
 // per place it is sent from (the shop's pickup address, or a seller's), its weight from the
-// products' own weights as they are now (the store's usual weight for a product without one), its
+// lines' own weights (lineWeight; the store's usual weight for a product without one), its
 // value from what was paid for the goods, prepaid, to the order's PIN code. Answers { test, to,
 // charged (what the customer paid for delivery), parcels: [{ from, items, weight, value, card }] },
 // `card` as the rate calculator's (shiprocket.rateCard), or `error` when that parcel cannot be priced.
@@ -190,13 +196,12 @@ async function rates(order) {
   const items = (await Order.items(order.id)).filter((item) => item.status !== 'cancelled');
   if (!items.length) throw new Refused(422, 'This order has no items left to send');
 
-  // Each line with its product's weight now (the size bought, for a product with sizes)
+  // Each line with its weight (lineWeight)
   const lines = [];
   for (const item of items) {
-    const found = item.product_id ? await Product.findById(item.product_id) : null;
-    const sized = found ? Product.inSize(found, item.variant_id) || found : null;
-    const weight = sized && sized.weight ? sized.weight : null;
+    const weight = await lineWeight(item);
     // Sent from the pickup point it was ordered from (the product's own now, for an older order)
+    const found = item.pickup_id === undefined && item.product_id ? await Product.findById(item.product_id) : null;
     const pickupId = item.pickup_id !== undefined ? item.pickup_id : found ? found.pickup_id ?? null : null;
     lines.push({ item, qty: item.quantity, product: { name: item.name, unit: item.unit, seller_id: item.seller_id || null, weight, store: order.store, pickup_id: pickupId } });
   }
