@@ -70,6 +70,7 @@ import { ExportButton } from '../admin/ExportMenu.jsx';
 import { earningsReport, PRODUCT_COLUMNS, productSizes, sellerOrderColumns } from '../admin/exportColumns.js';
 import * as sellerService from '../services/sellerService.js';
 import { EMPTY, formValues, ProductForm } from './ProductForm.jsx';
+import { makeSharePicturesSoon } from '../utils/sharePictures.js';
 import { BUSINESS_NAME, siteUrl, storeLabel, STORES } from '../site.js';
 import { brand } from '../brand.js';
 import PasswordField from '../components/PasswordField.jsx';
@@ -772,6 +773,8 @@ function Shell() {
   const storeName = BUSINESS_NAME;
   const seller = useSelector((state) => state.seller.seller);
   const counts = useSelector((state) => state.seller.dashboard.data);
+  // Copies of the main photos for link previews that are still to make (utils/sharePictures.js)
+  useEffect(() => makeSharePicturesSoon(sellerService.sharePicturesNeeded, sellerService.saveSharePicture), []);
 
   // Keeps the "to ship" count fresh as the seller moves around
   useEffect(() => { dispatch(fetchSellerDashboard()); }, [dispatch, location.pathname]);

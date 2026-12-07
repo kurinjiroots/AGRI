@@ -1,7 +1,7 @@
 // Delivery to a pincode: the "can you deliver to me?" box on a product page with how the charge
 // is worked out, the pincode line in the cart, the parcels an order travels in, and the parcel
 // tracking on an order.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -143,6 +143,18 @@ export function PincodeCheck({ product, qty = 1 }) {
     if (SIX_DIGITS.test(saved)) check(saved);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [product.id, product.variant_id]);
+  // …and checked again for a new quantity (once the buttons stop being pressed), so the charge
+  // and free delivery are for what the shopper is buying, not for one
+  const firstQty = useRef(qty);
+  useEffect(() => {
+    if (firstQty.current === qty) return undefined;
+    firstQty.current = qty;
+    const pincode = SIX_DIGITS.test(typed) ? typed : saved;
+    if (!SIX_DIGITS.test(pincode) || !result) return undefined;
+    const wait = setTimeout(() => check(pincode), 400);
+    return () => clearTimeout(wait);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [qty]);
 
   return (
     <Box data-pincode-check sx={{ my: 2.5 }}>

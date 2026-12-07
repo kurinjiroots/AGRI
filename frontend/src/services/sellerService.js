@@ -27,6 +27,10 @@ export const getProduct = (id) => get(`/seller/products/${id}`);
 export const createProduct = (form) => post('/seller/products', form);
 export const updateProduct = (id, form) => put(`/seller/products/${id}`, form);
 export const deleteProduct = (id) => del(`/seller/products/${id}`);
+// JPEG copies of the main photos, for link previews (utils/sharePictures.js): those still to make
+// ([{ id, image }]), and one made (FormData: of, image)
+export const sharePicturesNeeded = () => get('/seller/products/share-pictures');
+export const saveSharePicture = (id, form) => post(`/seller/products/${id}/share-picture`, form);
 
 // { status, q, page, limit } -> { rows, total, all, counts, page, limit }
 export const listOrders = (params) => get(`/seller/orders${queryOf(params)}`);

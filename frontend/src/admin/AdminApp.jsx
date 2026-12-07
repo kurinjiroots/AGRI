@@ -50,7 +50,8 @@ import PointOfSaleOutlinedIcon from '@mui/icons-material/PointOfSaleOutlined';
 import PaymentsOutlinedIcon from '@mui/icons-material/PaymentsOutlined';
 import AccountBalanceOutlinedIcon from '@mui/icons-material/AccountBalanceOutlined';
 import { adminLogin, adminLogout, fetchAdmin } from '../slices/adminAuthSlice.js';
-import { getInboxUnread } from '../services/adminService.js';
+import { getInboxUnread, saveSharePicture, sharePicturesNeeded } from '../services/adminService.js';
+import { makeSharePicturesSoon } from '../utils/sharePictures.js';
 import { fetchDashboard } from '../slices/adminDashboardSlice.js';
 import { Enter } from '../components/motion.jsx';
 import { LogoMark } from '../components/Logo.jsx';
@@ -320,6 +321,8 @@ function Shell() {
     try { return localStorage.getItem(SIDEBAR_KEY) === 'compact'; } catch { return false; }
   });
 
+  // Copies of the products' main photos for link previews that are still to make (utils/sharePictures.js)
+  useEffect(() => makeSharePicturesSoon(sharePicturesNeeded, saveSharePicture), []);
   // Keeps the counts in the side menu fresh as the admin moves around
   useEffect(() => { dispatch(fetchDashboard()); }, [dispatch, location.pathname]);
   // The sales mailbox's unread emails: on moving around, and when the inbox reads or marks one

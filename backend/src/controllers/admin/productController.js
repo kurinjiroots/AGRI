@@ -8,6 +8,7 @@ const Seller = require('../../models/sellerModel');
 const Removal = require('../../services/productRemovalService');
 const { toMinor, text } = require('../../utils/helpers');
 const { readList } = require('../../utils/listQuery');
+const { removeImage } = require('../../middleware/upload');
 
 const MAX_SIZES = 10;
 
@@ -245,3 +246,33 @@ exports.setFreeDelivery = async (req, res) => {
   await Product.setFreeDelivery(Number(req.params.id), on);
   res.json(await detail(Number(req.params.id)));
 };
+
+// ---- The picture link previews show (productModel: sharePicture) ----
+// The panels make a JPEG copy of each main photo that has none, in the browser, and send it here.
+
+// Keeps the JPEG sent (field "image") as the copy of `product`'s main photo "of". Used by the admin
+// and seller panels, each for the products it may change (`product` null: not one of them).
+async function keepSharePicture(req, res, product) {
+  const file = req.file;
+  if (!file) return res.status(422).json({ error: 'Send the picture as a JPEG' });
+  if (file.mimetype !== 'image/jpeg') {
+    removeImage(file.filename);
+    return res.status(422).json({ error: 'Send the picture as a JPEG' });
+  }
+  if (!product) {
+    removeImage(file.filename);
+    return res.status(404).json({ error: 'Product not found' });
+  }
+  const replaced = await Product.setSharePicture(product.id, text((req.body || {}).of, 200), file.filename);
+  if (replaced === false) {
+    removeImage(file.filename);
+    return res.status(409).json({ error: 'The product has another main photo now' });
+  }
+  if (replaced) removeImage(replaced);
+  res.json({ ok: true, share_image: file.filename });
+}
+exports.keepSharePicture = keepSharePicture;
+
+// Every product, in either shop, whose main photo has no copy yet: [{ id, image }]
+exports.sharePicturesNeeded = async (req, res) => res.json(await Product.needingSharePicture());
+exports.saveSharePicture = async (req, res) => keepSharePicture(req, res, await Product.findById(Number(req.params.id)));

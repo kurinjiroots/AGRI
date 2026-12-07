@@ -101,6 +101,11 @@ export const listEnquiries = (params) => get(`/admin/enquiries${queryOf(params)}
 export const updateEnquiry = (id, changes) => put(`/admin/enquiries/${id}`, changes);
 export const deleteEnquiry = (id) => del(`/admin/enquiries/${id}`);
 
+// JPEG copies of the products' main photos, for link previews (utils/sharePictures.js): those still
+// to make, in either shop ([{ id, image }]), and one made (FormData: of, image)
+export const sharePicturesNeeded = () => get('/admin/products/share-pictures');
+export const saveSharePicture = (id, form) => post(`/admin/products/${id}/share-picture`, form);
+
 export const getSettings =() => get('/admin/settings');
 export const saveSettings = (values) => put('/admin/settings', values);
 

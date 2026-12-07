@@ -38,6 +38,9 @@ router.get('/dashboard/period', dashboard.period);
 router.get('/products', products.list);
 // Switched-off products deleted for good, with their orders (preview first)
 router.get('/products/removal', products.removalPreview);
+// JPEG copies of the main photos, for link previews (made by the panel in the browser)
+router.get('/products/share-pictures', products.sharePicturesNeeded);
+router.post('/products/:id/share-picture', uploadImage, products.saveSharePicture);
 router.post('/products/delete', products.remove);
 router.get('/products/:id', products.show);
 router.put('/products/:id/approval', products.setApproval);

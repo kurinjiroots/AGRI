@@ -11,7 +11,7 @@ const Pickup = require('../models/pickupModel');
 const shiprocket = require('../services/shiprocketService');
 const Shipments = require('../services/shipmentService');
 const { removeImage, MAX_PHOTOS } = require('../middleware/upload');
-const { readProduct, readPhotos } = require('./admin/productController');
+const { readProduct, readPhotos, keepSharePicture } = require('./admin/productController');
 const { isStore } = require('../config/sites');
 const { text } = require('../utils/helpers');
 const { readList, pageOfRows } = require('../utils/listQuery');
@@ -256,6 +256,11 @@ exports.updateProduct = async (req, res) => {
   res.json(await Product.findById(product.id));
 };
 
+// JPEG copies of the main photos of the seller's products, for link previews: those still to make
+// ([{ id, image }]), and one made in the panel (productModel: sharePicture)
+exports.sharePicturesNeeded = async (req, res) => res.json(await Product.needingSharePicture({ seller_id: Seller.ownerOf(req.seller), store: { $in: Seller.storesOf(req.seller) } }));
+exports.saveSharePicture = async (req, res) => keepSharePicture(req, res, await own(req));
+
 // A product that has been ordered stays, for the order records: it cannot be deleted
 exports.removeProduct = async (req, res) => {
   const product = await own(req);
@@ -264,7 +269,7 @@ exports.removeProduct = async (req, res) => {
     return res.status(409).json({ error: 'This product has been ordered, so it is kept for the order records and cannot be deleted. Set its stock to 0 to stop selling it, or ask the store to switch it off.' });
   }
   await Product.remove(product.id);
-  discard(product.images);
+  discard([...product.images, ...(product.share_image ? [product.share_image] : [])]);
   res.json({ ok: true });
 };
 

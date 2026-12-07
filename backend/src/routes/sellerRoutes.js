@@ -3,7 +3,7 @@
 const express = require('express');
 const { requireSeller } = require('../middleware/auth');
 const { sellerLoginLimiter } = require('../middleware/rateLimit');
-const { uploadImages } = require('../middleware/upload');
+const { uploadImage, uploadImages } = require('../middleware/upload');
 const seller = require('../controllers/sellerController');
 
 const router = express.Router();
@@ -25,6 +25,9 @@ router.get('/shipping/pickups', seller.houseOnly, seller.shiprocketPickups);
 router.get('/dashboard', seller.dashboard);
 
 router.get('/products', seller.products);
+// JPEG copies of the main photos, for link previews (made by the panel in the browser)
+router.get('/products/share-pictures', seller.sharePicturesNeeded);
+router.post('/products/:id/share-picture', uploadImage, seller.saveSharePicture);
 router.get('/products/:id', seller.product);
 router.post('/products', uploadImages, seller.createProduct);
 router.put('/products/:id', uploadImages, seller.updateProduct);

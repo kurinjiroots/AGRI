@@ -15,6 +15,7 @@ import Portal from '@mui/material/Portal';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import AddShoppingCartIcon from '@mui/icons-material/AddShoppingCart';
+import ShoppingCartOutlinedIcon from '@mui/icons-material/ShoppingCartOutlined';
 import BoltIcon from '@mui/icons-material/Bolt';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import LocalShippingOutlinedIcon from '@mui/icons-material/LocalShippingOutlined';
@@ -26,7 +27,7 @@ import WhatsAppIcon from '@mui/icons-material/WhatsApp';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutlineOutlined';
 import { useLoad, useMoney } from '../hooks.js';
 import { fetchProduct } from '../slices/productSlice.js';
-import { addItem, selectInCart } from '../slices/cartSlice.js';
+import { addItem, selectInCart, setQty as setCartQty } from '../slices/cartSlice.js';
 import { ProductGrid, WishButton } from '../components/ProductCard.jsx';
 import ProductGallery from '../components/ProductGallery.jsx';
 import QuantityInput from '../components/QuantityInput.jsx';
@@ -143,24 +144,28 @@ export default function Product() {
   const view = size ? { ...product, price: size.price, mrp: size.mrp, stock: size.stock, unit: size.label, variant_id: size.id } : product;
   const off = discountOf(view);
   const taxRate = settings.tax_enabled ? (product.tax_rate ?? settings.tax_rate) : 0;
-  const available = view.stock - inCart;
-  const quantity = Math.max(1, Math.min(qty, available));
+  // Once this (in this size) is in the cart, the quantity here is the cart's: changing it changes
+  // the cart, and the delivery check is for it. Before that, it is how many "Add to cart" adds.
+  const carted = inCart > 0;
+  const quantity = carted ? Math.max(1, Math.min(inCart, view.stock)) : Math.max(1, Math.min(qty, view.stock));
+  const changeQuantity = (n) => (carted ? dispatch(setCartQty({ id: product.id, variant: size ? size.id : undefined, qty: n })) : setQty(n));
   // What a shared link says with it: "Nilgiris Mace, ₹300.00 at Kurinji Roots"
   const share = { title: product.name, text: `${product.name}, ${money(view.price)} at ${settings.store_name}`, url: `${window.location.origin}/product/${product.slug}` };
   const chat = chatProps(settings, `Hi ${settings.store_name}, I have a question about ${product.name}${size ? ` (${size.label})` : ''}: ${window.location.origin}/product/${product.slug}`);
 
   function addToCart() {
-    dispatch(addItem({ id: product.id, variant: size ? size.id : undefined, qty: quantity }));
+    if (!carted) dispatch(addItem({ id: product.id, variant: size ? size.id : undefined, qty: quantity }));
     setAdded(true);
     setQty(1);
   }
-  // Straight to checkout with this product added
+  // Straight to checkout, with this product added if it is not in the cart yet
   function buyNow() {
-    if (available > 0) dispatch(addItem({ id: product.id, variant: size ? size.id : undefined, qty: quantity }));
+    if (!carted) dispatch(addItem({ id: product.id, variant: size ? size.id : undefined, qty: quantity }));
     navigate('/checkout');
   }
 
-  const canBuy = view.stock > 0 && available > 0;
+  const canBuy = view.stock > 0;
+  const viewCart = <Button component={RouterLink} to="/cart" variant="outlined" size="large" startIcon={<ShoppingCartOutlinedIcon />} data-view-cart sx={{ flex: 1, py: 1.4, borderWidth: 2, '&:hover': { borderWidth: 2 } }}>View cart</Button>;
   const price = (
     <Stack direction="row" spacing={1.25} sx={{ alignItems: 'baseline', flexWrap: 'wrap' }}>
       <Typography sx={{ fontFamily: displayFont, fontSize: { xs: '1.8rem', md: '2.1rem' }, fontWeight: 700, color: 'text.primary', lineHeight: 1.1 }}>{money(view.price)}</Typography>
@@ -206,19 +211,24 @@ export default function Product() {
           {canBuy ? (
             <>
               <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', mb: 1.5 }}>
-                <QuantityInput value={quantity} max={available} onChange={setQty} />
+                <QuantityInput value={quantity} max={view.stock} onChange={changeQuantity} label={carted ? 'Quantity in your cart' : 'Quantity'} />
                 <WishButton product={product} size="large" sx={{ border: 1, borderColor: 'divider', bgcolor: 'background.paper' }} />
                 <ShareButton {...share} sx={{ border: 1, borderColor: 'divider', bgcolor: 'background.paper' }} />
               </Stack>
+              {carted && (
+                <Typography variant="body2" data-in-cart={inCart} sx={{ mt: -0.5, mb: 1.5, color: 'success.dark', fontWeight: 600 }}>
+                  In your cart: {inCart} × {money(view.price)} = {money(inCart * view.price)}
+                </Typography>
+              )}
               {ordersOpen ? (
                 <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-                  <Button variant="outlined" size="large" startIcon={<AddShoppingCartIcon />} onClick={addToCart} sx={{ flex: 1, py: 1.4, borderWidth: 2, '&:hover': { borderWidth: 2 } }}>Add to cart</Button>
+                  {carted ? viewCart : <Button variant="outlined" size="large" startIcon={<AddShoppingCartIcon />} onClick={addToCart} sx={{ flex: 1, py: 1.4, borderWidth: 2, '&:hover': { borderWidth: 2 } }}>Add to cart</Button>}
                   <Button variant="contained" size="large" startIcon={<BoltIcon />} onClick={buyNow} data-buy-now sx={{ flex: 1, py: 1.4 }}>Buy now</Button>
                 </Stack>
               ) : (
                 // Online orders are not open yet: the cart can be filled, nothing can be bought
                 <>
-                  <Button variant="contained" size="large" fullWidth startIcon={<AddShoppingCartIcon />} onClick={addToCart} sx={{ py: 1.4 }}>Add to cart</Button>
+                  {carted ? <Stack direction="row">{viewCart}</Stack> : <Button variant="contained" size="large" fullWidth startIcon={<AddShoppingCartIcon />} onClick={addToCart} sx={{ py: 1.4 }}>Add to cart</Button>}
                   <Stack direction="row" spacing={1} data-orders-closed sx={{ mt: 1.25, alignItems: 'center', color: 'text.secondary' }}>
                     <ScheduleOutlinedIcon sx={{ fontSize: 18 }} />
                     <Typography variant="body2">Online ordering opens soon. Add it to your cart now and order once it opens.</Typography>
@@ -228,9 +238,8 @@ export default function Product() {
             </>
           ) : (
             <Stack spacing={1.5}>
-              <Typography color="text.secondary">{view.stock < 1 ? 'This is sold out for now. Save it to your wishlist and check back soon.' : 'All available stock of this is already in your cart.'}</Typography>
+              <Typography color="text.secondary">This is sold out for now. Save it to your wishlist and check back soon.</Typography>
               <Stack direction="row" spacing={1.5}>
-                {view.stock > 0 && <Button component={RouterLink} to="/cart" variant="contained">View cart</Button>}
                 <WishButton product={product} size="large" sx={{ border: 1, borderColor: 'divider', bgcolor: 'background.paper' }} />
                 <ShareButton {...share} sx={{ border: 1, borderColor: 'divider', bgcolor: 'background.paper' }} />
               </Stack>
@@ -303,14 +312,18 @@ export default function Product() {
         }}>
           <Box sx={{ minWidth: 0, mr: 'auto' }}>
             <Typography sx={{ fontWeight: 800, lineHeight: 1.1 }}>{money(view.price)}</Typography>
-            <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>{view.unit}</Typography>
+            <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>{carted ? `${inCart} in your cart` : view.unit}</Typography>
           </Box>
           {ordersOpen ? (
             <>
-              <Button variant="outlined" onClick={addToCart} sx={{ px: 1.5, borderWidth: 2, '&:hover': { borderWidth: 2 } }} aria-label="Add to cart"><AddShoppingCartIcon /></Button>
+              {carted
+                ? <Button component={RouterLink} to="/cart" variant="outlined" sx={{ px: 1.5, borderWidth: 2, '&:hover': { borderWidth: 2 } }} aria-label="View cart"><ShoppingCartOutlinedIcon /></Button>
+                : <Button variant="outlined" onClick={addToCart} sx={{ px: 1.5, borderWidth: 2, '&:hover': { borderWidth: 2 } }} aria-label="Add to cart"><AddShoppingCartIcon /></Button>}
               <Button variant="contained" onClick={buyNow} sx={{ px: 2.5 }}>Buy now</Button>
             </>
-          ) : <Button variant="contained" onClick={addToCart} startIcon={<AddShoppingCartIcon />} sx={{ px: 2.5 }}>Add to cart</Button>}
+          ) : carted
+            ? <Button component={RouterLink} to="/cart" variant="contained" startIcon={<ShoppingCartOutlinedIcon />} sx={{ px: 2.5 }}>View cart</Button>
+            : <Button variant="contained" onClick={addToCart} startIcon={<AddShoppingCartIcon />} sx={{ px: 2.5 }}>Add to cart</Button>}
         </Box>
         </Portal>
       )}

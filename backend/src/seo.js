@@ -152,7 +152,8 @@ async function describe(req, store, url) {
     const images = (p.images && p.images.length ? p.images : [p.image]).filter(Boolean).map((image) => photo(base, image));
     // Its own title and description for Google (the product form), else its name and description
     Object.assign(page, {
-      type: 'product', title: clean(p.seo_title) || titled(p.name), image: images[0] || '', imageAlt: p.name,
+      // Link previews show the JPEG copy of the main photo, once a panel has made it (apps do not all show WebP)
+      type: 'product', title: clean(p.seo_title) || titled(p.name), image: (Product.sharePicture(p) ? photo(base, Product.sharePicture(p)) : images[0]) || '', imageAlt: p.name,
       description: clean(p.seo_description) || clip(p.description) || `Buy ${p.name} online from ${name}.`,
       canonical: `${base}/product/${encodeURIComponent(p.slug)}`,
     });

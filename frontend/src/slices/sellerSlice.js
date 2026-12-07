@@ -2,6 +2,7 @@
 import { createSlice } from '@reduxjs/toolkit';
 import * as sellerService from '../services/sellerService.js';
 import { addLoad, idle, thunk } from './helpers.js';
+import { makeSharePictures } from '../utils/sharePictures.js';
 
 export const fetchSeller = thunk('seller/fetch', () => sellerService.getSeller());
 export const sellerLogin = thunk('seller/login', (credentials) => sellerService.login(credentials));
@@ -10,8 +11,13 @@ export const changeSellerPassword = thunk('seller/changePassword', ({ current, n
 
 export const fetchSellerDashboard = thunk('seller/fetchDashboard', () => sellerService.getDashboard());
 export const fetchSellerProduct = thunk('seller/fetchProduct', (id) => sellerService.getProduct(id));
-// `form` is a FormData. Without an id a new product is created.
-export const saveSellerProduct = thunk('seller/saveProduct', ({ id, form }) => (id ? sellerService.updateProduct(id, form) : sellerService.createProduct(form)));
+// `form` is a FormData. Without an id a new product is created. Its main photo's copy for link
+// previews is made straight after (utils/sharePictures.js).
+export const saveSellerProduct = thunk('seller/saveProduct', async ({ id, form }) => {
+  const saved = await (id ? sellerService.updateProduct(id, form) : sellerService.createProduct(form));
+  makeSharePictures(sellerService.sharePicturesNeeded, sellerService.saveSharePicture);
+  return saved;
+});
 export const deleteSellerProduct = thunk('seller/deleteProduct', (id) => sellerService.deleteProduct(id));
 // (The lists of products and orders are not kept here: each page of them is asked for as it is shown.)
 // Answers with the order as it is now

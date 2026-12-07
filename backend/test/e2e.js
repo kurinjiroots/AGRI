@@ -159,6 +159,31 @@ function call(site, method, url, body, headers = {}) {
   });
 }
 
+// A form with a file (multipart/form-data), as the panels send photos. `file`: { field, name, type, data }
+function sendForm(site, method, url, fields, file, headers = {}) {
+  const boundary = `----e2e${Date.now()}`;
+  const parts = Object.entries(fields).map(([name, value]) => Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`));
+  if (file) parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${file.field}"; filename="${file.name}"\r\nContent-Type: ${file.type}\r\n\r\n`), file.data, Buffer.from('\r\n'));
+  parts.push(Buffer.from(`--${boundary}--\r\n`));
+  const data = Buffer.concat(parts);
+  return new Promise((resolve, reject) => {
+    const host = HOSTS[site] || site;
+    const sent = { Host: host, 'X-Requested-With': 'fetch', 'Content-Type': `multipart/form-data; boundary=${boundary}`, 'Content-Length': data.length, ...headers };
+    if (jars[host]) sent.Cookie = jars[host];
+    const req = http.request({ host: '127.0.0.1', port: PORT, method, path: url, headers: sent }, (res) => {
+      let text = '';
+      res.on('data', (c) => { text += c; });
+      res.on('end', () => {
+        let json;
+        try { json = JSON.parse(text); } catch { json = text; }
+        resolve({ status: res.statusCode, json, text });
+      });
+    });
+    req.on('error', reject);
+    req.end(data);
+  });
+}
+
 let failures = 0;
 const check = (label, ok, detail = '') => {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${detail !== '' ? `  (${detail})` : ''}`);
@@ -1681,6 +1706,48 @@ async function run() {
     check('an enquiry can be deleted', (await call('admin', 'DELETE', `/api/admin/enquiries/${guestId}`, undefined, HILLS)).status === 200
       && (await call('admin', 'DELETE', `/api/admin/enquiries/${guestId}`, undefined, HILLS)).status === 404 && (await enquiriesOf()).all === before + 1);
     check('shoppers cannot read the enquiries', (await call('hills', 'GET', '/api/admin/enquiries')).status === 404);
+  }
+
+  // ---- Link previews: a JPEG copy of each main photo, made in the panels' browser ----
+  {
+    const { UPLOAD_DIR } = require('../src/config/db');
+    const products = () => require('../src/config/db').col('products');
+    let honeyPhotos;
+    await inDb(async () => {
+      honeyPhotos = await products().findOne({ id: honeyProduct.id }, { projection: { _id: 0, image: 1, images: 1 } });
+      await products().updateOne({ id: honeyProduct.id }, { $set: { image: 'e2e-honey.webp', images: ['e2e-honey.webp'] }, $unset: { share_image: '', share_of: '' } });
+    });
+    const jpeg = { field: 'image', name: 'honey.jpg', type: 'image/jpeg', data: Buffer.from('ffd8ffe000104a46494600010100000100010000ffd9', 'hex') };
+    const ogImage = async () => ((await call('hills', 'GET', `/product/${honeyProduct.slug}`)).text.match(/property="og:image" content="([^"]+)"/) || [])[1] || '';
+    // Files are deleted just after the answer: waits a moment for `done()`
+    const soon = async (done) => { for (let i = 0; i < 40 && !done(); i++) await new Promise((r2) => setTimeout(r2, 50)); return done(); };
+    const asked = async (site = HOUSE, url = '/api/seller/products/share-pictures', headers = {}) => (await call(site, 'GET', url, undefined, headers)).json;
+    check('without a JPEG copy, a product page names its main photo for link previews', (await ogImage()).endsWith('/uploads/e2e-honey.webp'), await ogImage());
+    check('the seller panel is told which of its main photos still need a copy', (await asked()).some((p) => p.id === honeyProduct.id && p.image === 'e2e-honey.webp'), JSON.stringify(await asked()).slice(0, 200));
+    check('…and the admin panel, of every product', (await asked('admin', '/api/admin/products/share-pictures', HILLS)).some((p) => p.id === honeyProduct.id)
+      && !(await asked('seller')).some((p) => p.id === honeyProduct.id));
+    const filesBefore = fs.readdirSync(UPLOAD_DIR).length;
+    r = await sendForm(HOUSE, 'POST', `/api/seller/products/${honeyProduct.id}/share-picture`, { of: 'e2e-honey.webp' }, { ...jpeg, name: 'honey.png', type: 'image/png', data: PIXEL });
+    check('only a JPEG copy is kept', r.status === 422, JSON.stringify(r.json));
+    r = await sendForm(HOUSE, 'POST', `/api/seller/products/${honeyProduct.id}/share-picture`, { of: 'an-older-photo.webp' }, jpeg);
+    check('a copy of a photo that is no longer the main one is refused', r.status === 409, JSON.stringify(r.json));
+    check('…as is one for another seller\'s product', (await sendForm('seller', 'POST', `/api/seller/products/${honeyProduct.id}/share-picture`, { of: 'e2e-honey.webp' }, jpeg)).status === 404);
+    check('…and nothing refused is left in the uploads', await soon(() => fs.readdirSync(UPLOAD_DIR).length === filesBefore), `${fs.readdirSync(UPLOAD_DIR).length} vs ${filesBefore}`);
+    r = await sendForm(HOUSE, 'POST', `/api/seller/products/${honeyProduct.id}/share-picture`, { of: 'e2e-honey.webp' }, jpeg);
+    const first = r.json.share_image;
+    check('the seller panel sends the copy it made', r.status === 200 && /\.jpg$/.test(first) && fs.existsSync(path.join(UPLOAD_DIR, first)), JSON.stringify(r.json));
+    check('…link previews show it', (await ogImage()).endsWith(`/uploads/${first}`), await ogImage());
+    check('…and it is no longer asked for', !(await asked()).some((p) => p.id === honeyProduct.id));
+    r = await sendForm('admin', 'POST', `/api/admin/products/${honeyProduct.id}/share-picture`, { of: 'e2e-honey.webp' }, jpeg, HILLS);
+    check('a new copy (from the admin panel) replaces the old one, whose file is deleted', r.status === 200 && r.json.share_image !== first && await soon(() => !fs.existsSync(path.join(UPLOAD_DIR, first)))
+      && (await ogImage()).endsWith(`/uploads/${r.json.share_image}`), JSON.stringify(r.json));
+    const second = r.json.share_image;
+    await inDb(async () => { await products().updateOne({ id: honeyProduct.id }, { $set: { image: 'e2e-honey-2.webp', images: ['e2e-honey-2.webp'] } }); });
+    check('once the main photo changes, previews show it until its own copy is made', (await ogImage()).endsWith('/uploads/e2e-honey-2.webp')
+      && (await asked()).some((p) => p.id === honeyProduct.id && p.image === 'e2e-honey-2.webp'), await ogImage());
+    check('the products API still answers with the photos as before', (await call('hills', 'GET', `/api/products/${honeyProduct.slug}`)).json.image === 'e2e-honey-2.webp');
+    await inDb(async () => { await products().updateOne({ id: honeyProduct.id }, { $set: honeyPhotos, $unset: { share_image: '', share_of: '' } }); });
+    fs.rmSync(path.join(UPLOAD_DIR, second), { force: true });
   }
 
   // ---- Contact details ----

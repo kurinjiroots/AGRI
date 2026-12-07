@@ -237,6 +237,25 @@ const findShown = async (id) => {
 // Replaces the product's photos with `filenames`, in that order. The first becomes the main photo.
 const setImages = (id, filenames) => P().updateOne({ id }, { $set: { images: filenames, image: filenames[0] || null } });
 
+// ---- The picture link previews show (WhatsApp, Facebook, X…) ----
+// A JPEG copy of the main photo, made by the browser in the admin or seller panel and sent here:
+// those apps do not all show WebP photos, or large ones. `share_of` is the main photo it was
+// made from, so a copy of an older main photo is never used.
+
+// The copy's file name, while it is of the main photo; otherwise null
+const sharePicture = (product) => (product.image && product.share_image && product.share_of === product.image ? product.share_image : null);
+
+// Products (narrowed by `where`: one seller's, say) whose main photo has no copy yet: [{ id, image }]
+const needingSharePicture = (where = {}) => P().find({ ...where, image: { $nin: [null, ''] }, $expr: { $ne: ['$share_of', '$image'] } }, { projection: { _id: 0, id: 1, image: 1 } })
+  .sort({ id: -1 }).limit(100).toArray();
+
+// Keeps `filename` as the copy of the main photo `of`. Answers false when `of` is no longer the
+// main photo (nothing is kept), otherwise the copy it replaces, to delete (or null).
+async function setSharePicture(id, of, filename) {
+  const before = await P().findOneAndUpdate({ id, image: of }, { $set: { share_image: filename, share_of: of } }, { projection: { _id: 0, share_image: 1 } });
+  return before ? before.share_image || null : false;
+}
+
 const FIELDS = ['category_id', 'name', 'description', 'unit', 'price', 'stock', 'featured', 'active', 'tax_rate', 'hsn', 'brand', 'mrp', 'sku', 'barcode'];
 const TEXT_FIELDS = ['description', 'unit', 'hsn', 'brand', 'sku', 'barcode'];
 // Its own title and description in Google (empty: made from its name and description, seo.js).
@@ -468,5 +487,5 @@ const lowStock = (store) => P().find({ active: 1, stock: { $lte: 5 }, store }, {
 
 module.exports = {
   listPublic, brandsShown, findPublicBySlug, findActiveById, forSitemap, anyWithPhoto, listAll, search, brands, setApproval, countPending, stockCounts, findById, findShown, create, update, remove, isOrdered, setActive, setFeatured, setFreeDelivery, usingCodes, fillMissingCodes, isGtin, gtinCheckDigit, adjustStock, countActive, lowStock,
-  inSize, withSizeTotals, setRating, onSale,
+  inSize, withSizeTotals, setRating, onSale, sharePicture, needingSharePicture, setSharePicture,
 };
