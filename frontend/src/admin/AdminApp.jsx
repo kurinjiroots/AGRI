@@ -42,6 +42,7 @@ import RateReviewOutlinedIcon from '@mui/icons-material/RateReviewOutlined';
 import CampaignOutlinedIcon from '@mui/icons-material/CampaignOutlined';
 import NotificationsActiveOutlinedIcon from '@mui/icons-material/NotificationsActiveOutlined';
 import MailOutlineIcon from '@mui/icons-material/MailOutlined';
+import RequestQuoteOutlinedIcon from '@mui/icons-material/RequestQuoteOutlined';
 import TravelExploreOutlinedIcon from '@mui/icons-material/TravelExploreOutlined';
 import WarehouseOutlinedIcon from '@mui/icons-material/WarehouseOutlined';
 import LocalMallOutlinedIcon from '@mui/icons-material/LocalMallOutlined';
@@ -72,6 +73,7 @@ import RateCalculator from './RateCalculator.jsx';
 import Offers from './Offers.jsx';
 import Notifications from './Notifications.jsx';
 import Inbox from './Inbox.jsx';
+import Enquiries from './Enquiries.jsx';
 import Stock from './Stock.jsx';
 import Purchases from './Purchases.jsx';
 import OfflineSales from './OfflineSales.jsx';
@@ -95,6 +97,7 @@ const NAV = [
     { to: '/orders', label: 'Orders', icon: <ReceiptLongOutlinedIcon />, badge: 'toFulfil' },
     { to: '/customers', label: 'Customers', icon: <PeopleAltOutlinedIcon /> },
     { to: '/support', label: 'Support', icon: <SupportAgentOutlinedIcon />, badge: 'supportOpen' },
+    { to: '/enquiries', label: 'Bulk enquiries', icon: <RequestQuoteOutlinedIcon />, badge: 'enquiriesNew' },
     { to: '/inbox', label: 'Sales inbox', icon: <MailOutlineIcon />, badge: 'inboxUnread' },
   ] },
   { group: 'Catalogue', items: [
@@ -396,6 +399,7 @@ function Shell() {
               <Route path="settings/notifications" element={<Notifications />} />
               <Route path="settings/search" element={<Settings section="search" />} />
               <Route path="inbox" element={<Inbox />} />
+              <Route path="enquiries" element={<Enquiries />} />
               <Route path="stock" element={<Stock />} />
               <Route path="purchases" element={<Purchases />} />
               <Route path="sales" element={<OfflineSales />} />

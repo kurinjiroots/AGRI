@@ -33,6 +33,8 @@ import QuantityInput from '../components/QuantityInput.jsx';
 import { PincodeCheck } from '../components/Delivery.jsx';
 import { useOrdersOpen } from '../components/OrdersClosed.jsx';
 import Reviews from '../components/Reviews.jsx';
+import BulkEnquiry from '../components/BulkEnquiry.jsx';
+import ShareButton from '../components/ShareButton.jsx';
 import Stars from '../components/Stars.jsx';
 import { chatProps, whatsappNumber } from '../components/WhatsAppButton.jsx';
 import { EmptyState, Loading } from '../components/ui.jsx';
@@ -143,6 +145,8 @@ export default function Product() {
   const taxRate = settings.tax_enabled ? (product.tax_rate ?? settings.tax_rate) : 0;
   const available = view.stock - inCart;
   const quantity = Math.max(1, Math.min(qty, available));
+  // What a shared link says with it: "Nilgiris Mace, ₹300.00 at Kurinji Roots"
+  const share = { title: product.name, text: `${product.name}, ${money(view.price)} at ${settings.store_name}`, url: `${window.location.origin}/product/${product.slug}` };
   const chat = chatProps(settings, `Hi ${settings.store_name}, I have a question about ${product.name}${size ? ` (${size.label})` : ''}: ${window.location.origin}/product/${product.slug}`);
 
   function addToCart() {
@@ -204,6 +208,7 @@ export default function Product() {
               <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', mb: 1.5 }}>
                 <QuantityInput value={quantity} max={available} onChange={setQty} />
                 <WishButton product={product} size="large" sx={{ border: 1, borderColor: 'divider', bgcolor: 'background.paper' }} />
+                <ShareButton {...share} sx={{ border: 1, borderColor: 'divider', bgcolor: 'background.paper' }} />
               </Stack>
               {ordersOpen ? (
                 <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
@@ -227,6 +232,7 @@ export default function Product() {
               <Stack direction="row" spacing={1.5}>
                 {view.stock > 0 && <Button component={RouterLink} to="/cart" variant="contained">View cart</Button>}
                 <WishButton product={product} size="large" sx={{ border: 1, borderColor: 'divider', bgcolor: 'background.paper' }} />
+                <ShareButton {...share} sx={{ border: 1, borderColor: 'divider', bgcolor: 'background.paper' }} />
               </Stack>
             </Stack>
           )}
@@ -236,6 +242,8 @@ export default function Product() {
           </Collapse>
 
           <PincodeCheck product={view} qty={quantity} />
+
+          <BulkEnquiry product={product} sizes={sizes} sizeId={sizeId} />
 
           <Box data-promises sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 1.5, p: 2, borderRadius: 4, bgcolor: brand.canvas }}>
             {PROMISES.map(([Icon, text]) => (

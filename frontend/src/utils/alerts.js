@@ -49,6 +49,14 @@ export async function askText({ title, label, confirmText = 'OK', cancelText = '
   return result.isConfirmed ? result.value.trim() : null;
 }
 
+// Shows a link, picked out, for copying by hand (where the browser would not copy it itself)
+export function showLink(title, link) {
+  return Swal.fire({
+    ...base, title, input: 'text', inputValue: link, inputAttributes: { readonly: 'readonly', 'aria-label': title },
+    confirmButtonText: 'Done', confirmButtonColor: GREEN, didOpen: () => Swal.getInput().select(),
+  });
+}
+
 // A short note in the corner that goes away by itself
 const toast = Swal.mixin({
   toast: true,

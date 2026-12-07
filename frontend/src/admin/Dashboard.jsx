@@ -165,6 +165,7 @@ export default function Dashboard() {
   const todo = [
     { count: data.toFulfil, label: plural(data.toFulfil, 'order to ship', 'orders to ship'), to: '/orders?filter=processing' },
     { count: data.supportOpen, label: plural(data.supportOpen, 'support request to answer', 'support requests to answer'), to: '/support' },
+    { count: data.enquiriesNew, label: plural(data.enquiriesNew, 'bulk enquiry to answer', 'bulk enquiries to answer'), to: '/enquiries' },
     { count: data.pendingProducts, label: plural(data.pendingProducts, 'seller product to approve', 'seller products to approve'), to: '/products?show=pending' },
     { count: data.pendingSellers, label: plural(data.pendingSellers, 'seller application to review', 'seller applications to review'), to: '/sellers' },
     { count: data.pendingReviews, label: plural(data.pendingReviews, 'customer review to approve', 'customer reviews to approve'), to: '/reviews' },

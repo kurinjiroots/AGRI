@@ -94,6 +94,13 @@ export const getSupportTicket = (id) => get(`/admin/support/${id}`);
 export const replySupportTicket = (id, body) => post(`/admin/support/${id}/messages`, { body });
 export const setSupportStatus = (id, status) => put(`/admin/support/${id}/status`, { status });
 
+// Bulk enquiries from the products' pages. status: new, contacted, closed, or '' for every one
+// { status, q, page, limit } -> { rows, total, all, page, limit }
+export const listEnquiries = (params) => get(`/admin/enquiries${queryOf(params)}`);
+// { status?, note? }
+export const updateEnquiry = (id, changes) => put(`/admin/enquiries/${id}`, changes);
+export const deleteEnquiry = (id) => del(`/admin/enquiries/${id}`);
+
 export const getSettings =() => get('/admin/settings');
 export const saveSettings = (values) => put('/admin/settings', values);
 

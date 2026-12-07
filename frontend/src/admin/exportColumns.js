@@ -153,6 +153,24 @@ export const SUPPORT_COLUMNS = [
   { label: 'Last message', value: (t) => t.last_message, excelOnly: true },
 ];
 
+// ---- Bulk enquiries ----
+
+export const ENQUIRY_STATUS = { new: 'New', contacted: 'Contacted', closed: 'Closed' };
+export const ENQUIRY_COLUMNS = [
+  { label: 'Enquiry', value: (e) => `#${e.id}` },
+  { label: 'Sent', value: (e) => e.created_at, type: 'datetime' },
+  { label: 'Product', value: (e) => [e.product_name, e.size].filter(Boolean).join(' · ') },
+  { label: 'Quantity', value: (e) => e.quantity },
+  { label: 'Name', value: (e) => e.name },
+  { label: 'Business', value: (e) => e.business, excelOnly: true },
+  { label: 'Phone', value: (e) => e.phone },
+  { label: 'Email', value: (e) => e.email, excelOnly: true },
+  { label: 'Town / city', value: (e) => e.city, excelOnly: true },
+  { label: 'Message', value: (e) => e.message, excelOnly: true },
+  { label: 'Status', value: (e) => ENQUIRY_STATUS[e.status] || e.status },
+  { label: 'Note', value: (e) => e.note, excelOnly: true },
+];
+
 const LOG_STATUS = { sent: 'Sent', logged: 'Logged', failed: 'Failed' };
 export const messageLogColumns = (label) => [
   { label: 'When', value: (e) => e.created_at, type: 'datetime' },

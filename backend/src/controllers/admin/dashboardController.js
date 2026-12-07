@@ -2,6 +2,7 @@ const Order = require('../../models/orderModel');
 const Product = require('../../models/productModel');
 const Customer = require('../../models/customerModel');
 const Support = require('../../models/supportModel');
+const Enquiry = require('../../models/enquiryModel');
 const Seller = require('../../models/sellerModel');
 const Review = require('../../models/reviewModel');
 const Setting = require('../../models/settingModel');
@@ -44,6 +45,7 @@ exports.show = async (req, res) => {
     averageOrder: paid.orders ? Math.round(paid.revenue / paid.orders) : 0,
     toFulfil: await Order.countToFulfil(store),
     supportOpen: await Support.countOpen(store),
+    enquiriesNew: await Enquiry.countNew(store),
     pendingProducts: await Product.countPending(store),
     pendingSellers: await Seller.countPending(),
     pendingReviews: await Review.countPending(store),

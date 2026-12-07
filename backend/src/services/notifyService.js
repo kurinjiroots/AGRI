@@ -1,6 +1,6 @@
 // Messages to customers, the store and sellers, by email and WhatsApp, when something happens: a
-// customer registers; an order is paid, shipped, delivered or cancelled; the admin adds a seller;
-// and the offers the admin sends (admin › Offers). Each message goes out in the background, so the
+// customer registers; an order is paid, shipped, delivered or cancelled; a shopper sends a bulk
+// enquiry; the admin adds a seller; and the offers the admin sends (admin › Offers). Each message goes out in the background, so the
 // request that caused it never waits for it or fails because of it. Every attempt is logged
 // (notificationModel); the admin turns each message on or off in Settings › Notifications.
 // Emails come from two mailboxes (mailService.js): `mailbox` in EVENTS says which. Order emails
@@ -31,6 +31,8 @@ const EVENTS = [
   { key: 'order_delivered', label: 'Order delivered', when: 'The order is marked delivered', to: 'Customer', channels: ['email', 'whatsapp'], mailbox: 'orders' },
   { key: 'order_cancelled', label: 'Order cancelled', when: 'A paid order is cancelled', to: 'Customer', channels: ['email', 'whatsapp'], mailbox: 'orders' },
   { key: 'store_new_order', label: 'New order', when: 'An order is paid: sent to the order alert address below', to: 'Store', channels: ['email'], mailbox: 'orders' },
+  { key: 'store_new_enquiry', label: 'New bulk enquiry', when: 'A shopper asks for a price on a larger quantity from a product’s page: sent to the alert address below', to: 'Store', channels: ['email'], mailbox: 'orders' },
+  { key: 'enquiry_received', label: 'Bulk enquiry received', when: 'A shopper sends a bulk enquiry and gives their email: what they asked for, and that the shop will get back to them', to: 'Customer', channels: ['email'], mailbox: 'orders' },
   { key: 'seller_new_order', label: 'New order for a seller', when: 'An order with a seller’s products is paid', to: 'Seller', channels: ['email'], mailbox: 'orders' },
   { key: 'seller_welcome', label: 'Seller account', when: 'The admin adds a seller', to: 'Seller', channels: ['email'], mailbox: 'offers' },
 ];
@@ -59,7 +61,7 @@ const OFF_KEY = 'notify_off';
 const alertKey = (store) => `notify_alert_email:${store}`;
 
 // { off: ['order_delivered:whatsapp', …] (the messages turned off), alerts: { agro, hills } (where
-// each shop's new order alerts go; empty: its sales email, else its contact email) }
+// each shop's new order and bulk enquiry alerts go; empty: its sales email, else its contact email) }
 async function preferences() {
   let off = [];
   try {
@@ -396,6 +398,50 @@ function orderStatus(orderId, status) {
 // ---- Accounts ----
 
 // A customer has just registered. WhatsApp only when they gave a mobile number and agreed to messages.
+// ---- Bulk enquiries ----
+
+// A shopper asked for a price on a larger quantity (models/enquiryModel.js): the shop hears who and
+// what, at its alert address (as for new orders), and the shopper, when they gave an email, that
+// the shop has it
+function bulkEnquiry(enquiry) {
+  later('bulk enquiry', async () => {
+    const [prefs, shop] = await Promise.all([preferences(), shopOf(enquiry.store)]);
+    const entry = { store: shop.store, customer_id: enquiry.customer_id || null };
+    const product = `${enquiry.product_name}${enquiry.size ? ` (${enquiry.size})` : ''}`;
+    const productUrl = `${shop.url}/product/${enquiry.product_slug}`;
+    const to = prefs.alerts[shop.store] || shop.settings.sales_email || shop.settings.contact_email;
+    if (isOn(prefs, 'store_new_enquiry', 'email') && to) {
+      const { html, text } = L.render({
+        store: shop.store, shop: shop.name, preheader: `${enquiry.name} asks for ${enquiry.quantity} of ${product}.`,
+        parts: [
+          L.heading(`Bulk enquiry #${enquiry.id}`),
+          L.para(`${enquiry.name}${enquiry.business ? ` (${enquiry.business})` : ''} asks for a price on ${enquiry.quantity} of ${product} in the ${shop.name} shop. Call or write back to them.`),
+          L.button('Open it in the admin panel', `${URLS.admin}/enquiries?shop=${shop.store}`, shop.colours.primary),
+          L.block('Product', [product, `Quantity: ${enquiry.quantity}`, enquiry.seller_name ? `Seller: ${enquiry.seller_name}` : '', productUrl]),
+          L.block('From', [enquiry.name, enquiry.business, `Phone ${enquiry.phone}`, enquiry.email, enquiry.city]),
+          ...(enquiry.message ? [L.block('Their message', [enquiry.message])] : []),
+        ],
+      });
+      await email({ ...entry, event: 'store_new_enquiry' }, {
+        to, subject: `Bulk enquiry: ${enquiry.quantity} of ${product}`, html, text, fromName: shop.name, replyTo: enquiry.email || shop.contact.email,
+      });
+    }
+    if (isOn(prefs, 'enquiry_received', 'email') && enquiry.email) {
+      const { html, text } = L.render({
+        store: shop.store, shop: shop.name, contact: shop.contact, preheader: `We have your enquiry for ${enquiry.quantity} of ${product}.`,
+        parts: [
+          L.heading(`Thank you, ${firstName(enquiry.name)}!`),
+          L.para(`We have your enquiry for ${enquiry.quantity} of ${product}. We will call you on ${enquiry.phone} or write back soon with a price.`),
+          L.block('Your enquiry', [product, `Quantity: ${enquiry.quantity}`, enquiry.city, enquiry.message]),
+          L.button('See the product', productUrl, shop.colours.primary),
+          L.small('Anything to add? Just reply to this email.'),
+        ],
+      });
+      await email({ ...entry, event: 'enquiry_received' }, { to: enquiry.email, subject: `Your bulk enquiry for ${enquiry.product_name}`, html, text, ...fromShop(shop) });
+    }
+  });
+}
+
 function customerWelcome(customer) {
   later('welcome', async () => {
     const [prefs, shop] = await Promise.all([preferences(), shopOf(customer.store)]);
@@ -601,6 +647,6 @@ async function tidy() {
 }
 
 module.exports = {
-  EVENTS, TEMPLATES, preferences, savePreferences, orderPaid, orderStatus, customerWelcome, sellerWelcome,
+  EVENTS, TEMPLATES, preferences, savePreferences, orderPaid, orderStatus, bulkEnquiry, customerWelcome, sellerWelcome,
   checkUnsubscribe, unsubscribeToken, audienceCounts, offerTest, sendOffer, sendCoupon, testEmail, testWhatsApp, tidy, money,
 };

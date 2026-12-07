@@ -1094,6 +1094,11 @@ async function run() {
   check('a product with sizes cannot be bought without choosing one', r.json.lines.length === 0 && r.json.adjusted === true);
   r = await call('hills', 'GET', `/api/shipping/check?pincode=643001&product=${sized.id}&variant=${large.id}&qty=1`);
   check('the delivery check works for a pack size', r.status === 200, r.status);
+  r = await call('hills', 'POST', '/api/enquiries', { product: sized.slug, variant: large.id, name: 'Size Asker', phone: '9876500000', quantity: '5 kg' });
+  const sizeAsked = r.json.id;
+  r = await call('admin', 'GET', `/api/admin/enquiries?page=0&q=${encodeURIComponent('Size Asker')}`, undefined, HILLS);
+  check('a bulk enquiry names the pack size it was asked about', r.json.rows.length === 1 && r.json.rows[0].id === sizeAsked && r.json.rows[0].size === '100 g', JSON.stringify(r.json.rows));
+  await call('admin', 'DELETE', `/api/admin/enquiries/${sizeAsked}`, undefined, HILLS);
 
   // ---- Discount codes ----
   r = await call('admin', 'POST', '/api/admin/coupons', { code: 'hills10', type: 'percent', value: '10', min_order: '100', store: 'hills' }, HILLS);
@@ -1455,7 +1460,7 @@ async function run() {
   r = await call('admin', 'GET', '/api/admin/notifications', undefined, HILLS);
   check('the admin sees which mailbox sends which emails', r.json.email.senders.orders.from === 'orders@example.test' && r.json.email.senders.offers.from === 'hello@example.test' && r.json.email.senders.offers.own === true
     && r.json.events.find((e) => e.key === 'customer_welcome').mailbox === 'offers' && r.json.events.find((e) => e.key === 'order_shipped').mailbox === 'orders', JSON.stringify(r.json.email.senders));
-  check('the admin sees what the store sends and the templates', r.status === 200 && r.json.events.length === 8 && r.json.email.mode === 'log' && r.json.whatsapp.mode === 'log'
+  check('the admin sees what the store sends and the templates', r.status === 200 && r.json.events.length === 10 && r.json.email.mode === 'log' && r.json.whatsapp.mode === 'log'
     && r.json.templates.some((t) => t.name === 'offer_message'), JSON.stringify({ events: (r.json.events || []).length, email: r.json.email }));
 
   // Settings › Notifications › Recent messages: a page at a time, searched and filtered by the server
@@ -1621,6 +1626,61 @@ async function run() {
     check('…and the products list no longer counts it', (await call('admin', 'GET', '/api/admin/products?page=0', undefined, HILLS)).json.switched_off === offBefore);
     const goesWithIt = (await call('admin', 'GET', '/api/admin/coupons', undefined, HILLS)).json.find((c) => c.code === 'GOESWITHIT');
     await call('admin', 'DELETE', `/api/admin/coupons/${goesWithIt.id}`, undefined, HILLS);
+  }
+
+  // ---- Bulk enquiries from a product's page ----
+  {
+    const enquiriesOf = async (headers = HILLS, query = '') => (await call('admin', 'GET', `/api/admin/enquiries?page=0&limit=50${query}`, undefined, headers)).json;
+    const before = (await enquiriesOf()).all;
+    const newCount = async () => (await call('admin', 'GET', '/api/admin/dashboard', undefined, HILLS)).json.enquiriesNew;
+    const newBefore = await newCount();
+    r = await call('hills', 'POST', '/api/enquiries', { product: honeyProduct.slug });
+    check('a bulk enquiry needs a name, a mobile number and a quantity', r.status === 422 && !!r.json.errors.name && !!r.json.errors.phone && !!r.json.errors.quantity, JSON.stringify(r.json));
+    r = await call('hills', 'POST', '/api/enquiries', { product: honeyProduct.slug, name: 'Ravi', phone: '98765 43210', quantity: '20 kg', email: 'not-an-email' });
+    check('…and a real email address when one is given', r.status === 422 && !!r.json.errors.email && !r.json.errors.name, JSON.stringify(r.json));
+    r = await call('hills', 'POST', '/api/enquiries', { product: 'no-such-product', name: 'Ravi', phone: '9876543210', quantity: '20 kg' });
+    check('…about a product on sale in the shop', r.status === 404);
+    r = await call('hills', 'POST', '/api/enquiries', { product: honeyProduct.slug, name: 'Ravi Stores', business: 'Ravi Stores, Ooty', phone: '98765 43210', email: email, city: 'Ooty', quantity: '20 kg', message: 'For our shop, every month.' });
+    check('a signed-in shopper sends a bulk enquiry', r.status === 201 && r.json.ok === true && Number.isInteger(r.json.id), JSON.stringify(r.json));
+    const signedInId = r.json.id;
+    // Not signed in, and without an email
+    const shopperJar = jars[HOSTS.hills];
+    delete jars[HOSTS.hills];
+    r = await call('hills', 'POST', '/api/enquiries', { product: honeyProduct.slug, name: 'Meera Caterers', phone: '9123456780', quantity: '200 jars' });
+    const guestId = r.json.id;
+    check('…and so does anyone not signed in', r.status === 201 && Number.isInteger(guestId) && guestId !== signedInId, JSON.stringify(r.json));
+    r = await call('hills', 'POST', '/api/enquiries', { product: honeyProduct.slug, name: 'Robot', phone: '9000000000', quantity: '1', website: 'http://spam.example' });
+    check('a robot filling in the hidden field is thanked, and nothing is kept', r.status === 201 && (await enquiriesOf()).all === before + 2, JSON.stringify(r.json));
+    jars[HOSTS.hills] = shopperJar;
+
+    let list = await enquiriesOf();
+    const mine = list.rows.find((e) => e.id === signedInId);
+    const guest = list.rows.find((e) => e.id === guestId);
+    check('the admin sees the enquiries, with the product as it was asked about', list.all === before + 2 && !!mine && mine.product_name === honeyProduct.name && mine.product_slug === honeyProduct.slug
+      && mine.quantity === '20 kg' && mine.business === 'Ravi Stores, Ooty' && mine.city === 'Ooty' && mine.status === 'new' && mine.note === '' && mine._id === undefined, JSON.stringify(mine));
+    check('…which shopper sent one, when they were signed in', !!mine.customer_id && !!guest && guest.customer_id === null && guest.email === '');
+    check('…only in the shop it was sent in', !(await enquiriesOf(AGRO)).rows.some((e) => e.id === signedInId));
+    check('…found by phone number, product or quantity', (await enquiriesOf(HILLS, '&q=91234')).rows.map((e) => e.id).join() === String(guestId)
+      && (await enquiriesOf(HILLS, `&q=${encodeURIComponent('200 jars')}`)).rows.length === 1 && (await enquiriesOf(HILLS, '&q=honey')).total >= 2);
+    check('the dashboard counts the new enquiries', await newCount() === newBefore + 2);
+
+    const toStore = await waitForMessages({ event: 'store_new_enquiry', subject: /20 kg/ });
+    check('the shop hears of an enquiry by email, with replies going to the shopper', toStore.length === 1 && /@/.test(toStore[0].to) && toStore[0].subject.includes(honeyProduct.name), JSON.stringify(toStore));
+    const toShopper = await waitForMessages({ event: 'enquiry_received', to: email });
+    check('…and the shopper who gave an email gets a copy', toShopper.length === 1 && toShopper[0].from === 'orders@example.test', JSON.stringify(toShopper));
+    await waitForMessages({ event: 'store_new_enquiry', subject: /200 jars/ });
+    check('…and one who gave none gets nothing', (await messagesWhere({ event: 'enquiry_received' })).length === 1);
+
+    r = await call('admin', 'PUT', `/api/admin/enquiries/${signedInId}`, { status: 'contacted', note: 'Quoted ₹520 a kg, calling back Monday' }, HILLS);
+    check('the admin marks an enquiry contacted, with a note', r.status === 200 && r.json.status === 'contacted' && r.json.note === 'Quoted ₹520 a kg, calling back Monday', JSON.stringify(r.json));
+    check('…and it no longer counts as new', await newCount() === newBefore + 1);
+    list = await enquiriesOf(HILLS, '&status=new');
+    check('the New tab lists only the new ones', list.rows.every((e) => e.status === 'new') && list.rows.some((e) => e.id === guestId) && !list.rows.some((e) => e.id === signedInId));
+    check('an unknown status is refused', (await call('admin', 'PUT', `/api/admin/enquiries/${guestId}`, { status: 'sold' }, HILLS)).status === 422);
+    check('…and another shop cannot change it', (await call('admin', 'PUT', `/api/admin/enquiries/${guestId}`, { status: 'closed' }, AGRO)).status === 404);
+    check('an enquiry can be deleted', (await call('admin', 'DELETE', `/api/admin/enquiries/${guestId}`, undefined, HILLS)).status === 200
+      && (await call('admin', 'DELETE', `/api/admin/enquiries/${guestId}`, undefined, HILLS)).status === 404 && (await enquiriesOf()).all === before + 1);
+    check('shoppers cannot read the enquiries', (await call('hills', 'GET', '/api/admin/enquiries')).status === 404);
   }
 
   // ---- Contact details ----

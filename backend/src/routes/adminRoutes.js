@@ -10,6 +10,7 @@ const categories = require('../controllers/admin/categoryController');
 const orders = require('../controllers/admin/orderController');
 const customers = require('../controllers/admin/customerController');
 const support = require('../controllers/admin/supportController');
+const enquiries = require('../controllers/admin/enquiryController');
 const sellers = require('../controllers/admin/sellerController');
 const banners = require('../controllers/admin/bannerController');
 const settings = require('../controllers/admin/settingsController');
@@ -74,6 +75,10 @@ router.get('/support', support.list);
 router.get('/support/:id', support.show);
 router.post('/support/:id/messages', support.reply);
 router.put('/support/:id/status', support.setStatus);
+
+router.get('/enquiries', enquiries.list);
+router.put('/enquiries/:id', enquiries.update);
+router.delete('/enquiries/:id', enquiries.remove);
 
 router.get('/settings', settings.show);
 router.put('/settings', settings.update);

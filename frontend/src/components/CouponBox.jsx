@@ -39,11 +39,14 @@ function Offers({ offers, signedIn, onApply }) {
   );
 }
 
-// The best of the shopper's offers for this cart (what it takes off), applied for them once they
-// are signed in (in the cart and at checkout), unless they typed a code of their own or took that
-// offer off in this visit. An offer applied for them that stops applying (the cart went under its
-// minimum order, say) comes off by itself, and the next best one fitting the cart goes on.
-function useAutoApply(result) {
+// What the cart does with the server's answer on its code:
+// - A code the shopper typed or tapped that does not apply is taken out of the box (and off the
+//   cart) at once; `onRefused` gets the code and why, to say under the box.
+// - The best of the shopper's offers for this cart (what it takes off) is applied for them once
+//   they are signed in (in the cart and at checkout), unless they took that offer off in this
+//   visit. An offer applied for them that stops applying (the cart went under its minimum order,
+//   say) comes off by itself, and the next best one fitting the cart goes on.
+function useCouponAnswer(result, onRefused) {
   const dispatch = useDispatch();
   const { coupon: saved, couponAuto: auto, couponDeclined: declined, priced } = useSelector((state) => state.cart);
   const me = useSelector((state) => (state.account.customer ? state.account.customer.id : null));
@@ -52,9 +55,13 @@ function useAutoApply(result) {
   useEffect(() => {
     if (!priced || priced.pricedFor !== me) return; // priced for someone else (they just signed in or out)
     if (saved) {
-      if (auto && result && result.code === saved && !result.valid) {
+      if (!result || result.code !== saved || result.valid) return; // applies, or not asked yet
+      if (auto) {
         tried.current.add(`${saved}@${priced.subtotal}`);
         dispatch(dropAutoCoupon());
+      } else {
+        onRefused({ code: saved, message: result.message });
+        dispatch(setCoupon(''));
       }
       return;
     }
@@ -63,7 +70,7 @@ function useAutoApply(result) {
       .filter((offer) => offer.discount > 0 && !declined.includes(offer.code) && !tried.current.has(`${offer.code}@${priced.subtotal}`))
       .sort((a, b) => b.discount - a.discount)[0];
     if (best) dispatch(autoApplyCoupon(best.code));
-  }, [dispatch, priced, me, saved, auto, declined, result]);
+  }, [dispatch, priced, me, saved, auto, declined, result, onRefused]);
   return auto;
 }
 
@@ -74,38 +81,50 @@ export default function CouponBox({ result }) {
   const saved = useSelector((state) => state.cart.coupon);
   const offers = useSelector((state) => state.cart.priced?.offers) || [];
   const signedIn = useSelector((state) => !!state.account.customer);
-  const auto = useAutoApply(result);
+  // The last code that did not apply, and why: { code, message }, until the shopper tries another
+  const [refused, setRefused] = useState(null);
+  const auto = useCouponAnswer(result, setRefused);
   const [typed, setTyped] = useState(saved);
   useEffect(() => { setTyped(saved); }, [saved]);
+  const use = (code) => { setRefused(null); dispatch(setCoupon(code)); };
+  const why = refused && (
+    <Typography variant="body2" color="error" data-coupon-error sx={{ mt: 0.75 }}>
+      <Box component="span" sx={{ fontWeight: 700, fontFamily: 'monospace' }}>{refused.code}</Box>: {refused.message}
+    </Typography>
+  );
 
   const applied = saved && result && result.valid;
   if (applied) {
+    // (Under it, why the code they typed did not apply, when one of their offers went on instead)
     return (
-      <Stack direction="row" spacing={1} data-coupon="applied" data-coupon-auto={auto ? 'yes' : 'no'} sx={{ alignItems: 'center', p: 1.5, borderRadius: 3, bgcolor: '#eaf6ee', border: '1px dashed #2f8f4e' }}>
-        <CheckCircleIcon sx={{ color: '#2f8f4e' }} />
-        <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography sx={{ fontWeight: 700, color: '#1d6b37' }}>{result.code} applied{auto ? ' for you' : ''}</Typography>
-          {/* The message starts "CODE: …"; the line above already names the code */}
-          <Typography variant="body2" color="text.secondary" data-coupon-message>{String(result.message || '').replace(`${result.code}: `, '')}</Typography>
-        </Box>
-        <Button size="small" color="inherit" onClick={() => dispatch(setCoupon(''))}>Remove</Button>
-      </Stack>
+      <Box>
+        <Stack direction="row" spacing={1} data-coupon="applied" data-coupon-auto={auto ? 'yes' : 'no'} sx={{ alignItems: 'center', p: 1.5, borderRadius: 3, bgcolor: '#eaf6ee', border: '1px dashed #2f8f4e' }}>
+          <CheckCircleIcon sx={{ color: '#2f8f4e' }} />
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            <Typography sx={{ fontWeight: 700, color: '#1d6b37' }}>{result.code} applied{auto ? ' for you' : ''}</Typography>
+            {/* The message starts "CODE: …"; the line above already names the code */}
+            <Typography variant="body2" color="text.secondary" data-coupon-message>{String(result.message || '').replace(`${result.code}: `, '')}</Typography>
+          </Box>
+          <Button size="small" color="inherit" onClick={() => use('')}>Remove</Button>
+        </Stack>
+        {why}
+      </Box>
     );
   }
 
   // Not a form of its own: it sits inside the checkout form, so Enter applies the code instead
-  const apply = () => { if (typed.trim()) dispatch(setCoupon(typed)); };
+  const apply = () => { if (typed.trim()) use(typed); };
   return (
     <Box data-coupon="entry">
       <Stack direction="row" spacing={1}>
-        <TextField size="small" fullWidth placeholder="Discount code" value={typed} onChange={(e) => setTyped(e.target.value.toUpperCase())}
+        <TextField size="small" fullWidth placeholder="Discount code" value={typed} onChange={(e) => { setTyped(e.target.value.toUpperCase()); setRefused(null); }}
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); apply(); } }}
           slotProps={{ input: { startAdornment: <LocalOfferOutlinedIcon sx={{ mr: 1, color: 'text.secondary', fontSize: 20 }} /> }, htmlInput: { maxLength: 20, 'aria-label': 'Discount code' } }}
           sx={{ bgcolor: 'background.paper' }} />
         <Button type="button" variant="outlined" disabled={!typed.trim()} onClick={apply}>Apply</Button>
       </Stack>
-      {saved && result && !result.valid && <Typography variant="body2" color="error" data-coupon-error sx={{ mt: 0.75 }}>{result.message}</Typography>}
-      <Offers offers={offers.filter((offer) => offer.code !== saved)} signedIn={signedIn} onApply={(code) => dispatch(setCoupon(code))} />
+      {why}
+      <Offers offers={offers.filter((offer) => offer.code !== saved)} signedIn={signedIn} onApply={use} />
     </Box>
   );
 }

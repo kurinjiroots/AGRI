@@ -22,4 +22,11 @@ const sellerLoginLimiter = rateLimit({
   message: { error: 'Too many login attempts. Please wait 15 minutes and try again.' },
 });
 
-module.exports = { adminLoginLimiter, customerAuthLimiter, sellerLoginLimiter };
+// Bulk enquiries can be sent without signing in: a few an hour from one address is plenty for a
+// real buyer asking about several products
+const enquiryLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false,
+  message: { error: 'You have sent several enquiries already. Please wait an hour, or call us.' },
+});
+
+module.exports = { adminLoginLimiter, customerAuthLimiter, sellerLoginLimiter, enquiryLimiter };
