@@ -1,4 +1,4 @@
-import { del, get, post, put } from './http.js';
+import { del, get, post, put, quietly } from './http.js';
 
 export const getAccount = () => get('/account');
 export const login = (credentials) => post('/account/login', credentials);
@@ -14,6 +14,15 @@ export const createAddress = (address) => post('/account/addresses', address);
 export const updateAddress = (id, address) => put(`/account/addresses/${id}`, address);
 export const deleteAddress = (id) => del(`/account/addresses/${id}`);
 export const changePassword = (current, next) => put('/account/password', { current, next });
+
+// Confirming their email address: a new link to it, and the link's token checked
+export const sendEmailConfirmation = () => post('/account/confirm-email/send');
+export const confirmEmail = (token) => post('/account/confirm-email', { token });
+
+// Their cart and wishlist as kept with the account: { cart, wishlist } (each null until first kept).
+// Keeping them happens in the background (no progress bar); `closing`: the page is being closed.
+export const getSaved = () => quietly('/account/saved');
+export const keepSaved = (saved, closing = false) => quietly('/account/saved', { method: 'PUT', body: saved, keepalive: closing });
 export const getMyOrders = () => get('/account/orders');
 // The unsubscribe link of an offer email: c is the customer, t the token that signs the link
 export const unsubscribe = (c, t) => post('/unsubscribe', { c, t });

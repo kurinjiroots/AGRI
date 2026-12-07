@@ -114,7 +114,8 @@ export default function Layout() {
   const settings = useSelector((state) => state.store.settings);
   const brands = useSelector((state) => state.store.brands) || [];
   const cartCount = useSelector(selectCartCount);
-  const wishCount = useSelector((state) => state.wishlist.ids.length);
+  // The wishlist is a signed-in customer's
+  const wishCount = useSelector((state) => (state.account.customer ? state.wishlist.ids.length : 0));
   const categories = useCategoryTree();
   const money = useMoney();
   const location = useLocation();
@@ -160,7 +161,8 @@ export default function Layout() {
   }
 
   // Under "Brands": a column per main category with the brands that sell in it, most products first
-  const brandColumns = categories
+  // (only in a shop that shows brands)
+  const brandColumns = !shopCopy.brands ? [] : categories
     .map((c) => ({
       key: c.id, title: c.name, to: categoryLink(c),
       items: brands.filter((brand) => brand.category_id === c.id).slice(0, 14)

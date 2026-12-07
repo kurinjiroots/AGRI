@@ -64,6 +64,7 @@ export const orderReport = (orders, title, subtitle) => ({
 export const CUSTOMER_COLUMNS = [
   { label: 'Customer', value: (c) => c.name },
   { label: 'Email', value: (c) => c.email },
+  { label: 'Email confirmed', value: (c) => (c.email_confirmed ? 'Yes' : 'No') },
   { label: 'Phone', value: (c) => c.phone },
   { label: 'Town', value: (c) => c.city },
   { label: 'Joined', value: (c) => c.created_at, type: 'date' },

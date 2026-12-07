@@ -17,13 +17,17 @@ import adminOrders from '../slices/adminOrderSlice.js';
 import adminCustomers from '../slices/adminCustomerSlice.js';
 import adminBanners from '../slices/adminBannerSlice.js';
 import adminSettings from '../slices/adminSettingsSlice.js';
+import { accountSync, sendOnClose } from './accountSync.js';
 
 export const reduxStore = configureStore({
   reducer: {
     store, products, cart, wishlist, account, orders, support, seller, adminSellers,
     adminAuth, adminDashboard, adminProducts, adminCategories, adminOrders, adminCustomers, adminSupport, adminBanners, adminSettings,
   },
+  // A signed-in customer's cart and wishlist are kept with their account too
+  middleware: (defaults) => defaults().prepend(accountSync.middleware),
 });
+sendOnClose(reduxStore.getState);
 
 // Keep the cart and the wishlist across visits
 // `write` turns the value into the text that is stored (JSON unless told otherwise); `storage`

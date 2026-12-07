@@ -11,5 +11,5 @@ exports.list = async (req, res) => res.json(await Customer.search(readList(req.q
 exports.show = async (req, res) => {
   const customer = await Customer.findForAdmin(Number(req.params.id));
   if (!customer) return res.status(404).json({ error: 'Customer not found' });
-  res.json({ ...customer, addresses: await Address.listByCustomer(customer.id), orders: await Order.listAllByCustomer(customer.id) });
+  res.json({ ...customer, addresses: await Address.listAllByCustomer(customer.id), orders: await Order.listAllByCustomer(customer.id) });
 };

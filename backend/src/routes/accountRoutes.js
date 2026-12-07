@@ -13,6 +13,10 @@ router.put('/password', customerAuthLimiter, account.changePassword);
 router.post('/register', customerAuthLimiter, account.register);
 router.post('/login', customerAuthLimiter, account.login);
 router.post('/logout', account.logout);
+router.post('/confirm-email', customerAuthLimiter, account.confirmEmail);
+router.post('/confirm-email/send', account.sendEmailConfirmation);
+router.get('/saved', account.saved);
+router.put('/saved', account.save);
 router.get('/orders', account.orders);
 
 router.get('/addresses', account.addresses);

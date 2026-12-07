@@ -27,6 +27,7 @@ import { ProductGrid, ProductGridSkeleton } from '../components/ProductCard.jsx'
 import { EmptyState, ErrorAlert } from '../components/ui.jsx';
 import { displayFont, ease, panel } from '../theme.js';
 import { categoryPath, discountOf } from '../utils/format.js';
+import { shopCopy } from '../site.js';
 import { brand } from '../brand.js';
 
 // Kurinji Roots' boutique look (brand.js): the filters sit beside the products with a hairline
@@ -126,7 +127,7 @@ export default function Shop() {
   const [brandsFound, setBrandsFound] = useState(null);
   const brandTyped = brandSearch.trim();
   useEffect(() => {
-    if (brand) return undefined;
+    if (brand || !shopCopy.brands) return undefined;
     let live = true;
     const wait = setTimeout(() => {
       listBrands({ category, q, search: brandTyped })
@@ -137,9 +138,15 @@ export default function Shop() {
   }, [category, q, brand, brandTyped]);
   const brandsHere = brandsFound && brandsFound.for === `${category}|${q}` ? brandsFound : { brands: [], all: 0 };
 
-  const top = useMemo(() => Math.max(1, Math.ceil(Math.max(0, ...(list || []).map((p) => p.price)) / 100)), [list]);
-  const range = price ? [Math.min(price[0], top), Math.min(price[1], top)] : [0, top];
-  const narrowed = range[0] > 0 || range[1] < top;
+  // The prices of the products loaded, in whole rupees: from the cheapest (rounded down) to the
+  // dearest (rounded up). A product with sizes counts at its lowest price, as its card shows it.
+  const [bottom, top] = useMemo(() => {
+    const prices = (list || []).map((p) => p.price).filter((n) => Number.isFinite(n));
+    return prices.length ? [Math.floor(Math.min(...prices) / 100), Math.ceil(Math.max(...prices) / 100)] : [0, 0];
+  }, [list]);
+  const within = (n) => Math.min(Math.max(n, bottom), top);
+  const range = price ? [within(price[0]), within(price[1])] : [bottom, top];
+  const narrowed = range[0] > bottom || range[1] < top;
   const visible = useMemo(() => (list || []).filter((p) => (!inStock || p.stock > 0) && (!onOffer || discountOf(p) > 0)
     && p.price >= range[0] * 100 && p.price <= range[1] * 100),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -189,7 +196,7 @@ export default function Shop() {
       </FilterSection>
 
       {/* Brands among the products shown. Opened through a brand link, the brand is already fixed. */}
-      {!brand && brandsHere.all > 0 && (
+      {shopCopy.brands && !brand && brandsHere.all > 0 && (
         <FilterSection title="Brands">
           {brandsHere.all > 8 && (
             <TextField value={brandSearch} onChange={(event) => setBrandSearch(event.target.value)} placeholder="Search brands" sx={{ mb: 1 }} slotProps={{ htmlInput: { 'aria-label': 'Search brands' } }} />
@@ -206,10 +213,13 @@ export default function Shop() {
       )}
 
       <FilterSection title="Price">
-        <Box sx={{ px: 1 }}>
-          <Slider value={range} min={0} max={top} step={top > 200 ? 10 : 1} disableSwap onChange={(event, value) => setPrice(value)}
-            getAriaLabel={(index) => (index === 0 ? 'Lowest price' : 'Highest price')} valueLabelDisplay="auto" valueLabelFormat={(value) => money(value * 100)} />
-        </Box>
+        {/* Nothing to slide when every product here costs the same */}
+        {top > bottom && (
+          <Box sx={{ px: 1 }}>
+            <Slider value={range} min={bottom} max={top} step={top - bottom > 200 ? 10 : 1} disableSwap onChange={(event, value) => setPrice(value)}
+              getAriaLabel={(index) => (index === 0 ? 'Lowest price' : 'Highest price')} valueLabelDisplay="auto" valueLabelFormat={(value) => money(value * 100)} />
+          </Box>
+        )}
         <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
           <Box data-price-from sx={{ flex: 1, px: 1.25, py: 0.75, borderRadius: 2, border: 1, borderColor: 'divider', fontWeight: 600, fontSize: '.9rem' }}>{money(range[0] * 100)}</Box>
           <Typography color="text.secondary">to</Typography>

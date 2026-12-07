@@ -26,8 +26,12 @@ export async function request(path, options) {
   }
 }
 
-async function send(path, { method = 'GET', body, store = currentStore() } = {}) {
-  const options = { method, headers: { 'X-Requested-With': 'fetch', 'X-Store': store }, credentials: 'same-origin' };
+// The same call without the progress bar, for saving in the background. `keepalive`: it still goes
+// out when the page is being closed.
+export const quietly = (path, options) => send(path, options);
+
+async function send(path, { method = 'GET', body, store = currentStore(), keepalive = false } = {}) {
+  const options = { method, headers: { 'X-Requested-With': 'fetch', 'X-Store': store }, credentials: 'same-origin', ...(keepalive ? { keepalive } : {}) };
   if (body instanceof FormData) {
     options.body = body;
   } else if (body !== undefined) {

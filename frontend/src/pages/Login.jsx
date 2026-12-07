@@ -35,7 +35,9 @@ export default function Login({ register = false }) {
   // Only ever return to a page on this site
   const requested = params.get('next') || '';
   const next = requested.startsWith('/') && !requested.startsWith('//') ? requested : '/account';
-  const query = requested ? `?next=${encodeURIComponent(requested)}` : '';
+  // ?for=wishlist: they came from a wishlist heart (the product is added once they are signed in)
+  const forWishlist = params.get('for') === 'wishlist';
+  const query = requested ? `?next=${encodeURIComponent(requested)}${forWishlist ? '&for=wishlist' : ''}` : '';
 
   const update = (event) => setForm({ ...form, [event.target.name]: event.target.value });
 
@@ -60,6 +62,7 @@ export default function Login({ register = false }) {
   const fields = (
     <>
         {next === '/checkout' && <Alert severity="info">You need an account to pay for your order. Your cart is kept.</Alert>}
+        {forWishlist && <Alert severity="info" data-sign-in-for="wishlist">{register ? 'Create an account' : 'Sign in'} to save products to your wishlist. It is kept with your account, so it is there on any device.</Alert>}
         {error && <ErrorAlert sx={{ mb: 0 }}>{error}</ErrorAlert>}
         {register && (
           <TextField name="name" label="Full name" autoComplete="name" required size="medium"

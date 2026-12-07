@@ -15,9 +15,11 @@ export const storeLabel = (id) => (STORES.find((store) => store.id === id) || ST
 
 export const isShop = SITE === 'agro' || SITE === 'hills';
 
-// Wording that depends on what a shop sells. The panels use Agro's.
+// Wording that depends on what a shop sells. The panels use Agro's. `brands`: the shop shows its
+// products' brands (the "Brands" menu and filter); Kurinji Roots sells its own, so it does not.
 const COPY = {
   agro: {
+    brands: true,
     search: 'Search seeds, fertilizers, tools…',
     quality: 'Certified seeds and farm supplies',
     browse: 'Everything the season needs, sorted for you',
@@ -27,6 +29,7 @@ const COPY = {
     noReturns: 'Opened seeds, fertilizers, crop protection products and feed cannot be returned unless faulty.',
   },
   hills: {
+    brands: false,
     search: 'Search hill produce, spices, honey…',
     quality: 'Genuine produce from the hills',
     browse: 'Fresh from the hills, sorted for you',

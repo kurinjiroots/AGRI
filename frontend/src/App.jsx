@@ -22,6 +22,8 @@ import Order from './pages/Order.jsx';
 import MockPay from './pages/MockPay.jsx';
 import About from './pages/About.jsx';
 import Terms from './pages/Terms.jsx';
+import { DeliveryPolicy, ReturnsPolicy } from './pages/Policies.jsx';
+import ConfirmEmail from './pages/ConfirmEmail.jsx';
 import Invoice from './pages/Invoice.jsx';
 import Unsubscribe from './pages/Unsubscribe.jsx';
 import NotFound from './pages/NotFound.jsx';
@@ -63,6 +65,9 @@ function ShopRoutes() {
           <Route path="review/:slug" element={<Review />} />
           <Route path="about" element={<AboutPage />} />
           <Route path="terms" element={<Terms />} />
+          <Route path="delivery" element={<DeliveryPolicy />} />
+          <Route path="returns" element={<ReturnsPolicy />} />
+          <Route path="confirm-email" element={<ConfirmEmail />} />
           <Route path="unsubscribe" element={<Unsubscribe />} />
           <Route path="order/:token" element={<Order />} />
           <Route path="pay/mock/:token" element={<MockPay />} />

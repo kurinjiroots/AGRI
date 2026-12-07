@@ -6,15 +6,17 @@ import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useMoney } from '../hooks.js';
 import { PageHeader, Panel } from '../components/ui.jsx';
-import { shopCopy } from '../site.js';
+import { deliveryCharge } from './Policies.jsx';
+
+const Page = ({ to, children }) => <Link component={RouterLink} to={to}>{children}</Link>;
 
 // Each entry is one numbered section: a heading and its text
 function sections({ name, delivery, contact }) {
   return [
     ['Orders and account', `By ordering from ${name} you agree to these terms. You need an account to order, and you are responsible for orders placed through it.`],
     ['Prices and payment', 'Prices are in Indian rupees (INR) and the price at checkout is the one that applies. An order is confirmed once payment is received. We do not store your card details.'],
-    ['Delivery', `${delivery} We deliver to the address you choose at checkout. Delivery times are estimates.`],
-    ['Cancellations and returns', `An order can be cancelled before it is shipped. If an item arrives damaged, wrong or missing, tell us within 7 days through Customer support and we will replace or refund it. ${shopCopy.noReturns}`],
+    ['Delivery', <>{delivery} We deliver to the address you choose at checkout. Delivery times are estimates. See our <Page to="/delivery">Delivery policy</Page>.</>],
+    ['Cancellations and returns', <>An order can be cancelled before it is shipped. A return is possible only once Customer support approves it: contact them within 7 days of delivery, before sending anything back. See <Page to="/returns">Returns and refunds</Page>.</>],
     ['Using products', "Always follow the label and the manufacturer's instructions. Results depend on soil, weather and use, so we cannot promise a particular yield."],
     ['Contact', contact],
   ];
@@ -24,9 +26,7 @@ export default function Terms() {
   const settings = useSelector((state) => state.store.settings);
   const money = useMoney();
 
-  const delivery = settings.shipping_fee > 0
-    ? `Delivery costs ${money(settings.shipping_fee)} per order${settings.free_shipping_over > 0 ? ` and is free on orders over ${money(settings.free_shipping_over)}` : ''}.`
-    : 'Delivery is free on every order.';
+  const delivery = deliveryCharge(settings, money);
   const reach = [settings.contact_phone && `call ${settings.contact_phone}`, settings.contact_email && `write to ${settings.contact_email}`].filter(Boolean).join(' or ');
   const contact = reach ? `Questions? You can ${reach}, or use Customer support in your account.` : 'Questions? Use Customer support in your account.';
   const list = sections({ name: settings.store_name, delivery, contact });

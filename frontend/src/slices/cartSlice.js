@@ -3,8 +3,11 @@
 // them (see cartKey). `coupon` is a discount code the shopper typed, or one of their offers the shop
 // applied for them (`couponAuto`); the server says if it applies. `couponDeclined` are the offers they
 // took off in this visit: those are not applied for them again.
+// A signed-in customer's cart is also kept with their account (app/accountSync.js), so it comes back
+// when they sign in again; signing out empties it here, so the next person on this device starts afresh.
 import { createSelector, createSlice } from '@reduxjs/toolkit';
 import * as cartService from '../services/cartService.js';
+import { logout } from './accountSlice.js';
 import { thunk } from './helpers.js';
 
 export const CART_KEY = 'cart';
@@ -61,6 +64,15 @@ export const priceCart = thunk('cart/price', async (arg, { getState }) => {
   return { ...priced, pricedFor: account.customer ? account.customer.id : null };
 });
 
+const emptied = (state) => {
+  state.items = {};
+  state.coupon = '';
+  state.couponAuto = false;
+  state.couponDeclined = [];
+  state.priced = null;
+  state.changed = false;
+};
+
 const savedCart = readSaved(CART_KEY, {});
 const cartSlice = createSlice({
   name: 'cart',
@@ -115,17 +127,16 @@ const cartSlice = createSlice({
       state.items = fromLines(lines);
       state.changed = true;
     },
-    clearCart: (state) => {
-      state.items = {};
-      state.coupon = '';
-      state.couponAuto = false;
-      state.couponDeclined = [];
-      state.priced = null;
-      state.changed = false;
+    clearCart: emptied,
+    // The cart as it is to be from now on (the one kept with the account, or both put together)
+    setCartItems: (state, { payload: items }) => {
+      state.items = items;
     },
   },
   extraReducers: (builder) => {
     builder
+      .addCase(logout.fulfilled, emptied)
+      .addCase(logout.rejected, emptied)
       .addCase(priceCart.pending, (state, { meta }) => {
         state.requestId = meta.requestId;
       })
@@ -145,5 +156,5 @@ const cartSlice = createSlice({
   },
 });
 
-export const { addItem, setQty, setPincode, setCoupon, autoApplyCoupon, dropAutoCoupon, cartAdjusted, clearCart } = cartSlice.actions;
+export const { addItem, setQty, setPincode, setCoupon, autoApplyCoupon, dropAutoCoupon, cartAdjusted, clearCart, setCartItems } = cartSlice.actions;
 export default cartSlice.reducer;

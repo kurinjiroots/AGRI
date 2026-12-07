@@ -1,7 +1,8 @@
 // Customer accounts. Each shop has its own (`store`: agro or hills), with its own address book,
 // orders, reviews and support requests: someone who shops in both has an account in each, which
 // may use the same email. (Until 3 Dec 2026 one account worked in both.)
-const { col, nextId, now, dayBefore, PUBLIC } = require('../config/db');
+const crypto = require('crypto');
+const { col, nextId, now, timeIn, dayBefore, PUBLIC } = require('../config/db');
 const { containing } = require('../utils/helpers');
 const { allOf, matchWords, numberOf, pageOf } = require('../utils/listQuery');
 
@@ -37,6 +38,50 @@ async function setPassword(id, passwordHash) {
   await C().updateOne({ id }, { $set: { password_hash: passwordHash } });
 }
 
+// ---- Confirming the email address ----
+// A link with a random token is emailed to them; only the token's hash is kept, and the link works
+// for CONFIRM_DAYS. Ordering never waits for it: `email_confirmed_at` only says it was confirmed.
+const CONFIRM_DAYS = 7;
+const hashOf = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
+
+// A new link's token (the one sent before stops working)
+async function newEmailToken(id) {
+  const token = crypto.randomBytes(24).toString('hex');
+  await C().updateOne({ id }, { $set: { email_token: hashOf(token), email_token_at: now() } });
+  return token;
+}
+
+// Confirms the email of the customer of this shop the token was sent to. Answers the customer, or
+// null for a token that is unknown, already used or too old.
+async function confirmEmail(token, store) {
+  if (!/^[0-9a-f]{48}$/.test(String(token || ''))) return null;
+  const confirmed = await C().findOneAndUpdate(
+    { email_token: hashOf(token), store, email_token_at: { $gt: timeIn(-CONFIRM_DAYS * 24 * 60) } },
+    { $set: { email_confirmed_at: now() }, $unset: { email_token: '', email_token_at: '' } },
+    { returnDocument: 'after', projection: { _id: 0 } },
+  );
+  return confirmed || null;
+}
+
+// ---- Their cart and wishlist, kept with the account ----
+// So they come back when the customer signs in again, on this device or another (the browser
+// empties them when they sign out). `cart`: { "<product id>" or "<id>:<size id>": quantity };
+// `wishlist`: product ids, newest first. Each is null until it is first kept.
+async function saved(id) {
+  const customer = await C().findOne({ id }, { projection: { _id: 0, saved_cart: 1, saved_wishlist: 1 } });
+  return { cart: (customer && customer.saved_cart) ?? null, wishlist: (customer && customer.saved_wishlist) ?? null };
+}
+
+// Keeps the cart, the wishlist or both (whichever is given)
+async function keepSaved(id, { cart, wishlist }) {
+  const values = {
+    ...(cart !== undefined ? { saved_cart: cart } : {}),
+    ...(wishlist !== undefined ? { saved_wishlist: wishlist } : {}),
+  };
+  if (Object.keys(values).length) await C().updateOne({ id }, { $set: { ...values, saved_at: now() } });
+  return saved(id);
+}
+
 // ---- Admin ----
 
 // Each customer with `city` (of their default delivery address), how many orders they placed
@@ -44,7 +89,7 @@ async function setPassword(id, passwordHash) {
 async function withFigures(customers) {
   if (!customers.length) return [];
   const ids = customers.map((c) => c.id);
-  const addresses = await col('addresses').find({ customer_id: { $in: ids } }, { projection: { _id: 0, customer_id: 1, city: 1, is_default_delivery: 1, id: 1 } })
+  const addresses = await col('addresses').find({ customer_id: { $in: ids }, removed_at: null }, { projection: { _id: 0, customer_id: 1, city: 1, is_default_delivery: 1, id: 1 } })
     .sort({ is_default_delivery: -1, id: -1 }).toArray();
   const city = new Map();
   for (const a of addresses) if (!city.has(a.customer_id)) city.set(a.customer_id, a.city);
@@ -57,8 +102,8 @@ async function withFigures(customers) {
     } },
   ]).toArray();
   const byCustomer = new Map(figures.map((f) => [f._id, f]));
-  return customers.map(({ id, store, name, email, phone, created_at: createdAt, marketing_opt_in: offers }) => ({
-    id, store, name, email, phone, created_at: createdAt, offers: !!offers, city: city.get(id) ?? null,
+  return customers.map(({ id, store, name, email, phone, created_at: createdAt, marketing_opt_in: offers, email_confirmed_at: confirmedAt }) => ({
+    id, store, name, email, phone, created_at: createdAt, offers: !!offers, email_confirmed: !!confirmedAt, city: city.get(id) ?? null,
     order_count: byCustomer.get(id)?.order_count || 0, total_spent: byCustomer.get(id)?.total_spent || 0,
   }));
 }
@@ -77,7 +122,7 @@ async function search(list, store) {
     const living = await col('addresses').distinct('customer_id', { $or: [{ city: containing(word) }, { state: containing(word) }, { pincode: containing(word) }] });
     return [...(living.length ? [{ id: { $in: living } }] : []), ...(numberOf(word) !== null ? [{ id: numberOf(word) }] : [])];
   });
-  return pageOf(C(), { where: allOf({ store }, where), project: { password_hash: 0 }, list, shape: withFigures });
+  return pageOf(C(), { where: allOf({ store }, where), project: { password_hash: 0, email_token: 0, saved_cart: 0, saved_wishlist: 0 }, list, shape: withFigures });
 }
 async function findForAdmin(id) {
   const customer = await findById(id);
@@ -85,7 +130,7 @@ async function findForAdmin(id) {
 }
 
 // The fields that are safe to send to the browser
-const toPublic = ({ id, store, name, email, phone, marketing_opt_in: offers }) => ({ id, store, name, email, phone, offers: !!offers });
+const toPublic = ({ id, store, name, email, phone, marketing_opt_in: offers, email_confirmed_at: confirmedAt }) => ({ id, store, name, email, phone, offers: !!offers, email_confirmed: !!confirmedAt });
 
 // Accounts from before each shop had its own customers belong to the shop they ordered in last,
 // else to Agro, the first shop. Runs at every start; finds nothing once all have a shop.
@@ -101,4 +146,4 @@ async function giveEachAShop() {
 // A few customers by id, as the admin picks them (e.g. for a discount code): { id, store, name, email, phone, offers }
 const briefs = async (ids) => (ids.length ? (await C().find({ id: { $in: ids } }, PUBLIC).sort({ name: 1 }).toArray()).map(toPublic) : []);
 
-module.exports = { briefs, findById, findByEmail, create, updateProfile, setOffers, setPassword, count, countNew, listForAdmin, search, findForAdmin, toPublic, giveEachAShop };
+module.exports = { briefs, findById, findByEmail, create, updateProfile, setOffers, setPassword, newEmailToken, confirmEmail, CONFIRM_DAYS, saved, keepSaved, count, countNew, listForAdmin, search, findForAdmin, toPublic, giveEachAShop };

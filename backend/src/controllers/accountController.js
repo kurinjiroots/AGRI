@@ -7,6 +7,9 @@ const Order = require('../models/orderModel');
 const Setting = require('../models/settingModel');
 const notify = require('../services/notifyService');
 const { text, EMAIL } = require('../utils/helpers');
+const { timeIn } = require('../config/db');
+
+const SIGN_IN = { error: 'Please sign in' };
 
 // A mobile number is optional; one that is given must look like one
 const badPhone = (phone) => !!phone && phone.replace(/\D/g, '').length < 10;
@@ -42,7 +45,30 @@ exports.register = async (req, res) => {
   const customer = await Customer.create({ name, email, passwordHash: await bcrypt.hash(password, 12), store: req.store, phone, offers });
   req.session.customerId = customer.id;
   notify.customerWelcome(customer);
+  notify.emailConfirmation(customer, await Customer.newEmailToken(customer.id));
   res.status(201).json({ customer: await publicCustomer(customer) });
+};
+
+// ---- Confirming the email address ----
+// A link to confirm it is emailed when the account is made, and again when they ask from their
+// account. Ordering never waits for it.
+
+// Sends a new link (not more than once a minute)
+exports.sendEmailConfirmation = async (req, res) => {
+  if (!req.customer) return res.status(401).json(SIGN_IN);
+  if (req.customer.email_confirmed_at) return res.status(422).json({ error: 'Your email address is already confirmed' });
+  if (req.customer.email_token_at && req.customer.email_token_at > timeIn(-1)) {
+    return res.status(429).json({ error: 'We sent you a link a moment ago. Please check your inbox and spam folder, or try again in a minute.' });
+  }
+  notify.emailConfirmation(req.customer, await Customer.newEmailToken(req.customer.id));
+  res.json({ ok: true, email: req.customer.email });
+};
+
+// The link from the email: { token }. Works signed in or not, in the shop the account is in.
+exports.confirmEmail = async (req, res) => {
+  const customer = await Customer.confirmEmail((req.body || {}).token, req.store);
+  if (!customer) return res.status(410).json({ error: 'This link has expired or has already been used.' });
+  res.json({ ok: true, email: customer.email, customer: req.customer && req.customer.id === customer.id ? await publicCustomer(customer) : null });
 };
 
 exports.login = async (req, res) => {
@@ -60,8 +86,6 @@ exports.logout = async (req, res) => {
   res.json({ ok: true });
 };
 
-const SIGN_IN = { error: 'Please sign in' };
-
 // Name, phone and whether they get offers. The email identifies the account and cannot be changed here.
 exports.updateProfile = async (req, res) => {
   if (!req.customer) return res.status(401).json(SIGN_IN);
@@ -74,6 +98,37 @@ exports.updateProfile = async (req, res) => {
   if (Object.keys(errors).length) return res.status(422).json({ error: 'Please check the form', errors });
 
   res.json({ customer: await publicCustomer(await Customer.updateProfile(req.customer.id, values)) });
+};
+
+// ---- The cart and wishlist, kept with the account (Customer.saved) ----
+
+// A cart line's key: the product's id, or "<id>:<size id>"
+const CART_LINE = /^\d{1,9}(:\d{1,9})?$/;
+
+exports.saved = async (req, res) => {
+  if (!req.customer) return res.status(401).json(SIGN_IN);
+  res.json(await Customer.saved(req.customer.id));
+};
+
+// { cart?, wishlist? }: whichever is given replaces the one kept
+exports.save = async (req, res) => {
+  if (!req.customer) return res.status(401).json(SIGN_IN);
+  const body = req.body || {};
+  const values = {};
+  if (body.cart !== undefined) {
+    const lines = body.cart && typeof body.cart === 'object' && !Array.isArray(body.cart) ? Object.entries(body.cart) : null;
+    if (!lines || lines.length > 100 || lines.some(([key, qty]) => !CART_LINE.test(key) || !Number.isInteger(qty) || qty < 1 || qty > 9999)) {
+      return res.status(422).json({ error: 'The cart could not be kept' });
+    }
+    values.cart = Object.fromEntries(lines);
+  }
+  if (body.wishlist !== undefined) {
+    if (!Array.isArray(body.wishlist) || body.wishlist.length > 200 || body.wishlist.some((id) => !Number.isInteger(id) || id < 1)) {
+      return res.status(422).json({ error: 'The wishlist could not be kept' });
+    }
+    values.wishlist = [...new Set(body.wishlist)];
+  }
+  res.json(await Customer.keepSaved(req.customer.id, values));
 };
 
 // ---- Address book ----

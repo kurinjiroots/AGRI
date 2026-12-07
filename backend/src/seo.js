@@ -17,11 +17,17 @@ const Banner = require('./models/bannerModel');
 const DIST_DIR = path.join(__dirname, '..', '..', 'frontend', 'dist');
 
 // Pages for shoppers that search engines should list (titles are "<title> – <shop name>")
-const PAGES = { '/categories': 'All categories', '/about': 'About us', '/terms': 'Terms and policies' };
+const PAGES = { '/categories': 'All categories', '/about': 'About us', '/terms': 'Terms and policies', '/delivery': 'Delivery policy', '/returns': 'Returns and refunds' };
+// What those pages say, for search results (`name` is the shop's)
+const ABOUT_PAGE = {
+  '/terms': (name) => `Delivery, payment, returns and privacy at ${name}.`,
+  '/delivery': (name) => `Where ${name} delivers, what delivery costs, when your order is sent and how to follow it.`,
+  '/returns': (name) => `Cancelling an order, and returns and refunds at ${name}: contact Customer support and a return is made once we approve it.`,
+};
 // A shopper's own pages: shown to them, kept out of search
 const PRIVATE = {
   '/cart': 'Your cart', '/wishlist': 'Your wishlist', '/checkout': 'Checkout', '/login': 'Sign in',
-  '/register': 'Create an account', '/account': 'Your account', '/unsubscribe': 'Unsubscribe from offers',
+  '/register': 'Create an account', '/account': 'Your account', '/unsubscribe': 'Unsubscribe from offers', '/confirm-email': 'Confirm your email',
 };
 const PRIVATE_PREFIX = [[/^\/order\/[^/]+(\/invoice)?$/, 'Your order'], [/^\/pay\/mock\/[^/]+$/, 'Payment'], [/^\/review\/[^/]+$/, 'Review what you bought']];
 
@@ -184,7 +190,7 @@ async function describe(req, store, url) {
     page.title = titled(PAGES[pathOnly]);
     page.description = clip(pathOnly === '/about'
       ? `About ${name}. ${clean(settings.tagline)}`
-      : pathOnly === '/terms' ? `Delivery, payment, returns and privacy at ${name}.` : `Every category at ${name}: ${and(topNames)}.`);
+      : ABOUT_PAGE[pathOnly] ? ABOUT_PAGE[pathOnly](name) : `Every category at ${name}: ${and(topNames)}.`);
   } else {
     const own = PRIVATE[pathOnly] || (PRIVATE_PREFIX.find(([pattern]) => pattern.test(pathOnly)) || [])[1];
     if (!own) return finish(notFound());
@@ -326,6 +332,8 @@ async function sitemap(req, store) {
     })),
     entry(`${base}/about`),
     entry(`${base}/terms`),
+    entry(`${base}/delivery`),
+    entry(`${base}/returns`),
     '</urlset>',
     '',
   ].join('\n');

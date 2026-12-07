@@ -38,7 +38,8 @@ import AccountSupport from './AccountSupport.jsx';
 import AccountReviews from './AccountReviews.jsx';
 import { useLoad } from '../hooks.js';
 import { changePassword, deleteAddress, fetchAddresses, fetchMyOrders, logout, saveAddress, updateProfile } from '../slices/accountSlice.js';
-import { confirmAction, notifySuccess } from '../utils/alerts.js';
+import { confirmAction, notifyError, notifySuccess } from '../utils/alerts.js';
+import * as accountService from '../services/accountService.js';
 import { formatDate, formatMoney, signInPath } from '../utils/format.js';
 import { AddressDialog, AddressEntry } from '../components/Address.jsx';
 import { Pager, useTable } from '../admin/tableTools.jsx';
@@ -126,7 +127,7 @@ function Detail({ icon, label, children }) {
       <Box sx={{ display: 'grid', placeItems: 'center', width: 42, height: 42, borderRadius: 2.5, bgcolor: '#fff', color: 'primary.main', flexShrink: 0, boxShadow: `0 2px 8px rgba(${brand.rgb.shadow},.08)` }}>{icon}</Box>
       <Box sx={{ minWidth: 0 }}>
         <Typography sx={{ fontSize: '.74rem', fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', color: 'text.secondary' }}>{label}</Typography>
-        <Typography sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{children}</Typography>
+        <Typography component="div" sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{children}</Typography>
       </Box>
     </Stack>
   );
@@ -163,6 +164,33 @@ function OffersSwitch({ customer }) {
         )} />
       {error && <ErrorAlert sx={{ mt: 1.5, mb: 0 }}>{error}</ErrorAlert>}
     </Box>
+  );
+}
+
+// Until they confirm their email address: a reminder, with a button that sends the link again.
+// Ordering never waits for it.
+function ConfirmEmailNotice({ customer }) {
+  const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState(false);
+  if (customer.email_confirmed) return null;
+  async function send() {
+    setBusy(true);
+    try {
+      await accountService.sendEmailConfirmation();
+      setSent(true);
+      notifySuccess(`We sent a new link to ${customer.email}`);
+    } catch (err) {
+      notifyError(err.message);
+    }
+    setBusy(false);
+  }
+  return (
+    <Alert severity="warning" data-confirm-email sx={{ mb: 2.5, borderRadius: 3, alignItems: 'center' }}
+      action={<Button color="inherit" size="small" onClick={send} disabled={busy} data-confirm-email-send sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{sent ? 'Send again' : 'Send the link'}</Button>}>
+      {sent
+        ? `We sent a link to ${customer.email}. Open it to confirm your email address (it works for 7 days).`
+        : `Please confirm your email address, ${customer.email}, so your order updates and receipts reach you. Use the link we emailed you, or send yourself a new one.`}
+    </Alert>
   );
 }
 
@@ -212,7 +240,11 @@ function ProfileForm({ customer }) {
         {head(<Button variant="outlined" startIcon={<EditOutlinedIcon />} onClick={edit} sx={{ borderRadius: 99 }}>Edit profile</Button>)}
         <Box sx={formGrid}>
           <Box className="wide"><Detail icon={<PersonOutlinedIcon />} label="Full name">{customer.name}</Detail></Box>
-          <Detail icon={<EmailOutlinedIcon />} label="Email">{customer.email}</Detail>
+          <Detail icon={<EmailOutlinedIcon />} label="Email">
+            {customer.email}
+            <Chip size="small" data-email-status={customer.email_confirmed ? 'confirmed' : 'unconfirmed'} label={customer.email_confirmed ? 'Confirmed' : 'Not confirmed yet'}
+              color={customer.email_confirmed ? 'success' : 'warning'} variant="outlined" sx={{ ml: 1, height: 22, fontWeight: 600, verticalAlign: 'middle' }} />
+          </Detail>
           <Detail icon={<PhoneOutlinedIcon />} label="Phone">{customer.phone || <Box component="span" sx={{ color: 'text.secondary', fontWeight: 400 }}>Not added yet</Box>}</Detail>
         </Box>
         <OffersSwitch customer={customer} />
@@ -264,7 +296,7 @@ function AddressBook({ customer }) {
   const remove = async (address) => {
     const agreed = await confirmAction({
       title: 'Remove this address?',
-      text: `${address.name}, ${address.city}. Orders already placed keep their address.`,
+      text: `${[address.name, address.address, address.city, address.pincode].filter(Boolean).join(', ')} will be taken out of your address book. Orders you have already placed are not affected.`,
       confirmText: 'Remove',
     });
     if (agreed) run(deleteAddress(address.id), 'Address removed');
@@ -440,6 +472,7 @@ export default function Account() {
             {SECTIONS.map((s) => <Tab key={s.key} value={s.key} label={s.label} component={RouterLink} to={sectionPath(s.key)} />)}
           </Tabs>
 
+          <ConfirmEmailNotice customer={customer} />
           <Enter id={section}>
             {section === 'orders' && <MyOrders />}
             {section === 'profile' && <ProfileForm customer={customer} />}

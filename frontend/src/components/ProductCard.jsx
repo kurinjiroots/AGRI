@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
-import { Link as RouterLink } from 'react-router';
+import { Link as RouterLink, useLocation, useNavigate } from 'react-router';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
@@ -20,9 +20,9 @@ import { LogoLine } from './Logo.jsx';
 import { useMoney } from '../hooks.js';
 import { addItem, selectInCart } from '../slices/cartSlice.js';
 import Stars from './Stars.jsx';
-import { removeWish, selectIsWished, toggleWish } from '../slices/wishlistSlice.js';
+import { removeWish, selectIsWished, toggleWish, wishAfterSignIn } from '../slices/wishlistSlice.js';
 import { displayFont, ease, shadows } from '../theme.js';
-import { discountOf } from '../utils/format.js';
+import { discountOf, signInPath } from '../utils/format.js';
 import { Reveal } from './motion.jsx';
 import { brand } from '../brand.js';
 
@@ -59,14 +59,26 @@ export function ProductImage({ product, cover = false }) {
   );
 }
 
-// Heart that saves a product to the wishlist or takes it out again
+// Heart that saves a product to the wishlist or takes it out again. The wishlist is a signed-in
+// customer's: anyone else is taken to sign in first, and the product is added once they have.
 export function WishButton({ product, sx, size = 'small' }) {
   const dispatch = useDispatch();
-  const wished = useSelector(selectIsWished(product.id));
+  const navigate = useNavigate();
+  const location = useLocation();
+  const signedIn = useSelector((state) => !!state.account.customer);
+  const wished = useSelector(selectIsWished(product.id)) && signedIn;
   const label = wished ? `Remove ${product.name} from wishlist` : `Add ${product.name} to wishlist`;
+  function click() {
+    if (signedIn) {
+      dispatch(toggleWish(product.id));
+      return;
+    }
+    wishAfterSignIn(product.id);
+    navigate(`${signInPath(location.pathname + location.search)}&for=wishlist`);
+  }
   return (
-    <Tooltip title={wished ? 'Remove from wishlist' : 'Add to wishlist'}>
-      <IconButton size={size} aria-label={label} aria-pressed={wished} onClick={() => dispatch(toggleWish(product.id))}
+    <Tooltip title={wished ? 'Remove from wishlist' : signedIn ? 'Add to wishlist' : 'Sign in to save to your wishlist'}>
+      <IconButton size={size} aria-label={label} aria-pressed={wished} onClick={click} data-wish={product.id}
         sx={{ color: wished ? 'error.main' : 'text.secondary', '&:hover': { color: 'error.main' }, ...sx }}>
         {/* The key replays the little bounce each time it is switched on */}
         {wished ? <FavoriteIcon key="on" fontSize="inherit" sx={{ animation: `heart .45s ${ease}` }} /> : <FavoriteBorderIcon fontSize="inherit" />}
@@ -74,6 +86,9 @@ export function WishButton({ product, sx, size = 'small' }) {
     </Tooltip>
   );
 }
+
+// A sold-out product's button and label are red, so it stands out in a list
+const SOLD_OUT_BUTTON = { '&.Mui-disabled': { color: 'error.main', bgcolor: 'rgba(211,47,47,.08)', borderColor: 'rgba(211,47,47,.35)' } };
 
 // Adds one of the product to the cart, for as long as there is stock that is not already in it.
 // With `move`, it is the wishlist's "Move to cart": the product also leaves the wishlist.
@@ -103,7 +118,7 @@ export function AddToCartButton({ product, move = false, ...props }) {
   if (hasSizes) {
     return (
       <Button component={RouterLink} to={`/product/${product.slug}`} variant="contained" size="small" fullWidth disabled={soldOut}
-        startIcon={<TuneIcon />} aria-label={`Choose a size: ${product.name}`} {...props}>
+        startIcon={<TuneIcon />} aria-label={`Choose a size: ${product.name}`} {...props} sx={{ ...(soldOut ? SOLD_OUT_BUTTON : {}), ...props.sx }}>
         {soldOut ? 'Out of stock' : 'Choose size'}
       </Button>
     );
@@ -116,7 +131,7 @@ export function AddToCartButton({ product, move = false, ...props }) {
 
   return (
     <Button variant={added ? 'outlined' : 'contained'} size="small" fullWidth disabled={soldOut || allInCart} onClick={add}
-      startIcon={added ? <CheckIcon /> : <AddShoppingCartIcon />} aria-label={`${label}: ${product.name}`} {...props}>
+      startIcon={added ? <CheckIcon /> : <AddShoppingCartIcon />} aria-label={`${label}: ${product.name}`} {...props} sx={{ ...(soldOut ? SOLD_OUT_BUTTON : {}), ...props.sx }}>
       {label}
     </Button>
   );
@@ -198,7 +213,7 @@ export default function ProductCard({ product, moveToCart = false }) {
         <Box component={RouterLink} to={`/product/${product.slug}`} aria-label={product.name} sx={{ display: 'block', width: '100%', height: '100%' }}>
           <Box className="product-photo" sx={{ width: '100%', height: '100%', transition: `transform .7s ${ease}` }}><ProductImage product={product} cover /></Box>
         </Box>
-        {product.stock < 1 && <Box sx={{ position: 'absolute', top: 10, left: 10, px: 1.1, py: 0.4, borderRadius: 1.5, fontSize: '.72rem', fontWeight: 700, bgcolor: 'rgba(255,255,255,.94)', color: 'text.secondary' }}>Sold out</Box>}
+        {product.stock < 1 && <Box data-sold-out sx={{ position: 'absolute', top: 10, left: 10, px: 1.1, py: 0.4, borderRadius: 1.5, fontSize: '.74rem', fontWeight: 800, color: '#fff', bgcolor: 'error.main', letterSpacing: '.02em' }}>Out of stock</Box>}
         {product.stock > 0 && off > 0 && (
           <Box data-discount={off} sx={{ position: 'absolute', top: 10, left: 10, px: 1.1, py: 0.4, borderRadius: 1.5, fontSize: '.74rem', fontWeight: 800, color: '#fff', bgcolor: '#2f8f4e' }}>{off}% OFF</Box>
         )}

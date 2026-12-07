@@ -94,6 +94,8 @@ export default function Footer() {
           <Column title="Company">
             <FooterLink to="/about">About us</FooterLink>
             <FooterLink to="/terms">Terms &amp; conditions</FooterLink>
+            <FooterLink to="/delivery">Delivery policy</FooterLink>
+            <FooterLink to="/returns">Returns &amp; refunds</FooterLink>
             <FooterLink to="/account?tab=support">Customer support</FooterLink>
             {/* Seller accounts are opened by the store, so a business that wants to sell writes in */}
             {(settings.sales_email || settings.contact_email) && (

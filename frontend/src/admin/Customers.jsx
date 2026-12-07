@@ -1,6 +1,7 @@
 import { Link as RouterLink, useParams } from 'react-router';
 import Avatar from '@mui/material/Avatar';
 import Box from '@mui/material/Box';
+import Chip from '@mui/material/Chip';
 import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
@@ -97,6 +98,8 @@ export function CustomerDetail() {
 
   const average = customer.order_count ? Math.round(customer.total_spent / customer.order_count) : 0;
   const many = customer.addresses.length > 1;
+  // The addresses still in their address book; the ones they removed are kept and shown after them
+  const current = customer.addresses.filter((a) => !a.removed_at).length;
 
   // One column all the way down, every block the full width, so no block leaves a gap beside it
   return (
@@ -115,6 +118,8 @@ export function CustomerDetail() {
           <Stack direction={{ xs: 'column', sm: 'row' }} sx={{ gap: { xs: 1, sm: 3 }, flexWrap: 'wrap', '& svg': { fontSize: 20, color: 'text.secondary' } }}>
             <Stack direction="row" spacing={1} sx={{ alignItems: 'center', minWidth: 0 }}>
               <EmailOutlinedIcon /> <Link href={`mailto:${customer.email}`} underline="hover" sx={{ overflowWrap: 'anywhere' }}>{customer.email}</Link>
+              <Chip size="small" variant="outlined" data-email-status={customer.email_confirmed ? 'confirmed' : 'unconfirmed'}
+                color={customer.email_confirmed ? 'success' : 'warning'} label={customer.email_confirmed ? 'Confirmed' : 'Not confirmed'} />
             </Stack>
             <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
               <PhoneOutlinedIcon /> {customer.phone ? <Link href={`tel:${customer.phone}`} underline="hover">{customer.phone}</Link> : <Typography color="text.secondary">No phone number</Typography>}
@@ -130,12 +135,13 @@ export function CustomerDetail() {
       </Box>
 
       <Box>
-        <Typography variant="h2" sx={{ mb: 1.5 }}>Addresses {customer.addresses.length > 0 && <Box component="span" sx={{ color: 'text.secondary', fontWeight: 400 }}>({customer.addresses.length})</Box>}</Typography>
+        <Typography variant="h2" sx={{ mb: 1.5 }}>Addresses {current > 0 && <Box component="span" sx={{ color: 'text.secondary', fontWeight: 400 }}>({current})</Box>}</Typography>
         {customer.addresses.length === 0 ? <Panel><Typography color="text.secondary">This customer has not saved an address yet.</Typography></Panel> : (
           // One address takes the whole row; several go two to a row, and an odd last one takes a whole row
           <Box data-customer-addresses sx={{ display: 'grid', gap: 2.5, gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: many ? 'repeat(2, minmax(0, 1fr))' : 'minmax(0, 1fr)' }, '& > :last-child:nth-of-type(odd)': { gridColumn: '1 / -1' } }}>
             {customer.addresses.map((a) => (
-              <Panel key={a.id} data-customer-address={a.id}>
+              <Panel key={a.id} data-customer-address={a.id} data-removed={a.removed_at ? 'yes' : undefined} sx={a.removed_at ? { opacity: 0.7, borderStyle: 'dashed' } : undefined}>
+                {a.removed_at && <Chip size="small" label={`Removed by the customer on ${formatDate(a.removed_at)}`} sx={{ mb: 1 }} />}
                 <AddressHeading address={a} />
                 <AddressEntry entry={a} wide />
               </Panel>

@@ -683,6 +683,17 @@ async function run() {
   const after = (await call('hills', 'GET', '/api/account/addresses')).json;
   const left = Array.isArray(after) ? after : after.addresses;
   check('deleting the default makes the other one the default', r.status === 200 && left.length === 1 && left[0].id === firstAddress.id && !!left[0].is_default);
+  const removedAddress = entries[0];
+  let removedRow;
+  await inDb(async () => { removedRow = await require('../src/config/db').col('addresses').findOne({ id: removedAddress.id }); });
+  check('a removed address is kept, marked removed, and is no longer the default', !!removedRow && /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(removedRow.removed_at || '') && removedRow.is_default_delivery === 0, JSON.stringify(removedRow && [removedRow.removed_at, removedRow.is_default_delivery]));
+  check('…cannot be changed or removed again', (await call('hills', 'PUT', `/api/account/addresses/${removedAddress.id}`, { ...removedAddress, billing_same: true })).status === 404
+    && (await call('hills', 'DELETE', `/api/account/addresses/${removedAddress.id}`)).status === 404);
+  r = await call('hills', 'POST', '/api/checkout', { address_id: removedAddress.id, items: [{ id: honeyProduct.id, qty: 1 }] }, { Origin: URLS.hills });
+  check('…nor be ordered to', r.status === 422 && !!r.json.errors.address_id, JSON.stringify(r.json));
+  r = await call('admin', 'GET', `/api/admin/customers/${removedRow.customer_id}`, undefined, HILLS);
+  check('the admin still sees it, marked removed by the customer, after the ones in use', r.status === 200 && r.json.addresses.length === 2
+    && r.json.addresses[1].id === removedAddress.id && !!r.json.addresses[1].removed_at && !r.json.addresses[0].removed_at, JSON.stringify((r.json.addresses || []).map((a) => [a.id, a.removed_at])));
 
   const ticket = supportHills.find((t) => t.subject === 'Where is it?');
   r = await call('admin', 'POST', `/api/admin/support/${ticket.id}/messages`, { body: 'It is on its way.' }, HILLS);
@@ -1509,6 +1520,61 @@ async function run() {
   check('a shopper who registers is welcomed by email, from the registration and offers mailbox', welcomed.length === 1 && welcomed[0].status === 'logged' && /^Welcome to /.test(welcomed[0].subject)
     && welcomed[0].from === 'hello@example.test' && welcomed[0].sender === 'offers', JSON.stringify(welcomed));
   check('…but not on WhatsApp, as they did not ask for messages', (await messagesWhere({ event: 'customer_welcome', channel: 'whatsapp', to: '919876543210' })).length === 0);
+
+  // ---- Confirming the email address (ordering never waits for it) ----
+  const confirmMail = await waitForMessages({ event: 'email_confirm', store: 'hills', to: email, channel: 'email' });
+  check('a shopper who registers is sent a link to confirm their email, from the orders mailbox', confirmMail.length === 1 && /^Confirm your email for /.test(confirmMail[0].subject)
+    && confirmMail[0].sender === 'orders', JSON.stringify(confirmMail));
+  const confirming = (await call('hills', 'GET', '/api/account')).json.customer;
+  check('…and their account says it is not confirmed yet', confirming.email_confirmed === false, JSON.stringify(confirming));
+  // A link made here (the emailed one is only in the email); `daysOld` makes it that old
+  const linkFor = async (id, minutesOld = 0) => {
+    let token;
+    await inDb(async () => {
+      token = await require('../src/models/customerModel').newEmailToken(id);
+      if (minutesOld) await require('../src/config/db').col('customers').updateOne({ id }, { $set: { email_token_at: new Date(Date.now() - minutesOld * 60000).toISOString().slice(0, 19).replace('T', ' ') } });
+    });
+    return token;
+  };
+  check('a new link waits a minute after the last', (await call('hills', 'POST', '/api/account/confirm-email/send')).status === 429);
+  await linkFor(confirming.id, 2);
+  r = await call('hills', 'POST', '/api/account/confirm-email/send');
+  check('…then the shopper can send themselves a new one', r.status === 200 && (await waitForMessages({ event: 'email_confirm', to: email, store: 'hills' }, 2)).length === 2, JSON.stringify(r.json));
+  const oldLink = await linkFor(confirming.id, 8 * 24 * 60);
+  check('a link older than 7 days does not work', (await call('hills', 'POST', '/api/account/confirm-email', { token: oldLink })).status === 410);
+  const goodLink = await linkFor(confirming.id);
+  check('nor does a made-up one, or one from the other shop', (await call('hills', 'POST', '/api/account/confirm-email', { token: 'f'.repeat(48) })).status === 410
+    && (await call('hills', 'POST', '/api/account/confirm-email', { token: '<x>' })).status === 410 && (await call('agro', 'POST', '/api/account/confirm-email', { token: goodLink })).status === 410);
+  r = await call('hills', 'POST', '/api/account/confirm-email', { token: goodLink });
+  check('the link confirms the email', r.status === 200 && r.json.email === email && r.json.customer.email_confirmed === true
+    && (await call('hills', 'GET', '/api/account')).json.customer.email_confirmed === true, JSON.stringify(r.json));
+  check('…once', (await call('hills', 'POST', '/api/account/confirm-email', { token: goodLink })).status === 410);
+  check('a confirmed email needs no new link', (await call('hills', 'POST', '/api/account/confirm-email/send')).status === 422);
+  r = await call('admin', 'GET', `/api/admin/customers/${confirming.id}`, undefined, HILLS);
+  check('the admin sees the email is confirmed', r.json.email_confirmed === true && r.json.email_token === undefined, JSON.stringify(r.json).slice(0, 200));
+  r = await call('admin', 'GET', `/api/admin/customers?page=0&q=${encodeURIComponent(email)}`, undefined, HILLS);
+  check('…in the customer list too, which never shows the link or a kept cart', r.json.rows.length === 1 && r.json.rows[0].email_confirmed === true
+    && !('email_token' in r.json.rows[0]) && !('saved_cart' in r.json.rows[0]), JSON.stringify(r.json.rows));
+  let newcomerId;
+  await inDb(async () => { newcomerId = (await require('../src/config/db').col('customers').findOne({ email: 'newcomer@example.test', store: 'hills' })).id; });
+  r = await call(NEWCOMER, 'POST', '/api/account/confirm-email', { token: await linkFor(newcomerId) });
+  check('the link works without being signed in', r.status === 200 && r.json.email === 'newcomer@example.test' && r.json.customer === null, JSON.stringify(r.json));
+
+  // ---- The cart and wishlist, kept with the account so they come back after signing in ----
+  check('only a signed-in customer has them', (await call(NEWCOMER, 'GET', '/api/account/saved')).status === 401
+    && (await call(NEWCOMER, 'PUT', '/api/account/saved', { cart: { 1: 1 } })).status === 401);
+  r = await call('hills', 'GET', '/api/account/saved');
+  check('nothing is kept until the shop first keeps it', r.status === 200 && r.json.cart === null && r.json.wishlist === null, JSON.stringify(r.json));
+  r = await call('hills', 'PUT', '/api/account/saved', { cart: { [honeyProduct.id]: 2, '12:4': 1 }, wishlist: [honeyProduct.id, 7, honeyProduct.id] });
+  check('the cart and wishlist are kept (a product once in the wishlist)', r.status === 200 && r.json.cart[honeyProduct.id] === 2 && r.json.cart['12:4'] === 1
+    && JSON.stringify(r.json.wishlist) === JSON.stringify([honeyProduct.id, 7]), JSON.stringify(r.json));
+  r = await call('hills', 'PUT', '/api/account/saved', { wishlist: [] });
+  check('…each on its own', r.status === 200 && r.json.cart[honeyProduct.id] === 2 && r.json.wishlist.length === 0, JSON.stringify(r.json));
+  const refused = await Promise.all([{ cart: { abc: 1 } }, { cart: { 1: 0 } }, { cart: { 1: 1.5 } }, { cart: [1] }, { wishlist: ['x'] }, { wishlist: 5 }, { wishlist: [0] }]
+    .map((body) => call('hills', 'PUT', '/api/account/saved', body)));
+  check('…and only when they make sense', refused.every((x) => x.status === 422), refused.map((x) => x.status).join());
+  check("…kept for that shop's account only", (await call('agro', 'GET', '/api/account/saved')).json.cart === null);
+  await call('hills', 'PUT', '/api/account/saved', { cart: {}, wishlist: [] });
   const firstOrder = ((await call('admin', 'GET', '/api/admin/orders?filter=all', undefined, HILLS)).json || []).find((o) => o.token === token);
   const told = await messagesWhere({ order_id: firstOrder.id });
   const toldOf = (event, channel) => told.filter((m) => m.event === event && m.channel === channel);
@@ -1524,7 +1590,7 @@ async function run() {
   r = await call('admin', 'GET', '/api/admin/notifications', undefined, HILLS);
   check('the admin sees which mailbox sends which emails', r.json.email.senders.orders.from === 'orders@example.test' && r.json.email.senders.offers.from === 'hello@example.test' && r.json.email.senders.offers.own === true
     && r.json.events.find((e) => e.key === 'customer_welcome').mailbox === 'offers' && r.json.events.find((e) => e.key === 'order_shipped').mailbox === 'orders', JSON.stringify(r.json.email.senders));
-  check('the admin sees what the store sends and the templates', r.status === 200 && r.json.events.length === 10 && r.json.email.mode === 'log' && r.json.whatsapp.mode === 'log'
+  check('the admin sees what the store sends and the templates', r.status === 200 && r.json.events.length === 11 && r.json.email.mode === 'log' && r.json.whatsapp.mode === 'log'
     && r.json.templates.some((t) => t.name === 'offer_message'), JSON.stringify({ events: (r.json.events || []).length, email: r.json.email }));
 
   // Settings › Notifications › Recent messages: a page at a time, searched and filtered by the server
@@ -1917,6 +1983,14 @@ async function run() {
   check('a missing product is "not found" for search engines', r.json.status === 404 && tag('robots')[1].content.startsWith('noindex'));
   r = await call('hills', 'GET', '/api/meta?path=%2Fcart');
   check('the cart is kept out of search', r.json.status === 200 && tag('robots')[1].content.startsWith('noindex'));
+  r = await call('hills', 'GET', '/api/meta?path=%2Fdelivery');
+  check('the delivery policy is a page for search engines', r.json.status === 200 && r.json.title === 'Delivery policy – Kurinji Roots Test' && tag('robots')[1].content.startsWith('index'), r.json.title);
+  r = await call('hills', 'GET', '/api/meta?path=%2Freturns');
+  check('…and so are returns and refunds', r.json.status === 200 && /^Returns and refunds/.test(r.json.title) && /once we approve it/.test(tag('description')[1].content), r.json.title);
+  r = await call('hills', 'GET', '/api/meta?path=%2Fconfirm-email');
+  check('the confirm-email page opens, kept out of search', r.json.status === 200 && tag('robots')[1].content.startsWith('noindex'), r.json.title);
+  r = await call('hills', 'GET', '/sitemap.xml');
+  check('the sitemap lists both policies', r.text.includes(`<loc>${URLS.hills}/delivery</loc>`) && r.text.includes(`<loc>${URLS.hills}/returns</loc>`));
   r = await call('hills', 'GET', '/api/meta?path=%2Funsubscribe');
   check('the unsubscribe page of offer emails opens, kept out of search', r.json.status === 200 && tag('robots')[1].content.startsWith('noindex') && /Unsubscribe/.test(r.json.title), r.json.title);
   r = await call(`www.${HOSTS.hills}`, 'GET', '/shop?category=x');

@@ -15,6 +15,7 @@ const { URLS, STORES } = require('../config/sites');
 const Setting = require('../models/settingModel');
 const Order = require('../models/orderModel');
 const Seller = require('../models/sellerModel');
+const Customer = require('../models/customerModel');
 const Log = require('../models/notificationModel');
 const Campaign = require('../models/campaignModel');
 const mail = require('./mailService');
@@ -26,6 +27,7 @@ const coupons = require('./couponService');
 
 const EVENTS = [
   { key: 'customer_welcome', label: 'Welcome', when: 'A customer creates an account (WhatsApp only to those who agreed to messages)', to: 'Customer', channels: ['email', 'whatsapp'], mailbox: 'offers' },
+  { key: 'email_confirm', label: 'Confirm email address', when: 'A customer creates an account, or asks for a new link from their account: a link to confirm their email (ordering never waits for it)', to: 'Customer', channels: ['email'], mailbox: 'orders' },
   { key: 'order_confirmed', label: 'Order confirmed', when: 'An order is paid', to: 'Customer', channels: ['email', 'whatsapp'], mailbox: 'orders' },
   { key: 'order_shipped', label: 'Order shipped', when: 'The order is on its way, with its tracking numbers', to: 'Customer', channels: ['email', 'whatsapp'], mailbox: 'orders' },
   { key: 'order_delivered', label: 'Order delivered', when: 'The order is marked delivered', to: 'Customer', channels: ['email', 'whatsapp'], mailbox: 'orders' },
@@ -473,6 +475,26 @@ function customerWelcome(customer) {
   });
 }
 
+// A link to confirm the customer's email address (Customer.newEmailToken makes `token`)
+function emailConfirmation(customer, token) {
+  later('email confirmation', async () => {
+    const [prefs, shop] = await Promise.all([preferences(), shopOf(customer.store)]);
+    if (!isOn(prefs, 'email_confirm', 'email')) return;
+    const link = `${shop.url}/confirm-email?token=${token}`;
+    const { html, text } = L.render({
+      store: shop.store, shop: shop.name, contact: shop.contact, preheader: 'One click to confirm your email address.',
+      parts: [
+        L.heading(`Please confirm your email, ${firstName(customer.name)}`),
+        L.para(`Confirm that ${customer.email} is your email address, so your order updates and receipts reach you.`),
+        L.button('Confirm my email', link, shop.colours.primary),
+        L.small(`The link works for ${Customer.CONFIRM_DAYS} days. You can shop and order in the meantime.`),
+        L.small('Did not make an account with us? Just ignore this email: nothing happens without the link.'),
+      ],
+    });
+    await email({ store: shop.store, event: 'email_confirm', customer_id: customer.id }, { to: customer.email, subject: `Confirm your email for ${shop.name}`, html, text, ...fromShop(shop), sender: 'orders' });
+  });
+}
+
 // The admin has added a seller: they hear where to sign in and what to do first
 function sellerWelcome(seller) {
   later('seller welcome', async () => {
@@ -517,7 +539,7 @@ async function audience(store) {
   const people = await col('customers').find({ store, marketing_opt_in: true }, { projection: { _id: 0, id: 1, name: 1, email: 1, phone: 1, store: 1 } }).sort({ id: 1 }).toArray();
   const missing = people.filter((p) => !whatsapp.toNumber(p.phone)).map((p) => p.id);
   if (missing.length) {
-    const addresses = await col('addresses').find({ customer_id: { $in: missing } }, { projection: { _id: 0, customer_id: 1, phone: 1 } }).sort({ is_default_delivery: -1, id: -1 }).toArray();
+    const addresses = await col('addresses').find({ customer_id: { $in: missing }, removed_at: null }, { projection: { _id: 0, customer_id: 1, phone: 1 } }).sort({ is_default_delivery: -1, id: -1 }).toArray();
     const phones = new Map();
     for (const a of addresses) if (!phones.has(a.customer_id) && whatsapp.toNumber(a.phone)) phones.set(a.customer_id, a.phone);
     for (const p of people) if (phones.has(p.id)) p.phone = phones.get(p.id);
@@ -647,6 +669,6 @@ async function tidy() {
 }
 
 module.exports = {
-  EVENTS, TEMPLATES, preferences, savePreferences, orderPaid, orderStatus, bulkEnquiry, customerWelcome, sellerWelcome,
+  EVENTS, TEMPLATES, preferences, savePreferences, orderPaid, orderStatus, bulkEnquiry, customerWelcome, emailConfirmation, sellerWelcome,
   checkUnsubscribe, unsubscribeToken, audienceCounts, offerTest, sendOffer, sendCoupon, testEmail, testWhatsApp, tidy, money,
 };
