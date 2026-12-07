@@ -17,7 +17,7 @@ import adminOrders from '../slices/adminOrderSlice.js';
 import adminCustomers from '../slices/adminCustomerSlice.js';
 import adminBanners from '../slices/adminBannerSlice.js';
 import adminSettings from '../slices/adminSettingsSlice.js';
-import { accountSync, sendOnClose } from './accountSync.js';
+import { SIGNED_IN_KEY, accountSync, watchTabs } from './accountSync.js';
 
 export const reduxStore = configureStore({
   reducer: {
@@ -27,7 +27,7 @@ export const reduxStore = configureStore({
   // A signed-in customer's cart and wishlist are kept with their account too
   middleware: (defaults) => defaults().prepend(accountSync.middleware),
 });
-sendOnClose(reduxStore.getState);
+watchTabs(reduxStore);
 
 // Keep the cart and the wishlist across visits
 // `write` turns the value into the text that is stored (JSON unless told otherwise); `storage`
@@ -49,3 +49,5 @@ persist(COUPON_AUTO_KEY, (state) => state.cart.couponAuto);
 persist(DECLINED_KEY, (state) => state.cart.couponDeclined, JSON.stringify, () => sessionStorage);
 persist(WISHLIST_KEY, (state) => state.wishlist.ids);
 persist(PINCODE_KEY, (state) => state.cart.pincode, (value) => value);
+// Who is signed in, for the shop's other tabs, once the server has said: their id, or '' for nobody
+persist(SIGNED_IN_KEY, (state) => (state.account.checked ? String(state.account.customer ? state.account.customer.id : '') : null), (value) => value);
