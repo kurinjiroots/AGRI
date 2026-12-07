@@ -71,6 +71,7 @@ const emptied = (state) => {
   state.couponDeclined = [];
   state.priced = null;
   state.changed = false;
+  state.changes = [];
 };
 
 const savedCart = readSaved(CART_KEY, {});
@@ -85,6 +86,7 @@ const cartSlice = createSlice({
     priced: null, // { lines, subtotal, discount, coupon, shipping, total } from the server
     error: null,
     changed: false, // the server had to change the cart (sold out, less stock than requested)
+    changes: [], // and what it changed: [{ name, unit, wanted, kept, why }] (orderService.priceCart)
     requestId: null,
   },
   reducers: {
@@ -93,12 +95,14 @@ const cartSlice = createSlice({
       const key = cartKey(id, variant);
       state.items[key] = (state.items[key] || 0) + qty;
       state.changed = false;
+      state.changes = [];
     },
     setQty: (state, { payload: { id, variant, qty } }) => {
       const key = cartKey(id, variant);
       if (qty > 0) state.items[key] = qty;
       else delete state.items[key];
       state.changed = false;
+      state.changes = [];
     },
     setPincode: (state, { payload }) => {
       state.pincode = payload || '';
@@ -122,10 +126,12 @@ const cartSlice = createSlice({
       state.coupon = '';
       state.couponAuto = false;
     },
-    // Replace the cart with what the server says is actually available
-    cartAdjusted: (state, { payload: lines }) => {
-      state.items = fromLines(lines);
+    // Replace the cart with what the server says is actually available (a priced cart, as checkout
+    // answers when it changed)
+    cartAdjusted: (state, { payload: cart }) => {
+      state.items = fromLines(cart.lines);
       state.changed = true;
+      state.changes = cart.changes || [];
     },
     clearCart: emptied,
     // The cart as it is to be from now on (the one kept with the account, or both put together)
@@ -147,6 +153,7 @@ const cartSlice = createSlice({
         if (payload.adjusted) {
           state.items = fromLines(payload.lines);
           state.changed = true;
+          state.changes = payload.changes || [];
         }
       })
       .addCase(priceCart.rejected, (state, { meta, payload }) => {

@@ -1262,6 +1262,24 @@ async function run() {
   r = await call('admin', 'GET', `/api/admin/products/${sized.id}`, undefined, HILLS);
   const sizesAfter = Object.fromEntries((r.json.variants || []).map((s) => [s.label, s.stock]));
   check('paying takes each size\'s stock', sizesAfter['100 g'] === 1 && sizesAfter['50 g'] === 4 && r.json.stock === 5, JSON.stringify(sizesAfter));
+  // The cart says what it had to change, item by item, so the shopper sees which went out of stock
+  r = await call('hills', 'POST', '/api/cart', { items: [{ id: sized.id, variant: large.id, qty: 3 }, { id: sized.id, variant: 999999, qty: 1 }, { id: 999999, qty: 1 }] });
+  const lowered = (r.json.changes || []).find((c) => c.why === 'fewer');
+  const sizeGone = (r.json.changes || []).find((c) => c.why === 'not_sold');
+  check('a cart asking for more than is left keeps what there is, and says so', r.json.adjusted === true && r.json.lines.length === 1 && r.json.lines[0].qty === 1
+    && !!lowered && lowered.name === sized.name && lowered.unit === '100 g' && lowered.wanted === 3 && lowered.kept === 1 && lowered.slug === sized.slug, JSON.stringify(r.json.changes));
+  check('…a size no longer sold is named as no longer available; a product never known is just left out', !!sizeGone && sizeGone.name === sized.name && sizeGone.unit === '' && sizeGone.kept === 0
+    && r.json.changes.length === 2, JSON.stringify(r.json.changes));
+  const sizeStock = (stock) => inDb(async () => {
+    await require('../src/config/db').col('products').updateOne({ id: sized.id, 'variants.id': large.id }, { $set: { 'variants.$.stock': stock } });
+  });
+  await sizeStock(0);
+  r = await call('hills', 'POST', '/api/cart', { items: [{ id: sized.id, variant: large.id, qty: 1 }, { id: sized.id, variant: small.id, qty: 1 }] });
+  check('a size that sold out is taken out of the cart, named as out of stock', r.json.adjusted === true && r.json.lines.length === 1 && r.json.lines[0].product.variant_id === small.id
+    && r.json.changes.length === 1 && r.json.changes[0].why === 'out_of_stock' && r.json.changes[0].unit === '100 g' && r.json.changes[0].kept === 0, JSON.stringify(r.json.changes));
+  r = await call('hills', 'POST', '/api/cart', { items: [{ id: sized.id, variant: small.id, qty: 1 }] });
+  check('…and a cart with nothing to change says nothing', r.json.adjusted === false && Array.isArray(r.json.changes) && r.json.changes.length === 0);
+  await sizeStock(1);
   r = await call('admin', 'GET', '/api/admin/coupons', undefined, HILLS);
   check('the code counts its use once the order is paid', (r.json.find((c) => c.code === 'HILLS10') || {}).used === 1);
 
@@ -1527,7 +1545,7 @@ async function run() {
     && confirmMail[0].sender === 'orders', JSON.stringify(confirmMail));
   const confirming = (await call('hills', 'GET', '/api/account')).json.customer;
   check('…and their account says it is not confirmed yet', confirming.email_confirmed === false, JSON.stringify(confirming));
-  // A link made here (the emailed one is only in the email); `daysOld` makes it that old
+  // A link made here (the emailed one is only in the email); `minutesOld` makes it that old
   const linkFor = async (id, minutesOld = 0) => {
     let token;
     await inDb(async () => {
@@ -1540,13 +1558,13 @@ async function run() {
   await linkFor(confirming.id, 2);
   r = await call('hills', 'POST', '/api/account/confirm-email/send');
   check('…then the shopper can send themselves a new one', r.status === 200 && (await waitForMessages({ event: 'email_confirm', to: email, store: 'hills' }, 2)).length === 2, JSON.stringify(r.json));
-  const oldLink = await linkFor(confirming.id, 8 * 24 * 60);
-  check('a link older than 7 days does not work', (await call('hills', 'POST', '/api/account/confirm-email', { token: oldLink })).status === 410);
-  const goodLink = await linkFor(confirming.id);
+  const oldLink = await linkFor(confirming.id, 16);
+  check('a link older than 15 minutes does not work', (await call('hills', 'POST', '/api/account/confirm-email', { token: oldLink })).status === 410);
+  const goodLink = await linkFor(confirming.id, 14);
   check('nor does a made-up one, or one from the other shop', (await call('hills', 'POST', '/api/account/confirm-email', { token: 'f'.repeat(48) })).status === 410
     && (await call('hills', 'POST', '/api/account/confirm-email', { token: '<x>' })).status === 410 && (await call('agro', 'POST', '/api/account/confirm-email', { token: goodLink })).status === 410);
   r = await call('hills', 'POST', '/api/account/confirm-email', { token: goodLink });
-  check('the link confirms the email', r.status === 200 && r.json.email === email && r.json.customer.email_confirmed === true
+  check('the link confirms the email (14 minutes after it was sent)', r.status === 200 && r.json.email === email && r.json.customer.email_confirmed === true
     && (await call('hills', 'GET', '/api/account')).json.customer.email_confirmed === true, JSON.stringify(r.json));
   check('…once', (await call('hills', 'POST', '/api/account/confirm-email', { token: goodLink })).status === 410);
   check('a confirmed email needs no new link', (await call('hills', 'POST', '/api/account/confirm-email/send')).status === 422);

@@ -40,8 +40,9 @@ async function setPassword(id, passwordHash) {
 
 // ---- Confirming the email address ----
 // A link with a random token is emailed to them; only the token's hash is kept, and the link works
-// for CONFIRM_DAYS. Ordering never waits for it: `email_confirmed_at` only says it was confirmed.
-const CONFIRM_DAYS = 7;
+// for CONFIRM_MINUTES after it was sent (a new link can be sent from the account). Ordering never
+// waits for it: `email_confirmed_at` only says it was confirmed.
+const CONFIRM_MINUTES = 15;
 const hashOf = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
 
 // A new link's token (the one sent before stops working)
@@ -56,7 +57,7 @@ async function newEmailToken(id) {
 async function confirmEmail(token, store) {
   if (!/^[0-9a-f]{48}$/.test(String(token || ''))) return null;
   const confirmed = await C().findOneAndUpdate(
-    { email_token: hashOf(token), store, email_token_at: { $gt: timeIn(-CONFIRM_DAYS * 24 * 60) } },
+    { email_token: hashOf(token), store, email_token_at: { $gt: timeIn(-CONFIRM_MINUTES) } },
     { $set: { email_confirmed_at: now() }, $unset: { email_token: '', email_token_at: '' } },
     { returnDocument: 'after', projection: { _id: 0 } },
   );
@@ -146,4 +147,4 @@ async function giveEachAShop() {
 // A few customers by id, as the admin picks them (e.g. for a discount code): { id, store, name, email, phone, offers }
 const briefs = async (ids) => (ids.length ? (await C().find({ id: { $in: ids } }, PUBLIC).sort({ name: 1 }).toArray()).map(toPublic) : []);
 
-module.exports = { briefs, findById, findByEmail, create, updateProfile, setOffers, setPassword, newEmailToken, confirmEmail, CONFIRM_DAYS, saved, keepSaved, count, countNew, listForAdmin, search, findForAdmin, toPublic, giveEachAShop };
+module.exports = { briefs, findById, findByEmail, create, updateProfile, setOffers, setPassword, newEmailToken, confirmEmail, CONFIRM_MINUTES, saved, keepSaved, count, countNew, listForAdmin, search, findForAdmin, toPublic, giveEachAShop };

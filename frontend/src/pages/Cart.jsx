@@ -1,6 +1,5 @@
 import { useDispatch, useSelector } from 'react-redux';
 import { Link as RouterLink } from 'react-router';
-import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import IconButton from '@mui/material/IconButton';
@@ -20,6 +19,7 @@ import { CartPincode } from '../components/Delivery.jsx';
 import CouponBox from '../components/CouponBox.jsx';
 import OrdersClosed, { useOrdersOpen } from '../components/OrdersClosed.jsx';
 import { EmptyState, ErrorAlert, Loading, PageHeader, Panel, Totals } from '../components/ui.jsx';
+import CartChanges from '../components/CartChanges.jsx';
 import { displayFont, panel } from '../theme.js';
 import { brand } from '../brand.js';
 
@@ -90,16 +90,19 @@ export default function Cart() {
   const liveRates = useSelector((state) => state.store.settings.delivery_mode) === 'shiprocket';
   const customer = useSelector((state) => state.account.customer);
   const ordersOpen = useOrdersOpen();
-  const { priced, error, changed } = usePricedCart();
+  const { priced, error, changed, changes } = usePricedCart();
 
   if (error) return <ErrorAlert>{error.message}</ErrorAlert>;
   if (!priced) return <Loading />;
 
   if (priced.lines.length === 0) {
     return (
-      <EmptyState icon={<RemoveShoppingCartOutlinedIcon />} title="Your cart is empty"
-        text={changed ? 'The items in your cart are no longer available.' : 'Add some products to get started.'}
-        to="/shop" action="Browse products" />
+      <>
+        <CartChanges changed={changed} changes={changes} />
+        <EmptyState icon={<RemoveShoppingCartOutlinedIcon />} title="Your cart is empty"
+          text={changed ? 'The items in your cart are no longer available.' : 'Add some products to get started.'}
+          to="/shop" action="Browse products" />
+      </>
     );
   }
 
@@ -107,7 +110,7 @@ export default function Cart() {
   return (
     <>
       <PageHeader title="Your cart" subtitle={`${count} ${count === 1 ? 'item' : 'items'}`} />
-      {changed && <Alert severity="warning" sx={{ mb: 2 }}>Your cart was updated because some items are no longer available in the quantity you chose.</Alert>}
+      <CartChanges changed={changed} changes={changes} />
       <Box sx={{ ...splitLayout, ...(boutique && { gap: { xs: 4, md: 6 } }) }}>
         <Box>
           <FreeDelivery priced={priced} />

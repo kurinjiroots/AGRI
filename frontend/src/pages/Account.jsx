@@ -178,7 +178,7 @@ function ConfirmEmailNotice({ customer }) {
     try {
       await accountService.sendEmailConfirmation();
       setSent(true);
-      notifySuccess(`We sent a new link to ${customer.email}`);
+      notifySuccess('Confirmation link sent', `Check your inbox at ${customer.email}, and the spam folder.`);
     } catch (err) {
       notifyError(err.message);
     }
@@ -188,7 +188,7 @@ function ConfirmEmailNotice({ customer }) {
     <Alert severity="warning" data-confirm-email sx={{ mb: 2.5, borderRadius: 3, alignItems: 'center' }}
       action={<Button color="inherit" size="small" onClick={send} disabled={busy} data-confirm-email-send sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{sent ? 'Send again' : 'Send the link'}</Button>}>
       {sent
-        ? `We sent a link to ${customer.email}. Open it to confirm your email address (it works for 7 days).`
+        ? `We sent a link to ${customer.email}. Open it within 15 minutes to confirm your email address.`
         : `Please confirm your email address, ${customer.email}, so your order updates and receipts reach you. Use the link we emailed you, or send yourself a new one.`}
     </Alert>
   );

@@ -55,7 +55,7 @@ const PROMISES = hills
 
 // The stock line: a coloured dot and a few words
 function Stock({ stock }) {
-  const [colour, text] = stock < 1 ? ['#9a8f9f', 'Sold out'] : stock <= 5 ? ['#d08a1f', `Only ${stock} left`] : ['#3f8a5a', 'In stock, ready to ship'];
+  const [colour, text] = stock < 1 ? ['#d32f2f', 'Out of stock'] : stock <= 5 ? ['#d08a1f', `Only ${stock} left`] : ['#3f8a5a', 'In stock, ready to ship'];
   return (
     <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }} data-stock>
       <Box sx={{ width: 9, height: 9, borderRadius: '50%', bgcolor: colour, boxShadow: `0 0 0 4px ${colour}22` }} />
@@ -78,10 +78,10 @@ function SizePicker({ sizes, value, onChange, money }) {
               sx={{
                 minWidth: 96, px: 1.75, py: 1.1, borderRadius: 3, border: 2, flexDirection: 'column', alignItems: 'flex-start', textAlign: 'left',
                 borderColor: selected ? 'primary.main' : 'divider', bgcolor: selected ? brand.tintSoft : 'background.paper',
-                opacity: soldOut ? 0.5 : 1, transition: 'border-color .2s, background-color .2s', '&:hover': { borderColor: selected ? 'primary.main' : 'primary.light' },
+                opacity: soldOut ? 0.8 : 1, borderStyle: soldOut ? 'dashed' : 'solid', transition: 'border-color .2s, background-color .2s', '&:hover': { borderColor: selected ? 'primary.main' : 'primary.light' },
               }}>
               <Typography sx={{ fontWeight: 700, fontSize: '.95rem' }}>{size.label}</Typography>
-              <Typography variant="body2" color={soldOut ? 'text.secondary' : 'text.primary'}>{soldOut ? 'Sold out' : money(size.price)}</Typography>
+              <Typography variant="body2" data-size-out-of-stock={soldOut ? '' : undefined} sx={{ color: soldOut ? 'error.main' : 'text.primary', fontWeight: soldOut ? 700 : 400 }}>{soldOut ? 'Out of stock' : money(size.price)}</Typography>
             </ButtonBase>
           );
         })}
@@ -185,7 +185,13 @@ export default function Product() {
       </Breadcrumbs>
 
       <Box sx={{ display: 'grid', gap: { xs: 3, md: 7 }, gridTemplateColumns: { xs: '1fr', md: '1.05fr 1fr' }, alignItems: 'start' }}>
-        <Box sx={{ position: { md: 'sticky' }, top: { md: 110 } }}><ProductGallery product={product} /></Box>
+        <Box sx={{ position: { md: 'sticky' }, top: { md: 110 } }}>
+          <Box sx={{ position: 'relative' }}>
+            <ProductGallery product={product} />
+            {/* The size shown (or the product) is out of stock: said on the photo too, as in the lists */}
+            {!canBuy && <Box data-sold-out sx={{ position: 'absolute', top: 14, left: 14, zIndex: 2, px: 1.4, py: 0.5, borderRadius: 1.5, fontSize: '.85rem', fontWeight: 800, color: '#fff', bgcolor: 'error.main', letterSpacing: '.02em', pointerEvents: 'none' }}>Out of stock</Box>}
+          </Box>
+        </Box>
 
         <Box>
           {product.brand && (
@@ -238,7 +244,7 @@ export default function Product() {
             </>
           ) : (
             <Stack spacing={1.5}>
-              <Typography color="text.secondary">This is sold out for now. Save it to your wishlist and check back soon.</Typography>
+              <Typography color="text.secondary">{sizes.length > 1 && sizes.some((s) => s.stock > 0) ? 'This size is out of stock for now. Choose another size, or save it to your wishlist and check back soon.' : 'This is out of stock for now. Save it to your wishlist and check back soon.'}</Typography>
               <Stack direction="row" spacing={1.5}>
                 <WishButton product={product} size="large" sx={{ border: 1, borderColor: 'divider', bgcolor: 'background.paper' }} />
                 <ShareButton {...share} sx={{ border: 1, borderColor: 'divider', bgcolor: 'background.paper' }} />

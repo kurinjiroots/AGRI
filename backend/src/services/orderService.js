@@ -12,7 +12,10 @@ const { timeIn } = require('../config/db');
 // Prices a cart sent by the browser ([{ id, variant, qty }]: `variant` is the pack size, for a
 // product that has sizes) from the database, dropping items that are no longer for sale and
 // capping quantities at the available stock. `adjusted` tells the caller the result differs from
-// what was sent. Each size of a product is a line of its own.
+// what was sent, and `changes` what changed, so the shopper is told which items:
+// [{ id, variant_id, name, unit, slug, image, wanted, kept, why }], `why` 'out_of_stock' (taken
+// out), 'fewer' (only `kept` left) or 'not_sold' (no longer for sale). Each size of a product is a
+// line of its own.
 // Every line carries its tax; when listed prices do not include tax, it is added to the total.
 // `pincode` is where it is going, for the delivery charge. With live courier rates and no
 // pincode yet, `shipping` is null and the total is without delivery; `delivery` says where
@@ -36,16 +39,31 @@ async function priceCart(items, pincode, store = 'agro', { coupon = '', customer
   }
 
   const lines = [];
+  const changes = [];
+  const change = (product, values) => changes.push({
+    id: product.id, variant_id: product.variant_id ?? null, name: product.name, unit: product.unit || '', slug: product.slug || '', image: product.image || null, ...values,
+  });
   for (const { id, variant, qty: quantity } of wanted.values()) {
     const found = await Product.findActiveById(id, store);
     // A product with sizes is bought in one of them (a size no longer sold drops out)
     const product = found && Product.inSize(found, variant);
-    if (!product || product.stock < 1) {
+    if (!product) {
       adjusted = true;
+      // Named when it is still known (switched off, or a size taken away), so the shopper sees what went
+      const known = found || await Product.findById(id);
+      if (known && known.store === store) change(known, { variant_id: variant, wanted: quantity, kept: 0, why: 'not_sold', ...(variant !== null ? { unit: '' } : {}), ...(found ? {} : { slug: '' }) });
+      continue;
+    }
+    if (product.stock < 1) {
+      adjusted = true;
+      change(product, { wanted: quantity, kept: 0, why: 'out_of_stock' });
       continue;
     }
     const qty = Math.min(quantity, product.stock);
-    if (qty !== quantity) adjusted = true;
+    if (qty !== quantity) {
+      adjusted = true;
+      change(product, { wanted: quantity, kept: qty, why: 'fewer' });
+    }
     lines.push({ product, qty, total: product.price * qty, tax_rate: tax.rateFor(product, settings), discount: 0, tax: 0 });
   }
 
@@ -72,7 +90,7 @@ async function priceCart(items, pincode, store = 'agro', { coupon = '', customer
   const delivery = await shipping.quote({ subtotal: goods, lines, pincode }, settings);
   const taxTotal = lines.reduce((sum, l) => sum + l.tax, 0);
   return {
-    lines, subtotal, discount, coupon: couponResult, adjusted, delivery,
+    lines, subtotal, discount, coupon: couponResult, adjusted, changes, delivery,
     shipping: delivery.charge, weight: shipping.weightOf(lines, settings),
     tax: taxTotal, tax_inclusive: settings.tax_inclusive, tax_label: settings.tax_label,
     total: goods + (delivery.charge || 0) + (settings.tax_inclusive ? 0 : taxTotal),

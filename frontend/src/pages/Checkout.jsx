@@ -23,6 +23,7 @@ import { signInPath } from '../utils/format.js';
 import { AddressDialog, AddressEntry, AddressHeading } from '../components/Address.jsx';
 import { arrival, Parcels } from '../components/Delivery.jsx';
 import { EmptyState, ErrorAlert, Loading, PageHeader, Panel, Totals } from '../components/ui.jsx';
+import CartChanges from '../components/CartChanges.jsx';
 import { splitLayout, stickySummary } from './Cart.jsx';
 import { brand } from '../brand.js';
 
@@ -75,7 +76,7 @@ function CheckoutForm({ account }) {
   const navigate = useNavigate();
   const money = useMoney();
   const { paymentProvider, paymentTest, settings } = useSelector((state) => state.store);
-  const { priced, error: cartError } = usePricedCart();
+  const { priced, error: cartError, changed, changes } = usePricedCart();
   const { data: addresses, error: addressError } = useLoad(fetchAddresses, (state) => state.account.addresses);
 
   const [addressId, setAddressId] = useState(null);
@@ -118,7 +119,7 @@ function CheckoutForm({ account }) {
         return;
       }
       if (err.status === 409 && err.data?.cart) {
-        dispatch(cartAdjusted(err.data.cart.lines));
+        dispatch(cartAdjusted(err.data.cart));
         navigate('/cart');
         return;
       }
@@ -129,7 +130,7 @@ function CheckoutForm({ account }) {
   if (cartError) return <ErrorAlert>{cartError.message}</ErrorAlert>;
   if (addressError) return <ErrorAlert>{addressError.message}</ErrorAlert>;
   if (!priced || !addresses) return <Loading />;
-  if (priced.lines.length === 0) return <EmptyState title="Your cart is empty" to="/shop" action="Browse products" />;
+  if (priced.lines.length === 0) return <><CartChanges changed={changed} changes={changes} /><EmptyState title="Your cart is empty" to="/shop" action="Browse products" /></>;
 
   const delivery = priced.delivery || {};
   // No courier goes to the chosen address…
@@ -143,6 +144,8 @@ function CheckoutForm({ account }) {
       <Box component="form" onSubmit={submit} noValidate sx={splitLayout}>
         <Stack spacing={2.5} sx={{ minWidth: 0 }}>
           {error && <ErrorAlert sx={{ mb: 0 }}>{error}</ErrorAlert>}
+          {/* Items that sold out (or ran low) since they went in the cart */}
+          <CartChanges changed={changed} changes={changes} />
 
           <Panel>
             <Typography variant="h2" sx={{ mb: 0.5 }}>1. Delivery and billing address</Typography>

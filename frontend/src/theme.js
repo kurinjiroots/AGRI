@@ -50,11 +50,25 @@ export const theme = createTheme({
         '::selection': { background: brand.selection },
         // SweetAlert popups (utils/alerts.js): above Material UI dialogs, and in the site's font and shape
         '.swal2-container.app-alert': { zIndex: 2000 },
-        '.app-alert .swal2-popup': { fontFamily: 'Roboto, system-ui, sans-serif', borderRadius: 16 },
+        '.app-alert .swal2-popup': { fontFamily: brand.fonts.body, borderRadius: 16 },
         '.app-alert .swal2-title': { color: brand.ink, fontSize: '1.35rem', fontFamily: displayFont },
         '.app-alert .swal2-html-container': { color: brand.muted },
         '.app-alert .swal2-styled': { borderRadius: brand.buttonRadius, fontWeight: 600, padding: '10px 22px' },
-        '.app-alert .swal2-toast': { boxShadow: `0 12px 30px rgba(${rgb.shadow},.18)` },
+        // The small notes in the corner: the body font, a coloured edge for their kind, and long
+        // words (an email address) wrapped instead of scrolling
+        '.app-alert .swal2-popup.swal2-toast': {
+          width: 'min(380px, calc(100vw - 24px))', padding: '12px 16px 12px 14px', borderRadius: 14, overflow: 'hidden',
+          borderLeft: `5px solid ${brand.primary.main}`, boxShadow: `0 14px 34px rgba(${rgb.shadow},.2)`, alignItems: 'center',
+        },
+        '.app-alert .swal2-toast.swal2-icon-success': { borderLeftColor: '#2e7d32' },
+        '.app-alert .swal2-toast.swal2-icon-error': { borderLeftColor: '#c62828' },
+        '.app-alert .swal2-toast.swal2-icon-warning': { borderLeftColor: '#ed6c02' },
+        '.app-alert .swal2-toast .swal2-title': {
+          fontFamily: brand.fonts.body, fontSize: '.95rem', fontWeight: 700, lineHeight: 1.4, color: brand.ink, margin: '0 0 0 12px', padding: 0, overflowWrap: 'anywhere',
+        },
+        '.app-alert .swal2-toast .swal2-html-container': { fontSize: '.86rem', lineHeight: 1.45, margin: '3px 0 0 12px', padding: 0, overflowWrap: 'anywhere', textAlign: 'left' },
+        '.app-alert .swal2-toast .swal2-icon': { margin: 0 },
+        '.app-alert .swal2-toast .swal2-timer-progress-bar': { background: `rgba(${rgb.primary},.35)` },
         // People who ask their device for less motion get the same pages without the movement
         '@media (prefers-reduced-motion: reduce)': {
           '*, *::before, *::after': {

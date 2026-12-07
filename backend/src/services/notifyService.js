@@ -487,7 +487,7 @@ function emailConfirmation(customer, token) {
         L.heading(`Please confirm your email, ${firstName(customer.name)}`),
         L.para(`Confirm that ${customer.email} is your email address, so your order updates and receipts reach you.`),
         L.button('Confirm my email', link, shop.colours.primary),
-        L.small(`The link works for ${Customer.CONFIRM_DAYS} days. You can shop and order in the meantime.`),
+        L.small(`The link works for ${Customer.CONFIRM_MINUTES} minutes. If it has run out, send yourself a new one from My account. You can shop and order in the meantime.`),
         L.small('Did not make an account with us? Just ignore this email: nothing happens without the link.'),
       ],
     });
