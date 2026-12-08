@@ -4,8 +4,12 @@
 //   node brand/reels/make.js                 all of them, into brand/reels/videos/
 //   node brand/reels/make.js hills           one shop's (hills or agro)
 //   node brand/reels/make.js --stills 2,6,14 --out <folder>   pictures of those moments only
-//   node brand/reels/make.js --launch        the online launch posts (launch.js): a feed post
-//                                            (1080 × 1350) and a story (1080 × 1920) for each shop, JPG
+//   node brand/reels/make.js --launch        the online launch pictures (launch.js) for each shop, JPG:
+//                                            a feed post (1080 × 1350), a story (1080 × 1920) and a
+//                                            home page banner (2304 × 1158); --sizes banner for some only
+//   node brand/reels/make.js --covers hills  a cover picture (cover.js, 1080 × 1080 JPG) for each product
+//                                            the live shop lists, with its sizes and prices as they are
+//                                            there now, into videos/covers/
 //
 // Nothing to install: it uses Google Chrome (or CHROME=<path to chrome.exe>), which draws the reel
 // and encodes it frame by frame, and the brand's own logo files and fonts (brand/source, npm install there once).
@@ -18,7 +22,7 @@ const { spawn, execFileSync } = require('child_process');
 const ROOT = path.resolve(__dirname, '..', '..');
 const args = process.argv.slice(2);
 const option = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : null; };
-const OUT = path.resolve(option('--out') || path.join(__dirname, 'videos'));
+const OUT = path.resolve(option('--out') || path.join(__dirname, 'videos', args.includes('--covers') ? 'covers' : ''));
 const stills = option('--stills');
 const shops = ['hills', 'agro'].filter((shop) => !args.some((a) => a === 'hills' || a === 'agro') || args.includes(shop));
 const CHROME = process.env.CHROME || ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
@@ -30,7 +34,41 @@ const FOLDERS = {
   '/brand/': path.join(ROOT, 'brand'),
   '/fonts/': path.join(ROOT, 'brand', 'source', 'node_modules', '@fontsource'),
 };
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
+const TYPES = {
+  '.html': 'text/html', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.woff2': 'font/woff2',
+  '.json': 'application/json', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp',
+};
+
+// The products a live shop lists, with its phone number, and their photos, for the covers: put in a
+// folder of their own, which the page reads as /photos/ (products.json and the photos)
+const SITES = { hills: 'kurinjiroots.com', agro: 'agro.kurinjiroots.com' };
+async function liveProducts(shop) {
+  const site = `https://${SITES[shop]}`;
+  const get = async (url, as) => {
+    const res = await fetch(url, { headers: { 'X-Requested-With': 'fetch', 'X-Store': shop, 'User-Agent': 'kurinji-covers' } });
+    if (!res.ok) throw new Error(`${url}: ${res.status}`);
+    return as === 'bytes' ? Buffer.from(await res.arrayBuffer()) : res.json();
+  };
+  const list = await get(`${site}/api/products?limit=100`);
+  const rows = Array.isArray(list) ? list : list.rows || list.products || [];
+  const store = await get(`${site}/api/store`);
+  const settings = store.settings || store;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kurinji-covers-'));
+  const products = [];
+  for (const p of rows) {
+    const image = p.image || (p.images || [])[0];
+    const photo = image && /^[\w.-]+$/.test(image) ? image : null;
+    if (photo) fs.writeFileSync(path.join(dir, photo), await get(`${site}/uploads/${encodeURIComponent(photo)}`, 'bytes'));
+    products.push({
+      id: p.id, slug: p.slug, name: p.name, category: p.category_name, price: p.price, mrp: p.mrp, unit: p.unit, photo,
+      variants: (p.variants || []).map(({ label, price, mrp }) => ({ label, price, mrp })),
+    });
+  }
+  // A ten-digit number in two fives, as it is said
+  const phone = String(settings.contact_phone || '').replace(/^(\d{5})(\d{5})$/, '$1 $2');
+  fs.writeFileSync(path.join(dir, 'products.json'), JSON.stringify({ products, phone }));
+  return { dir, products };
+}
 
 const waiting = new Map();
 
@@ -102,9 +140,21 @@ async function main() {
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   try {
     for (const shop of shops) {
+      if (args.includes('--covers')) {
+        const { dir, products } = await liveProducts(shop);
+        console.log(`${shop}: a cover for each of its ${products.length} products`);
+        FOLDERS['/photos/'] = dir;
+        try {
+          for (const product of products) await runPage(`shop=${shop}&id=${product.id}`, 5, 'cover.html');
+        } finally {
+          delete FOLDERS['/photos/'];
+          fs.rmSync(dir, { recursive: true, force: true });
+        }
+        continue;
+      }
       if (args.includes('--launch')) {
-        console.log(`${shop}: the launch post and story`);
-        for (const size of ['post', 'story']) await runPage(`shop=${shop}&size=${size}`, 5, 'launch.html');
+        console.log(`${shop}: the launch pictures`);
+        for (const size of (option('--sizes') || 'post,story,banner').split(',')) await runPage(`shop=${shop}&size=${size}`, 5, 'launch.html');
         continue;
       }
       if (stills) {

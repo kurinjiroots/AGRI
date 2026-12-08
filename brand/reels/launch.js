@@ -3,8 +3,12 @@
 // logo. make.js --launch opens this page in Chrome for each shop and size and saves the JPGs.
 //   ?shop=hills|agro  &size=post (1080 × 1350, Instagram and Facebook feed)
 //                          |story (1080 × 1920, Instagram Stories and WhatsApp Status)
+//                          |banner (2304 × 1158, the shop's home page banner: the shape of the
+//                           banners there, 1536 × 772, at 1.5 times the size for sharp screens)
 // The date and the words are below (LAUNCH); the logo is brand/<shop>/logo-stacked-on-dark.svg.
 const LAUNCH = { day: '20', monthYear: 'JANUARY 2027', weekday: 'WEDNESDAY', kicker: 'GRAND ONLINE LAUNCH', lead: 'Our online store opens on' };
+// The banner is seen on the shop itself, which already takes orders: it names the day the launch
+const BANNER_WORDS = { kicker: 'SAVE THE DATE', lead: 'Our grand online launch' };
 
 const SHOPS = {
   hills: {
@@ -27,14 +31,27 @@ const SHOPS = {
 const SIZES = {
   post: { w: 1080, h: 1350, inset: 36, mono: [178, 150], name: [272, 460], kicker: 420, lead: 494, day: [770, 470], month: 856, weekday: 910, promise: 1000, button: 1130, footer: 1236 },
   story: { w: 1080, h: 1920, inset: 44, mono: [400, 220], name: [540, 620], kicker: 740, lead: 826, day: [1144, 560], month: 1240, weekday: 1302, promise: 1392, button: 1520, footer: 1630 },
+  // Side by side: the logo, the promise and the address on the left (logoX the middle of that
+  // side), the date on the right (dateX), the footer across the bottom. The words are `scale`
+  // times the post's size, to stay readable when a phone shows the banner 390 pixels wide.
+  banner: {
+    w: 2304, h: 1158, inset: 40, scale: 1.45, logoX: 640, dateX: 1700, promiseWidth: 900, divider: [230, 950],
+    mono: [282, 280], name: [470, 900], kicker: 262, lead: 372, day: [748, 640], month: 868, weekday: 948, promise: 722, button: 922, footer: 1072,
+  },
 };
 // Cormorant's figures are old style: a 2 and a 0 stand as tall as a small letter, 0.4 of the size
 const FIGURE = 0.4;
 
 const params = new URLSearchParams(location.search);
 const shop = SHOPS[params.get('shop')] || SHOPS.hills;
-const size = SIZES[params.get('size')] || SIZES.post;
+const sizeName = SIZES[params.get('size')] ? params.get('size') : 'post';
+const size = SIZES[sizeName];
 const { w: W, h: H } = size;
+// The banner's words are larger, and its logo and date stand side by side
+const S = size.scale || 1;
+const LOGO_X = size.logoX || W / 2;
+const DATE_X = size.dateX || W / 2;
+const WORDS = sizeName === 'banner' ? { ...LAUNCH, ...BANNER_WORDS } : LAUNCH;
 const canvas = document.querySelector('canvas');
 canvas.width = W;
 canvas.height = H;
@@ -182,13 +199,15 @@ function backdrop() {
   ctx.fillRect(0, 0, W, H);
   // A soft light behind the date
   const cy = size.day[0] - (size.day[1] * FIGURE) / 2;
-  const glow = ctx.createRadialGradient(540, cy, 0, 540, cy, H * 0.55);
+  const glow = ctx.createRadialGradient(DATE_X, cy, 0, DATE_X, cy, H * 0.55);
   glow.addColorStop(0, rgba(shop.gold, 0.22));
   glow.addColorStop(0.5, rgba(shop.gold, 0.06));
   glow.addColorStop(1, rgba(shop.gold, 0));
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, W, H);
-  const edge = ctx.createRadialGradient(540, H / 2, H * 0.25, 540, H / 2, H * 0.7);
+  // (the banner, wider than it is tall, darkens towards its sides as the others do towards the top and bottom)
+  const R = Math.max(W, H);
+  const edge = ctx.createRadialGradient(W / 2, H / 2, R * 0.25, W / 2, H / 2, R * 0.7);
   edge.addColorStop(0, 'rgba(0,0,0,0)');
   edge.addColorStop(1, 'rgba(0,0,0,0.45)');
   ctx.fillStyle = edge;
@@ -196,12 +215,13 @@ function backdrop() {
   // Gold dust, only beside the words, where a speck can't pass for a dot on a letter
   for (let i = 0; i < 120; i++) {
     const near = hash(i + 19) > 0.86;
-    if (Math.abs(hash(i) * W - 540) < 450) continue;
+    const x = hash(i) * W;
+    if (x > Math.min(LOGO_X, DATE_X) - 450 && x < Math.max(LOGO_X, DATE_X) + 450) continue;
     ctx.save();
     if (near) ctx.filter = 'blur(3px)';
     ctx.fillStyle = rgba(shop.goldLight, near ? 0.2 : 0.25 + 0.4 * hash(i + 5));
     ctx.beginPath();
-    ctx.arc(hash(i) * W, hash(i + 3) * H, near ? 5 + hash(i + 11) * 5 : 1.2 + hash(i + 11) * 2.2, 0, Math.PI * 2);
+    ctx.arc(x, hash(i + 3) * H, near ? 5 + hash(i + 11) * 5 : 1.2 + hash(i + 11) * 2.2, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
@@ -211,8 +231,20 @@ function backdrop() {
     ctx.lineWidth = width;
     ctx.strokeRect(inset, inset, W - inset * 2, H - inset * 2);
   }
-  diamond(540, size.inset, 7, shop.gold);
-  diamond(540, H - size.inset, 7, shop.gold);
+  diamond(W / 2, size.inset, 7, shop.gold);
+  diamond(W / 2, H - size.inset, 7, shop.gold);
+  // The banner: a fine upright rule between the logo and the date
+  if (size.divider) {
+    const [top, bottom] = size.divider;
+    const x = (LOGO_X + DATE_X) / 2 + 10;
+    const line = ctx.createLinearGradient(0, top, 0, bottom);
+    line.addColorStop(0, rgba(shop.gold, 0));
+    line.addColorStop(0.5, rgba(shop.gold, 0.7));
+    line.addColorStop(1, rgba(shop.gold, 0));
+    ctx.fillStyle = line;
+    ctx.fillRect(x - 0.75, top, 1.5, bottom - top);
+    diamond(x, (top + bottom) / 2, 6, shop.gold);
+  }
 }
 
 function grain() {
@@ -240,64 +272,65 @@ function draw(logo) {
   // The logo: the monogram, then the name and its line
   const [monoY, monoH] = size.mono;
   const ms = monoH / logo.monoBox.height;
-  drawParts(logo.mono, new DOMMatrix().translate(540, monoY).scale(ms).translate(-logo.monoBox.cx, -logo.monoBox.cy));
+  drawParts(logo.mono, new DOMMatrix().translate(LOGO_X, monoY).scale(ms).translate(-logo.monoBox.cx, -logo.monoBox.cy));
   const [nameTop, nameW] = size.name;
   const ns = nameW / logo.restBox.width;
-  drawParts(logo.rest, new DOMMatrix().translate(540, nameTop).scale(ns).translate(-logo.restBox.cx, -logo.restBox.y));
+  drawParts(logo.rest, new DOMMatrix().translate(LOGO_X, nameTop).scale(ns).translate(-logo.restBox.cx, -logo.restBox.y));
 
-  // GRAND ONLINE LAUNCH, between fine rules
-  const kickerFont = '700 30px Manrope';
-  const half = measure(LAUNCH.kicker, kickerFont, 9) / 2;
-  text(LAUNCH.kicker, 540, size.kicker, { font: kickerFont, fill: foil, spacing: 9 });
+  // GRAND ONLINE LAUNCH (the banner: SAVE THE DATE), between fine rules
+  const px = (n) => Math.round(n * S);
+  const kickerFont = `700 ${px(30)}px Manrope`;
+  const half = measure(WORDS.kicker, kickerFont, px(9)) / 2;
+  text(WORDS.kicker, DATE_X, size.kicker, { font: kickerFont, fill: foil, spacing: px(9) });
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = shop.gold;
-  ctx.fillRect(540 - half - 100, size.kicker - 11, 70, 1.5);
-  ctx.fillRect(540 + half + 30, size.kicker - 11, 70, 1.5);
+  ctx.fillRect(DATE_X - half - px(100), size.kicker - px(11), px(70), 1.5 * S);
+  ctx.fillRect(DATE_X + half + px(30), size.kicker - px(11), px(70), 1.5 * S);
 
-  text(LAUNCH.lead, 540, size.lead, { font: 'italic 500 54px "Cormorant Garamond"', fill: shop.light });
+  text(WORDS.lead, DATE_X, size.lead, { font: `italic 500 ${px(54)}px "Cormorant Garamond"`, fill: shop.light });
 
   // The date: the day large in gold foil, the month and year, the weekday between diamonds
   const [dayY, dayPx] = size.day;
   ctx.save();
   ctx.shadowColor = rgba(shop.gold, 0.35);
-  ctx.shadowBlur = 50;
-  text(LAUNCH.day, 540, dayY, { font: `600 ${dayPx}px "Cormorant Garamond"`, fill: foilDown });
+  ctx.shadowBlur = px(50);
+  text(WORDS.day, DATE_X, dayY, { font: `600 ${dayPx}px "Cormorant Garamond"`, fill: foilDown });
   ctx.restore();
-  text(LAUNCH.monthYear, 540, size.month, { font: '700 54px Manrope', fill: shop.light, spacing: 16 });
-  const wdFont = '600 26px Manrope';
-  const wdHalf = measure(LAUNCH.weekday, wdFont, 10) / 2;
-  text(LAUNCH.weekday, 540, size.weekday, { font: wdFont, fill: foil, spacing: 10 });
-  diamond(540 - wdHalf - 30, size.weekday - 9, 4.5, shop.gold);
-  diamond(540 + wdHalf + 30, size.weekday - 9, 4.5, shop.gold);
+  text(WORDS.monthYear, DATE_X, size.month, { font: `700 ${px(54)}px Manrope`, fill: shop.light, spacing: px(16) });
+  const wdFont = `600 ${px(26)}px Manrope`;
+  const wdHalf = measure(WORDS.weekday, wdFont, px(10)) / 2;
+  text(WORDS.weekday, DATE_X, size.weekday, { font: wdFont, fill: foil, spacing: px(10) });
+  diamond(DATE_X - wdHalf - px(30), size.weekday - px(9), 4.5 * S, shop.gold);
+  diamond(DATE_X + wdHalf + px(30), size.weekday - px(9), 4.5 * S, shop.gold);
 
-  // The shop's promise, in italics (a line too long for the frame is broken at a space)
-  const promiseFont = 'italic 500 46px "Cormorant Garamond"';
-  const lines = shop.promise.flatMap((line) => wrap(line, promiseFont, 860));
-  const promiseY = size.promise + 14 - (lines.length - 1) * 26;
-  lines.forEach((line, i) => text(line, 540, promiseY + i * 52, { font: promiseFont, fill: shop.light, alpha: 0.92 }));
+  // The shop's promise, in italics (a line too long for its place is broken at a space)
+  const promiseFont = `italic 500 ${px(46)}px "Cormorant Garamond"`;
+  const lines = shop.promise.flatMap((line) => wrap(line, promiseFont, size.promiseWidth || 860));
+  const promiseY = size.promise + px(14) - (lines.length - 1) * px(26);
+  lines.forEach((line, i) => text(line, LOGO_X, promiseY + i * px(52), { font: promiseFont, fill: shop.light, alpha: 0.92 }));
 
   // The web address in a fine gold outline
   const label = shop.site.toUpperCase();
-  const btnFont = '700 32px Manrope';
-  const bw = measure(label, btnFont, 6) + 116;
-  const bh = 86;
+  const btnFont = `700 ${px(32)}px Manrope`;
+  const bw = measure(label, btnFont, px(6)) + px(116);
+  const bh = px(86);
   const by = size.button;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = rgba(shop.gold, 0.1);
   ctx.strokeStyle = shop.gold;
-  ctx.lineWidth = 2;
+  ctx.lineWidth = 2 * S;
   ctx.beginPath();
-  ctx.roundRect(540 - bw / 2, by - bh / 2, bw, bh, bh / 2);
+  ctx.roundRect(LOGO_X - bw / 2, by - bh / 2, bw, bh, bh / 2);
   ctx.fill();
   ctx.stroke();
   ctx.strokeStyle = rgba(shop.gold, 0.45);
-  ctx.lineWidth = 1;
+  ctx.lineWidth = S;
   ctx.beginPath();
-  ctx.roundRect(540 - bw / 2 - 8, by - bh / 2 - 8, bw + 16, bh + 16, bh / 2 + 8);
+  ctx.roundRect(LOGO_X - bw / 2 - px(8), by - bh / 2 - px(8), bw + px(16), bh + px(16), bh / 2 + px(8));
   ctx.stroke();
-  text(label, 540, by + 11, { font: btnFont, fill: shop.light, spacing: 6 });
+  text(label, LOGO_X, by + px(11), { font: btnFont, fill: shop.light, spacing: px(6) });
 
-  text(shop.footer, 540, size.footer, { font: '600 22px Manrope', fill: foil, spacing: 5 });
+  text(shop.footer, W / 2, size.footer, { font: `600 ${px(22)}px Manrope`, fill: foil, spacing: px(5) });
   grain();
 }
 
@@ -305,7 +338,7 @@ async function main() {
   await loadFonts();
   draw(await loadLogo());
   const jpg = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.94));
-  const res = await fetch(`/save?name=${encodeURIComponent(`${shop.folder}-launch-${params.get('size') === 'story' ? 'story' : 'post'}.jpg`)}`, { method: 'POST', body: jpg });
+  const res = await fetch(`/save?name=${encodeURIComponent(`${shop.folder}-launch-${sizeName}.jpg`)}`, { method: 'POST', body: jpg });
   if (!res.ok) throw new Error('Could not save the picture');
 }
 
