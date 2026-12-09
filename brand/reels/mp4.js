@@ -51,3 +51,50 @@ export function mux({ samples, description, width, height, fps }) {
   const index = moov(ftyp.length + moov(0).length + 8);
   return join([ftyp, index, u32(size + 8), text('mdat'), ...samples.map((s) => s.data)]);
 }
+
+// Records a video from a canvas: draw(t) paints the picture at t seconds. Every frame is drawn at its
+// own moment and encoded as H.264 (WebCodecs), however long that takes, so none is dropped; the
+// frames go into an MP4 (mux, above) at a steady rate. Gives the MP4 as a Blob.
+export async function record(canvas, draw, seconds, FPS) {
+  const { width: W, height: H } = canvas;
+  const frames = Math.round(seconds * FPS);
+  const base = { width: W, height: H, bitrate: 10_000_000, bitrateMode: 'variable', framerate: FPS, avc: { format: 'avc' }, latencyMode: 'quality' };
+  // High, then Main, then Baseline profile (level 4.0: up to 1080 × 1920 at 30 frames a second)
+  let config = null;
+  for (const codec of ['avc1.640028', 'avc1.4d0028', 'avc1.42e028']) {
+    for (const hardwareAcceleration of ['prefer-software', 'no-preference']) {
+      const tried = { ...base, codec, hardwareAcceleration };
+      if (!config && (await VideoEncoder.isConfigSupported(tried)).supported) config = tried;
+    }
+  }
+  if (!config) throw new Error('This Chrome cannot encode H.264 video');
+  const samples = [];
+  let description = null;
+  let failure = null;
+  const encoder = new VideoEncoder({
+    output: (chunk, meta) => {
+      if (meta && meta.decoderConfig && meta.decoderConfig.description) description = new Uint8Array(meta.decoderConfig.description);
+      const data = new Uint8Array(chunk.byteLength);
+      chunk.copyTo(data);
+      samples.push({ data, key: chunk.type === 'key', timestamp: chunk.timestamp });
+    },
+    error: (err) => { failure = err; },
+  });
+  encoder.configure(config);
+  for (let i = 0; i < frames; i++) {
+    draw(i / FPS);
+    const frame = new VideoFrame(canvas, { timestamp: Math.round((i * 1e6) / FPS), duration: Math.round(1e6 / FPS) });
+    encoder.encode(frame, { keyFrame: i % (FPS * 2) === 0 });
+    frame.close();
+    if (encoder.encodeQueueSize > 8) await new Promise((resolve) => encoder.addEventListener('dequeue', resolve, { once: true }));
+    if (failure) throw failure;
+  }
+  await encoder.flush();
+  encoder.close();
+  if (failure) throw failure;
+  // Frames must come out in the order they are shown (no B-frames) for the simple index (mux)
+  if (samples.length !== frames || samples.some((s, i) => i && s.timestamp <= samples[i - 1].timestamp)) {
+    throw new Error(`The encoder gave ${samples.length} frames of ${frames}, or not in order`);
+  }
+  return new Blob([mux({ samples, description, width: W, height: H, fps: FPS })], { type: 'video/mp4' });
+}

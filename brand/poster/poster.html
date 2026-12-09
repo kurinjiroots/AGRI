@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kurinji Roots shop board</title>
+<!--
+  The shop's name board: cream with a gold frame, the logo (ENTERPRISES under KURINJI ROOTS, as
+  registered for GST), FROM THE HILLS, HILL PRODUCTS STORE on a violet plate, violet hills with pines
+  and tea rows, and on the dark ground in front how to reach the shop, its address beneath.
+  ?size=6x2 (feet, wide × tall; the default) or 8x3. node brand/packs/make.js --poster [6x2 8x3]
+  prints it to a PDF at that size and a 100 dpi JPG for the flex printer. Everything stays inside the
+  gold frame, clear of eyelets.
+-->
+<style>
+  @font-face { font-family: 'Manrope'; font-weight: 700; src: url(/fonts/manrope/files/manrope-latin-700-normal.woff2); }
+  @font-face { font-family: 'Manrope'; font-weight: 800; src: url(/fonts/manrope/files/manrope-latin-800-normal.woff2); }
+
+  :root { --violet: #5b3d8f; --violet-deep: #3e2866; --cream: #f8f4ec; --gold: #d9a441; --gold-light: #f2d38a; --gold-dark: #9a6a12; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  /* The board is drawn 914.4 mm tall and as wide as its size needs (--dw), then scaled to its size
+     (the sheet): 8 × 3 ft at full size, 6 × 2 ft at two thirds */
+  .sheet { position: relative; overflow: hidden; }
+  .board { position: absolute; left: 0; top: 0; width: var(--dw); height: 914.4mm; overflow: hidden; transform-origin: 0 0;
+    background: radial-gradient(ellipse 60% 75% at 50% 32%, #fffcf6 0%, #f8f4ec 55%, #efe6d4 100%); }
+  .lattice { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .07; }
+  /* The hills fill the frame's inside: 42 mm in */
+  .scene { position: absolute; left: 42mm; top: 42mm; width: calc(var(--dw) - 84mm); height: 830.4mm; }
+
+  /* The gold double frame, a diamond at each corner */
+  .frame { position: absolute; inset: 38mm; border: 4mm solid var(--gold); }
+  .frame::after { content: ''; position: absolute; inset: 6mm; border: 1.4mm solid rgba(217,164,65,.8); }
+  .frame i { position: absolute; width: 22mm; height: 22mm; background: var(--gold); transform: translate(-50%, -50%) rotate(45deg); }
+  .frame .tl { left: -2mm; top: -2mm; } .frame .tr { left: calc(100% + 2mm); top: -2mm; }
+  .frame .bl { left: -2mm; top: calc(100% + 2mm); } .frame .br { left: calc(100% + 2mm); top: calc(100% + 2mm); }
+
+  /* The name as registered for GST: the logo, ENTERPRISES under KURINJI ROOTS */
+  .logo { position: absolute; left: calc((var(--dw) - 1560mm) / 2); width: 1560mm; top: 140mm; }
+  .logo svg { display: block; width: 100%; height: auto; overflow: visible; }
+  /* FROM THE HILLS beneath, then what the shop is, centred under the name (placed by main) */
+  .from, .store { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+  .from { display: flex; align-items: center; gap: 20mm; font: 700 40mm/1 Manrope; letter-spacing: .36em; color: var(--violet); }
+  .from span { margin-right: -.24em; }
+  .from b { width: 11mm; height: 11mm; background: var(--gold); transform: rotate(45deg); }
+  .store { padding: 17mm 48mm; border-radius: 7mm; background: linear-gradient(#4b3379, #3e2866); box-shadow: 0 6mm 14mm rgba(43,29,71,.22);
+    font: 800 40mm/1 Manrope; letter-spacing: .3em; color: var(--gold-light); }
+  .store span { margin-right: -.3em; }
+  .store::after { content: ''; position: absolute; inset: 5mm; border: 1.2mm solid rgba(217,164,65,.75); border-radius: 4mm; }
+
+  /* How to reach the shop, on the dark ground at the foot */
+  .band { --s: .93; position: absolute; left: 70mm; right: 70mm; top: 718mm; display: flex; align-items: baseline; justify-content: space-evenly; } /* the labels on one line */
+  .item { text-align: center; white-space: nowrap; }
+  .item small { display: flex; justify-content: center; align-items: center; gap: calc(9mm * var(--s)); font: 800 calc(21mm * var(--s))/1 Manrope; letter-spacing: .28em; color: var(--gold); }
+  .item small span { margin-right: -.28em; }
+  .item small svg { width: calc(27mm * var(--s)); height: calc(27mm * var(--s)); }
+  .item > span { display: block; margin-top: calc(11mm * var(--s)); font: 800 calc(44mm * var(--s))/1 Manrope; color: var(--cream); }
+  .item.phone > span { font-size: calc(50mm * var(--s)); color: var(--gold-light); letter-spacing: .01em; }
+  .item.gst > span { letter-spacing: .05em; }
+  .sep { flex: none; align-self: center; width: 1.2mm; height: calc(84mm * var(--s)); background: rgba(217,164,65,.55); }
+  /* The address on one line beneath, a pin before it, gold rules either side */
+  .address { position: absolute; left: 0; width: var(--dw); top: 822mm; display: flex; justify-content: center; align-items: center; gap: 15mm; white-space: nowrap;
+    font: 700 28mm/1 Manrope; letter-spacing: .03em; color: var(--cream); }
+  .address::before, .address::after { content: ''; width: 200mm; height: 1.2mm; background: linear-gradient(90deg, rgba(217,164,65,0), rgba(217,164,65,.7)); }
+  .address::after { transform: scaleX(-1); }
+  .address svg { width: 28mm; height: 28mm; margin-right: -5mm; flex: none; }
+
+  @media screen { body { background: #d9d6df; padding: 20mm; width: max-content; } }
+</style>
+</head>
+<body>
+<div class="sheet">
+<section class="board">
+  <svg class="lattice" aria-hidden="true"><defs><pattern id="lattice" width="242" height="242" viewBox="0 0 40 40" patternUnits="userSpaceOnUse">
+    <path d="M20 0 L40 20 L20 40 L0 20Z" fill="none" stroke="#d9a441" stroke-width=".6"/>
+    <g fill="#d9a441"><ellipse cx="20" cy="16.6" rx="1.5" ry="3.1"/><ellipse cx="20" cy="16.6" rx="1.5" ry="3.1" transform="rotate(90 20 20)"/><ellipse cx="20" cy="16.6" rx="1.5" ry="3.1" transform="rotate(180 20 20)"/><ellipse cx="20" cy="16.6" rx="1.5" ry="3.1" transform="rotate(270 20 20)"/></g>
+  </pattern></defs><rect width="100%" height="100%" fill="url(#lattice)"/></svg>
+
+  <!-- The hills: far ones pale with pines on top, tea rows on the middle ones, the dark ground in front.
+       Drawn for a 2354.4 wide inside (8 × 3 ft) and stretched to the board's (main). -->
+  <svg class="scene" viewBox="0 0 2354.4 830.4" aria-hidden="true">
+    <defs>
+      <radialGradient id="sun" cx=".5" cy=".5" r=".5">
+        <stop offset="0" stop-color="#f2d38a" stop-opacity=".34"/><stop offset="1" stop-color="#f2d38a" stop-opacity="0"/>
+      </radialGradient>
+      <linearGradient id="ground" x1="0" y1="540" x2="0" y2="830.4" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#3e2866"/><stop offset="1" stop-color="#24173d"/></linearGradient>
+      <linearGradient id="middle" x1="0" y1="440" x2="0" y2="700" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#9c84c0"/><stop offset="1" stop-color="#7d64a6"/></linearGradient>
+      <clipPath id="middle-hills"><path id="middle-shape" class="hill" d="M0 455 C120 430 230 455 330 510 C440 570 580 625 780 640 C960 652 1080 636 1177.2 640 C1274 644 1394 652 1574 640 C1774 625 1914 570 2024 510 C2124 455 2234 430 2354.4 455 V830.4 H0Z"/></clipPath>
+    </defs>
+    <ellipse id="sun-spot" cx="1177.2" cy="250" rx="1000" ry="350" fill="url(#sun)"/>
+    <path id="far" class="hill" d="M0 360 C100 330 200 340 290 390 C390 445 500 530 680 568 C880 606 1050 586 1177.2 590 C1304 594 1474 606 1674 568 C1854 530 1964 445 2064 390 C2154 340 2254 330 2354.4 360 V830.4 H0Z" fill="#ddd1ea"/>
+    <g id="pines" fill="#b9a6d4"></g>
+    <use href="#middle-shape" fill="url(#middle)"/>
+    <g clip-path="url(#middle-hills)" fill="none" stroke="#b6a2d4" stroke-width="3.2" stroke-opacity=".75" id="rows"></g>
+    <path class="hill" d="M0 540 C110 528 200 556 280 598 C350 635 430 656 560 658 C800 662 1000 654 1177.2 658 C1354 662 1554 654 1794 658 C1924 656 2004 635 2074 598 C2154 556 2244 528 2354.4 540 V830.4 H0Z" fill="url(#ground)"/>
+    <path class="hill" d="M0 540 C110 528 200 556 280 598 C350 635 430 656 560 658 C800 662 1000 654 1177.2 658 C1354 662 1554 654 1794 658 C1924 656 2004 635 2074 598 C2154 556 2244 528 2354.4 540" fill="none" stroke="#d9a441" stroke-width="3"/>
+  </svg>
+
+  <div class="frame"><i class="tl"></i><i class="tr"></i><i class="bl"></i><i class="br"></i></div>
+  <div class="logo"></div>
+  <div class="from"><b></b><span>FROM THE HILLS</span><b></b></div>
+  <div class="store"><span>HILL PRODUCTS STORE</span></div>
+
+  <div class="band">
+    <div class="item phone">
+      <small><svg viewBox="0 0 24 24" fill="none" stroke="#d9a441" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="6.5" y="2.5" width="11" height="19" rx="2.2"/><path d="M10.5 5.5 H13.5"/><circle cx="12" cy="18" r=".9" fill="#d9a441" stroke="none"/></svg><span>MOBILE</span></small>
+      <span data-phone></span>
+    </div>
+    <i class="sep"></i>
+    <div class="item">
+      <small><svg viewBox="0 0 24 24" fill="none" stroke="#d9a441" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><ellipse cx="12" cy="12" rx="3.8" ry="8.5"/><path d="M3.5 12 H20.5 M5 7.5 H19 M5 16.5 H19"/></svg><span>WEBSITE</span></small>
+      <span data-site></span>
+    </div>
+    <i class="sep"></i>
+    <div class="item">
+      <small><svg viewBox="0 0 24 24" fill="none" stroke="#d9a441" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5.5" width="18" height="13" rx="1.8"/><path d="M3.8 6.5 L12 12.8 L20.2 6.5"/></svg><span>EMAIL</span></small>
+      <span data-email></span>
+    </div>
+    <i class="sep"></i>
+    <div class="item gst">
+      <small><svg viewBox="0 0 24 24" fill="none" stroke="#d9a441" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M6 2.8 H14.5 L19 7.3 V21.2 H6Z"/><path d="M14.5 2.8 V7.3 H19 M9 12 H16 M9 15.5 H16 M9 19 H13"/></svg><span>GSTIN</span></small>
+      <span data-gst></span>
+    </div>
+  </div>
+  <div class="address"><svg viewBox="0 0 24 24" fill="none" stroke="#d9a441" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true"><path d="M12 21.5 C12 21.5 5 14.6 5 9.5 a7 7 0 0 1 14 0 C19 14.6 12 21.5 12 21.5Z"/><circle cx="12" cy="9.5" r="2.6"/></svg><span data-address></span></div>
+</section>
+</div>
+<script type="module">
+  // The shop's details, as printed
+  const SHOP = { phone: '+91 86829 95445', site: 'kurinjiroots.com', email: 'sales@kurinjiroots.com', gst: '33BMMPV6909E1ZP',
+    address: '4/5A, Manalvayal, Cherangode, The Nilgiris, Tamil Nadu – 643220' };
+  for (const [key, value] of Object.entries(SHOP)) document.querySelector(`[data-${key}]`).textContent = value;
+  const SVG = 'http://www.w3.org/2000/svg';
+  const add = (parent, tag, attrs) => { const el = document.createElementNS(SVG, tag); for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v); parent.append(el); return el; };
+
+  // The board's size in feet, wide × tall (?size=6x2, the default, or 8x3). It is drawn 914.4 mm tall
+  // and DW wide, then scaled by K to that size, so a wider board gets more room across, not a squeeze.
+  const SIZE = new URLSearchParams(location.search).get('size') || '6x2';
+  const [feetWide, feetTall] = SIZE.split('x').map(Number);
+  const REAL = { w: feetWide * 304.8, h: feetTall * 304.8 };
+  const K = REAL.h / 914.4;
+  const DW = REAL.w / K;
+  const INSIDE = DW - 84; // the hills' width, inside the frame
+  document.documentElement.style.setProperty('--dw', `${DW}mm`);
+  Object.assign(document.querySelector('.sheet').style, { width: `${REAL.w}mm`, height: `${REAL.h}mm` });
+  const page = document.createElement('style');
+  page.textContent = `@page { size: ${REAL.w}mm ${REAL.h}mm; margin: 0; }`;
+  document.head.append(page);
+  document.title = `Kurinji Roots shop board, ${feetWide} × ${feetTall} ft`;
+
+  // Where a hill's outline is at a given x (its top edge runs left to right first)
+  function ridgeY(path, x) {
+    let lo = 0, hi = path.getTotalLength() / 2;
+    for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; if (path.getPointAtLength(mid).x < x) lo = mid; else hi = mid; }
+    return path.getPointAtLength(lo).y;
+  }
+
+  function scene() {
+    // The hills stretched across: every x in their outlines scaled to the inside's width
+    const sx = INSIDE / 2354.4;
+    document.querySelector('.scene').setAttribute('viewBox', `0 0 ${INSIDE} 830.4`);
+    for (const hill of document.querySelectorAll('.hill')) {
+      hill.setAttribute('d', hill.getAttribute('d').replace(/(-?[\d.]+) (-?[\d.]+)/g, (_, x, y) => `${(x * sx).toFixed(2)} ${y}`));
+    }
+    // Pines along the far ridges, toward each end
+    const far = document.getElementById('far');
+    const pines = document.getElementById('pines');
+    [[48, 62], [92, 84], [128, 70], [176, 92], [214, 66], [262, 78], [330, 58]].forEach(([x, h]) => {
+      for (const at of [x, INSIDE - x]) {
+        const y = ridgeY(far, at) + 6;
+        const w = h * 0.42;
+        add(pines, 'path', { d: `M${at} ${y - h} L${at + w * 0.62} ${y - h * 0.55} H${at + w * 0.3} L${at + w} ${y - h * 0.12} H${at + 3} V${y + 4} H${at - 3} V${y - h * 0.12} H${at - w} L${at - w * 0.3} ${y - h * 0.55} H${at - w * 0.62}Z` });
+      }
+    });
+    // Tea rows across the middle hills, following their line
+    const rows = document.getElementById('rows');
+    const line = document.getElementById('middle-shape').getAttribute('d').replace(/ V830\.4 H0Z$/, '');
+    for (let dy = 26; dy <= 260; dy += 26) add(rows, 'path', { d: line, transform: `translate(0 ${dy})` });
+  }
+
+  // The logo's line under the name ("FROM THE HILLS", between two rules) becomes ENTERPRISES, set as
+  // the logo sets its line (brand/source/build.js: Manrope 700, size 12, tracking .34, 12 clear each
+  // side), so the name reads as registered: KURINJI ROOTS ENTERPRISES. The logo's paths, in order:
+  // 0, 1 the arch, 2 KR, 3-7 the bloom, 8 the name, 9 the line under it, 10 that line's rules.
+  function enterprises(svg) {
+    const paths = svg.querySelectorAll('path');
+    const [line, rules] = [paths[9], paths[10]];
+    const WORD = 'ENTERPRISES';
+    const SIZE = 12;
+    const TRACK = 0.34 * SIZE;
+    const [x0, ry, , , , x1] = rules.getAttribute('d').match(/[\d.]+/g).map(Number);
+    const box = line.getBBox();
+    const word = document.createElementNS(SVG, 'text');
+    word.textContent = WORD;
+    word.setAttribute('style', `font: 700 ${SIZE}px Manrope; fill: ${line.getAttribute('fill')}`);
+    line.replaceWith(word);
+    const width = word.getComputedTextLength() + TRACK * (WORD.length - 1);
+    const x = (x0 + x1) / 2 - width / 2;
+    word.setAttribute('x', x);
+    word.setAttribute('y', box.y + box.height);
+    word.style.letterSpacing = `${TRACK}px`;
+    rules.setAttribute('d', `M${x0} ${ry}H${x - 12}M${x + width + 12} ${ry}H${x1}`);
+    return { word, rules };
+  }
+
+  async function main() {
+    document.querySelector('.logo').innerHTML = await (await fetch('/brand/kurinji-roots/logo.svg')).text();
+    await document.fonts.load('700 12px Manrope');
+    const { word, rules } = enterprises(document.querySelector('.logo svg'));
+    scene();
+    await document.fonts.ready;
+    // FROM THE HILLS 26 mm under ENTERPRISES, centred on the name's rules
+    const board = document.querySelector('.board').getBoundingClientRect();
+    const under = rules.getBoundingClientRect();
+    const mm = 96 / 25.4;
+    const from = document.querySelector('.from');
+    from.style.left = `${under.left + under.width / 2 - board.left}px`;
+    from.style.top = `${word.getBoundingClientRect().bottom - board.top + 26 * mm}px`;
+    // HILL PRODUCTS STORE on its plate 34 mm under that
+    const store = document.querySelector('.store');
+    store.style.left = from.style.left;
+    store.style.top = `${from.getBoundingClientRect().bottom - board.top + 34 * mm}px`;
+    // The sun's glow behind the name
+    document.getElementById('sun-spot').setAttribute('cx', (under.left + under.width / 2 - board.left) / mm - 42);
+    // Shrink the details together if they would not fit across
+    const band = document.querySelector('.band');
+    for (let s = 0.93; s > 0.6 && band.scrollWidth > band.clientWidth; s -= 0.02) band.style.setProperty('--s', s.toFixed(2));
+    // Last, scale the board to its size (everything above was measured unscaled)
+    document.querySelector('.board').style.transform = `scale(${K})`;
+    window.posterDone = { size: SIZE };
+  }
+  main().catch((err) => { window.posterDone = { error: err.stack || err.message }; });
+</script>
+</body>
+</html>

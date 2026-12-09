@@ -10,6 +10,14 @@
 //   node brand/reels/make.js --covers hills  a cover picture (cover.js, 1080 × 1080 JPG) for each product
 //                                            the live shop lists, with its sizes and prices as they are
 //                                            there now, into videos/covers/
+//   node brand/reels/make.js --promos [product...]  the ending of each product's video (promo.js): a
+//                                            5-second launch promo (MP4) and its last frame (JPG), into
+//                                            videos/promos/; the products of brand/packs/products.js, their
+//                                            pouch fronts made first by node brand/packs/make.js --fronts;
+//                                            with --stills 1,2 --out <folder>: pictures of those moments only
+//   node brand/reels/make.js --youtube       the launch video for YouTube (youtube.js): 1920 × 1080, about
+//                                            42 s, MP4, and its thumbnail (1280 × 720 JPG), into videos/;
+//                                            the pouch fronts made first, as for --promos (--stills works here too)
 //
 // Nothing to install: it uses Google Chrome (or CHROME=<path to chrome.exe>), which draws the reel
 // and encodes it frame by frame, and the brand's own logo files and fonts (brand/source, npm install there once).
@@ -18,11 +26,12 @@ const os = require('os');
 const path = require('path');
 const http = require('http');
 const { spawn, execFileSync } = require('child_process');
+const { pathToFileURL } = require('url');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const args = process.argv.slice(2);
 const option = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : null; };
-const OUT = path.resolve(option('--out') || path.join(__dirname, 'videos', args.includes('--covers') ? 'covers' : ''));
+const OUT = path.resolve(option('--out') || path.join(__dirname, 'videos', ['covers', 'promos'].find((kind) => args.includes(`--${kind}`)) || ''));
 const stills = option('--stills');
 const shops = ['hills', 'agro'].filter((shop) => !args.some((a) => a === 'hills' || a === 'agro') || args.includes(shop));
 const CHROME = process.env.CHROME || ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
@@ -122,7 +131,8 @@ function runPage(query, seconds, page = 'reel.html') {
     }, 1500);
   };
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { waiting.delete(id); stop(); reject(new Error(`${query}: no answer from Chrome`)); }, (seconds + 60) * 1000);
+    // Encoding takes longer than the video lasts, the larger the picture the longer
+    const timer = setTimeout(() => { waiting.delete(id); stop(); reject(new Error(`${query}: no answer from Chrome`)); }, (seconds * 5 + 60) * 1000);
     waiting.set(id, (error) => {
       clearTimeout(timer);
       waiting.delete(id);
@@ -139,6 +149,31 @@ async function main() {
   fs.mkdirSync(OUT, { recursive: true });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   try {
+    if (args.includes('--youtube')) {
+      if (stills) {
+        for (const at of stills.split(',')) await runPage(`at=${at}&out=youtube-${String(at).replace('.', '_')}s.png`, 5, 'youtube.html');
+      } else {
+        console.log('The launch video for YouTube (about 42 s, 1920 × 1080)');
+        await runPage('video=youtube', 42, 'youtube.html');
+      }
+      console.log(`Done: ${OUT}`);
+      return;
+    }
+    if (args.includes('--promos')) {
+      const { PRODUCTS } = await import(pathToFileURL(path.join(ROOT, 'brand', 'packs', 'products.js')).href);
+      const picked = args.filter((a) => PRODUCTS[a]);
+      for (const [key, product] of Object.entries(PRODUCTS)) {
+        if (product.common || (picked.length && !picked.includes(key))) continue;
+        if (stills) {
+          for (const at of stills.split(',')) await runPage(`product=${key}&at=${at}&out=${key}-${String(at).replace('.', '_')}s.png`, 5, 'promo.html');
+          continue;
+        }
+        console.log(`${product.name}: the launch promo (5 s, 150 frames)`);
+        await runPage(`product=${key}`, 5, 'promo.html');
+      }
+      console.log(`Done: ${OUT}`);
+      return;
+    }
     for (const shop of shops) {
       if (args.includes('--covers')) {
         const { dir, products } = await liveProducts(shop);

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kurinji Roots jar</title>
+<!--
+  A Kurinji Roots PET jar with its gold cap: the product inside, seen through the clear plastic above
+  and below the label, and the label (in the pouch's style) wrapped round it. A picture for the shop
+  and the listings, made by node brand/packs/make.js --jars (jar.js draws it).
+-->
+<style>
+  @font-face { font-family: 'Cormorant Garamond'; font-weight: 600; src: url(/fonts/cormorant-garamond/files/cormorant-garamond-latin-600-normal.woff2); }
+  @font-face { font-family: 'Manrope'; font-weight: 700; src: url(/fonts/manrope/files/manrope-latin-700-normal.woff2); }
+  @font-face { font-family: 'Manrope'; font-weight: 800; src: url(/fonts/manrope/files/manrope-latin-800-normal.woff2); }
+
+  :root { --top: #2b1d47; --mid: #3a2860; --deep: #1c1230; --cream: #f8f4ec; --gold: #d9a441; --gold-light: #f2d38a; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: transparent; }
+  .scene { position: relative; width: 1000px; height: 1000px; overflow: hidden; }
+  .scene.bg { background: radial-gradient(ellipse 70% 62% at 50% 44%, #fffbf3 0%, #f6efe2 55%, #eadfca 100%); }
+  .scene > svg, .scene > .strips { position: absolute; left: 0; top: 0; width: 1000px; height: 1000px; }
+
+  /* The label wraps round the jar: thin upright strips of the flat label, each squeezed and lowered
+     as the curve shows it */
+  .strip { position: absolute; left: 0; top: 0; overflow: hidden; transform-origin: 0 0; }
+  .flat { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+
+  /* The flat label, in CSS pixels */
+  .label { position: relative; overflow: hidden; background: linear-gradient(180deg, var(--top) 0%, var(--mid) 55%, var(--deep) 100%); font-family: Manrope, sans-serif; }
+  .label > svg, .label > div { position: absolute; }
+  .label .full { left: 0; top: 0; width: 100%; height: 100%; }
+  .label .lattice { opacity: .085; }
+  .label .art svg { display: block; width: 100%; height: auto; }
+  .label .text { top: 30px; bottom: 30px; display: flex; flex-direction: column; align-items: center; text-align: center; color: var(--cream); }
+  .label .logo { width: 196px; }
+  .label .logo svg { display: block; width: 100%; height: auto; }
+  .label .names { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 4px 0 6px; }
+  .label h1 { margin: 0; font: 600 37px/0.98 'Cormorant Garamond', serif; letter-spacing: .01em; color: #f4dc9c; text-wrap: balance; }
+  .label .tamil { margin-top: 5px; font: 600 16px/1.2 'Nirmala UI', sans-serif; }
+  .label .kind { margin-top: 8px; display: inline-flex; align-items: center; gap: 7px; font: 700 8.6px/1 Manrope; letter-spacing: .2em; text-transform: uppercase; color: var(--gold-light); white-space: nowrap; }
+  .label .kind i { width: 16px; height: 1px; background: var(--gold); }
+  .label .foot { display: flex; align-items: center; gap: 10px; }
+  .label .veg { width: 17px; height: 17px; }
+  .label .net { background: var(--cream); color: var(--deep); border-radius: 99px; padding: 5px 13px; display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+  .label .net small { font: 700 7.6px/1 Manrope; letter-spacing: .12em; }
+  .label .net b { font: 800 19px/1 Manrope; }
+
+  /* All the jars together: the pictures make.js saved, set out in two rows */
+  .group { position: relative; width: 1500px; height: 900px; overflow: hidden;
+    background: radial-gradient(ellipse 70% 70% at 50% 40%, #fffbf3 0%, #f6efe2 55%, #eadfca 100%); }
+  .group img { position: absolute; }
+</style>
+</head>
+<body>
+<script type="module" src="jar.js"></script>
+</body>
+</html>

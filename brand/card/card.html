@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kurinji Roots visiting card</title>
+<!--
+  The shop's visiting card in the brand's colours, as on its share image (brand/kurinji-roots/
+  share-image.svg): cream #f8f4ec, the monogram violet #5b3d8f, the name deep violet #3e2866, lines and
+  the bloom gold #d9a441, small capitals dark gold #9a6a12. Each side drawn with 3 mm of bleed.
+  Two styles (?style=):
+    arch   stood upright (2 × 3.5 in): the logo inside a gold double arch; the back centred, the
+           monogram, name, details and QR code one under the other
+    ivory  across (3.5 × 2 in) in the share image's gold double frame: the logo alone on the front;
+           the name and details at the left of the back, the QR code at the right
+  The back carries the shop's name (or a person's, ?name=…&title=…), phone, email, website, a QR code
+  to the website and the GSTIN. ?guides=1 marks the trim (red) and the safe area (cyan, 4 mm inside it);
+  ?view=mockup shows the two sides trimmed, lying on a table. node brand/packs/make.js --card prints them.
+-->
+<style>
+  @font-face { font-family: 'Cormorant Garamond'; font-weight: 600; src: url(/fonts/cormorant-garamond/files/cormorant-garamond-latin-600-normal.woff2); }
+  @font-face { font-family: 'Manrope'; font-weight: 600; src: url(/fonts/manrope/files/manrope-latin-600-normal.woff2); }
+  @font-face { font-family: 'Manrope'; font-weight: 700; src: url(/fonts/manrope/files/manrope-latin-700-normal.woff2); }
+  @font-face { font-family: 'Manrope'; font-weight: 800; src: url(/fonts/manrope/files/manrope-latin-800-normal.woff2); }
+
+  /* The brand's colours */
+  :root { --cream: #f8f4ec; --violet: #5b3d8f; --violet-deep: #3e2866; --gold: #d9a441; --gold-dark: #9a6a12; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+
+  /* A side with its bleed (--w × --h, set by the style); the card is cut 3 mm in */
+  .card { position: relative; width: var(--w); height: var(--h); overflow: hidden; break-after: page; font-family: Manrope, sans-serif;
+    background: var(--cream); color: var(--violet-deep); }
+  .card:last-of-type { break-after: auto; }
+  .card > * { position: absolute; }
+  .card svg { display: block; overflow: visible; }
+  .card ul { list-style: none; margin: 0; padding: 0; }
+  .card li { display: flex; align-items: center; white-space: nowrap; }
+  .card li svg { flex: none; color: var(--violet); }
+  .name { width: 100%; height: 7mm; }
+  .tag { font: 700 1.55mm/1 Manrope; letter-spacing: .52em; color: var(--gold-dark); white-space: nowrap; }
+  .tag span, .scan span, .store span, .foot span span { margin-right: -.4em; }
+  .rule { height: .25mm; background: var(--gold); }
+  .base { height: .2mm; background: var(--gold); }
+  /* The QR code on the cream, in a gold square */
+  .qr { padding: .45mm; border: .3mm solid var(--gold); border-radius: 1mm; }
+  .qr svg { width: 100%; height: 100%; }
+  .scan { text-align: center; font: 800 1.25mm/1 Manrope; letter-spacing: .38em; color: var(--gold-dark); white-space: nowrap; }
+  .foot { font: 700 1.35mm/1 Manrope; letter-spacing: .3em; color: var(--gold-dark); white-space: nowrap; }
+  .foot b { font-weight: 800; color: var(--violet-deep); }
+
+  /* ARCH, upright: the logo in a gold double arch; the back centred */
+  .arch .frame { left: 0; top: 0; width: 100%; height: 100%; }
+  .arch .logo { left: calc(50% - 15.5mm); top: 38.8mm; width: 31mm; }
+  .arch .store { left: 0; width: 100%; top: 81.4mm; text-align: center; font: 800 1.45mm/1 Manrope; letter-spacing: .34em; color: var(--gold-dark); white-space: nowrap; }
+  .arch .mono { left: calc(50% - 4.2mm); top: 10mm; width: 8.4mm; }
+  .arch .name { left: 0; top: 22.4mm; }
+  .arch .tag { left: 0; width: 100%; top: 30.4mm; text-align: center; }
+  .arch .mark { left: calc(50% - 8mm); top: 33.6mm; width: 16mm; height: 1.6mm; }
+  .arch ul { left: 50%; transform: translateX(-50%); width: max-content; top: 36.4mm; }
+  .arch li { gap: 2mm; margin-top: 1.5mm; font: 600 2.15mm/1.25 Manrope; letter-spacing: .02em; }
+  .arch li svg { width: 2.35mm; height: 2.35mm; }
+  .arch .qr { left: calc(50% - 8mm); top: 53.4mm; width: 16mm; height: 16mm; }
+  .arch .scan { left: 0; width: 100%; top: 71.2mm; }
+  .arch .base { left: 11mm; right: 11mm; top: 78.6mm; }
+  .arch .foot { left: 0; right: 0; top: 80.8mm; text-align: center; }
+  .arch .foot > span { display: block; }
+  .arch .foot > span + span { margin-top: .95mm; }
+
+  /* IVORY, across: the share image's gold double frame, 4.2 mm in from the cut */
+  .ivory .border { inset: 7.2mm; border: .45mm solid var(--gold); }
+  .ivory .border::after { content: ''; position: absolute; inset: .9mm; border: .18mm solid var(--gold); }
+  .ivory .logo { left: calc(50% - 21mm); top: 18.7mm; width: 42mm; }
+  .ivory .who { left: 12.6mm; top: 11.8mm; width: 52mm; }
+  .ivory .tag { margin-top: .9mm; }
+  .ivory .rule { margin-top: 2.4mm; width: 16mm; }
+  .ivory ul { margin-top: 1.6mm; }
+  .ivory li { gap: 2.2mm; margin-top: 1.55mm; font: 600 2.2mm/1.25 Manrope; letter-spacing: .02em; }
+  .ivory li svg { width: 2.4mm; height: 2.4mm; }
+  .ivory .qr { right: 12.6mm; top: 12.3mm; width: 16.5mm; height: 16.5mm; }
+  .ivory .scan { right: 12.6mm; width: 16.5mm; top: 30.4mm; }
+  .ivory .base { left: 12.6mm; right: 12.6mm; top: 41.6mm; }
+  .ivory .foot { left: 12.6mm; right: 12.6mm; top: 43.6mm; display: flex; justify-content: space-between; }
+
+  /* The guides: trim and safe area */
+  .guide { pointer-events: none; }
+  .guide.trim { inset: 3mm; outline: .15mm solid #e5182c; }
+  .guide.safe { inset: 7mm; outline: .15mm dashed #10b4d8; }
+
+  @media screen {
+    body { background: #d9d6df; padding: 6mm; display: flex; align-items: flex-start; gap: 6mm; width: max-content; }
+    body.mockup { padding: 0; display: block; background: none; }
+  }
+  /* ?view=mockup: the two sides trimmed, lying on a warm table */
+  .scene { position: relative; width: 1600px; height: 1000px; overflow: hidden; background: radial-gradient(ellipse 75% 70% at 50% 45%, #ece3d2 0%, #dfd2bb 60%, #cdbd9f 100%); }
+  .scene .cut { position: absolute; width: calc(var(--w) - 6mm); height: calc(var(--h) - 6mm); overflow: hidden; transform-origin: 0 0; border-radius: .6mm; }
+  .scene .cut .card { position: absolute; left: -3mm; top: -3mm; }
+</style>
+</head>
+<body>
+<script type="module">
+  import { qr, qrPath } from './qr.js';
+
+  // The shop's details, as on the shop board (brand/poster/poster.html)
+  const SHOP = {
+    name: 'Kurinji Roots Enterprises',
+    phone: '+91 86829 95445',
+    email: 'sales@kurinjiroots.com',
+    site: 'kurinjiroots.com',
+    url: 'https://kurinjiroots.com',
+    gst: '33BMMPV6909E1ZP',
+  };
+  const params = new URLSearchParams(location.search);
+  const STYLE = params.get('style') || 'arch';
+  const person = params.get('name') ? { name: params.get('name'), title: params.get('title') || '' } : null;
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  // Tracked capitals in a span, so the last letter's spacing can be taken back and they centre
+  const spaced = (s) => `<span>${esc(s)}</span>`;
+
+  // Line icons, drawn in the monogram's violet
+  const ICON = {
+    phone: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="6.5" y="2.5" width="11" height="19" rx="2.2"/><path d="M10.5 5.5 H13.5"/><circle cx="12" cy="18" r=".9" fill="currentColor" stroke="none"/></svg>',
+    email: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><rect x="3" y="5.5" width="18" height="13" rx="1.8"/><path d="M3.8 6.5 L12 12.8 L20.2 6.5"/></svg>',
+    site: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="8.5"/><ellipse cx="12" cy="12" rx="3.8" ry="8.5"/><path d="M3.5 12 H20.5 M5 7.5 H19 M5 16.5 H19"/></svg>',
+  };
+  const contacts = () => `<ul>${['phone', 'email', 'site'].map((k) => `<li>${ICON[k]}<span>${esc(SHOP[k])}</span></li>`).join('')}</ul>`;
+
+  // The QR code to the website, in deep violet, 4 modules of quiet zone round it
+  const matrix = qr(SHOP.url);
+  const qrCode = () => `<div class="qr"><svg viewBox="0 0 ${matrix.length + 8} ${matrix.length + 8}" shape-rendering="crispEdges" aria-label="QR code to ${esc(SHOP.url)}"><path d="${qrPath(matrix, 4)}" fill="#3e2866"/></svg></div><div class="scan">${spaced('SCAN TO VISIT')}</div>`;
+
+  // The heading (the shop's name, or a person's) in Cormorant, and the line under it
+  const heading = (size, centred) => `<svg class="name"><text x="${centred ? '50%' : 0}" y="${(size * 0.8).toFixed(2)}mm" text-anchor="${centred ? 'middle' : 'start'}"
+      style="font: 600 ${size}mm 'Cormorant Garamond'" fill="#3e2866">${esc(person ? person.name : 'Kurinji Roots')}</text></svg>
+    <div class="tag">${spaced(person ? person.title.toUpperCase() : 'ENTERPRISES')}</div>`;
+  // The small print: what the shop is (or its name, when a person's heads the card) and the GSTIN
+  const foot = () => `<div class="base"></div><div class="foot"><span>${spaced(person ? SHOP.name.toUpperCase() : 'HILL PRODUCTS STORE')}</span><span><span>GSTIN <b>${esc(SHOP.gst)}</b></span></span></div>`;
+  // A short gold rule with a diamond at its middle
+  const mark = () => '<svg class="mark" viewBox="0 0 16 1.6" aria-hidden="true"><path d="M0 .8 H6.6 M9.4 .8 H16" stroke="#d9a441" stroke-width=".2"/><path d="M8 0 L8.8 .8 L8 1.6 L7.2 .8Z" fill="#d9a441"/></svg>';
+
+  // Each style: its size with bleed (mm) and its two sides. The logos are the brand's own files,
+  // in their own colours.
+  const STYLES = {
+    arch: {
+      size: [56.8, 94.9],
+      front: (logo) => `<svg class="frame" viewBox="0 0 56.8 94.9" aria-hidden="true">
+          <path d="M9 77 V31.4 A19.4 19.4 0 0 1 47.8 31.4 V77 Z" fill="none" stroke="#d9a441" stroke-width=".45"/>
+          <path d="M10.7 75.3 V31.4 A17.7 17.7 0 0 1 46.1 31.4 V75.3 Z" fill="none" stroke="#d9a441" stroke-width=".18"/>
+        </svg>
+        <div class="logo">${logo.stacked}</div><div class="store">${spaced('HILL PRODUCTS STORE')}</div>`,
+      back: (logo) => `<div class="mono">${logo.monogram}</div>${heading(5.6, true)}${mark()}${contacts()}${qrCode()}${foot()}`,
+    },
+    ivory: {
+      size: [94.9, 56.8],
+      front: (logo) => `<div class="border"></div><div class="logo">${logo.stacked}</div>`,
+      back: () => `<div class="border"></div><div class="who">${heading(6.4)}<div class="rule"></div>${contacts()}</div>${qrCode()}${foot()}`,
+    },
+  };
+
+  function guides() {
+    for (const card of document.querySelectorAll('.card')) for (const kind of ['trim', 'safe']) {
+      const g = document.createElement('div');
+      g.className = `guide ${kind}`;
+      card.append(g);
+    }
+  }
+
+  // The two sides trimmed, lying on a table
+  function mockup(portrait) {
+    document.body.classList.add('mockup');
+    const scene = document.createElement('div');
+    scene.className = 'scene';
+    const K = 2.25;
+    const place = portrait
+      ? [{ side: '.back', x: 925, y: 80, turn: 5 }, { side: '.front', x: 300, y: 120, turn: -6 }]
+      : [{ side: '.back', x: 782, y: 452, turn: 3 }, { side: '.front', x: 66, y: 96, turn: -4 }];
+    for (const { side, x, y, turn } of place) {
+      const card = document.querySelector(`body > ${side}`);
+      const cut = document.createElement('div');
+      cut.className = 'cut';
+      cut.style.cssText = `--w:${card.style.getPropertyValue('--w')};--h:${card.style.getPropertyValue('--h')};left:${x}px;top:${y}px;transform:scale(${K}) rotate(${turn}deg);box-shadow:0 1.4mm 3mm rgba(62,40,102,.25)`;
+      cut.append(card);
+      scene.append(cut);
+    }
+    document.body.append(scene);
+    return scene;
+  }
+
+  async function main() {
+    const style = STYLES[STYLE];
+    if (!style) throw new Error(`no style "${STYLE}": ${Object.keys(STYLES).join(', ')}`);
+    const get = async (name) => (await fetch(`/brand/kurinji-roots/${name}.svg`)).text();
+    const logo = { stacked: await get('logo-stacked'), monogram: await get('monogram') };
+    const [w, h] = style.size;
+    const page = document.createElement('style');
+    page.textContent = `@page { size: ${w}mm ${h}mm; margin: 0; }`;
+    document.head.append(page);
+    for (const side of ['front', 'back']) {
+      const card = document.createElement('section');
+      card.className = `card ${side} ${STYLE}`;
+      card.style.setProperty('--w', `${w}mm`);
+      card.style.setProperty('--h', `${h}mm`);
+      card.innerHTML = style[side](logo);
+      document.body.append(card);
+    }
+    await document.fonts.ready;
+    // Words that run past their room: into the QR code, or out of the safe area (4 mm inside the cut)
+    const mm = 96 / 25.4;
+    const box = (el) => {
+      if (el instanceof SVGElement) return el.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return range.getBoundingClientRect();
+    };
+    const tooLong = [];
+    for (const card of document.querySelectorAll('.card')) {
+      const c = card.getBoundingClientRect();
+      const safe = { left: c.left + 7 * mm, right: c.right - 7 * mm, top: c.top + 7 * mm, bottom: c.bottom - 7 * mm };
+      const code = card.querySelector('.qr')?.getBoundingClientRect();
+      for (const el of card.querySelectorAll('.name text, .tag > span, li > span, .foot > span, .scan > span, .store > span')) {
+        const r = box(el);
+        const out = r.left < safe.left - 0.5 || r.right > safe.right + 0.5 || r.top < safe.top - 0.5 || r.bottom > safe.bottom + 0.5;
+        const hitsQr = code && !el.closest('.scan') && r.right > code.left && r.left < code.right && r.bottom > code.top && r.top < code.bottom;
+        if (out || hitsQr) tooLong.push(el.textContent.trim());
+      }
+    }
+    const fits = tooLong.length === 0;
+    if (params.get('guides') === '1') guides();
+    if (params.get('view') === 'mockup') {
+      const r = mockup(h > w).getBoundingClientRect();
+      window.cardDone = { fits, tooLong, box: { x: r.x, y: r.y, width: r.width, height: r.height } };
+      return;
+    }
+    const boxes = [...document.querySelectorAll('body > .card')].map((c) => { const r = c.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; });
+    window.cardDone = { fits, tooLong, boxes };
+  }
+  main().catch((err) => { window.cardDone = { error: err.stack || err.message }; });
+</script>
+</body>
+</html>
