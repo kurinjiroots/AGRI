@@ -1,5 +1,5 @@
 // What delivery costs, and whether an order can be delivered at all.
-// Two ways, chosen under Settings › Shipping in the admin panel:
+// Two ways, chosen for each shop under Settings › Shipping in the admin panel:
 //   flat        the fixed fee from the settings, everywhere
 //   shiprocket  Shiprocket's live rate to the customer's pincode; pincodes no courier serves are refused
 // "Free delivery over" applies either way, and so does free delivery within the PIN code a
@@ -95,9 +95,9 @@ const namesOf = (lines) => [...new Set(lines.map((line) => line.product.name))];
 // A parcel sent within the customer's own PIN code: free, and delivered even where no courier
 // goes (the shop can take it itself). Couriers are still asked, for when it arrives and what
 // sending it would have cost.
-async function localRate(from, to, grams) {
+async function localRate(from, to, grams, settings) {
   let live = { serviceable: false };
-  try { live = await shiprocket.serviceability(from.pincode, to, grams); } catch { /* not needed to deliver it */ }
+  try { live = await shiprocket.of(settings.store).serviceability(from.pincode, to, grams); } catch { /* not needed to deliver it */ }
   if (live.serviceable) return { ...live, charge: 0, cost: live.charge };
   return { serviceable: true, charge: 0, cost: 0, courier: '', etd: '', days: null, options: 0, city: from.city, state: from.state };
 }
@@ -106,7 +106,7 @@ async function localRate(from, to, grams) {
 // or the fixed fee where no courier goes (the shop takes it itself)
 async function partRate(from, to, grams, settings) {
   try {
-    const live = await shiprocket.serviceability(from.pincode, to, grams);
+    const live = await shiprocket.of(settings.store).serviceability(from.pincode, to, grams);
     if (live.serviceable) return live.charge;
   } catch { /* the fixed fee, as below */ }
   return settings.shipping_fee;
@@ -130,6 +130,7 @@ const contents = (lines) => lines.map((line) => ({ name: line.product.name, unit
 // A parcel that would be free (over the free-delivery amount, or sent within the customer's own
 // PIN code: `local`) is charged only for the products in it that are never delivered free.
 // If Shiprocket cannot be reached the fixed fee is used, so the store keeps selling.
+// `settings` are the shop's (Setting.all(store)): its delivery charges, and its Shiprocket account.
 async function quote({ subtotal, lines, pincode }, settings) {
   const out = lines.filter((line) => excludedFrom(line.product));
   const freeGoods = Math.max(0, subtotal - out.reduce((sum, line) => sum + valueOf(line), 0));
@@ -158,7 +159,7 @@ async function quote({ subtotal, lines, pincode }, settings) {
       const local = sentWithin(from, to);
       // No pickup PIN code to price this parcel from: it cannot be delivered yet (`unset`)
       const live = !PINCODE.test(from.pincode || '') ? { serviceable: false, unset: true }
-        : local ? await localRate(from, to, grams) : await shiprocket.serviceability(from.pincode, to, grams);
+        : local ? await localRate(from, to, grams, settings) : await shiprocket.of(settings.store).serviceability(from.pincode, to, grams);
       const parcel = {
         from: { name: from.name, point: from.point, pickup_id: from.pickup_id, pincode: from.pincode, city: from.city, state: from.state, seller_id: from.seller_id },
         items: contents(held), weight: grams, serviceable: live.serviceable,

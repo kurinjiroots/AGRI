@@ -16,7 +16,7 @@ const badPhone = (phone) => !!phone && phone.replace(/\D/g, '').length < 10;
 
 // The customer as they see themselves. `tester`: one of the admin's test customers, who can
 // order even while online orders are closed to everyone else (orderingService).
-const publicCustomer = async (customer) => ({ ...Customer.toPublic(customer), tester: await Setting.isTestCustomer(customer.email) });
+const publicCustomer = async (customer) => ({ ...Customer.toPublic(customer), tester: await Setting.isTestCustomer(customer.email, customer.store) });
 
 exports.me = async (req, res) => {
   res.json({ customer: req.customer ? await publicCustomer(req.customer) : null });

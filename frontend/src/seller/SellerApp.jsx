@@ -187,7 +187,7 @@ function HousePickups({ stores }) {
           {stores.map((id) => <Tab key={id} value={id} label={`${storeLabel(id)} shop`} data-house-pickups-tab={id} />)}
         </Tabs>
       )}
-      <PickupPoints key={store} api={api} shop chooseFrom={sellerService.getPickupLocations}
+      <PickupPoints key={store} api={api} shop chooseFrom={() => sellerService.getPickupLocations(store)}
         intro={<>Where couriers collect the <b>{storeLabel(store)}</b> shop&rsquo;s own parcels. Each product ships from the main point unless another is chosen on its page, and shoppers see delivery worked out from there. An order with products from more than one place travels as one parcel from each, booked with the point&rsquo;s name in Shiprocket.</>} />
     </Panel>
   );
@@ -247,18 +247,21 @@ function LatestOrders({ orders, onChanged, house }) {
   );
 }
 
-// The house account: the shop's own products and their orders, in both shops
+// The house account: the shop's own products and their orders, in both shops (or in one, for a
+// shop's own house login)
 function HouseDashboard({ seller, data, reload }) {
+  const shops = seller.stores?.length ? seller.stores : STORES.map((store) => store.id);
+  const where = shops.length === 1 ? `in the ${storeLabel(shops[0])} shop` : 'in both shops';
   return (
     <>
-      <PageHeader title={`Hello, ${seller.name}`} subtitle="The shop’s own products and their orders, in both shops." action={(
+      <PageHeader title={`Hello, ${seller.name}`} subtitle={`The shop’s own products and their orders, ${where}.`} action={(
         <Button component={RouterLink} to="/products/new" variant="contained" startIcon={<AddIcon />}>Add product</Button>
       )} />
       <Alert severity="info" sx={{ mb: 2.5 }} data-house-note>
         This is the shop&rsquo;s own account. Add and edit the shop&rsquo;s products and its pickup points here, and send their orders under Orders: book a courier with Shiprocket, deliver it yourselves or enter another courier&rsquo;s tracking number.
         The admin panel approves the products and has the money.
       </Alert>
-      <HousePickups stores={seller.stores?.length ? seller.stores : STORES.map((store) => store.id)} />
+      <HousePickups stores={shops} />
       <Box sx={{ display: 'grid', gap: 2.5, mb: 3, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(3, minmax(0, 1fr))' } }}>
         <StatCard icon={<LocalShippingOutlinedIcon />} label="Orders to ship" value={data.toShip} to="/orders" />
         <StatCard icon={<Inventory2OutlinedIcon />} label="Products" value={data.products} to="/products" />

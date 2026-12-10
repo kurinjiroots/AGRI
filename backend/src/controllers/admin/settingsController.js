@@ -28,16 +28,18 @@ function readRates(list, label) {
   return [...rates.values()].sort((a, b) => a.rate - b.rate);
 }
 
-// The settings of the shop being managed (req.store): its own name, contacts and delivery
-// charges, and the settings both shops share. `search` is the home page's title and description
+// The settings of the shop being managed (req.store): every setting is each shop's own. `search` is the home page's title and description
 // in Google, with those made for it when the admin has written none (Settings › Google search).
-// `payment` is how the payment gateway is set up and `shipping` how Shiprocket is, shown beside
-// the online orders switch and the test or live choices; `test_customers` one email per line.
+// `payment` is how the shop's payment gateway is set up and `shipping` how its Shiprocket account
+// is (each shop can have its own: `own`, and `login` the names of the two settings its login is in,
+// `ownLogin` those a login of the shop's own goes in), shown beside the online orders switch and the
+// test or live choices; `test_customers` one email per line.
 exports.show = async (req, res) => {
   const settings = await Setting.all(req.store);
-  const payment = await payments.status();
-  const shipping = { mode: settings.shipping_mode, login: shiprocket.hasLogin() };
-  const testCustomers = (await Setting.testCustomers()).join('\n');
+  const payment = await payments.status(req.store);
+  const ship = shiprocket.of(req.store);
+  const shipping = { mode: settings.shipping_mode, login: ship.hasLogin(), own: ship.own, names: ship.login, ownLogin: shiprocket.loginNames(req.store) };
+  const testCustomers = (await Setting.testCustomers(req.store)).join('\n');
   res.json({ ...settings, store: req.store, perStore: Setting.PER_STORE, search: await seo.home(req.store, settings), payment, shipping, test_customers: testCustomers });
 };
 
@@ -77,6 +79,11 @@ exports.update = async (req, res) => {
   };
   if (values.gstin && !isGstin(values.gstin)) errors.gstin = 'A GSTIN has 15 characters, like 33ABCDE1234F1Z5';
   if (values.fssai && !isFssai(values.fssai)) errors.fssai = 'An FSSAI licence number has 14 digits';
+  // What the shop's invoice numbers start with, when the form sends it
+  if (body.invoice_prefix !== undefined) {
+    values.invoice_prefix = String(body.invoice_prefix ?? '').trim().toUpperCase();
+    if (!/^[A-Z0-9][A-Z0-9-]{0,9}$/.test(values.invoice_prefix)) errors.invoice_prefix = 'Letters and digits, up to 10, e.g. INV or KRA';
+  }
   // Left out of the request (an older form): the saved business name and FSSAI number stay
   if (body.legal_name === undefined) delete values.legal_name;
   if (body.fssai === undefined) delete values.fssai;
@@ -109,25 +116,26 @@ exports.update = async (req, res) => {
     values.sales_email = text(body.sales_email, 160);
     if (values.sales_email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.sales_email)) errors.sales_email = 'Enter a valid email address';
   }
-  // Online orders on or off (both shops), when the form sends it
+  // Online orders on or off (this shop), when the form sends it
   if (body.orders_open !== undefined) values.orders_open = body.orders_open === true || body.orders_open === '1' ? '1' : '0';
-  // Test or live payments (both shops). Live needs the gateway's live keys on the server.
+  // Test or live payments (this shop). Live needs the live keys the shop uses on the server.
   const paymentMode = readMode(body.payment_mode);
   if (paymentMode) {
     values.payment_mode = paymentMode;
     if (paymentMode === 'live' && payments.PROVIDER === 'mock') errors.payment_mode = 'Payments on this server are only pretend (PAYMENT_PROVIDER=mock), so they cannot be live';
     else if (paymentMode === 'live') {
-      const missing = await payments.configError('live');
+      const missing = await payments.configError(req.store, 'live');
       if (missing) errors.payment_mode = `Live payments need the live keys: ${missing}`;
     }
   }
-  // Test or live delivery (both shops). Live needs the Shiprocket login on the server.
+  // Test or live delivery (this shop). Live needs the Shiprocket login the shop uses on the server.
   const shippingMode = readMode(body.shipping_mode);
   if (shippingMode) {
     values.shipping_mode = shippingMode;
-    if (shippingMode === 'live' && !shiprocket.hasLogin()) errors.shipping_mode = 'Live delivery needs the Shiprocket API login: SHIPROCKET_EMAIL and SHIPROCKET_PASSWORD';
+    const ship = shiprocket.of(req.store);
+    if (shippingMode === 'live' && !ship.hasLogin()) errors.shipping_mode = `Live delivery needs the Shiprocket API login: ${ship.login.join(' and ')}`;
   }
-  // The test customers' emails (both shops), kept one per line
+  // The shop's test customers' emails, kept one per line
   if (body.test_customers !== undefined) {
     const emails = Setting.emailsIn(body.test_customers);
     const wrong = emails.filter((email) => !EMAIL.test(email) || email.length > 160);
@@ -142,8 +150,8 @@ exports.update = async (req, res) => {
     values.google_verification = verificationCode(body.google_verification);
     if (values.google_verification === null) errors.google_verification = 'Paste the tag from Google Search Console\'s "HTML tag" option, or the code inside it';
   }
-  // Contact details set in .env are not changed from here (they win anyway)
-  for (const key of Setting.fromEnv()) {
+  // Contact details set in .env for this shop are not changed from here (they win anyway)
+  for (const key of Setting.fromEnv(req.store)) {
     delete values[key];
     delete errors[key];
   }
@@ -169,38 +177,42 @@ exports.update = async (req, res) => {
   res.json({ ok: true });
 };
 
-// Is Shiprocket set up, and does its API login work? For the "Test connection" button.
-// In test mode the login in .env (if any) is still tried, so it is known to work before going live.
+// Is the shop's Shiprocket account set up, and does its API login work? For the "Test connection"
+// button. In test mode the login in .env (if any) is still tried, so it is known to work before
+// going live.
 exports.shippingStatus = async (req, res) => {
-  if (await shiprocket.isTest()) {
-    const intro = 'Delivery is in test (Settings › Online orders): no courier is really booked, and tracking numbers start with TEST.';
-    if (!shiprocket.hasLogin()) {
-      return res.json({ ok: true, test: true, message: `${intro} No Shiprocket API login is set yet, so rates are made up too: add SHIPROCKET_EMAIL and SHIPROCKET_PASSWORD to the server's settings.` });
+  const ship = shiprocket.of(req.store);
+  const whose = ship.own ? 'This shop has its own Shiprocket account. ' : '';
+  if (await ship.isTest()) {
+    const intro = `${whose}Delivery is in test (Settings › Online orders): no courier is really booked, and tracking numbers start with TEST.`;
+    if (!ship.hasLogin()) {
+      return res.json({ ok: true, test: true, message: `${intro} No Shiprocket API login is set yet, so rates are made up too: add ${ship.login.join(' and ')} to the server's settings.` });
     }
     try {
-      await shiprocket.check();
+      await ship.check();
       return res.json({ ok: true, test: true, message: `${intro} Your Shiprocket API login works, so rates and PIN code checks are the real ones. Switch delivery to live when you are ready to book couriers.` });
     } catch (err) {
       return res.json({ ok: false, test: true, message: `${intro} Your Shiprocket API login did not work: ${err.message}` });
     }
   }
-  const missing = await shiprocket.configError();
+  const missing = await ship.configError();
   if (missing) return res.json({ ok: false, message: missing });
   try {
-    await shiprocket.check();
-    res.json({ ok: true, message: 'Connected to Shiprocket. Delivery is live: booking a courier books it for real, and Shiprocket charges for it.' });
+    await ship.check();
+    res.json({ ok: true, message: `${whose}Connected to Shiprocket. Delivery is live: booking a courier books it for real, and Shiprocket charges for it.` });
   } catch (err) {
     res.json({ ok: false, message: err.message });
   }
 };
 
-// The pickup addresses saved in the Shiprocket account, so the admin can pick the shop's one
+// The pickup addresses saved in the shop's Shiprocket account, so the admin can pick the shop's one
 // instead of typing its name (which must match Shiprocket's exactly)
 exports.pickupLocations = async (req, res) => {
-  const missing = await shiprocket.configError();
+  const ship = shiprocket.of(req.store);
+  const missing = await ship.configError();
   if (missing) return res.status(422).json({ error: missing });
   try {
-    res.json(await shiprocket.pickupLocations());
+    res.json(await ship.pickupLocations());
   } catch (err) {
     res.status(502).json({ error: err.message });
   }
@@ -217,18 +229,19 @@ exports.rate = async (req, res) => {
   if (!/^\d{6}$/.test(to)) errors.to = 'Enter a 6-digit PIN code';
   if (!(weight >= 1 && weight <= 100000)) errors.weight = 'Enter a weight in grams';
   if (Object.keys(errors).length) return res.status(422).json({ error: 'Please check the route', errors });
-  const missing = await shiprocket.configError();
+  const ship = shiprocket.of(req.store);
+  const missing = await ship.configError();
   if (missing) return res.status(422).json({ error: missing });
   try {
-    res.json({ from, to, weight, ...(await shiprocket.serviceability(from, to, weight)) });
+    res.json({ from, to, weight, ...(await ship.serviceability(from, to, weight)) });
   } catch (err) {
     res.status(502).json({ error: err.message });
   }
 };
 
 // The town and state of a PIN code, from the places the store already knows: each shop's pickup
-// address, the sellers' pickup addresses and the pickup addresses saved in Shiprocket
-async function knownPlaces() {
+// address, the sellers' pickup addresses and the pickup addresses saved in the shop's Shiprocket account
+async function knownPlaces(ship) {
   const places = new Map();
   const add = (pincode, city, state) => { if (/^\d{6}$/.test(pincode || '') && city && !places.has(pincode)) places.set(pincode, { city, state: state || '' }); };
   for (const store of ['hills', 'agro']) {
@@ -239,7 +252,7 @@ async function knownPlaces() {
     add(seller.pickup_pincode, seller.pickup_city, seller.pickup_state);
   }
   try {
-    for (const p of await shiprocket.pickupLocations()) add(p.pincode, p.city, p.state);
+    for (const p of await ship.pickupLocations()) add(p.pincode, p.city, p.state);
   } catch { /* Shiprocket not reachable: the places above are enough */ }
   return places;
 }
@@ -270,15 +283,16 @@ exports.calculate = async (req, res) => {
   if (value === null || value < 0) errors.value = 'Enter the value in rupees';
   else if (cod && !value) errors.value = 'Cash on delivery needs the shipment value';
   if (Object.keys(errors).length) return res.status(422).json({ error: 'Please check the details', errors });
-  const missing = await shiprocket.configError();
+  const ship = shiprocket.of(req.store);
+  const missing = await ship.configError();
   if (missing) return res.status(422).json({ error: missing });
   try {
     const dims = given.length === 3 ? sides : null;
-    const card = await shiprocket.rateCard({ from, to, grams: Math.round(kg * 1000), dims, cod, value });
-    const places = await knownPlaces();
+    const card = await ship.rateCard({ from, to, grams: Math.round(kg * 1000), dims, cod, value });
+    const places = await knownPlaces(ship);
     const placeOf = (pincode, city, state) => (city ? { pincode, city, state } : { pincode, ...(places.get(pincode) || { city: '', state: '' }) });
     const { city, state, ...rest } = card;
-    res.json({ test: await shiprocket.madeUp(), from: placeOf(from), to: placeOf(to, city, state), dims, cod, value, ...rest });
+    res.json({ test: await ship.madeUp(), from: placeOf(from), to: placeOf(to, city, state), dims, cod, value, ...rest });
   } catch (err) {
     res.status(502).json({ error: err.message });
   }

@@ -59,27 +59,33 @@ const templateFor = (event) => TEMPLATES.find((t) => t.event === event).name;
 
 // ---- The admin's choices (kept outside the shop settings, which shoppers can read) ----
 
+// Each shop turns its own messages on and off. Agro's are kept under the name both shops shared
+// before; a shop that has not chosen yet starts from that list.
 const OFF_KEY = 'notify_off';
+const offKey = (store) => (store === 'agro' ? OFF_KEY : `${OFF_KEY}:${store}`);
 const alertKey = (store) => `notify_alert_email:${store}`;
+const shopKey = (store) => (STORES.includes(store) ? store : 'agro');
 
-// { off: ['order_delivered:whatsapp', …] (the messages turned off), alerts: { agro, hills } (where
-// each shop's new order and bulk enquiry alerts go; empty: its sales email, else its contact email) }
-async function preferences() {
+// A shop's choices: { store, off: ['order_delivered:whatsapp', …] (the messages turned off), alert
+// (where its new order and bulk enquiry alerts go; empty: its sales email, else its contact
+// email) }
+async function preferences(store) {
+  const shop = shopKey(store);
   let off = [];
   try {
-    off = JSON.parse((await Setting.get(OFF_KEY)) || '[]');
+    const saved = await Setting.get(offKey(shop));
+    off = JSON.parse((saved ?? (await Setting.get(OFF_KEY))) || '[]');
   } catch {
     off = [];
   }
-  const alerts = {};
-  for (const store of STORES) alerts[store] = String((await Setting.get(alertKey(store))) || '');
-  return { off: Array.isArray(off) ? off.filter((entry) => typeof entry === 'string') : [], alerts };
+  return { store: shop, off: Array.isArray(off) ? off.filter((entry) => typeof entry === 'string') : [], alert: String((await Setting.get(alertKey(shop))) || '') };
 }
 
-async function savePreferences({ off, alerts }) {
-  const known = new Set(EVENTS.flatMap((e) => e.channels.map((channel) => `${e.key}:${channel}`)));
-  if (off) await Setting.set(OFF_KEY, JSON.stringify([...new Set(off)].filter((entry) => known.has(entry))));
-  for (const store of STORES) if (alerts && alerts[store] !== undefined) await Setting.set(alertKey(store), String(alerts[store]).trim().toLowerCase());
+async function savePreferences(store, { off, alert }) {
+  const shop = shopKey(store);
+  const names = new Set(EVENTS.flatMap((e) => e.channels.map((channel) => `${e.key}:${channel}`)));
+  if (off) await Setting.set(offKey(shop), JSON.stringify([...new Set(off)].filter((entry) => names.has(entry))));
+  if (alert !== undefined) await Setting.set(alertKey(shop), String(alert).trim().toLowerCase());
 }
 
 const isOn = (prefs, event, channel) => !prefs.off.includes(`${event}:${channel}`);
@@ -126,16 +132,17 @@ async function record(entry) {
   }
 }
 
-// Sends one email and logs it, from the mailbox `message.sender` names: "orders" (the default) for
+// Sends one email and logs it, from the shop's (entry.store) mailbox `message.sender` names: "orders" (the default) for
 // order emails, "offers" for registration welcomes and offers. Answers { ok, logged, error }; never
 // throws. When that mailbox is not set up nothing is tried or logged.
 async function email(entry, message) {
   const sender = message.sender === 'offers' ? 'offers' : 'orders';
-  const problem = mail.configError(sender);
+  const { store } = entry;
+  const problem = mail.configError(sender, store);
   if (problem) return { ok: false, error: problem, skipped: true };
-  const base = { ...entry, channel: 'email', sender, from: mail.fromOf(sender), to: String(message.to || '').toLowerCase(), subject: message.subject };
+  const base = { ...entry, channel: 'email', sender, from: mail.fromOf(sender, store), to: String(message.to || '').toLowerCase(), subject: message.subject };
   try {
-    const result = await mail.send({ ...message, sender });
+    const result = await mail.send({ ...message, sender, store });
     await record({ ...base, status: result.logged ? 'logged' : 'sent', error: '' });
     return { ok: true, logged: !!result.logged };
   } catch (err) {
@@ -146,12 +153,13 @@ async function email(entry, message) {
 
 // Sends one WhatsApp template message and logs it, as email() does
 async function chat(entry, { to, template, params, lang }) {
-  const problem = whatsapp.configError();
+  const { store } = entry;
+  const problem = whatsapp.configError(store);
   if (problem) return { ok: false, error: problem, skipped: true };
   // `params`: what was filled into the template (names, order number, courier, tracking number)
   const base = { ...entry, channel: 'whatsapp', to: whatsapp.toNumber(to) || String(to || ''), template, params: (params || []).map(String) };
   try {
-    const result = await whatsapp.sendTemplate({ to, template, params, lang });
+    const result = await whatsapp.sendTemplate({ to, template, params, lang, store });
     await record({ ...base, status: result.logged ? 'logged' : 'sent', error: '' });
     return { ok: true, logged: !!result.logged };
   } catch (err) {
@@ -254,7 +262,7 @@ async function confirmToCustomer(order, lines, shop, prefs) {
 
 async function alertStore(order, lines, shop, prefs) {
   if (!isOn(prefs, 'store_new_order', 'email')) return;
-  const to = prefs.alerts[shop.store] || shop.settings.sales_email || shop.settings.contact_email;
+  const to = prefs.alert || shop.settings.sales_email || shop.settings.contact_email;
   if (!to) return;
   const sellers = lines.some((line) => line.seller_name);
   const { html, text } = L.render({
@@ -309,7 +317,7 @@ function orderPaid(orderId) {
     if (!(await claim(orderId, 'order_confirmed'))) return;
     const order = await Order.findById(orderId);
     if (!order) return;
-    const [prefs, shop] = await Promise.all([preferences(), shopOf(order.store)]);
+    const [prefs, shop] = await Promise.all([preferences(order.store), shopOf(order.store)]);
     const lines = await withPhotos(await Order.items(orderId), shop);
     await confirmToCustomer(order, lines, shop, prefs);
     await alertStore(order, lines, shop, prefs);
@@ -392,7 +400,7 @@ function orderStatus(orderId, status) {
     const order = await Order.findById(orderId);
     if (!order || order.payment_status !== 'paid' || order.status !== status) return;
     if (!(await claim(orderId, event))) return;
-    const [items, prefs, shop] = await Promise.all([Order.items(orderId), preferences(), shopOf(order.store)]);
+    const [items, prefs, shop] = await Promise.all([Order.items(orderId), preferences(order.store), shopOf(order.store)]);
     await tellStatus(order, event, await withPhotos(items, shop), shop, prefs);
   });
 }
@@ -407,11 +415,11 @@ function orderStatus(orderId, status) {
 // the shop has it
 function bulkEnquiry(enquiry) {
   later('bulk enquiry', async () => {
-    const [prefs, shop] = await Promise.all([preferences(), shopOf(enquiry.store)]);
+    const [prefs, shop] = await Promise.all([preferences(enquiry.store), shopOf(enquiry.store)]);
     const entry = { store: shop.store, customer_id: enquiry.customer_id || null };
     const product = `${enquiry.product_name}${enquiry.size ? ` (${enquiry.size})` : ''}`;
     const productUrl = `${shop.url}/product/${enquiry.product_slug}`;
-    const to = prefs.alerts[shop.store] || shop.settings.sales_email || shop.settings.contact_email;
+    const to = prefs.alert || shop.settings.sales_email || shop.settings.contact_email;
     if (isOn(prefs, 'store_new_enquiry', 'email') && to) {
       const { html, text } = L.render({
         store: shop.store, shop: shop.name, preheader: `${enquiry.name} asks for ${enquiry.quantity} of ${product}.`,
@@ -446,7 +454,7 @@ function bulkEnquiry(enquiry) {
 
 function customerWelcome(customer) {
   later('welcome', async () => {
-    const [prefs, shop] = await Promise.all([preferences(), shopOf(customer.store)]);
+    const [prefs, shop] = await Promise.all([preferences(customer.store), shopOf(customer.store)]);
     const entry = { store: shop.store, event: 'customer_welcome', customer_id: customer.id };
     const first = firstName(customer.name);
     if (isOn(prefs, 'customer_welcome', 'email')) {
@@ -478,7 +486,7 @@ function customerWelcome(customer) {
 // A link to confirm the customer's email address (Customer.newEmailToken makes `token`)
 function emailConfirmation(customer, token) {
   later('email confirmation', async () => {
-    const [prefs, shop] = await Promise.all([preferences(), shopOf(customer.store)]);
+    const [prefs, shop] = await Promise.all([preferences(customer.store), shopOf(customer.store)]);
     if (!isOn(prefs, 'email_confirm', 'email')) return;
     const link = `${shop.url}/confirm-email?token=${token}`;
     const { html, text } = L.render({
@@ -498,9 +506,9 @@ function emailConfirmation(customer, token) {
 // The admin has added a seller: they hear where to sign in and what to do first
 function sellerWelcome(seller) {
   later('seller welcome', async () => {
-    const prefs = await preferences();
-    if (!isOn(prefs, 'seller_welcome', 'email') || !seller.email) return;
     const shop = await shopOf((seller.stores && seller.stores[0]) || 'hills');
+    const prefs = await preferences(shop.store);
+    if (!isOn(prefs, 'seller_welcome', 'email') || !seller.email) return;
     const { html, text } = L.render({
       store: shop.store, shop: shop.name, contact: shop.contact, preheader: 'Your seller account is ready.',
       parts: [
@@ -595,7 +603,7 @@ async function sendOffer(offer, store) {
     const shop = await shopOf(store);
     const people = await audience(store);
     await Campaign.setAudience(campaign.id, people.length);
-    const gap = (channel) => ((channel === 'email' ? mail.status().mode : whatsapp.status().mode) === 'log' ? 0 : 400);
+    const gap = (channel) => ((channel === 'email' ? mail.status(store).mode : whatsapp.status(store).mode) === 'log' ? 0 : 400);
     for (const person of people) {
       const entry = { store, event: 'offer', campaign_id: campaign.id, customer_id: person.id };
       if (offer.channels.email && mail.EMAIL.test(person.email || '')) {
@@ -637,7 +645,7 @@ function sendCoupon(coupon, people) {
         to: person.email, subject: `An offer just for you: ${coupon.code}`, html, text, ...fromShop(shop), sender: 'offers',
         headers: { 'List-Unsubscribe': `<${links.oneClick}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' },
       });
-      await pause(mail.status().mode === 'log' ? 0 : 400);
+      await pause(mail.status(shop.store).mode === 'log' ? 0 : 400);
     }
   });
 }
@@ -653,7 +661,7 @@ async function testEmail(to, store, sender = 'orders') {
     parts: [
       L.heading('Email is working'),
       L.para(`This test from the ${shop.name} admin panel arrived, so this mailbox can send the store's ${what}.`),
-      L.small(`Sent through ${mail.status().host} as ${mail.fromOf(sender) || '(not set)'}.`),
+      L.small(`Sent through ${mail.status(shop.store).host} as ${mail.fromOf(sender, shop.store) || '(not set)'}.`),
     ],
   });
   return email({ store: shop.store, event: 'test' }, { to, subject: `Test email from ${shop.name}`, html, text, ...fromShop(shop), sender });

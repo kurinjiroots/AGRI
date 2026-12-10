@@ -7,12 +7,13 @@ const Seller = require('../../models/sellerModel');
 const MAX_POINTS = 20;
 
 // Whose points: a seller's (?seller=<id>), else the shop's in req.store. null for an unknown
-// seller. The house account's products are the shop's own, so its points are the shop's.
+// seller. The house account's products are the shop's own, so its points are the shop's. Sellers
+// are the main login's to look after: a shop's own login has only its shop's points.
 async function ownerOf(req) {
   const sellerId = Number(req.query.seller) || null;
   if (!sellerId) return { owner: Pickup.shopOf(req.store), shop: true };
   const seller = await Seller.findById(sellerId);
-  if (!seller) return null;
+  if (!seller || (req.shopOnly && !seller.house)) return null;
   return seller.house ? { owner: Pickup.shopOf(req.store), shop: true } : { owner: Pickup.sellerOf(seller.id), shop: false };
 }
 

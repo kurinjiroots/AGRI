@@ -15,8 +15,9 @@ export const listPickups = (store) => get(`/seller/pickups${queryOf({ store })}`
 // Shiprocket, for the shop's points)
 export const savePickup = (id, values, store) => (id ? put(`/seller/pickups/${id}${queryOf({ store })}`, values) : post(`/seller/pickups${queryOf({ store })}`, values));
 export const removePickup = (id, store) => del(`/seller/pickups/${id}${queryOf({ store })}`);
-// The pickup addresses saved in Shiprocket (the house account's), to fill one of the shop's points in from
-export const getPickupLocations = () => get('/seller/shipping/pickups');
+// The pickup addresses saved in the shop's Shiprocket account (each shop can have its own), to fill
+// one of the shop's points in from (house account only)
+export const getPickupLocations = (store) => get(`/seller/shipping/pickups${queryOf({ store })}`);
 
 export const getDashboard = () => get('/seller/dashboard');
 

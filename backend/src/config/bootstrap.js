@@ -3,6 +3,7 @@
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const { col } = require('./db');
+const { STORES } = require('./sites');
 const Setting = require('../models/settingModel');
 const Admin = require('../models/adminModel');
 const Banner = require('../models/bannerModel');
@@ -31,13 +32,17 @@ module.exports = async function bootstrap() {
 
   // Emails and WhatsApp messages: offers a restart cut short are marked stopped, old log entries go
   await require('../services/notifyService').tidy();
-  const mail = require('../services/mailService').status();
-  const chat = require('../services/whatsappService').status();
-  const offers = mail.senders.offers;
-  const offersLine = offers.ready ? `registration and offers from ${offers.from}` : `registration and offers off (${offers.error})`;
-  console.log(`Notifications: email ${mail.mode === 'log' ? 'logged only (MAIL_MODE=log)' : mail.ready ? `orders from ${mail.from}, ${offersLine}` : 'off (no mailbox in .env)'}; WhatsApp ${chat.mode === 'log' ? 'logged only (WHATSAPP_MODE=log)' : chat.ready ? 'on' : 'off (no WhatsApp number in .env)'}`);
-  const inbox = require('../services/inboxService').status();
-  console.log(`Sales inbox: ${inbox.ready ? inbox.address : `off (${inbox.error})`}`);
+  // Each shop sends from its own mailboxes and WhatsApp number once it has them (else the shared ones)
+  for (const shop of STORES) {
+    const mail = require('../services/mailService').status(shop);
+    const chat = require('../services/whatsappService').status(shop);
+    const offers = mail.senders.offers;
+    const whose = (state) => (state.shopOwn ? 'its own' : 'shared');
+    const offersLine = offers.ready ? `registration and offers from ${offers.from}` : `registration and offers off (${offers.error})`;
+    console.log(`Notifications (${shop}): email ${mail.mode === 'log' ? 'logged only (MAIL_MODE=log)' : mail.ready ? `${whose(mail)}, orders from ${mail.from}, ${offersLine}` : `off (${mail.error})`}; WhatsApp ${chat.mode === 'log' ? 'logged only (WHATSAPP_MODE=log)' : chat.ready ? `on (${whose(chat)} number)` : 'off (no WhatsApp number in .env)'}`);
+    const inbox = require('../services/inboxService').status(shop);
+    console.log(`Sales inbox (${shop}): ${inbox.ready ? `${inbox.address} (${whose(inbox)})` : `off (${inbox.error})`}`);
+  }
 
   // The admin account named in .env is created if it does not exist yet, except the one the fresh
   // start replaced (its email is kept as `admin_replaced`). An account that already exists is left
@@ -106,9 +111,15 @@ module.exports = async function bootstrap() {
 
   // Orders placed while checkout saved no currency (a bug, fixed 2 Dec 2026) get the store's. Their
   // payment can then be confirmed: the check compares the paid currency with the order's.
-  const { currency } = await Setting.all();
-  const fixed = await col('orders').updateMany({ $or: [{ currency: null }, { currency: { $exists: false } }] }, { $set: { currency } });
-  if (fixed.modifiedCount) console.log(`Orders: currency (${currency}) added to ${fixed.modifiedCount} order(s) that had none`);
+  for (const store of ['agro', 'hills']) {
+    const { currency } = await Setting.all(store);
+    const fixed = await col('orders').updateMany({ $and: [
+      // An order from before there were two shops has none: it is Agro's
+      { store: store === 'agro' ? { $in: ['agro', null] } : store },
+      { $or: [{ currency: null }, { currency: { $exists: false } }] },
+    ] }, { $set: { currency } });
+    if (fixed.modifiedCount) console.log(`Orders: currency (${currency}) added to ${fixed.modifiedCount} ${store} order(s) that had none`);
+  }
 
   const { seedAgro, refreshAgroSample, refreshAgroBanners, seedHills, addHillsPhotos, clearHillsProducts, addHillsBanner } = require('./seed');
 

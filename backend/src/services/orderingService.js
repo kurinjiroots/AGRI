@@ -1,5 +1,5 @@
-// Who can place orders on the website now (admin › Settings › Online orders):
-//   A test customer (their email is in the admin's list) always can, in either shop, so the
+// Who can place orders in a shop now (admin › Settings › Online orders, each shop its own):
+//   A test customer (their email is in the shop's list) always can, so the
 //   checkout can be tried on the real site before it opens to everyone: with test payments
 //   while payments are in test, with real money once they are live.
 //   Everyone else only while online orders are switched on and payments are live. With test
@@ -11,13 +11,13 @@ const payments = require('./paymentService');
 
 const openToEveryone = ({ ordersOpen, paymentMode, provider }) => !!ordersOpen && (paymentMode === 'live' || provider === 'mock');
 
-// Can shoppers who are not test customers order now?
-const forEveryone = async () => openToEveryone({ ordersOpen: await Setting.ordersOpen(), paymentMode: await payments.mode(), provider: payments.PROVIDER });
+// Can shoppers who are not test customers order in the shop now?
+const forEveryone = async (store) => openToEveryone({ ordersOpen: await Setting.ordersOpen(store), paymentMode: await payments.mode(store), provider: payments.PROVIDER });
 
-// Can this customer order now? `customer` needs only its email (none for a visitor).
-async function canOrder(customer) {
-  if (customer && (await Setting.isTestCustomer(customer.email))) return true;
-  return forEveryone();
+// Can this customer order in the shop now? `customer` needs only its email (none for a visitor).
+async function canOrder(customer, store) {
+  if (customer && (await Setting.isTestCustomer(customer.email, store))) return true;
+  return forEveryone(store);
 }
 
 module.exports = { openToEveryone, forEveryone, canOrder };

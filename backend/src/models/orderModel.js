@@ -180,13 +180,14 @@ async function setSellerItemsStatus(orderId, sellerId, status) {
 // for the house account), newest first. Each carries only
 // the seller's own lines, what the seller needs to send them, and `status`: how far the
 // seller has got with their part of it. `q` keeps those found by a search: by the order number,
-// the customer and where it goes, or the name or code of one of the seller's own items.
-async function listForSeller(sellerId, q = '') {
+// the customer and where it goes, or the name or code of one of the seller's own items. `shops`
+// narrows them to some shops' orders (sellerModel.ordersIn: a shop's own house login).
+async function listForSeller(sellerId, q = '', shops = {}) {
   const found = await matchWords(q, ['order_no', 'customer_name', 'phone', 'address', 'city', 'state', 'pincode'], (word) => [
     { items: { $elemMatch: { seller_id: sellerId, $or: ['name', 'sku', 'barcode'].map((field) => ({ [field]: containing(word) })) } } },
     ...(numberOf(word) !== null ? [{ id: numberOf(word) }] : []),
   ]);
-  const orders = await O().find({ 'items.seller_id': sellerId, payment_status: 'paid', ...found }, { projection: SELLER_PART }).sort({ id: -1 }).limit(500).toArray();
+  const orders = await O().find({ 'items.seller_id': sellerId, payment_status: 'paid', ...shops, ...found }, { projection: SELLER_PART }).sort({ id: -1 }).limit(500).toArray();
   return orders.map((order) => sellerPart(order, sellerId));
 }
 const SELLER_PART = { _id: 0, id: 1, order_no: 1, store: 1, created_at: 1, paid_at: 1, currency: 1, status: 1, customer_name: 1, phone: 1, address: 1, city: 1, state: 1, pincode: 1, notes: 1, items: 1 };
@@ -202,9 +203,9 @@ function sellerPart({ items: all, status: orderStatus, ...order }, sellerId) {
   return { ...order, order_status: orderStatus, status, items: lines, total, commission, earning: total - commission };
 }
 // One paid order with something of this seller's (sellerId null: the shop's own), as listForSeller
-// gives it, or null
-async function findForSeller(orderId, sellerId) {
-  const order = await O().findOne({ id: orderId, 'items.seller_id': sellerId, payment_status: 'paid' }, { projection: SELLER_PART });
+// gives it, or null (`shops`: as listForSeller)
+async function findForSeller(orderId, sellerId, shops = {}) {
+  const order = await O().findOne({ id: orderId, 'items.seller_id': sellerId, payment_status: 'paid', ...shops }, { projection: SELLER_PART });
   return order ? sellerPart(order, sellerId) : null;
 }
 
@@ -246,7 +247,8 @@ const awbsOf = (order) => {
 
 // `mode`: 'test' (no real money) or 'live', the gateway keys the payment was started with.
 // `payBy`: when the order is cancelled if still not paid (each new payment starts the time again).
-const setPaymentRef = (id, ref, provider, mode, payBy) => O().updateOne({ id }, { $set: { payment_ref: ref, payment_provider: provider, payment_mode: mode, pay_by: payBy } });
+// `account`: whose gateway keys the payment was started with (paymentService), so it is checked with them
+const setPaymentRef = (id, ref, provider, mode, payBy, account = 'shared') => O().updateOne({ id }, { $set: { payment_ref: ref, payment_provider: provider, payment_mode: mode, payment_account: account, pay_by: payBy } });
 
 // Unpaid orders whose time to pay is up (`minutes` after they were placed, for an order from
 // before each order had its own pay_by), oldest first, a batch at a time
@@ -313,8 +315,9 @@ const searchMore = (word) => {
 // One page of the admin's order list: the orders of one shop under one of the FILTERS, or
 // (with `customer`) all of one customer's orders, in either shop, that match the search `q`
 // `lines`: each order with its lines, and their sellers' names (downloading the list)
-async function search({ filter, store, customer, lines = false }, list) {
-  const scope = customer ? { customer_id: customer, ...(FILTERS[filter] || {}) } : { ...(FILTERS[filter] || FILTERS.paid), ...inStore(store) };
+// `onlyStore`: a customer's orders in `store` only (a shop's own admin login), not in both shops
+async function search({ filter, store, customer, lines = false, onlyStore = false }, list) {
+  const scope = customer ? { customer_id: customer, ...(FILTERS[filter] || {}), ...(onlyStore ? inStore(store) : {}) } : { ...(FILTERS[filter] || FILTERS.paid), ...inStore(store) };
   return pageOf(O(), { scope, where: await matchWords(list.q, SEARCHED, searchMore), project: lines ? {} : { items: 0 }, list, cap: 500, shape: lines ? withSellerNames : undefined });
 }
 
@@ -360,8 +363,8 @@ const dailySales = async (days, store) => (await O().aggregate([
 // The seller panel's chart: per day, how many paid orders had something of this seller's (null:
 // the shop's own items, for the house account) and what those items sold for. Cancelled lines
 // and orders are left out.
-const sellerDailySales = async (sellerId, days) => (await O().aggregate([
-  { $match: { ...SOLD, paid_at: { $gt: `${dayBefore(days)} 23:59:59` }, 'items.seller_id': sellerId } },
+const sellerDailySales = async (sellerId, days, shops = {}) => (await O().aggregate([
+  { $match: { ...SOLD, ...shops, paid_at: { $gt: `${dayBefore(days)} 23:59:59` }, 'items.seller_id': sellerId } },
   { $unwind: '$items' },
   { $match: { 'items.seller_id': sellerId, 'items.status': { $ne: 'cancelled' } } },
   { $group: { _id: { $substrBytes: ['$paid_at', 0, 10] }, ids: { $addToSet: '$id' }, revenue: { $sum: { $multiply: ['$items.price', '$items.quantity'] } } } },

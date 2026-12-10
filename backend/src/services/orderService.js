@@ -98,10 +98,10 @@ async function priceCart(items, pincode, store = 'agro', { coupon = '', customer
 }
 
 // Works out the store's commission on every line that belongs to a seller, at the seller's own
-// rate or the store's usual one. Done when the order is placed, not while the cart is priced,
-// so shoppers are never sent it.
-async function addCommission(cart) {
-  const usual = (await Setting.all()).commission_rate;
+// rate or the usual one of the shop the order is placed in. Done when the order is placed, not
+// while the cart is priced, so shoppers are never sent it.
+async function addCommission(cart, store) {
+  const usual = (await Setting.all(store)).commission_rate;
   for (const line of cart.lines) {
     const seller = line.product.seller_id && await Seller.findById(line.product.seller_id);
     const rate = seller ? (seller.commission_rate === null ? usual : seller.commission_rate) : 0;
@@ -150,9 +150,9 @@ async function startPayment(order, baseUrl) {
   if (order.payment_ref && (await closePayment(order))) return `${baseUrl}/order/${order.token}`;
   const payment = await payments.create(order, await Order.items(order.id), baseUrl);
   if (!payment.url) throw new Error('Payment provider did not return a payment page');
-  // The order remembers test or live, so the payment is checked with the same keys later; and
-  // the time to pay starts again
-  await Order.setPaymentRef(order.id, payment.ref, payments.PROVIDER, payment.mode, timeIn(PAY_WITHIN_MINUTES));
+  // The order remembers test or live and whose keys (its shop's own or the shared ones), so the
+  // payment is checked with the same keys later; and the time to pay starts again
+  await Order.setPaymentRef(order.id, payment.ref, payments.PROVIDER, payment.mode, timeIn(PAY_WITHIN_MINUTES), payment.account);
   return payment.url;
 }
 

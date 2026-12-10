@@ -249,6 +249,13 @@ RAZORPAY_LIVE_KEY_ID=
 RAZORPAY_LIVE_KEY_SECRET=
 SHIPROCKET_EMAIL=
 SHIPROCKET_PASSWORD=
+# Only for a shop with accounts of its own (see "A separate gateway and Shiprocket for a shop")
+AGRO_RAZORPAY_TEST_KEY_ID=
+AGRO_RAZORPAY_TEST_KEY_SECRET=
+AGRO_RAZORPAY_LIVE_KEY_ID=
+AGRO_RAZORPAY_LIVE_KEY_SECRET=
+AGRO_SHIPROCKET_EMAIL=
+AGRO_SHIPROCKET_PASSWORD=
 ```
 
 Then `chown deploy:deploy /srv/kurinjiroots/backend/.env && chmod 600 /srv/kurinjiroots/backend/.env`.
@@ -434,9 +441,77 @@ activated. The Key Secret is shown only once, when the keys are made. One pair u
 names `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` still works, as test or live keys by what its
 key id starts with. The server's `PAYMENT_PROVIDER` stays `razorpay`.
 
+#### Running the two shops as separate businesses
+
+Every setting in the admin panel is each shop's own (choose the shop at the top of the admin
+panel): its name and contact details, currency, tax, invoice details (registered business name,
+address, GSTIN, FSSAI number and the prefix its invoice numbers start with, so each shop has its
+own series), delivery, seller commission, online orders and test customers. When this came in
+(10 Dec 2026) both shops started from the values they had shared.
+
+Contact details set in the server's `.env` (`CONTACT_PHONE`, `CONTACT_EMAIL`, `SALES_EMAIL`,
+`WHATSAPP_NUMBER`) are used in both shops and cannot be changed in the admin panel; a shop's own
+go under the same names with the shop in front (`AGRO_CONTACT_PHONE`, …), as secrets too.
+
+Each shop can also take its payments into a Razorpay account of its own and send its parcels through
+a Shiprocket account of its own. The keys and login above are then the shared ones, used by a
+shop that has none of its own. For the Agro shop (agro.kurinjiroots.com) add these secrets, the
+same kinds of keys and login with `AGRO_` in front, and run the deploy:
+
+- `AGRO_RAZORPAY_TEST_KEY_ID`, `AGRO_RAZORPAY_TEST_KEY_SECRET`, `AGRO_RAZORPAY_LIVE_KEY_ID`,
+  `AGRO_RAZORPAY_LIVE_KEY_SECRET`: from the Agro business's own Razorpay dashboard.
+- `AGRO_SHIPROCKET_EMAIL`, `AGRO_SHIPROCKET_PASSWORD`: an API user of its own Shiprocket account.
+
+For kurinjiroots.com the same names start with `HILLS_`. Once a shop has any Razorpay key of its
+own it only ever uses its own (never the shared ones, so its money never goes to the other
+account); the same for the Shiprocket login. Each order remembers whose keys it was paid with,
+and each parcel the Shiprocket account it was entered in, so they are checked, booked and tracked
+with those even after the keys change. A shop's pickup points must be pickup addresses of the
+Shiprocket account it uses: with its own account, add them there and choose them again in the
+seller panel. **Settings › Online orders** in the admin panel says, for the shop chosen, whether
+it uses its own or the shared ones.
+
+Each shop can also send its emails from mailboxes of its own, read a sales inbox of its own and
+send WhatsApp messages from a number of its own. The names are the ones under "Emails and
+WhatsApp" with the shop in front, as secrets too:
+
+- `AGRO_SMTP_USER`, `AGRO_SMTP_PASSWORD` (and `AGRO_MAIL_FROM` when it differs): the mailbox its
+  order emails come from, e.g. orders@ the Agro business's own domain.
+- `AGRO_SMTP_OFFERS_USER`, `AGRO_SMTP_OFFERS_PASSWORD` (and `AGRO_MAIL_OFFERS_FROM`): its
+  registration and offers mailbox. Without one, those come from its own orders mailbox.
+- `AGRO_SALES_MAIL_USER`, `AGRO_SALES_MAIL_PASSWORD`: its sales inbox in the admin panel.
+- `AGRO_WHATSAPP_TOKEN`, `AGRO_WHATSAPP_PHONE_NUMBER_ID`: its WhatsApp Business number. A number in
+  another WhatsApp Business account needs the message templates made in that account too.
+
+For kurinjiroots.com they start with `HILLS_`. As with payments, once a shop has any of its own
+mailbox settings it sends only from its own, never from the shared ones (the same for its inbox
+and its WhatsApp number). `AGRO_SMTP_HOST`/`AGRO_SMTP_PORT` and `AGRO_IMAP_HOST`/`AGRO_IMAP_PORT`
+are only needed in the server's `.env` when its mailboxes are on another mail server than Titan.
+**Settings › Notifications** says, for the shop chosen, whether it sends from its own or the
+shared ones, and each shop turns its own messages on and off there and chooses where its new
+order alerts go. The messages log there shows the chosen shop's messages only.
+
+#### Each shop's own logins
+
+The main admin login works on both shops and switches between them. Under **Logins** (Settings
+group, main login only) it can add, for one shop:
+
+- **admin panel logins** that see and change only that shop: its orders, products, customers,
+  settings, stock and accounts. They do not see Sellers (outside sellers can sell in either shop
+  and are paid for both) or Logins, and an order, product or customer of the other shop cannot be
+  opened from them even by its number. Such a login sees the sales inbox only once its shop has a
+  mailbox of its own (`AGRO_SALES_MAIL_USER`), as the shared one may hold the other shop's emails.
+- **seller panel logins for the shop's own products**: like the main house login (which works on
+  both shops), but for one shop's own products, orders and pickup points only.
+
+There the main login also gives a shop's login a new password, or removes it (whoever used it is
+signed out; the shop's products and orders stay). The main logins cannot be removed there.
+
 ### Online orders, test and live
 
-Everything is in the admin panel's **Settings › Online orders**, one page for both shops:
+Everything is in the admin panel's **Settings › Online orders**, set for each shop on its own
+(choose the shop at the top of the admin panel). Both start as they were when the shops still
+shared these settings:
 
 - **Take orders on the website** starts **off**: shoppers can browse both shops and fill their
   carts, but there is no checkout, no "Buy now" and no paying for an order (the server refuses
@@ -449,18 +524,20 @@ Everything is in the admin panel's **Settings › Online orders**, one page for 
   or charged and tracking numbers start with `TEST`; rates and PIN code checks are still the real
   ones when the Shiprocket login is set. Live can be chosen once the login is on the server.
 - **Test customers**: emails of customers who can always order, even while orders are off or
-  payments are in test. Register in the shop with that email and sign in to try the checkout.
+  payments are in test, in that shop (each shop has its own list). Register in the shop with that email
+  and sign in to try the checkout.
 
 Shoppers can order only when online orders are **on and payments are live**: with test payments,
 anyone who knows Razorpay's published test cards could "pay" for real goods, so until then only
-the test customers can. The way to open the shops:
+the test customers can. The way to open a shop:
 
 1. Add the test keys and the Shiprocket login as secrets, and run the deploy.
 2. Add your own email as a test customer, and place an order in each shop with test payments
    and test delivery. Book its courier from the order's page.
 3. Add the live keys, run the deploy, switch payments to live and place one small real order
    as a test customer. Switch delivery to live and book its courier.
-4. Switch **Take orders on the website** on. It can be switched off again at any time.
+4. Switch **Take orders on the website** on. It can be switched off again at any time, and the
+   other shop stays as it is.
 
 ### A forgotten admin password
 

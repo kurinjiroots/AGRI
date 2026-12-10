@@ -24,12 +24,26 @@ import { NoMatches, Pager, TableToolbar, useServerTable } from './tableTools.jsx
 import { messageLogColumns } from './exportColumns.js';
 import { notifySuccess } from '../utils/alerts.js';
 import { formatDate } from '../utils/format.js';
-import { STORES } from '../site.js';
+import { currentStore, storeLabel } from '../site.js';
 
 const CHANNELS = [
   { key: 'email', label: 'Email', icon: <EmailOutlinedIcon fontSize="small" /> },
   { key: 'whatsapp', label: 'WhatsApp', icon: <WhatsAppIcon fontSize="small" /> },
 ];
+
+// Whose mailboxes or number the shop sends from: its own (AGRO_… / HILLS_… in backend/.env) or the
+// ones both shops share until it has its own
+function AccountNote({ status, what }) {
+  if (!status.ownNames || !status.ownNames.length) return null;
+  const shop = storeLabel(currentStore());
+  return (
+    <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }} data-account-note>
+      {status.shopOwn
+        ? `${shop} sends from its own ${what} (${status.ownNames.join(', ')} in backend/.env).`
+        : `${shop} sends from the ${what} both shops share. To give it its own, set ${status.ownNames.join(', ')} in backend/.env (or as GitHub secrets).`}
+    </Typography>
+  );
+}
 
 // What .env needs for each channel, shown while it is not set up
 const SETUP = {
@@ -109,9 +123,10 @@ function ChannelCard({ channel, status, adminEmail, onTried }) {
       </Stack>
       {status.mode === 'log' && <Alert severity="info" sx={{ mb: 1.5 }}>{isEmail ? 'MAIL_MODE=log' : 'WHATSAPP_MODE=log'} is set: messages are only written to the log below, nothing is sent.</Alert>}
       {!status.ready && status.mode !== 'log' && <Alert severity="warning" sx={{ mb: 1.5 }}>{status.error}. {SETUP[channel.key]}</Alert>}
+      <AccountNote status={status} what={isEmail ? 'mailboxes' : 'WhatsApp number'} />
       {isEmail && <Mailboxes status={status} />}
       {!isEmail && status.ready && status.mode !== 'log' && (
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>Sent from the WhatsApp Business number in backend/.env, with templates in “{status.lang}”.</Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>Templates in “{status.lang}”.</Typography>
       )}
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
         {isEmail && (
@@ -224,7 +239,7 @@ export default function Notifications() {
   const adminEmail = useSelector((state) => state.adminAuth.admin?.email || '');
   const [data, setData] = useState(null);
   const [on, setOn] = useState({});
-  const [alerts, setAlerts] = useState({});
+  const [alertTo, setAlertTo] = useState('');
   const [errors, setErrors] = useState({});
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -233,7 +248,7 @@ export default function Notifications() {
   const show = useCallback((answer) => {
     setData(answer);
     setOn(Object.fromEntries(answer.events.map((e) => [e.key, e.on])));
-    setAlerts(answer.alerts);
+    setAlertTo(answer.alert || '');
   }, []);
   useEffect(() => { adminService.getNotifications().then(show).catch((err) => setError(err.message)); }, [show]);
 
@@ -241,7 +256,7 @@ export default function Notifications() {
     setBusy(true);
     setErrors({});
     try {
-      show(await adminService.saveNotifications({ on, alerts }));
+      show(await adminService.saveNotifications({ on, alert: alertTo }));
       notifySuccess('Notifications saved');
     } catch (err) {
       setErrors(err.data?.errors || {});
@@ -256,7 +271,7 @@ export default function Notifications() {
 
   return (
     <>
-      <PageHeader title="Notifications" subtitle="The emails and WhatsApp messages the store sends by itself, in both shops." />
+      <PageHeader title="Notifications" subtitle={`The emails and WhatsApp messages the ${storeLabel(currentStore())} shop sends by itself. Each shop has its own.`} />
       <Stack direction={{ xs: 'column', md: 'row' }} spacing={3}>
         {CHANNELS.map((channel) => <ChannelCard key={channel.key} channel={channel} status={data[channel.key]} adminEmail={adminEmail} onTried={() => setTests((n) => n + 1)} />)}
       </Stack>
@@ -293,13 +308,9 @@ export default function Notifications() {
         </Box>
 
         <Typography variant="h3" sx={{ fontSize: '1rem', fontWeight: 700, mt: 3, mb: 0.5 }}>New order alerts</Typography>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>Where each shop’s “New order” email goes. Left empty, it goes to the shop’s sales email (Store details).</Typography>
-        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-          {STORES.map((store) => (
-            <TextField key={store.id} fullWidth size="small" type="email" label={`${store.name} shop`} value={alerts[store.id] || ''}
-              onChange={(e) => setAlerts({ ...alerts, [store.id]: e.target.value })} error={!!errors[`alert_${store.id}`]} helperText={errors[`alert_${store.id}`]} />
-          ))}
-        </Stack>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>Where this shop’s “New order” and bulk enquiry emails go. Left empty, they go to the shop’s sales email (Store details).</Typography>
+        <TextField fullWidth size="small" type="email" label={`${storeLabel(currentStore())} alerts to`} value={alertTo} sx={{ maxWidth: 420 }}
+          onChange={(e) => setAlertTo(e.target.value)} error={!!errors.alert} helperText={errors.alert} inputProps={{ 'data-alert-email': true }} />
         <Button variant="contained" onClick={save} disabled={busy} sx={{ mt: 2.5 }}>Save</Button>
       </Panel>
 

@@ -60,12 +60,17 @@ async function currentSuppliers(order, items) {
   ];
 }
 
-// Keeps the suppliers' details on the order, once (when it is first shipped)
+// Keeps the suppliers' details on the order, once (when it is first shipped), and what its shop's
+// invoice numbers start with then (each shop its own series)
 async function freeze(orderId) {
   const order = await col('orders').findOne({ id: orderId });
   if (!order || order.invoice_suppliers) return;
-  await col('orders').updateOne({ id: orderId, invoice_suppliers: null }, { $set: { invoice_suppliers: await currentSuppliers(order, order.items || []) } });
+  const prefix = (await Setting.get('invoice_prefix', order.store || 'agro')) || PREFIX;
+  await col('orders').updateOne({ id: orderId, invoice_suppliers: null }, { $set: { invoice_suppliers: await currentSuppliers(order, order.items || []), invoice_prefix: prefix } });
 }
+
+// The invoice prefix of an invoice issued before each shop had its own
+const PREFIX = 'INV';
 
 // The number and date of the invoice: issued once a paid order has been shipped, not before.
 // Returns { number, date }, or null while there is none.
@@ -73,7 +78,7 @@ function numberOf(order) {
   const shipped = order.status === 'shipped' || order.status === 'delivered';
   if (!shipped || order.payment_status !== 'paid') return null;
   const date = order.shipped_at || order.paid_at || order.created_at;
-  return { number: `INV-${date.slice(0, 4)}-${String(order.id).padStart(5, '0')}`, date };
+  return { number: `${order.invoice_prefix || PREFIX}-${date.slice(0, 4)}-${String(order.id).padStart(5, '0')}`, date };
 }
 
 // The sheets of an order's invoice, worked out from the order, its lines and its suppliers. Pure:

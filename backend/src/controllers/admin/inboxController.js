@@ -1,5 +1,5 @@
 // Admin › Sales inbox: the sales mailbox's emails, read and answered from the admin panel
-// (services/inboxService.js)
+// (services/inboxService.js). Each shop shows its own mailbox once it has one (req.store).
 const inbox = require('../../services/inboxService');
 const { EMAIL } = require('../../services/mailService');
 const Setting = require('../../models/settingModel');
@@ -13,39 +13,57 @@ function uidOf(value) {
 // The mail server's reasons are shown as they are: they say what to fix
 const failed = (res, err) => res.status(err.status && err.status < 500 ? err.status : 422).json({ error: err.message });
 
+// A shop's own admin login reads only its shop's own sales mailbox: the shared one (until a shop has
+// its own) may hold the other shop's emails, so it is the main login's
+function sharedOnly(req) {
+  const state = inbox.status(req.store);
+  if (!req.shopOnly || state.shopOwn) return null;
+  return { ...state, ready: false, address: '', error: `This shop has no sales mailbox of its own yet (${state.ownNames.join(' and ')} in backend/.env). The shared one is read with the main admin login.` };
+}
+
 async function list(req, res) {
-  const state = inbox.status();
+  const state = sharedOnly(req) || inbox.status(req.store);
   if (!state.ready) return res.json({ ...state, folders: [], items: [], total: 0, page: 1, pages: 1 });
   try {
-    res.json({ ...state, ...await inbox.list({ folder: folderOf(req.query.folder), page: req.query.page, q: String(req.query.q || '') }) });
+    res.json({ ...state, ...await inbox.list(req.store, { folder: folderOf(req.query.folder), page: req.query.page, q: String(req.query.q || '') }) });
   } catch (err) {
     failed(res, err);
   }
 }
 
 async function unread(req, res) {
+  if (sharedOnly(req)) return res.json({ ready: false, unread: 0 });
   try {
-    res.json(await inbox.unread());
+    res.json(await inbox.unread(req.store));
   } catch (err) {
     res.json({ ready: true, unread: 0, error: err.message });
   }
 }
 
+// For the rest: answers 409 when this login may not read the mailbox
+const closed = (req, res) => {
+  const shut = sharedOnly(req);
+  if (shut) res.status(409).json({ error: shut.error });
+  return !!shut;
+};
+
 async function message(req, res) {
+  if (closed(req, res)) return;
   const uid = uidOf(req.query.uid);
   if (!uid) return res.status(400).json({ error: 'Which email?' });
   try {
-    res.json(await inbox.message(folderOf(req.query.folder), uid));
+    res.json(await inbox.message(req.store, folderOf(req.query.folder), uid));
   } catch (err) {
     failed(res, err);
   }
 }
 
 async function setSeen(req, res) {
+  if (closed(req, res)) return;
   const uid = uidOf(req.body.uid);
   if (!uid) return res.status(400).json({ error: 'Which email?' });
   try {
-    res.json(await inbox.setSeen(folderOf(req.body.folder), uid, req.body.seen !== false));
+    res.json(await inbox.setSeen(req.store, folderOf(req.body.folder), uid, req.body.seen !== false));
   } catch (err) {
     failed(res, err);
   }
@@ -54,11 +72,12 @@ async function setSeen(req, res) {
 // Downloads an attachment. Always as a file to save, never shown in the admin panel's own pages,
 // whatever it says it is.
 async function attachment(req, res) {
+  if (closed(req, res)) return;
   const uid = uidOf(req.query.uid);
   const index = Number(req.query.n);
   if (!uid || !Number.isInteger(index) || index < 0) return res.status(400).json({ error: 'Which attachment?' });
   try {
-    const file = await inbox.attachment(folderOf(req.query.folder), uid, index);
+    const file = await inbox.attachment(req.store, folderOf(req.query.folder), uid, index);
     const plain = file.name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
     res.set({
       'Content-Type': 'application/octet-stream',
@@ -85,6 +104,7 @@ function addresses(value) {
 }
 
 async function send(req, res) {
+  if (closed(req, res)) return;
   const body = req.body || {};
   const to = addresses(body.to);
   const cc = addresses(body.cc);
@@ -106,7 +126,7 @@ async function send(req, res) {
   if (Object.keys(errors).length) return res.status(400).json({ error: Object.values(errors)[0], errors });
   try {
     const shop = await Setting.all(req.store);
-    const result = await inbox.send({ to: to.list, cc: cc.list.filter((address) => !to.list.includes(address)), subject, text, reply, fromName: shop.store_name });
+    const result = await inbox.send(req.store, { to: to.list, cc: cc.list.filter((address) => !to.list.includes(address)), subject, text, reply, fromName: shop.store_name });
     res.json({ sent: true, ...result });
   } catch (err) {
     failed(res, err);

@@ -8,38 +8,33 @@ const mail = require('../../services/mailService');
 const whatsapp = require('../../services/whatsappService');
 const { text, EMAIL } = require('../../utils/helpers');
 const { readList } = require('../../utils/listQuery');
-const { STORES } = require('../../config/sites');
 
 // ---- Settings › Notifications ----
 
+// The shop being managed: its mailboxes, WhatsApp number, which messages it sends and where its
+// alerts go
 exports.show = async (req, res) => {
-  const prefs = await notify.preferences();
+  const prefs = await notify.preferences(req.store);
   res.json({
-    email: mail.status(), whatsapp: whatsapp.status(),
+    store: req.store, email: mail.status(req.store), whatsapp: whatsapp.status(req.store),
     events: notify.EVENTS.map((event) => ({ ...event, on: Object.fromEntries(event.channels.map((channel) => [channel, !prefs.off.includes(`${event.key}:${channel}`)])) })),
-    alerts: prefs.alerts, templates: notify.TEMPLATES,
+    alert: prefs.alert, templates: notify.TEMPLATES,
   });
 };
 
-// Recent messages, a page at a time: ?page, ?limit, ?q (searched), ?status, ?channel
+// The shop's recent messages, a page at a time: ?page, ?limit, ?q (searched), ?status, ?channel
 exports.log = async (req, res) => {
-  res.json(await Log.page(readList(req.query), { status: req.query.status, channel: req.query.channel }));
+  res.json(await Log.page(readList(req.query), { status: req.query.status, channel: req.query.channel, store: req.store }));
 };
 
-// { on: { order_shipped: { email: true, whatsapp: false }, … }, alerts: { agro, hills } }
+// { on: { order_shipped: { email: true, whatsapp: false }, … }, alert } for the shop being managed
 exports.save = async (req, res) => {
   const body = req.body || {};
-  const errors = {};
-  const alerts = {};
-  for (const store of STORES) {
-    const value = text(body.alerts && body.alerts[store], 160).toLowerCase();
-    if (value && !EMAIL.test(value)) errors[`alert_${store}`] = 'Enter an email address, or leave it empty';
-    alerts[store] = value;
-  }
-  if (Object.keys(errors).length) return res.status(422).json({ error: 'Please check the form', errors });
+  const alert = text(body.alert, 160).toLowerCase();
+  if (alert && !EMAIL.test(alert)) return res.status(422).json({ error: 'Please check the form', errors: { alert: 'Enter an email address, or leave it empty' } });
   const on = body.on || {};
   const off = notify.EVENTS.flatMap((event) => event.channels.filter((channel) => on[event.key] && on[event.key][channel] === false).map((channel) => `${event.key}:${channel}`));
-  await notify.savePreferences({ off, alerts });
+  await notify.savePreferences(req.store, { off, alert });
   return exports.show(req, res);
 };
 
@@ -54,7 +49,7 @@ exports.testEmail = async (req, res) => {
   const sender = body.sender === 'offers' ? 'offers' : 'orders';
   if (!EMAIL.test(to)) return res.status(422).json({ error: 'Enter an email address', errors: { to: 'Enter an email address' } });
   const result = await notify.testEmail(to, req.store, sender);
-  res.status(result.ok ? 200 : 502).json(tested(result, `Test email from ${mail.fromOf(sender) || 'the mailbox'} to ${to}`));
+  res.status(result.ok ? 200 : 502).json(tested(result, `Test email from ${mail.fromOf(sender, req.store) || 'the mailbox'} to ${to}`));
 };
 
 exports.testWhatsApp = async (req, res) => {
@@ -71,7 +66,7 @@ exports.offers = async (req, res) => {
   res.json({
     offers: await Campaign.list(req.store), audience: await notify.audienceCounts(req.store),
     // Offers are emailed from the registration and offers mailbox
-    channels: { email: { ...mail.status(), ...mail.status().senders.offers }, whatsapp: whatsapp.status() },
+    channels: { email: { ...mail.status(req.store), ...mail.status(req.store).senders.offers }, whatsapp: whatsapp.status(req.store) },
   });
 };
 
@@ -100,8 +95,8 @@ async function readOffer(body, store) {
   if (values.link && !/^https?:\/\/[^\s]+$/i.test(values.link)) errors.link = 'Enter a full web address starting with https://, or leave it empty';
   if (!values.channels.email && !values.channels.whatsapp) errors.channels = 'Choose email, WhatsApp or both';
   else {
-    if (values.channels.email && mail.configError('offers')) errors.channels = `Email is not set up: ${mail.configError('offers')}`;
-    if (values.channels.whatsapp && whatsapp.configError()) errors.channels = `WhatsApp is not set up: ${whatsapp.configError()}`;
+    if (values.channels.email && mail.configError('offers', store)) errors.channels = `Email is not set up: ${mail.configError('offers', store)}`;
+    if (values.channels.whatsapp && whatsapp.configError(store)) errors.channels = `WhatsApp is not set up: ${whatsapp.configError(store)}`;
   }
   return Object.keys(errors).length ? { errors } : { values };
 }

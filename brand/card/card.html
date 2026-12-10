@@ -134,7 +134,7 @@
       style="font: 600 ${size}mm 'Cormorant Garamond'" fill="#3e2866">${esc(person ? person.name : 'Kurinji Roots')}</text></svg>
     <div class="tag">${spaced(person ? person.title.toUpperCase() : 'ENTERPRISES')}</div>`;
   // The small print: what the shop is (or its name, when a person's heads the card) and the GSTIN
-  const foot = () => `<div class="base"></div><div class="foot"><span>${spaced(person ? SHOP.name.toUpperCase() : 'HILL PRODUCTS STORE')}</span><span><span>GSTIN <b>${esc(SHOP.gst)}</b></span></span></div>`;
+  const foot = () => `<div class="base"></div><div class="foot"><span>${spaced(person ? SHOP.name.toUpperCase() : 'HILLS PRODUCT STORE')}</span><span><span>GSTIN <b>${esc(SHOP.gst)}</b></span></span></div>`;
   // A short gold rule with a diamond at its middle
   const mark = () => '<svg class="mark" viewBox="0 0 16 1.6" aria-hidden="true"><path d="M0 .8 H6.6 M9.4 .8 H16" stroke="#d9a441" stroke-width=".2"/><path d="M8 0 L8.8 .8 L8 1.6 L7.2 .8Z" fill="#d9a441"/></svg>';
 
@@ -147,7 +147,7 @@
           <path d="M9 77 V31.4 A19.4 19.4 0 0 1 47.8 31.4 V77 Z" fill="none" stroke="#d9a441" stroke-width=".45"/>
           <path d="M10.7 75.3 V31.4 A17.7 17.7 0 0 1 46.1 31.4 V75.3 Z" fill="none" stroke="#d9a441" stroke-width=".18"/>
         </svg>
-        <div class="logo">${logo.stacked}</div><div class="store">${spaced('HILL PRODUCTS STORE')}</div>`,
+        <div class="logo">${logo.stacked}</div><div class="store">${spaced('HILLS PRODUCT STORE')}</div>`,
       back: (logo) => `<div class="mono">${logo.monogram}</div>${heading(5.6, true)}${mark()}${contacts()}${qrCode()}${foot()}`,
     },
     ivory: {

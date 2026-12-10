@@ -193,13 +193,14 @@ function Composer({ draft, address, onClose, onSent }) {
 
 // ---- The page ----
 
-function Setup({ error }) {
+// `ownNames`: what this shop's own mailbox settings are called (AGRO_SALES_MAIL_USER…)
+function Setup({ error, ownNames = [] }) {
   return (
     <Panel data-inbox-setup>
       <SectionHead icon={<MailOutlineIcon />} title="Connect the sales mailbox" text="Read and answer the sales mailbox’s emails here, without opening Titan." />
       <Stack component="ol" spacing={1.25} sx={{ pl: 2.5, m: 0, '& li': { pl: 0.5 } }}>
         <li><Typography>In Titan, turn on <b>Enable Titan on other apps</b> for the sales mailbox (e.g. sales@kurinjiroots.com).</Typography></li>
-        <li><Typography>In GitHub, under Settings › Secrets and variables › Actions, add <b>SALES_MAIL_USER</b> (the mailbox’s address) and <b>SALES_MAIL_PASSWORD</b> (its password).</Typography></li>
+        <li><Typography>In GitHub, under Settings › Secrets and variables › Actions, add <b>SALES_MAIL_USER</b> (the mailbox’s address) and <b>SALES_MAIL_PASSWORD</b> (its password){ownNames.length === 2 && <>, or for a mailbox of this shop’s own <b>{ownNames[0]}</b> and <b>{ownNames[1]}</b></>}.</Typography></li>
         <li><Typography>Deploy: push any change, or re-run the latest run under GitHub › Actions. This page then shows the mailbox.</Typography></li>
       </Stack>
       {error && <Alert severity="info" sx={{ mt: 2.5 }}>Now: {error}</Alert>}
@@ -381,7 +382,7 @@ export default function Inbox() {
         action={ready && <Button variant="contained" startIcon={<EditOutlinedIcon />} onClick={() => setDraft(BLANK)}>Write email</Button>} />
 
       {!data && !listError && <Loading />}
-      {data && !ready && <Setup error={data.error} />}
+      {data && !ready && <Setup error={data.error} ownNames={data.ownNames} />}
       {listError && !ready && (
         <ErrorAlert sx={{ alignItems: 'center' }}>
           {listError}

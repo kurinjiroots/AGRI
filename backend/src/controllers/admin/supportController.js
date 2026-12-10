@@ -1,6 +1,13 @@
 const Support = require('../../models/supportModel');
 const { text } = require('../../utils/helpers');
 const { readList } = require('../../utils/listQuery');
+const { adminMay } = require('../../middleware/auth');
+
+// The request :id, when this login may open it (a shop's own login: its shop's only), else null
+const ticketFor = async (req) => {
+  const ticket = await Support.findForAdmin(Number(req.params.id));
+  return adminMay(req, ticket) ? ticket : null;
+};
 
 const MESSAGE_MAX = 2000;
 
@@ -12,13 +19,13 @@ exports.list = async (req, res) => {
 };
 
 exports.show = async (req, res) => {
-  const ticket = await Support.findForAdmin(Number(req.params.id));
+  const ticket = await ticketFor(req);
   if (!ticket) return res.status(404).json({ error: 'Request not found' });
   res.json(ticket);
 };
 
 exports.reply = async (req, res) => {
-  const ticket = await Support.findForAdmin(Number(req.params.id));
+  const ticket = await ticketFor(req);
   if (!ticket) return res.status(404).json({ error: 'Request not found' });
   const message = text((req.body || {}).body, MESSAGE_MAX + 1);
   if (message.length < 2) return res.status(422).json({ error: 'Write a reply first' });
@@ -29,7 +36,7 @@ exports.reply = async (req, res) => {
 
 // Close a request, or put it back in the queue
 exports.setStatus = async (req, res) => {
-  const ticket = await Support.findForAdmin(Number(req.params.id));
+  const ticket = await ticketFor(req);
   if (!ticket) return res.status(404).json({ error: 'Request not found' });
   const status = (req.body || {}).status;
   if (!Support.STATUSES.includes(status)) return res.status(422).json({ error: 'Unknown status' });

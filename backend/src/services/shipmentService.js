@@ -28,9 +28,12 @@ class Refused extends Error {
   }
 }
 
-// The fields a parcel's shipment keeps
-const FIELDS = ['method', 'shiprocket_order_id', 'shiprocket_shipment_id', 'awb', 'courier', 'courier_id', 'charge', 'tracking_url', 'note', 'sent_at'];
+// The fields a parcel's shipment keeps. `shiprocket_account` is the Shiprocket account the parcel
+// was entered in (the shop's own or 'shared': shiprocketService), so it is booked and tracked
+// with that one; a parcel entered before shops could have accounts of their own has none (shared).
+const FIELDS = ['method', 'shiprocket_account', 'shiprocket_order_id', 'shiprocket_shipment_id', 'awb', 'courier', 'courier_id', 'charge', 'tracking_url', 'note', 'sent_at'];
 const saved = (shipment = {}) => ({
+  shiprocket_account: shipment.shiprocket_account || '',
   shiprocket_order_id: shipment.shiprocket_order_id || '', shiprocket_shipment_id: shipment.shiprocket_shipment_id || '', awb: shipment.awb || '', courier: shipment.courier || '',
   method: shipment.method || (shipment.shiprocket_shipment_id ? 'shiprocket' : null),
   tracking_url: shipment.tracking_url || '', note: shipment.note || '', sent_at: shipment.sent_at || null,
@@ -144,12 +147,17 @@ async function saveShipment(order, groups, key, fields) {
 const shippable = (order) => order.payment_status === 'paid' && order.status !== 'cancelled';
 const mustShip = (order) => { if (!shippable(order)) throw new Refused(422, 'Only a paid order that is not cancelled can be shipped'); };
 
-// Enters one of the shop's parcels (a group of shopShipments) in Shiprocket and keeps its ids. The
-// first parcel keeps the order number; the others add -2, -3…
+// The Shiprocket service for one of the shop's parcels: the account it was entered in, or (not yet
+// entered) the order's shop's own account now
+const shiprocketFor = (order, group) => shiprocket.of(order.store, group && group.shiprocket_shipment_id ? group.shiprocket_account || shiprocket.SHARED : undefined);
+
+// Enters one of the shop's parcels (a group of shopShipments) in Shiprocket and keeps its ids, and
+// the account it is in. The first parcel keeps the order number; the others add -2, -3…
 async function enter(order, groups, group, settings) {
   const index = groups.indexOf(group);
-  const made = await shiprocket.createOrder(order, group.items, { weightGrams: group.weight || settings.default_weight, pickupLocation: group.location, ref: index ? `-${index + 1}` : '' });
-  Object.assign(group, { shiprocket_order_id: made.orderId, shiprocket_shipment_id: made.shipmentId, awb: '', courier: '' });
+  const ship = shiprocket.of(order.store);
+  const made = await ship.createOrder(order, group.items, { weightGrams: group.weight || settings.default_weight, pickupLocation: group.location, ref: index ? `-${index + 1}` : '' });
+  Object.assign(group, { shiprocket_account: ship.account, shiprocket_order_id: made.orderId, shiprocket_shipment_id: made.shipmentId, awb: '', courier: '' });
   await saveShipment(order, groups, group.key, {});
 }
 
@@ -190,7 +198,9 @@ async function createShipment(order, key) {
 // `card` as the rate calculator's (shiprocket.rateCard), or `error` when that parcel cannot be priced.
 async function rates(order) {
   if (!shipping.PINCODE.test(order.pincode || '')) throw new Refused(422, 'This order\'s delivery address has no 6-digit PIN code');
-  const missing = await shiprocket.configError();
+  // With the order's shop's own Shiprocket account, and its test or live delivery
+  const ship = shiprocket.of(order.store);
+  const missing = await ship.configError();
   if (missing) throw new Refused(422, missing);
   const settings = await Setting.all(order.store);
   const items = (await Order.items(order.id)).filter((item) => item.status !== 'cancelled');
@@ -228,7 +238,7 @@ async function rates(order) {
     if (!shipping.PINCODE.test(from.pincode || '')) parcel.error = from.seller_id ? 'This seller has no pickup point yet' : 'The shop has no pickup point yet: add one in the seller panel, signed in with the shop’s own account';
     else {
       try {
-        parcel.card = await shiprocket.rateCard({ from: from.pincode, to: order.pincode, grams, cod: false, value });
+        parcel.card = await ship.rateCard({ from: from.pincode, to: order.pincode, grams, cod: false, value });
       } catch (err) {
         parcel.error = err.message;
       }
@@ -236,7 +246,7 @@ async function rates(order) {
     parcels.push(parcel);
   }
   // `test`: the rates are made up (no Shiprocket login); `testBooking`: booking only pretends
-  return { test: await shiprocket.madeUp(), testBooking: await shiprocket.isTest(), to: { pincode: order.pincode, city: order.city || '', state: order.state || '' }, charged: order.shipping || 0, parcels };
+  return { test: await ship.madeUp(), testBooking: await ship.isTest(), to: { pincode: order.pincode, city: order.city || '', state: order.state || '' }, charged: order.shipping || 0, parcels };
 }
 
 // Step 2: book a courier for one of the shop's parcels (Shiprocket charges the shop's wallet for
@@ -257,18 +267,20 @@ async function bookCourier(order, { key, courier_id: chosen } = {}) {
   if (group && manual(group)) throw new Refused(422, `This parcel is already on its way ${group.method === 'direct' ? 'with your own delivery' : `with ${group.courier}`}`);
   if (!group || (!group.shiprocket_shipment_id && courierId === null)) throw new Refused(422, 'Create the shipment in Shiprocket first');
   if (group.awb) throw new Refused(422, groups.length > 1 ? 'A courier is already booked for this parcel' : 'A courier is already booked for this order');
+  // The parcel is booked in the Shiprocket account it was entered in (the shop's own when not yet)
+  const ship = shiprocketFor(order, group);
   await viaShiprocket(async () => {
     // The chosen courier's price for this parcel now, which also says it still serves the route
     let quote = null;
     if (courierId !== null) {
       if (!shipping.PINCODE.test(group.pincode || '')) throw new Refused(422, 'This parcel\'s pickup point has no PIN code');
       if (!shipping.PINCODE.test(order.pincode || '')) throw new Refused(422, 'This order\'s delivery address has no 6-digit PIN code');
-      const card = await shiprocket.rateCard({ from: group.pincode, to: order.pincode, grams: group.weight || settings.default_weight, cod: false, value: valueOf(group.items) });
+      const card = await ship.rateCard({ from: group.pincode, to: order.pincode, grams: group.weight || settings.default_weight, cod: false, value: valueOf(group.items) });
       quote = (card.couriers || []).find((c) => c.id === courierId);
       if (!quote) throw new Refused(422, 'That courier does not serve this route now. Check the rates again and choose another.');
       if (!group.shiprocket_shipment_id) await enter(order, groups, group, settings);
     }
-    const booked = await shiprocket.assignAwb(group.shiprocket_shipment_id, courierId);
+    const booked = await ship.assignAwb(group.shiprocket_shipment_id, courierId);
     Object.assign(group, { method: 'shiprocket', awb: booked.awb, courier: booked.courier || (quote ? quote.name : ''), courier_id: courierId, charge: quote ? quote.charge : null, sent_at: now() });
     await saveShipment(order, groups, group.key, {});
     await allSent(order, groups, null);
@@ -325,6 +337,13 @@ async function sendManually(order, body = {}, owner = null) {
   await allSent(order, groups, owner);
 }
 
+// The Shiprocket service to track a tracking number of the order with: the account its parcel was
+// entered in (shared for a parcel from before shops had accounts of their own)
+function trackerFor(order, awb) {
+  const shipment = ((order && order.shipments) || []).find((x) => x.awb === awb);
+  return shiprocket.of(order && order.store, (shipment && shipment.shiprocket_account) || shiprocket.SHARED);
+}
+
 // Where a parcel is, from the courier: `awb` one of the order's tracking numbers (its first when
 // left out). A courier booked directly is not asked: its tracking page is given instead. `owner`
 // (a seller's id) keeps to that seller's own parcels.
@@ -335,7 +354,7 @@ async function track(order, awb, owner) {
   if (!wanted || !awbs.includes(wanted)) throw new Refused(404, 'No tracking number for this order yet');
   const other = Order.manualShipment(order, wanted);
   if (other) return other;
-  return viaShiprocket(() => shiprocket.track(wanted));
+  return viaShiprocket(() => trackerFor(order, wanted).track(wanted));
 }
 
 // The sellers' parcels of an order, for the admin's page: who sends each and how far it has got
@@ -354,5 +373,5 @@ const shown = ({ items: held, ...group }) => ({ ...group, items: held.map((item)
 
 module.exports = {
   Refused, shopShipments, sellerShipments, sellersParcels, parcelsOf, shown, sent, manual,
-  createShipment, rates, bookCourier, sendManually, track,
+  createShipment, rates, bookCourier, sendManually, track, trackerFor,
 };

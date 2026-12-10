@@ -8,11 +8,16 @@
 //   IMAP_HOST            where mail is read (imap.titan.email when left out)
 //   IMAP_PORT            993 (TLS) when left out
 // Replies go out through the same mail server as the other emails (SMTP_HOST, SMTP_PORT).
+//
+// Each shop can have a sales mailbox of its own: AGRO_SALES_MAIL_USER and AGRO_SALES_MAIL_PASSWORD
+// (HILLS_… for Kurinji Roots; AGRO_IMAP_HOST and AGRO_IMAP_PORT only when it is on another mail
+// server). Once a shop has its own it shows only that one; until then it shows the shared one.
 const imap = require('./imapClient');
 const mail = require('./mailService');
 const parser = require('./mailParser');
+const { isStore } = require('../config/sites');
 
-const KEYS = 'SALES_MAIL_USER and SALES_MAIL_PASSWORD';
+const SHARED = 'shared';
 const PAGE = 25;
 // A signed-in connection is kept this long after a request, so moving around the inbox is quick
 const IDLE = 20000;
@@ -22,74 +27,93 @@ const CACHE_COUNT = 8;
 const CACHE_BYTES = 40 * 1024 * 1024;
 
 const env = (name) => String(process.env[name] || '').trim();
+const prefixOf = (account) => (account === SHARED ? '' : `${account.toUpperCase()}_`);
+// Whose sales mailbox a shop shows: its own (once it has any of it), or the shared one
+const accountOf = (store) => (isStore(store) && ['SALES_MAIL_USER', 'SALES_MAIL_PASSWORD'].some((name) => env(`${prefixOf(store)}${name}`)) ? store : SHARED);
 
-function config() {
+function config(store) {
+  const account = accountOf(store);
+  const p = prefixOf(account);
   return {
-    host: env('IMAP_HOST') || 'imap.titan.email',
-    port: Number(env('IMAP_PORT')) || 993,
-    user: env('SALES_MAIL_USER').toLowerCase(),
-    password: String(process.env.SALES_MAIL_PASSWORD || ''),
+    account,
+    keys: `${p}SALES_MAIL_USER and ${p}SALES_MAIL_PASSWORD`,
+    host: env(`${p}IMAP_HOST`) || env('IMAP_HOST') || 'imap.titan.email',
+    port: Number(env(`${p}IMAP_PORT`)) || Number(env('IMAP_PORT')) || 993,
+    user: env(`${p}SALES_MAIL_USER`).toLowerCase(),
+    password: String(process.env[`${p}SALES_MAIL_PASSWORD`] || ''),
+    userName: `${p}SALES_MAIL_USER`,
   };
 }
 
-function configError() {
-  const c = config();
-  if (!c.user || !c.password) return `${KEYS} are not set in backend/.env`;
-  if (!mail.EMAIL.test(c.user)) return 'SALES_MAIL_USER is not an email address';
+function configError(store) {
+  const c = config(store);
+  if (!c.user || !c.password) return `${c.keys} are not set in backend/.env`;
+  if (!mail.EMAIL.test(c.user)) return `${c.userName} is not an email address`;
   return null;
 }
 
-const status = () => ({ ready: !configError(), address: config().user, error: configError() });
+// `account`: the shop's own mailbox or the shared one; `ownNames`: what its own would be called
+const status = (store) => ({
+  ready: !configError(store), address: config(store).user, error: configError(store), account: accountOf(store), shopOwn: accountOf(store) !== SHARED,
+  ownNames: isStore(store) ? ['SALES_MAIL_USER', 'SALES_MAIL_PASSWORD'].map((name) => `${prefixOf(store)}${name}`) : [],
+});
 
 const problem = (message, status) => Object.assign(new Error(message), { status });
 
-// ---- One connection, taking requests in turn ----
+// ---- One connection per mailbox, taking requests in turn ----
 
-let session = null;
-let turn = Promise.resolve();
+// Each mailbox (shared, or a shop's own): its connection, its queue of requests, the emails read
+// lately and its unread count
+const boxes = new Map();
+function boxOf(store) {
+  const { account } = config(store);
+  if (!boxes.has(account)) boxes.set(account, { session: null, turn: Promise.resolve(), cache: new Map(), unreadCount: null });
+  return boxes.get(account);
+}
 
-function rest(current) {
+function rest(box, current) {
   clearTimeout(current.timer);
   current.timer = setTimeout(() => {
-    if (session === current) session = null;
+    if (box.session === current) box.session = null;
     current.imap.logout();
   }, IDLE);
   if (current.timer.unref) current.timer.unref();
 }
 
-async function open() {
-  if (session && !session.imap.closed) {
-    clearTimeout(session.timer);
-    return session;
+async function open(store, box) {
+  if (box.session && !box.session.imap.closed) {
+    clearTimeout(box.session.timer);
+    return box.session;
   }
-  session = null;
-  const c = config();
-  const imapSession = await imap.connect({ ...c, keys: KEYS });
-  session = { imap: imapSession, selected: null, uidValidity: '', folders: null, timer: null };
-  return session;
+  box.session = null;
+  const c = config(store);
+  const imapSession = await imap.connect({ host: c.host, port: c.port, user: c.user, password: c.password, keys: c.keys });
+  box.session = { imap: imapSession, selected: null, uidValidity: '', folders: null, timer: null, box };
+  return box.session;
 }
 
-// Runs `work(session)` once the requests before it are done. A connection the mail server
-// dropped while it rested is replaced, once.
-function use(work) {
-  const run = turn.then(async () => {
-    const missing = configError();
+// Runs `work(session)` on `store`'s mailbox once the requests before it are done. A connection the
+// mail server dropped while it rested is replaced, once.
+function use(store, work) {
+  const box = boxOf(store);
+  const run = box.turn.then(async () => {
+    const missing = configError(store);
     if (missing) throw problem(missing, 409);
     for (let attempt = 0; ; attempt++) {
-      const current = await open();
+      const current = await open(store, box);
       try {
         const result = await work(current);
-        rest(current);
+        rest(box, current);
         return result;
       } catch (err) {
-        if (!current.imap.closed) rest(current);
-        else if (session === current) session = null;
+        if (!current.imap.closed) rest(box, current);
+        else if (box.session === current) box.session = null;
         if (current.imap.closed && !err.fromServer && !err.status && attempt === 0) continue;
         throw err;
       }
     }
   });
-  turn = run.catch(() => {});
+  box.turn = run.catch(() => {});
   return run;
 }
 
@@ -166,8 +190,8 @@ function summary(item) {
 }
 
 // Newest first, PAGE at a time. `q` searches the emails' words (headers and text).
-function list({ folder = 'inbox', page = 1, q = '' } = {}) {
-  return use(async (current) => {
+function list(store, { folder = 'inbox', page = 1, q = '' } = {}) {
+  return use(store, async (current) => {
     const all = await folders(current);
     await select(current, folder);
     const words = String(q || '').trim().slice(0, 100);
@@ -191,9 +215,7 @@ function list({ folder = 'inbox', page = 1, q = '' } = {}) {
 
 // ---- One email ----
 
-const cache = new Map();
-
-function remember(key, bytes) {
+function remember(cache, key, bytes) {
   cache.delete(key);
   cache.set(key, bytes);
   let total = 0;
@@ -210,6 +232,7 @@ function remember(key, bytes) {
 async function load(current, folder, uid) {
   const box = await select(current, folder);
   const key = `${box.name}\n${current.uidValidity}\n${uid}`;
+  const { cache } = current.box;
   const known = cache.get(key);
   const answer = await current.imap.command(`UID FETCH ${uid} (UID FLAGS INTERNALDATE${known ? '' : ' BODY.PEEK[]'})`, 'the email');
   const item = fetched(answer.untagged).find((one) => Number(one.UID) === uid);
@@ -219,31 +242,29 @@ async function load(current, folder, uid) {
     const body = item['BODY[]'];
     bytes = Buffer.isBuffer(body) ? body : Buffer.from(imap.text(body), 'utf8');
   }
-  remember(key, bytes);
+  remember(cache, key, bytes);
   return { bytes, flags: flagsOf(item), arrivedAt: item.INTERNALDATE ? arrived(item) : null };
 }
 
-let unreadCount = null;
-
 // Opens an email (marking it read). Attachments are listed without their content.
-function message(folder, uid) {
-  return use(async (current) => {
+function message(store, folder, uid) {
+  return use(store, async (current) => {
     const { bytes, flags, arrivedAt } = await load(current, folder, uid);
     const email = parser.parseMessage(bytes);
     if (!flags.includes('\\seen')) {
       await current.imap.command(`UID STORE ${uid} +FLAGS.SILENT (\\Seen)`, 'marking it read');
-      unreadCount = null;
+      current.box.unreadCount = null;
     }
     return {
-      uid, folder, address: config().user, subject: email.subject, from: email.from, to: email.to, cc: email.cc, replyTo: email.replyTo,
+      uid, folder, address: config(store).user, subject: email.subject, from: email.from, to: email.to, cc: email.cc, replyTo: email.replyTo,
       date: email.date || arrivedAt, answered: flags.includes('\\answered'), text: email.text, html: email.html,
       attachments: email.attachments.map(({ name, type, size }, index) => ({ index, name, type, size })),
     };
   });
 }
 
-function attachment(folder, uid, index) {
-  return use(async (current) => {
+function attachment(store, folder, uid, index) {
+  return use(store, async (current) => {
     const { bytes } = await load(current, folder, uid);
     const found = parser.parseMessage(bytes).attachments[index];
     if (!found) throw problem('No such attachment', 404);
@@ -251,26 +272,27 @@ function attachment(folder, uid, index) {
   });
 }
 
-function setSeen(folder, uid, seen) {
-  return use(async (current) => {
+function setSeen(store, folder, uid, seen) {
+  return use(store, async (current) => {
     await select(current, folder);
     await current.imap.command(`UID STORE ${uid} ${seen ? '+' : '-'}FLAGS.SILENT (\\Seen)`, seen ? 'marking it read' : 'marking it unread');
-    unreadCount = null;
+    current.box.unreadCount = null;
     return { uid, seen };
   });
 }
 
 // How many emails in the inbox are unread (for the count in the admin menu), worked out at
 // most once a minute
-async function unread() {
-  if (configError()) return { ready: false, unread: 0 };
-  if (unreadCount && Date.now() - unreadCount.at < UNREAD_FOR) return { ready: true, unread: unreadCount.count };
-  const count = await use(async (current) => {
+async function unread(store) {
+  if (configError(store)) return { ready: false, unread: 0 };
+  const box = boxOf(store);
+  if (box.unreadCount && Date.now() - box.unreadCount.at < UNREAD_FOR) return { ready: true, unread: box.unreadCount.count };
+  const count = await use(store, async (current) => {
     await select(current, 'inbox');
     const { untagged } = await current.imap.command('UID SEARCH UNSEEN', 'the unread count');
     return untagged.filter((entry) => String(entry[0]).toUpperCase() === 'SEARCH').reduce((sum, entry) => sum + entry.length - 1, 0);
   });
-  unreadCount = { at: Date.now(), count };
+  box.unreadCount = { at: Date.now(), count };
   return { ready: true, unread: count };
 }
 
@@ -296,13 +318,13 @@ function body(written, original) {
   return { text: text.replace(/\n/g, '\r\n'), html };
 }
 
-// Sends an email from the sales mailbox: `to` and `cc` are lists of addresses, `reply` the email
-// it answers ({ folder, uid }), if any. Answers { saved }: whether the copy went into Sent.
-async function send({ to, cc = [], subject, text, reply = null, fromName = '' }) {
-  const missing = configError();
+// Sends an email from `store`'s sales mailbox: `to` and `cc` are lists of addresses, `reply` the
+// email it answers ({ folder, uid }), if any. Answers { saved }: whether the copy went into Sent.
+async function send(store, { to, cc = [], subject, text, reply = null, fromName = '' }) {
+  const missing = configError(store);
   if (missing) throw problem(missing, 409);
-  const c = config();
-  const original = reply ? await use(async (current) => parser.parseMessage((await load(current, reply.folder, reply.uid)).bytes)) : null;
+  const c = config(store);
+  const original = reply ? await use(store, async (current) => parser.parseMessage((await load(current, reply.folder, reply.uid)).bytes)) : null;
   const headers = {};
   if (original && original.messageId) {
     headers['In-Reply-To'] = original.messageId;
@@ -310,12 +332,12 @@ async function send({ to, cc = [], subject, text, reply = null, fromName = '' })
   }
   const { text: plain, html } = body(text, original);
   const message = mail.compose({ from: c.user, fromName, to, cc, subject, text: plain, html, headers });
-  await mail.deliver({ to: [...to, ...cc], message, account: { user: c.user, password: c.password, from: c.user, keys: KEYS } });
+  await mail.deliver({ to: [...to, ...cc], message, store, account: { user: c.user, password: c.password, from: c.user, keys: c.keys } });
 
   // As a mail app would: a copy in Sent, and the email answered marked so
   let saved = false;
   try {
-    await use(async (current) => {
+    await use(store, async (current) => {
       const sent = (await folders(current)).find((folder) => folder.id === 'sent');
       if (sent) {
         await current.imap.command(['APPEND ', imap.quote(sent.name), ' (\\Seen) ', Buffer.from(message, 'utf8')], 'saving a copy in Sent');
@@ -332,4 +354,4 @@ async function send({ to, cc = [], subject, text, reply = null, fromName = '' })
   return { saved };
 }
 
-module.exports = { FOLDERS, status, configError, list, message, attachment, setSeen, unread, send, body };
+module.exports = { SHARED, accountOf, FOLDERS, status, configError, list, message, attachment, setSeen, unread, send, body };

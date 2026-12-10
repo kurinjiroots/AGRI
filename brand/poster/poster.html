@@ -5,7 +5,7 @@
 <title>Kurinji Roots shop board</title>
 <!--
   The shop's name board: cream with a gold frame, the logo (ENTERPRISES under KURINJI ROOTS, as
-  registered for GST), FROM THE HILLS, HILL PRODUCTS STORE on a violet plate, violet hills with pines
+  registered for GST), FROM THE HILLS, HILLS PRODUCT STORE on a violet plate, violet hills with pines
   and tea rows, and on the dark ground in front how to reach the shop, its address beneath.
   ?size=6x2 (feet, wide × tall; the default) or 8x3. node brand/packs/make.js --poster [6x2 8x3]
   prints it to a PDF at that size and a 100 dpi JPG for the flex printer. Everything stays inside the
@@ -99,7 +99,7 @@
   <div class="frame"><i class="tl"></i><i class="tr"></i><i class="bl"></i><i class="br"></i></div>
   <div class="logo"></div>
   <div class="from"><b></b><span>FROM THE HILLS</span><b></b></div>
-  <div class="store"><span>HILL PRODUCTS STORE</span></div>
+  <div class="store"><span>HILLS PRODUCT STORE</span></div>
 
   <div class="band">
     <div class="item phone">
@@ -216,7 +216,7 @@
     const from = document.querySelector('.from');
     from.style.left = `${under.left + under.width / 2 - board.left}px`;
     from.style.top = `${word.getBoundingClientRect().bottom - board.top + 26 * mm}px`;
-    // HILL PRODUCTS STORE on its plate 34 mm under that
+    // HILLS PRODUCT STORE on its plate 34 mm under that
     const store = document.querySelector('.store');
     store.style.left = from.style.left;
     store.style.top = `${from.getBoundingClientRect().bottom - board.top + 34 * mm}px`;

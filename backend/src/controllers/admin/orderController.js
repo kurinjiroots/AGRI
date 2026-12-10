@@ -4,6 +4,13 @@ const { ORDER_STATUSES } = require('../../utils/helpers');
 const { readList } = require('../../utils/listQuery');
 const Setting = require('../../models/settingModel');
 const Shipments = require('../../services/shipmentService');
+const { adminMay } = require('../../middleware/auth');
+
+// The order :id, when this login may open it (a shop's own login: its shop's only), else null
+const orderFor = async (req) => {
+  const order = await Order.findById(Number(req.params.id));
+  return adminMay(req, order) ? order : null;
+};
 
 // An order with all its lines, the shop's own parcels (`shipments`: what the admin sends) and the
 // sellers' (`seller_shipments`: what each seller sends, and how far they have got)
@@ -15,25 +22,25 @@ const detail = async ({ invoice_suppliers, ...order }) => {
 };
 
 // The orders of the shop being managed (req.store) under ?filter (see Order.FILTERS), or with
-// ?customer=<id> all of one customer's orders. ?q searches them; with ?page (and ?limit) the
+// ?customer=<id> all of one customer's orders (in the shop being managed only, for a shop's own login). ?q searches them; with ?page (and ?limit) the
 // answer is one page: { rows, total, all, page, limit }.
 exports.list = async (req, res) => {
   const customer = Number(req.query.customer) || null;
   // ?lines=1: with each order's lines (downloading the list)
-  res.json(await Order.search({ filter: req.query.filter, store: req.store, customer, lines: req.query.lines === '1' }, readList(req.query)));
+  res.json(await Order.search({ filter: req.query.filter, store: req.store, customer, onlyStore: !!req.shopOnly, lines: req.query.lines === '1' }, readList(req.query)));
 };
 
 // { total, paid, processing, shipped, delivered, cancelled, unpaid, processingValue, unpaidValue, currency }
-exports.counts = async (req, res) => res.json({ ...await Order.filterCounts(req.store), currency: (await Setting.all()).currency });
+exports.counts = async (req, res) => res.json({ ...await Order.filterCounts(req.store), currency: (await Setting.all(req.store)).currency });
 
 exports.show = async (req, res) => {
-  const order = await Order.findById(Number(req.params.id));
+  const order = await orderFor(req);
   if (!order) return res.status(404).json({ error: 'Order not found' });
   res.json(await detail(order));
 };
 
 exports.setStatus = async (req, res) => {
-  const order = await Order.findById(Number(req.params.id));
+  const order = await orderFor(req);
   const status = (req.body || {}).status;
   if (!order) return res.status(404).json({ error: 'Order not found' });
   if (!ORDER_STATUSES.includes(status) || status === 'awaiting_payment') {
@@ -48,7 +55,7 @@ exports.setStatus = async (req, res) => {
 
 // Ask the payment provider again, for orders where the customer paid but never came back to the site
 exports.verifyPayment = async (req, res) => {
-  const order = await Order.findById(Number(req.params.id));
+  const order = await orderFor(req);
   if (!order) return res.status(404).json({ error: 'Order not found' });
   try {
     const checked = await orderService.checkPayment(order);
@@ -66,7 +73,7 @@ exports.verifyPayment = async (req, res) => {
 
 // Runs one of the shipment service's actions on the order, then answers with the order as it is now
 const act = (work) => async (req, res) => {
-  const order = await Order.findById(Number(req.params.id));
+  const order = await orderFor(req);
   if (!order) return res.status(404).json({ error: 'Order not found' });
   try {
     await work(order, req.body || {});
@@ -90,7 +97,7 @@ exports.sendManually = act((order, body) => Shipments.sendManually(order, body, 
 
 // What each courier would charge to send this order, parcel by parcel
 exports.rates = async (req, res) => {
-  const order = await Order.findById(Number(req.params.id));
+  const order = await orderFor(req);
   if (!order) return res.status(404).json({ error: 'Order not found' });
   try {
     res.json(await Shipments.rates(order));
@@ -103,7 +110,8 @@ exports.rates = async (req, res) => {
 // Where a parcel is, from the courier: ?awb= one of the order's tracking numbers (its first when
 // left out). A courier booked directly is not asked: its tracking page is given instead.
 exports.trackShipment = async (req, res) => {
-  const order = await Order.findById(Number(req.params.id));
+  const order = await orderFor(req);
+  if (!order) return res.status(404).json({ error: 'Order not found' });
   try {
     res.json(await Shipments.track(order, req.query.awb));
   } catch (err) {

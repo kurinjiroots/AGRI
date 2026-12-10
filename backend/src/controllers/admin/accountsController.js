@@ -235,9 +235,11 @@ exports.report = async (req, res) => {
   const to = day.test(req.query.to || '') ? req.query.to : today;
   if (to < from) return res.status(422).json({ error: 'The last day cannot be before the first' });
   const report = await Accounts.report(req.store, from, to);
-  // What sellers are owed now (both shops: their money is not split by shop)
-  const sellers = await require('../../models/sellerModel').list();
+  // What sellers are owed now (both shops: their money is not split by shop, so a shop's own
+  // login, which sees one shop only, is not shown it)
+  const sellers = req.shopOnly ? [] : await require('../../models/sellerModel').list();
   report.owed.sellers = sellers.reduce((total, seller) => total + Math.max(seller.money ? seller.money.due : 0, 0), 0);
+  if (req.shopOnly) report.owed.sellers_hidden = true;
   report.currency = (await Setting.all(req.store)).currency;
   res.json(report);
 };

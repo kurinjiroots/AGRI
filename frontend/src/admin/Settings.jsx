@@ -31,15 +31,15 @@ import PickupPoints from '../components/PickupPoints.jsx';
 import { LogoMark } from '../components/Logo.jsx';
 import { LOGO_MARKS } from '../components/logoMarks.js';
 
-// What in each section belongs to the shop being managed, and what both shops share
+// Every section belongs to the shop being managed: each shop has every setting of its own
 // (see PER_STORE in backend/src/models/settingModel.js)
 const SHOP = storeLabel(currentStore());
 const SCOPE = {
-  store: <>The store name, tagline, contact email and phone are for the <b>{SHOP}</b> shop only. Currency, seller commission and invoice details are shared by both shops.</>,
-  delivery: <>The delivery fee, free delivery limit and pickup points are for the <b>{SHOP}</b> shop only. The way delivery is charged and the usual parcel weight are shared by both shops.</>,
-  tax: <>Tax settings are shared by both shops.</>,
+  store: <>Everything here is for the <b>{SHOP}</b> shop only: its name, contact details, currency, seller commission and invoice details (its own business name, GSTIN and invoice numbers).</>,
+  delivery: <>Everything here is for the <b>{SHOP}</b> shop only: how delivery is charged, the fees, pickup points, parcel weight and its Shiprocket account.</>,
+  tax: <>Tax settings are for the <b>{SHOP}</b> shop only.</>,
   search: <>Everything here is for the <b>{SHOP}</b> shop only: to Google each shop is a site of its own.</>,
-  orders: <>Shared by both shops: they take payments through the same gateway and send parcels through the same Shiprocket account.</>,
+  orders: <>Everything here is for the <b>{SHOP}</b> shop only, test customers included: each shop can take payments into its own Razorpay account and send parcels through its own Shiprocket account.</>,
 };
 
 // The test customers' emails as typed: one per line (commas and spaces work too)
@@ -64,7 +64,7 @@ function OrderingSummary({ form }) {
   if (everyone) {
     return (
       <Alert severity={form.shipping_mode === 'live' ? 'success' : 'warning'} data-who-can-order="everyone" sx={{ mb: 3 }}>
-        <b>Everyone can order in both shops and pays real money.</b>
+        <b>Everyone can order in the {SHOP} shop and pays real money.</b>
         {form.shipping_mode !== 'live' && <> Delivery is still in test, so a courier you book for an order is not really booked: switch delivery to live below.</>}
       </Alert>
     );
@@ -98,6 +98,22 @@ const NeedLine = ({ ok, children }) => (
   <Typography variant="body2" sx={{ mt: 0.5, fontWeight: 600, color: ok ? 'success.dark' : 'warning.dark' }}>{ok ? '✓ ' : '✗ '}{children}</Typography>
 );
 
+// Setting names as the server takes them: "A, B and C"
+const names = (list = []) => list.map((name, i) => <span key={name}>{i ? (i === list.length - 1 ? ' and ' : ', ') : ''}<b>{name}</b></span>);
+
+// Whose account the shop uses: its own, or the one both shops share, and how to give it its own
+// (the names go in the server's backend/.env, or as GitHub secrets of the same names)
+function AccountNote({ own, what, owned, shared, ownNames }) {
+  return own
+    ? <Alert severity="success" data-account="own" sx={{ mb: 1.5 }}>The <b>{SHOP}</b> shop uses its own {what}.{owned ? <> {owned}</> : null}</Alert>
+    : (
+      <Alert severity="info" data-account="shared" sx={{ mb: 1.5 }}>
+        The <b>{SHOP}</b> shop uses the shared {what} ({names(shared)}). To give it its own, add {names(ownNames)} on the server
+        (GitHub secrets of the same names), then deploy. Once any of them is there, this shop only uses its own.
+      </Alert>
+    );
+}
+
 // Test or live payments. Razorpay has both kinds of keys on the server and the admin picks one;
 // the pretend provider and gateways with one key have nothing to choose.
 function PaymentMode({ form, update, error }) {
@@ -109,6 +125,7 @@ function PaymentMode({ form, update, error }) {
       : <Alert severity="success" data-gateway="live">The payment gateway ({pay.provider}) is set up.</Alert>;
   }
   const keys = (mode) => pay[`${mode}Keys`] || {};
+  const account = <AccountNote own={pay.own} what="Razorpay keys" owned="Its customers pay into its own Razorpay account." shared={[...(keys('test').names || []), ...(keys('live').names || [])]} ownNames={pay.ownNames} />;
   const keyLine = (mode) => (keys(mode).error
     ? <NeedLine>Not ready: {keys(mode).error}</NeedLine>
     : <NeedLine ok>Keys in use: {keys(mode).key}</NeedLine>);
@@ -119,6 +136,7 @@ function PaymentMode({ form, update, error }) {
     : <Box data-no-testers><NeedLine>Nobody can order yet: add your own email under Test customers below, save, then sign in with it in the shop</NeedLine></Box>);
   return (
     <>
+      {account}
       <RadioGroup name="payment_mode" value={form.payment_mode} onChange={update} data-payment-mode={form.payment_mode}>
         <ModeOption value="test" title="Test" status={<>{keyLine('test')}{testerLine}</>}
           text={<>Razorpay&rsquo;s test keys: no real money moves. On Razorpay&rsquo;s page, pay by UPI with the ID <b>success@razorpay</b>. Only test customers can order.</>} />
@@ -130,14 +148,16 @@ function PaymentMode({ form, update, error }) {
   );
 }
 
-// Test or live delivery with Shiprocket
+// Test or live delivery with Shiprocket, in the shop's own account or the shared one
 function ShippingMode({ form, update, error }) {
-  const login = !!(form.shipping && form.shipping.login);
+  const shipping = form.shipping || {};
+  const login = !!shipping.login;
   const loginLine = login
     ? <NeedLine ok>The Shiprocket API login is set (try it with Test connection under Shipping)</NeedLine>
-    : <NeedLine>No Shiprocket API login yet: SHIPROCKET_EMAIL and SHIPROCKET_PASSWORD</NeedLine>;
+    : <NeedLine>No Shiprocket API login yet: {(shipping.names || []).join(' and ')}</NeedLine>;
   return (
     <>
+      <AccountNote own={shipping.own} what="Shiprocket account" shared={shipping.names} ownNames={shipping.ownLogin} />
       <RadioGroup name="shipping_mode" value={form.shipping_mode} onChange={update} data-shipping-mode={form.shipping_mode}>
         <ModeOption value="test" title="Test" status={login ? loginLine : null}
           text={login ? 'Delivery charges and PIN code checks are the real ones from Shiprocket, but booking a courier only pretends: nothing is booked or charged, and tracking numbers start with TEST.'
@@ -253,7 +273,7 @@ function StoreSettings({ section }) {
   if (!settings || loading) return <Loading />;
 
   const initial = {
-    legal_name: '', store_address: '', gstin: '', fssai: '', store_state: '', tax_label: 'GST',
+    legal_name: '', store_address: '', gstin: '', fssai: '', invoice_prefix: 'INV', store_state: '', tax_label: 'GST',
     seo_title: '', seo_description: '', google_verification: '',
     ...settings,
     tax_enabled: !!settings.tax_enabled,
@@ -300,7 +320,7 @@ function StoreSettingsForm({ initial, section }) {
       // The store reads these too (prices, tax lines), so it picks up the change at once
       dispatch(fetchStore());
       setMessage({ type: 'success', text: section === 'search' && form.google_verification.trim() ? 'Saved. The home page now carries Google’s code: press Verify in Search Console.'
-        : section === 'orders' ? (whoCanOrder(form).everyone ? 'Saved. Everyone can now order and pay in both shops.' : 'Saved. Online ordering is closed to shoppers in both shops.') : 'Settings saved.' });
+        : section === 'orders' ? (whoCanOrder(form).everyone ? `Saved. Everyone can now order and pay in the ${SHOP} shop.` : `Saved. Online ordering is closed to shoppers in the ${SHOP} shop.`) : 'Settings saved.' });
     } catch (err) {
       setErrors(err.data?.errors || {});
       setMessage({ type: 'error', text: err.message });
@@ -335,7 +355,7 @@ function StoreSettingsForm({ initial, section }) {
       <Typography variant="h2" sx={{ mb: anyFromEnv ? 0.5 : 2 }}>Store</Typography>
       {anyFromEnv && (
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          The greyed-out contact details are set on the server (in its .env file) and used by both shops.
+          The greyed-out contact details are set on the server (in its .env file) for this shop.
         </Typography>
       )}
       <Box sx={formGrid}>
@@ -359,6 +379,7 @@ function StoreSettingsForm({ initial, section }) {
           error={!!errors.store_address} helperText={errors.store_address || 'Street, town, state and PIN code'} />
         {field('gstin', 'GSTIN', 'The 15-character GST number. Leave empty if you are not registered')}
         {field('fssai', 'FSSAI licence number', 'The 14-digit number, needed on invoices for food')}
+        {field('invoice_prefix', 'Invoice numbers start with', 'This shop\'s own series, e.g. KRA gives KRA-2026-00042. Invoices already issued keep theirs.')}
       </Box>
         </>
       )}
@@ -380,7 +401,8 @@ function StoreSettingsForm({ initial, section }) {
         <Box data-shiprocket-settings>
           <Typography variant="h2" sx={{ mt: 4, mb: 0.5 }}>Shiprocket</Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            Used to book shipments from an order's page{live ? ' and for the live delivery charge' : ''}. The API login goes in <b>backend/.env</b> as SHIPROCKET_EMAIL and SHIPROCKET_PASSWORD (create an API user in Shiprocket under Settings → API). Restart the server after changing it.
+            Used to book shipments from an order's page{live ? ' and for the live delivery charge' : ''}. The API login goes in <b>backend/.env</b> as {names(form.shipping?.names)} (create an API user in Shiprocket under Settings → API). Restart the server after changing it.
+            {!form.shipping?.own && <> To send this shop&rsquo;s parcels through a Shiprocket account of its own, use {names(form.shipping?.ownLogin)} instead.</>}
             Whether couriers are really booked (test or live) is chosen under <Link component={RouterLink} to="/settings/orders">Online orders</Link>.
           </Typography>
           <ShiprocketStatus />
@@ -397,7 +419,7 @@ function StoreSettingsForm({ initial, section }) {
           <OrderingSummary form={form} />
           <Typography variant="h2" sx={{ mb: 0.5 }}>Take orders on the website</Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-            While this is off, both shops stay open to browse and shoppers can fill their carts, but there is no checkout, no “Buy now” and
+            While this is off, the {SHOP} shop stays open to browse and shoppers can fill their carts, but there is no checkout, no “Buy now” and
             no paying for an order: they are told online ordering opens soon. There is no cash on delivery. Shoppers can order once this is on <b>and</b> payments are live.
           </Typography>
           <FormControlLabel data-orders-switch={form.orders_open ? 'on' : 'off'}
@@ -406,7 +428,7 @@ function StoreSettingsForm({ initial, section }) {
 
           <Typography variant="h2" sx={{ mt: 4, mb: 0.5 }}>Payments: test or live</Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-            Both kinds of Razorpay keys are kept on the server (GitHub secrets RAZORPAY_TEST_KEY_ID and RAZORPAY_TEST_KEY_SECRET, RAZORPAY_LIVE_KEY_ID and RAZORPAY_LIVE_KEY_SECRET). This chooses which are used.
+            Both kinds of Razorpay keys are kept on the server, as GitHub secrets. This chooses which of the {SHOP} shop&rsquo;s keys are used.
           </Typography>
           <PaymentMode form={form} update={update} error={errors.payment_mode} />
 
@@ -416,7 +438,7 @@ function StoreSettingsForm({ initial, section }) {
 
           <Typography variant="h2" sx={{ mt: 3, mb: 0.5 }}>Test customers</Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            These customers can always order, in either shop, even while online orders are off or payments are in test: use them to try the checkout on the real site.
+            These customers can always order in the {SHOP} shop, even while online orders are off or payments are in test: use them to try the checkout on the real site.
             Register in the shop with the email first (each shop has its own accounts), and sign in with it. Their orders are marked <b>Test</b> while payments are in test.
           </Typography>
           <TextField name="test_customers" label="Emails, one per line" multiline minRows={2} fullWidth value={form.test_customers} onChange={update}

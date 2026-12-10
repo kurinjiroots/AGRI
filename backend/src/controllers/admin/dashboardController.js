@@ -27,17 +27,18 @@ async function salesSeries(days, store) {
 
 const sum = (rows, field) => rows.reduce((total, row) => total + row[field], 0);
 
-// Figures for the shop being managed (req.store). Each shop has its own customers; sellers are shared.
+// Figures for the shop being managed (req.store). Each shop has its own customers; sellers are
+// shared, so their figures (which cover both shops) are left out for a shop's own login.
 exports.show = async (req, res) => {
   const store = req.store;
   const paid = await Order.paidTotals(null, 0, store);
   const series = await salesSeries(DAYS, store);
-  const sellers = await Seller.list();
+  const sellers = req.shopOnly ? [] : await Seller.list();
   const thisWeek = series.slice(-7);
   const lastWeek = series.slice(-14, -7);
 
   res.json({
-    currency: (await Setting.all()).currency,
+    currency: (await Setting.all(store)).currency,
     // All time
     revenue: paid.revenue,
     paidOrders: paid.orders,
@@ -47,7 +48,7 @@ exports.show = async (req, res) => {
     supportOpen: await Support.countOpen(store),
     enquiriesNew: await Enquiry.countNew(store),
     pendingProducts: await Product.countPending(store),
-    pendingSellers: await Seller.countPending(),
+    pendingSellers: req.shopOnly ? 0 : await Seller.countPending(),
     pendingReviews: await Review.countPending(store),
     // Today, and what the money received is made of
     today: await Order.todayTotals(store),
@@ -78,15 +79,15 @@ exports.show = async (req, res) => {
     lowStock: await Product.lowStock(store),
     recentOrders: await Order.recentPaid(store),
     paymentProvider: payments.PROVIDER,
-    paymentTest: await payments.testMode(),
-    paymentConfigError: await payments.configError(),
-    // Off: shoppers cannot order yet (Settings › Online orders)
-    ordersOpen: await Setting.ordersOpen(),
-    // Whether everyone can order now (switched on and payments live), and how many test customers
-    // can order meanwhile (orderingService)
-    ordersForEveryone: await ordering.forEveryone(),
-    testCustomers: (await Setting.testCustomers()).length,
-    shippingMode: await Setting.shippingMode(),
+    paymentTest: await payments.testMode(store),
+    paymentConfigError: await payments.configError(store),
+    // Off: shoppers cannot order in this shop yet (Settings › Online orders, each shop its own)
+    ordersOpen: await Setting.ordersOpen(store),
+    // Whether everyone can order in it now (switched on and payments live), and how many test
+    // customers can order meanwhile (orderingService)
+    ordersForEveryone: await ordering.forEveryone(store),
+    testCustomers: (await Setting.testCustomers(store)).length,
+    shippingMode: await Setting.shippingMode(store),
   });
 };
 

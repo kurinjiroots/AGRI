@@ -141,6 +141,8 @@ function CouponDialog({ open, coupon, onClose, onSaved }) {
   }
 
   const store = currentStore();
+  // A shop's own admin login makes codes for its shop only
+  const shopOnly = useSelector((state) => state.adminAuth.admin?.main === false);
   return (
     <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm" component="form" onSubmit={submit} noValidate>
       <DialogTitle>{coupon ? `Edit ${coupon.code}` : 'New discount code'}</DialogTitle>
@@ -150,7 +152,7 @@ function CouponDialog({ open, coupon, onClose, onSaved }) {
           {field('code', 'Code', { required: true, placeholder: 'e.g. WELCOME10', helperText: 'What shoppers type at checkout', slotProps: { htmlInput: { maxLength: 20 } } })}
           {field('store', 'Works in', {
             select: true,
-            children: [<MenuItem key={store} value={store}>{storeLabel(store)} only</MenuItem>, <MenuItem key="both" value="both">Both shops</MenuItem>],
+            children: [<MenuItem key={store} value={store}>{storeLabel(store)} only</MenuItem>, ...(shopOnly ? [] : [<MenuItem key="both" value="both">Both shops</MenuItem>])],
           })}
           {field('audience', 'Who can use it', {
             select: true, className: 'wide', helperText: (AUDIENCES.find(([key]) => key === form.audience) || AUDIENCES[0])[2],

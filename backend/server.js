@@ -13,7 +13,7 @@ if (!process.env.MONGODB_URI) {
 }
 
 const { connect } = require('./src/config/db');
-const { URLS, localUrls } = require('./src/config/sites');
+const { URLS, STORES, localUrls } = require('./src/config/sites');
 
 async function start() {
   // The database first: everything else reads from it
@@ -36,7 +36,8 @@ async function start() {
     const local = localUrls(port);
     for (const [site, url] of Object.entries(URLS)) console.log(`  ${site.padEnd(6)} ${url.padEnd(34)} locally: ${local[site]}`);
     if (payments.PROVIDER === 'mock') console.warn('PAYMENT_PROVIDER=mock: test payments only, no real money is collected.');
-    payments.configError().then((problem) => { if (problem) console.warn(`Payments are not configured: ${problem}`); }).catch(() => {});
+    // Each shop takes payments with its own keys or the shared ones (paymentService)
+    for (const store of STORES) payments.configError(store).then((problem) => { if (problem) console.warn(`Payments are not configured in the ${store} shop: ${problem}`); }).catch(() => {});
     const missing = APPS.filter((name) => !fs.existsSync(path.join(DIST_DIR, name, 'index.html')));
     if (missing.length) console.warn(`Not built yet: ${missing.join(', ')}. Run "npm run build", or use "npm run dev" for development.`);
   });

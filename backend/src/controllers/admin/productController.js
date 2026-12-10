@@ -9,6 +9,7 @@ const Removal = require('../../services/productRemovalService');
 const { toMinor, text } = require('../../utils/helpers');
 const { readList } = require('../../utils/listQuery');
 const { removeImage } = require('../../middleware/upload');
+const { adminMay } = require('../../middleware/auth');
 
 const MAX_SIZES = 10;
 
@@ -165,13 +166,14 @@ exports.readProduct = readProduct;
 exports.readPhotos = readPhotos;
 
 // The products of the shop being managed (req.store), or with ?seller=<id> one seller's (in
-// either shop). ?q searches them, ?category and ?show filter them (see Product.search); with
+// either shop; only in the shop being managed for a shop's own login). ?q searches them, ?category and ?show filter them (see Product.search); with
 // ?page (and ?limit) the answer is one page: { rows, total, all, on_sale, page, limit }.
 exports.list = async (req, res) => {
   const sellerId = Number(req.query.seller) || null;
   const chosen = sellerId && await Seller.findById(sellerId);
   // The house account's products are the shop's own (those of no seller)
-  const scope = chosen ? { owner: Seller.ownerOf(chosen) } : sellerId ? { seller: sellerId } : { store: req.store };
+  let scope = chosen ? { owner: Seller.ownerOf(chosen), ...(chosen.house ? { stores: Seller.storesOf(chosen) } : {}) } : sellerId ? { seller: sellerId } : { store: req.store };
+  if (req.shopOnly) scope = chosen ? { owner: Seller.ownerOf(chosen), stores: [req.store] } : { store: req.store };
   res.json(await Product.search({ ...scope, category: req.query.category, show: req.query.show }, readList(req.query)));
 };
 
@@ -179,6 +181,11 @@ exports.list = async (req, res) => {
 const detail = async (id) => {
   const product = await Product.findShown(id);
   return product && { ...product, ordered: await Product.isOrdered(id) };
+};
+// The product :id, when this login may work on it (a shop's own login: its shop's only), else null
+const mayChange = async (req) => {
+  const product = await Product.findById(Number(req.params.id));
+  return adminMay(req, product) ? product : null;
 };
 
 // Deleting switched-off products for good, with every order that has any of them (test products and
@@ -200,13 +207,13 @@ exports.remove = async (req, res) => {
 
 exports.show = async (req, res) => {
   const product = await detail(Number(req.params.id));
-  if (!product) return res.status(404).json({ error: 'Product not found' });
+  if (!adminMay(req, product)) return res.status(404).json({ error: 'Product not found' });
   res.json(product);
 };
 
 // Approve or reject a seller's product. Only approved products show in the store.
 exports.setApproval = async (req, res) => {
-  const product = await Product.findById(Number(req.params.id));
+  const product = await mayChange(req);
   if (!product) return res.status(404).json({ error: 'Product not found' });
   const approval = (req.body || {}).approval;
   if (!['approved', 'rejected', 'pending'].includes(approval)) return res.status(422).json({ error: 'Choose approve or reject' });
@@ -223,7 +230,7 @@ const readSwitch = (value) => ([true, false, 1, 0].includes(value) ? !!value : n
 exports.setActive = async (req, res) => {
   const on = readSwitch((req.body || {}).active);
   if (on === null) return res.status(422).json({ error: 'Choose on or off' });
-  if (!await Product.findById(Number(req.params.id))) return res.status(404).json({ error: 'Product not found' });
+  if (!await mayChange(req)) return res.status(404).json({ error: 'Product not found' });
   await Product.setActive(Number(req.params.id), on);
   res.json(await detail(Number(req.params.id)));
 };
@@ -232,7 +239,7 @@ exports.setActive = async (req, res) => {
 exports.setFeatured = async (req, res) => {
   const on = readSwitch((req.body || {}).featured);
   if (on === null) return res.status(422).json({ error: 'Choose on or off' });
-  if (!await Product.findById(Number(req.params.id))) return res.status(404).json({ error: 'Product not found' });
+  if (!await mayChange(req)) return res.status(404).json({ error: 'Product not found' });
   await Product.setFeatured(Number(req.params.id), on);
   res.json(await detail(Number(req.params.id)));
 };
@@ -242,7 +249,7 @@ exports.setFeatured = async (req, res) => {
 exports.setFreeDelivery = async (req, res) => {
   const on = readSwitch((req.body || {}).free_delivery);
   if (on === null) return res.status(422).json({ error: 'Choose on or off' });
-  if (!await Product.findById(Number(req.params.id))) return res.status(404).json({ error: 'Product not found' });
+  if (!await mayChange(req)) return res.status(404).json({ error: 'Product not found' });
   await Product.setFreeDelivery(Number(req.params.id), on);
   res.json(await detail(Number(req.params.id)));
 };
@@ -273,6 +280,7 @@ async function keepSharePicture(req, res, product) {
 }
 exports.keepSharePicture = keepSharePicture;
 
-// Every product, in either shop, whose main photo has no copy yet: [{ id, image }]
-exports.sharePicturesNeeded = async (req, res) => res.json(await Product.needingSharePicture());
-exports.saveSharePicture = async (req, res) => keepSharePicture(req, res, await Product.findById(Number(req.params.id)));
+// Every product, in either shop (only the shop's own, for a shop's own login), whose main photo has
+// no copy yet: [{ id, image }]
+exports.sharePicturesNeeded = async (req, res) => res.json(await Product.needingSharePicture(req.shopOnly ? { store: req.store } : {}));
+exports.saveSharePicture = async (req, res) => keepSharePicture(req, res, await mayChange(req));

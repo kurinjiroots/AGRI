@@ -3,10 +3,12 @@
 //   check(order, mode)                  -> { paid, note } ask the provider whether the order is
 //                                                          paid; `note` says why not, for the admin
 //   cancel(order, mode)  (Razorpay only)                  close the payment page
-// `mode` is 'test' or 'live': which of the gateway's keys to use (Razorpay's; the others have one).
+// `mode` is 'test' or 'live': which of the gateway's keys to use (Razorpay's; the others have one),
+// and after it `account`: whose keys (Razorpay's; see below).
 // Payment status is always confirmed by asking the provider directly, never from data the
 // browser or a webhook sends us.
 const Setting = require('../models/settingModel');
+const { isStore } = require('../config/sites');
 
 const PROVIDER = (process.env.PAYMENT_PROVIDER || 'mock').trim().toLowerCase();
 
@@ -16,6 +18,14 @@ const PROVIDER = (process.env.PAYMENT_PROVIDER || 'mock').trim().toLowerCase();
 // The admin chooses which are used (Settings › Online orders). A pair under the older names
 // RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET (or RAZOR_PAY_…) counts as test or live keys by what its
 // key id starts with, unless that mode has its own pair.
+//
+// Each shop can have a Razorpay account of its own (asked for on 10 Dec 2026: "need to maintain
+// separate payment gateway and shipping for agro"): its keys under the same names with the shop in
+// front, AGRO_RAZORPAY_TEST_KEY_ID, AGRO_RAZORPAY_TEST_KEY_SECRET, AGRO_RAZORPAY_LIVE_KEY_ID and
+// AGRO_RAZORPAY_LIVE_KEY_SECRET for the Agro shop (HILLS_… for Kurinji Roots). Once a shop has any
+// key of its own it only ever uses its own, so its money never goes to the other account; a shop
+// with none uses the keys above. Whose keys a payment is made with is its `account`: the shop's
+// ('agro', 'hills') or 'shared' (the keys above). An order remembers it, and is checked with them.
 const env = (...names) => names.map((name) => String(process.env[name] || '').trim()).find(Boolean) || '';
 const olderPair = () => ({
   id: env('RAZORPAY_KEY_ID', 'RAZOR_PAY_KEY_ID', 'RAZOR_PAY_KEY'),
@@ -24,16 +34,24 @@ const olderPair = () => ({
 });
 const modeOfKey = (id) => (id.startsWith('rzp_live_') ? 'live' : 'test');
 const MODES = ['test', 'live'];
-function razorpayKeys(mode) {
-  const names = [`RAZORPAY_${mode.toUpperCase()}_KEY_ID`, `RAZORPAY_${mode.toUpperCase()}_KEY_SECRET`];
+const SHARED = 'shared';
+// The names of a mode's two keys: the shared ones, or a shop's own (AGRO_RAZORPAY_…)
+const namesOf = (mode, account = SHARED) => {
+  const prefix = account === SHARED ? '' : `${account.toUpperCase()}_`;
+  return [`${prefix}RAZORPAY_${mode.toUpperCase()}_KEY_ID`, `${prefix}RAZORPAY_${mode.toUpperCase()}_KEY_SECRET`];
+};
+// Whose keys a shop's payments are made with: its own once it has any, else the shared ones
+const accountOf = (store) => (isStore(store) && MODES.some((mode) => namesOf(mode, store).some((name) => env(name))) ? store : SHARED);
+function razorpayKeys(mode, account = SHARED) {
+  const names = namesOf(mode, account);
   const own = { id: env(names[0]), secret: env(names[1]), names };
-  if (own.id || own.secret) return own;
+  if (own.id || own.secret || account !== SHARED) return own;
   const older = olderPair();
   return older.id && modeOfKey(older.id) === mode ? older : own;
 }
 // What is wrong with a mode's keys, or null when they are there and of the right kind
-function razorpayKeyError(mode) {
-  const { id, secret, names } = razorpayKeys(mode);
+function razorpayKeyError(mode, account) {
+  const { id, secret, names } = razorpayKeys(mode, account);
   const kind = mode === 'live' ? 'live keys (rzp_live_…)' : 'test keys (rzp_test_…)';
   if (!id) return `the ${kind} are not set: ${names[0]} and ${names[1]}`;
   if (!id.startsWith(`rzp_${mode}_`)) return `${names[0]} is not one of Razorpay's ${kind}`;
@@ -127,16 +145,16 @@ const providers = {
   razorpay: {
     base: (process.env.RAZORPAY_API_URL || 'https://api.razorpay.com/v1').replace(/\/+$/, ''),
     modes: true,
-    configError: (mode) => razorpayKeyError(mode),
-    headers: (mode) => {
-      const { id, secret } = razorpayKeys(mode);
+    configError: (mode, account) => razorpayKeyError(mode, account),
+    headers: (mode, account) => {
+      const { id, secret } = razorpayKeys(mode, account);
       return { Authorization: 'Basic ' + Buffer.from(`${id}:${secret}`).toString('base64') };
     },
-    async create(order, items, baseUrl, mode) {
+    async create(order, items, baseUrl, mode, account) {
       const phone = String(order.phone || '').replace(/\D/g, '').slice(-10);
       const link = await api(`${this.base}/payment_links`, {
         method: 'POST',
-        headers: { ...this.headers(mode), 'Content-Type': 'application/json' },
+        headers: { ...this.headers(mode, account), 'Content-Type': 'application/json' },
         body: JSON.stringify({
           amount: order.total,
           currency: order.currency,
@@ -160,13 +178,13 @@ const providers = {
     },
     // Stops the order's payment link taking payments. Razorpay refuses (throws) for a link that is
     // already paid, expired or cancelled: check() then says which.
-    async cancel(order, mode) {
+    async cancel(order, mode, account) {
       if (!order.payment_ref) return;
-      await api(`${this.base}/payment_links/${encodeURIComponent(order.payment_ref)}/cancel`, { method: 'POST', headers: this.headers(mode) });
+      await api(`${this.base}/payment_links/${encodeURIComponent(order.payment_ref)}/cancel`, { method: 'POST', headers: this.headers(mode, account) });
     },
-    async check(order, mode) {
+    async check(order, mode, account) {
       if (!order.payment_ref) return NOT_STARTED;
-      const link = await api(`${this.base}/payment_links/${encodeURIComponent(order.payment_ref)}`, { headers: this.headers(mode) });
+      const link = await api(`${this.base}/payment_links/${encodeURIComponent(order.payment_ref)}`, { headers: this.headers(mode, account) });
       // Paid in full, for this order's amount and currency
       if (link.status === 'paid' && link.amount === order.total && link.amount_paid >= order.total
         && String(link.currency).toUpperCase() === String(order.currency).toUpperCase()) return { paid: true, note: '' };
@@ -233,13 +251,17 @@ function tokenFromWebhook(body) {
   return candidates.find((c) => typeof c === 'string' && c.length > 0) || null;
 }
 
-// Test or live payments now: the admin's choice for Razorpay (Settings › Online orders). The
-// mock provider only pretends, so it is always test; Stripe and Moyasar have one key each,
-// taken as live.
-async function mode() {
+// A shop's test or live payments now: the admin's choice for Razorpay (Settings › Online orders,
+// each shop its own). The mock provider only pretends, so it is always test; Stripe and Moyasar
+// have one key each, taken as live.
+async function mode(store) {
   if (PROVIDER === 'mock') return 'test';
-  return provider.modes ? Setting.paymentMode() : 'live';
+  return provider.modes ? Setting.paymentMode(store) : 'live';
 }
+
+// Whose keys an order's payment was started with. Orders from before shops could have keys of
+// their own were all paid with the shared ones.
+const accountOfOrder = (order) => (order.payment_account && order.payment_account !== SHARED && isStore(order.payment_account) ? order.payment_account : SHARED);
 
 // The mode an order's payment was started in, so it is checked with the same keys even after
 // the admin switches. Orders from before the switch existed were paid with the older key pair.
@@ -249,13 +271,17 @@ function modeOf(order) {
   return older.id ? modeOfKey(older.id) : 'test';
 }
 
-// How the gateway is set up, for the admin: the mode in use and, for a gateway with both kinds of
-// keys, whether each pair is there ({ key: masked key id, error }).
-async function status() {
-  const now = await mode();
-  const out = { provider: PROVIDER, mode: now, test: now === 'test', modes: !!provider.modes, configError: provider.configError(now) };
+// How a shop's gateway is set up, for the admin: the mode in use and, for a gateway with both
+// kinds of keys, whose keys the shop uses (`account`: its own or 'shared', `own` true for its
+// own) and whether each pair is there ({ key: masked key id, names, error }).
+async function status(store) {
+  const now = await mode(store);
+  const account = provider.modes ? accountOf(store) : SHARED;
+  const out = { provider: PROVIDER, mode: now, test: now === 'test', modes: !!provider.modes, account, own: account !== SHARED, configError: provider.configError(now, account) };
   if (provider.modes) {
-    for (const each of MODES) out[`${each}Keys`] = { key: maskKey(razorpayKeys(each).id), error: provider.configError(each) };
+    for (const each of MODES) out[`${each}Keys`] = { key: maskKey(razorpayKeys(each, account).id), names: namesOf(each, account), error: provider.configError(each, account) };
+    // The names a shop's own keys go under, for the admin to add them
+    if (isStore(store)) out.ownNames = MODES.flatMap((each) => namesOf(each, store));
   }
   return out;
 }
@@ -263,22 +289,27 @@ async function status() {
 module.exports = {
   PROVIDER,
   MODES,
+  SHARED,
   mode,
   modeOf,
+  accountOf,
   status,
-  // What stops payments from working in `which` mode (the one in use when left out), or null
-  configError: async (which) => provider.configError(which || (await mode())),
-  // True while no real money can move: the mock provider, or test payments
-  testMode: async () => (await mode()) === 'test',
-  // Starts a payment in the mode in use; answers { ref, url, mode }
+  // What stops the shop's payments from working in `which` mode (the one in use when left out),
+  // or null
+  configError: async (store, which) => provider.configError(which || (await mode(store)), provider.modes ? accountOf(store) : SHARED),
+  // True while no real money can move in the shop: the mock provider, or test payments
+  testMode: async (store) => (await mode(store)) === 'test',
+  // Starts a payment for the order in its shop's mode, with its shop's keys; answers
+  // { ref, url, mode, account }, the order to keep the last two
   create: async (order, items, baseUrl) => {
-    const now = await mode();
-    return { ...(await provider.create(order, items, baseUrl, now)), mode: now };
+    const now = await mode(order.store);
+    const account = provider.modes ? accountOf(order.store) : SHARED;
+    return { ...(await provider.create(order, items, baseUrl, now, account)), mode: now, account };
   },
-  check: (order) => provider.check(order, modeOf(order)),
-  verify: async (order) => (await provider.check(order, modeOf(order))).paid,
+  check: (order) => provider.check(order, modeOf(order), accountOfOrder(order)),
+  verify: async (order) => (await provider.check(order, modeOf(order), accountOfOrder(order))).paid,
   // Closes the order's payment page so it takes no more payments, where the provider can (Razorpay's
   // link). Throws when the provider refuses, as it does for a link already paid or closed.
-  cancel: async (order) => (provider.cancel ? provider.cancel(order, modeOf(order)) : undefined),
+  cancel: async (order) => (provider.cancel ? provider.cancel(order, modeOf(order), accountOfOrder(order)) : undefined),
   tokenFromWebhook,
 };

@@ -1,6 +1,8 @@
 // Draws a Kurinji Roots PET jar (jar.html): the gold cap, the clear jar, the product inside showing
 // above and below the label, and the label wrapped round it, in the pouch's style.
 //   ?product=<key in products.js>   one jar, on a clear ground (&bg=1: on the brand's cream)
+//   &cover=1 | &cover=spill         a cover for the marketplaces: the jar on white, a square round
+//                                   it (spill: the product spilled in front, for pepper a fresh sprig)
 //   ?group=1                        every product's jar together, from the pictures make.js --jars
 //                                   saved first (print/jars/kurinji-roots-jar-<key>.png)
 // The scene is 1000 × 1000 CSS pixels; make.js takes it at twice that.
@@ -8,8 +10,9 @@ import { PRODUCTS, THEMES } from './products.js';
 import { art } from './art.js';
 
 const params = new URLSearchParams(location.search);
+const COVER = params.get('cover'); // '1': the jar alone on white; 'spill': with the product spilled in front
 const GOLD = '#d9a441';
-const n = (v) => Math.round(v * 100) / 100;
+export const n = (v) => Math.round(v * 100) / 100;
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 function mix(from, to, t) {
   const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
@@ -17,7 +20,7 @@ function mix(from, to, t) {
   return `#${a.map((v, i) => Math.round(v + (b[i] - v) * t).toString(16).padStart(2, '0')).join('')}`;
 }
 // The same scatter every time, so the pictures come out the same
-function seeded(seed) {
+export function seeded(seed) {
   let s = seed >>> 0;
   return () => {
     s = (s + 0x6d2b79f5) >>> 0;
@@ -27,7 +30,7 @@ function seeded(seed) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
-const pick = (rand, list) => list[Math.floor(rand() * list.length)];
+export const pick = (rand, list) => list[Math.floor(rand() * list.length)];
 
 // ---- The jar: seen from a little above, so every level ring shows as a shallow curve (E: how deep
 // it is for its width) ----
@@ -63,6 +66,7 @@ const band = (top, bottom, r = R) => `M${CX - r} ${top} A${r} ${n(r * E)} 0 0 0 
 
 // ---- What is inside, seen above and below the label ----
 const SHOW = [[286, 508], [784, 900]];
+export const SHOW_AREA = SHOW.reduce((s, [a, b]) => s + b - a, 0) * 2 * R; // what the counts are for
 function place(rand, count, draw) {
   const total = SHOW.reduce((s, [a, b]) => s + b - a, 0);
   let out = '';
@@ -76,13 +80,15 @@ function place(rand, count, draw) {
 }
 const stroke = (d, color, width, extra = '') => `<path d="${d}" fill="none" stroke="${color}" stroke-width="${n(width)}" stroke-linecap="round"${extra}/>`;
 
-const CONTENTS = {
+// Each product's contents: (rand, put) => { base colour, defs, items }. put(rand, count, draw) says where
+// the items go; by default the jar's bands above and below the label, count items in all.
+export const CONTENTS = {
   // Whole black pepper: wrinkled peppercorns, black to dark brown
-  'hills-black-pepper': (rand) => ({
+  'hills-black-pepper': (rand, put = place) => ({
     base: '#120b07',
     defs: [['a', '#6e5a4c', '#2e221a', '#0d0906'], ['b', '#7a5a42', '#3b281b', '#120b07'], ['c', '#5f5650', '#28211c', '#0b0907']]
       .map(([id, a, b, c]) => `<radialGradient id="c-corn-${id}" cx=".36" cy=".32" r=".78"><stop offset="0" stop-color="${a}"/><stop offset=".42" stop-color="${b}"/><stop offset="1" stop-color="${c}"/></radialGradient>`).join(''),
-    items: place(rand, 1500, (x, y) => {
+    items: put(rand, 1500, (x, y) => {
       const r = 10.5 + rand() * 4;
       const a = rand() * 360;
       let wrinkles = '';
@@ -96,11 +102,11 @@ const CONTENTS = {
     }),
   }),
   // Dried hill garlic: small whole bulbs, papery white with a purple blush, and a few cloves
-  'dried-hills-garlic': (rand) => ({
+  'dried-hills-garlic': (rand, put = place) => ({
     base: '#4a3a2a',
     defs: `<radialGradient id="c-bulb" cx=".38" cy=".36" r=".75"><stop offset="0" stop-color="#fdf9f1"/><stop offset=".55" stop-color="#ece1cd"/><stop offset="1" stop-color="#b9a07c"/></radialGradient>
       <radialGradient id="c-clove" cx=".4" cy=".35" r=".8"><stop offset="0" stop-color="#f6ecd6"/><stop offset="1" stop-color="#c8ad80"/></radialGradient>`,
-    items: place(rand, 110, (x, y, i) => {
+    items: put(rand, 110, (x, y, i) => {
       const s = 0.42 + rand() * 0.16;
       const a = -50 + rand() * 100;
       if (i % 5 === 4) {
@@ -118,11 +124,11 @@ const CONTENTS = {
     }),
   }),
   // Whole nutmeg: brown ovals, their skin a net of fine grooves and ridges
-  'hills-nutmeg': (rand) => ({
+  'hills-nutmeg': (rand, put = place) => ({
     base: '#1e1108',
     defs: [['a', '#b48250', '#7a4c28', '#3a2110'], ['b', '#a06c3c', '#6a3f20', '#2e1a0c'], ['c', '#bf9462', '#86592f', '#44280f']]
       .map(([id, a, b, c]) => `<radialGradient id="c-nut-${id}" cx=".36" cy=".32" r=".8"><stop offset="0" stop-color="${a}"/><stop offset=".5" stop-color="${b}"/><stop offset="1" stop-color="${c}"/></radialGradient>`).join(''),
-    items: place(rand, 70, (x, y, i) => {
+    items: put(rand, 70, (x, y, i) => {
       const rx = 38 + rand() * 9;
       const ry = 48 + rand() * 10;
       const a = rand() * 360;
@@ -145,10 +151,10 @@ const CONTENTS = {
     }),
   }),
   // Whole mace: flat lacy blades, red to orange: a web from the foot, its strands wavy and forked
-  'hills-mace': (rand) => ({
+  'hills-mace': (rand, put = place) => ({
     base: '#4a1208',
     defs: '',
-    items: place(rand, 130, (x, y) => {
+    items: put(rand, 130, (x, y) => {
       const a = rand() * 360;
       const len = 50 + rand() * 36;
       const count = 5 + Math.floor(rand() * 3);
@@ -173,10 +179,10 @@ const CONTENTS = {
     }),
   }),
   // Premium tea: whole black tea leaf, twisted, a golden tip here and there
-  'premium-tea': (rand) => ({
+  'premium-tea': (rand, put = place) => ({
     base: '#120a06',
     defs: '',
-    items: place(rand, 1300, (x, y) => {
+    items: put(rand, 1300, (x, y) => {
       const L = 22 + rand() * 26;
       const w = 5 + rand() * 3.5;
       const gold = rand() < 0.05;
@@ -185,26 +191,26 @@ const CONTENTS = {
     }),
   }),
   // Premium dust tea: fine dark granules
-  'premium-dust-tea': (rand) => ({
+  'premium-dust-tea': (rand, put = place) => ({
     base: '#2a180c',
     defs: '',
-    items: place(rand, 9000, (x, y) => `<circle cx="${n(x)}" cy="${n(y)}" r="${n(1.3 + rand() * 1.5)}" fill="${pick(rand, ['#3a2312', '#4a2e18', '#5c3a1f', '#24150a', '#6b4524', '#1a0f06'])}"/>`),
+    items: put(rand, 9000, (x, y) => `<circle cx="${n(x)}" cy="${n(y)}" r="${n(1.3 + rand() * 1.5)}" fill="${pick(rand, ['#3a2312', '#4a2e18', '#5c3a1f', '#24150a', '#6b4524', '#1a0f06'])}"/>`),
   }),
   // Delight tea: round CTC granules
-  'delight-tea': (rand) => ({
+  'delight-tea': (rand, put = place) => ({
     base: '#170e08',
     defs: '',
-    items: place(rand, 4600, (x, y) => {
+    items: put(rand, 4600, (x, y) => {
       const r = 2.8 + rand() * 2.2;
       const shine = rand() < 0.4 ? `<circle cx="${n(x - r * 0.35)}" cy="${n(y - r * 0.35)}" r="${n(r * 0.35)}" fill="#fff" opacity=".13"/>` : '';
       return `<circle cx="${n(x)}" cy="${n(y)}" r="${n(r)}" fill="${pick(rand, ['#2a1a10', '#3b2616', '#4d321c', '#20140c', '#5a3b22'])}"/>${shine}`;
     }),
   }),
   // Green tea: rolled and broken leaves in olive greens, a few paler stems
-  'green-tea': (rand) => ({
+  'green-tea': (rand, put = place) => ({
     base: '#2a3414',
     defs: '',
-    items: place(rand, 1500, (x, y) => {
+    items: put(rand, 1500, (x, y) => {
       const L = 14 + rand() * 22;
       const w = 4 + rand() * 5;
       const curl = (rand() - 0.5) * w * 1.6;
@@ -214,11 +220,11 @@ const CONTENTS = {
     }),
   }),
   // Masala tea: a pale tan premix powder, flecked with spice
-  'masala-tea': (rand) => ({
+  'masala-tea': (rand, put = place) => ({
     base: '#d3ad7a',
     defs: '',
-    items: place(rand, 6500, (x, y) => `<circle cx="${n(x)}" cy="${n(y)}" r="${n(0.9 + rand() * 1.1)}" fill="${pick(rand, ['#c49a63', '#e3c596', '#b9884f', '#dcbd8e', '#a8743f', '#efd6ad'])}" opacity=".85"/>`)
-      + place(rand, 320, (x, y) => `<circle cx="${n(x)}" cy="${n(y)}" r="${n(1.1 + rand() * 1.3)}" fill="${pick(rand, ['#7a3a1c', '#5a2a14', '#8e4a22'])}"/>`),
+    items: put(rand, 6500, (x, y) => `<circle cx="${n(x)}" cy="${n(y)}" r="${n(0.9 + rand() * 1.1)}" fill="${pick(rand, ['#c49a63', '#e3c596', '#b9884f', '#dcbd8e', '#a8743f', '#efd6ad'])}" opacity=".85"/>`)
+      + put(rand, 320, (x, y) => `<circle cx="${n(x)}" cy="${n(y)}" r="${n(1.1 + rand() * 1.3)}" fill="${pick(rand, ['#7a3a1c', '#5a2a14', '#8e4a22'])}"/>`),
   }),
 };
 
@@ -286,6 +292,106 @@ function wrap(html) {
   }
   return `<div class="strips">${out}</div>`;
 }
+
+// ---- Covers for the marketplaces (?cover=1: the jar alone on white; ?cover=spill: with the product
+// spilled in front of it, and for black pepper a fresh sprig). No words but the label's own. ----
+// Where a heap's items go: thick at the middle and raised there (rise), drawn back to front.
+let serial = 10000; // item numbers that the jar's own (from 0) never reach
+function heap({ cx, cy, rx, ry, rise = 0, density = 1, spread = 0.75, size = 1 }) {
+  return (rand, count, draw) => {
+    const total = Math.max(1, Math.round(((count * Math.PI * rx * ry) / SHOW_AREA) * density));
+    const spots = [];
+    for (let i = 0; i < total; i++) {
+      const t = rand() * Math.PI * 2;
+      const q = rand() ** spread;
+      const y = cy + Math.sin(t) * ry * q;
+      spots.push([cx + Math.cos(t) * rx * q, y, y - rise * (1 - q * q)]);
+    }
+    spots.sort((a, b) => a[1] - b[1]);
+    return spots.map(([x, , y]) => {
+      const item = draw(x, y, serial++);
+      return size === 1 ? item : `<g transform="translate(${n(x)} ${n(y)}) scale(${size}) translate(${n(-x)} ${n(-y)})">${item}</g>`;
+    }).join('');
+  };
+}
+// The small things sit on a mound of their own colour, so the heap looks full
+const MOUND = new Set(['hills-black-pepper', 'premium-tea', 'premium-dust-tea', 'delight-tea', 'green-tea', 'masala-tea']);
+
+// A sprig of the pepper vine: glossy heart-shaped leaves and a spike of green peppercorns
+function pepperSprig(rand) {
+  const leaf = (x, y, a, L, W) => {
+    const d = `M0 0 C${n(L * 0.16)} ${n(-W * 0.95)} ${n(L * 0.68)} ${n(-W * 0.72)} ${L} 0 C${n(L * 0.68)} ${n(W * 0.72)} ${n(L * 0.16)} ${n(W * 0.95)} 0 0Z`;
+    const veins = [-1, 1].map((s) => `M${n(L * 0.04)} 0 C${n(L * 0.3)} ${n(s * W * 0.62)} ${n(L * 0.62)} ${n(s * W * 0.5)} ${n(L * 0.9)} ${n(s * W * 0.08)}`).join(' ');
+    return `<g transform="translate(${x} ${y}) rotate(${a})">
+      <path d="${d}" fill="#2a1c10" opacity=".2" transform="translate(6 10)" filter="url(#sp-blur)"/>
+      <path d="${d}" fill="url(#sp-leaf)" stroke="#24470f" stroke-width="1.2"/>
+      ${stroke(`M0 0 Q${n(L * 0.5)} ${n(-W * 0.05)} ${n(L * 0.96)} 0`, '#c4dc8a', 2.2, ' stroke-opacity=".7"')}
+      ${stroke(veins, '#b4d07a', 1.4, ' stroke-opacity=".45"')}
+      ${stroke(`M${n(L * 0.22)} ${n(-W * 0.5)} C${n(L * 0.4)} ${n(-W * 0.66)} ${n(L * 0.6)} ${n(-W * 0.56)} ${n(L * 0.76)} ${n(-W * 0.36)}`, '#fff', 5, ' stroke-opacity=".2"')}</g>`;
+  };
+  // The spike along a curve from (x0, y0) to (x1, y1), its berries either side of the stalk
+  const spike = (x0, y0, x1, y1, bx, by) => {
+    const [qx, qy] = [(x0 + x1) / 2 + bx, (y0 + y1) / 2 + by];
+    let out = `<path d="M${x0} ${y0} Q${n(qx)} ${n(qy)} ${x1} ${y1}" fill="none" stroke="#2a1c10" stroke-opacity=".18" stroke-width="10" transform="translate(4 8)" filter="url(#sp-blur)"/>`
+      + stroke(`M${x0} ${y0} Q${n(qx)} ${n(qy)} ${x1} ${y1}`, '#5d7f2a', 4);
+    const N = 26;
+    for (let i = 0; i < N; i++) {
+      const t = 0.05 + (i / (N - 1)) * 0.95;
+      const px = (1 - t) ** 2 * x0 + 2 * (1 - t) * t * qx + t * t * x1;
+      const py = (1 - t) ** 2 * y0 + 2 * (1 - t) * t * qy + t * t * y1;
+      const tx = 2 * (1 - t) * (qx - x0) + 2 * t * (x1 - qx);
+      const ty = 2 * (1 - t) * (qy - y0) + 2 * t * (y1 - qy);
+      const len = Math.hypot(tx, ty);
+      const side = i % 2 ? 1 : -1;
+      const r = 9 + rand() * 2 - t * 2.5;
+      const [cx, cy] = [px + (-ty / len) * side * 6.5, py + (tx / len) * side * 6.5];
+      out += `<circle cx="${n(cx)}" cy="${n(cy)}" r="${n(r)}" fill="url(#sp-berry-${pick(rand, ['a', 'b'])})" stroke="#2f520e" stroke-opacity=".35"/>`
+        + `<circle cx="${n(cx - r * 0.35)}" cy="${n(cy - r * 0.38)}" r="${n(r * 0.28)}" fill="#fff" opacity=".35"/>`;
+    }
+    return out;
+  };
+  return {
+    defs: `<linearGradient id="sp-leaf" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6e9e34"/><stop offset=".5" stop-color="#3f721d"/><stop offset="1" stop-color="#2a5514"/></linearGradient>
+      <radialGradient id="sp-berry-a" cx=".38" cy=".34" r=".75"><stop offset="0" stop-color="#c2e266"/><stop offset=".5" stop-color="#7aa62e"/><stop offset="1" stop-color="#3e6a14"/></radialGradient>
+      <radialGradient id="sp-berry-b" cx=".38" cy=".34" r=".75"><stop offset="0" stop-color="#aed056"/><stop offset=".5" stop-color="#649224"/><stop offset="1" stop-color="#31580f"/></radialGradient>`,
+    // Behind the right-hand heap: the stem and its leaves, reaching out to the right
+    leaves: stroke('M915 1000 Q860 978 800 945', '#56782a', 6) + leaf(850, 978, -40, 122, 52) + leaf(822, 962, -84, 108, 46) + leaf(884, 994, 4, 112, 48),
+    // Over the heap's front: the spike, hanging from the stem's end
+    spike: spike(800, 945, 632, 998, -10, 32),
+  };
+}
+
+function spill(key) {
+  const rand = seeded(key.length * 104729 + 17);
+  const draw = (where) => CONTENTS[key](rand, heap(where));
+  // Whole garlic, nutmeg and mace are big: fewer, a little smaller and higher, so none runs off the bottom
+  const big = !MOUND.has(key);
+  const loose = draw(big
+    ? { cx: 500, cy: 962, rx: 440, ry: 16, density: 0.05, spread: 0.5, size: 0.85 }
+    : { cx: 500, cy: 1018, rx: 430, ry: 34, density: 0.07, spread: 0.5 });
+  const piles = (big
+    ? [{ cx: 300, cy: 950, rx: 120, ry: 22, rise: 10, density: 1.1, size: 0.85 }, { cx: 700, cy: 942, rx: 165, ry: 28, rise: 14, density: 1.1, size: 0.85 }]
+    : [{ cx: 300, cy: 985, rx: 118, ry: 34, rise: 34, density: 1.7 }, { cx: 700, cy: 975, rx: 160, ry: 42, rise: 44, density: 1.7 }]
+  ).map((p) => ({ ...p, fill: draw(p) }));
+  const sprig = key === 'hills-black-pepper' ? pepperSprig(rand) : null;
+  const shadow = (p) => `<ellipse cx="${p.cx}" cy="${n(p.cy + p.ry * 0.35)}" rx="${n(p.rx * 1.06)}" ry="${n(p.ry * 0.85)}" fill="#2a1c10" opacity=".22" filter="url(#sp-soft)"/>`;
+  const mound = (p) => (MOUND.has(key)
+    ? `<path d="M${n(p.cx - p.rx * 0.92)} ${p.cy} C${n(p.cx - p.rx * 0.55)} ${n(p.cy - p.ry * 0.9 - p.rise)} ${n(p.cx + p.rx * 0.55)} ${n(p.cy - p.ry * 0.9 - p.rise)} ${n(p.cx + p.rx * 0.92)} ${p.cy} A${n(p.rx * 0.92)} ${n(p.ry * 0.92)} 0 0 1 ${n(p.cx - p.rx * 0.92)} ${p.cy}Z" fill="${p.fill.base}"/>`
+    : '');
+  return `<svg class="spill" viewBox="0 0 1000 1100" style="height:1100px" aria-hidden="true">
+    <defs>${loose.defs}${sprig ? sprig.defs : ''}
+      <filter id="sp-soft" x="-30%" y="-100%" width="160%" height="300%"><feGaussianBlur stdDeviation="7"/></filter>
+      <filter id="sp-blur" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="4"/></filter></defs>
+    ${piles.map(shadow).join('')}
+    ${loose.items}
+    ${sprig ? sprig.leaves : ''}
+    ${piles.map((p) => mound(p) + p.fill.items).join('')}
+    ${sprig ? sprig.spike : ''}
+  </svg>`;
+}
+
+// What make.js takes of a cover: a square round the jar (and the spill)
+const COVER_CROP = { 1: { x: 50, y: 80, width: 900, height: 900 }, spill: { x: 0, y: 70, width: 1000, height: 1000 } };
 
 // ---- One jar ----
 async function jar(key) {
@@ -376,8 +482,8 @@ async function jar(key) {
   </svg>`;
 
   const scene = document.createElement('div');
-  scene.className = `scene${params.get('bg') === '1' ? ' bg' : ''}`;
-  scene.innerHTML = back + wrap(labelHTML(product, theme, logo)) + front;
+  scene.className = `scene${COVER ? ' cover' : params.get('bg') === '1' ? ' bg' : ''}`;
+  scene.innerHTML = back + wrap(labelHTML(product, theme, logo)) + front + (COVER === 'spill' ? spill(key) : '');
   document.body.append(scene);
 }
 
@@ -404,6 +510,8 @@ async function main() {
   await document.fonts.ready;
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   const box = document.querySelector('.scene').getBoundingClientRect();
-  window.jarDone = { x: box.x, y: box.y, width: box.width, height: box.height };
+  const crop = COVER_CROP[COVER] || { x: 0, y: 0, width: box.width, height: box.height };
+  window.jarDone = { x: box.x + crop.x, y: box.y + crop.y, width: crop.width, height: crop.height };
 }
-main().catch((err) => { window.jarDone = { error: err.stack || err.message }; });
+// Only on jar.html: other pages (cover.js) import the contents from here
+if (location.pathname.endsWith('/jar.html')) main().catch((err) => { window.jarDone = { error: err.stack || err.message }; });

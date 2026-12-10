@@ -1,6 +1,8 @@
-// /api/admin — everything except login and logout requires a signed-in admin
+// /api/admin — everything except login and logout requires a signed-in admin. A shop's own admin
+// login (adminModel) works only on its shop: every route after adminShop answers 403 for the other
+// shop, and sellers and the shops' logins are the main login's (mainAdmin).
 const express = require('express');
-const { requireAdmin } = require('../middleware/auth');
+const { requireAdmin, adminShop, mainAdmin } = require('../middleware/auth');
 const { adminLoginLimiter } = require('../middleware/rateLimit');
 const { uploadImage } = require('../middleware/upload');
 const auth = require('../controllers/admin/authController');
@@ -21,6 +23,7 @@ const inbox = require('../controllers/admin/inboxController');
 const reviews = require('../controllers/reviewController');
 const stock = require('../controllers/admin/stockController');
 const accounts = require('../controllers/admin/accountsController');
+const logins = require('../controllers/admin/loginsController');
 
 const router = express.Router();
 
@@ -31,6 +34,8 @@ router.use(requireAdmin);
 
 router.get('/me', auth.me);
 router.put('/password', auth.changePassword);
+
+router.use(adminShop);
 
 router.get('/dashboard', dashboard.show);
 router.get('/dashboard/period', dashboard.period);
@@ -48,12 +53,19 @@ router.put('/products/:id/active', products.setActive);
 router.put('/products/:id/featured', products.setFeatured);
 router.put('/products/:id/free-delivery', products.setFreeDelivery);
 
-router.get('/sellers', sellers.list);
-router.post('/sellers', sellers.create);
-router.get('/sellers/:id', sellers.show);
-router.put('/sellers/:id', sellers.update);
-router.post('/sellers/:id/payouts', sellers.payout);
-router.put('/sellers/:id/approval', sellers.setApproval);
+// Sellers sell in either shop and are paid for both: the main login looks after them
+router.get('/sellers', mainAdmin, sellers.list);
+router.post('/sellers', mainAdmin, sellers.create);
+router.get('/sellers/:id', mainAdmin, sellers.show);
+router.put('/sellers/:id', mainAdmin, sellers.update);
+router.post('/sellers/:id/payouts', mainAdmin, sellers.payout);
+router.put('/sellers/:id/approval', mainAdmin, sellers.setApproval);
+
+// Each shop's own admin and seller-panel logins (the main login only)
+router.get('/logins', mainAdmin, logins.list);
+router.post('/logins', mainAdmin, logins.create);
+router.put('/logins/:panel/:id/password', mainAdmin, logins.setPassword);
+router.delete('/logins/:panel/:id', mainAdmin, logins.remove);
 
 router.get('/categories', categories.list);
 router.post('/categories', categories.create);

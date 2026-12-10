@@ -87,6 +87,13 @@ export const addSellerPayout = (id, payout) => post(`/admin/sellers/${id}/payout
 // approval: approved, or rejected with a note telling the seller why
 export const setProductApproval = (id, approval, note) => put(`/admin/products/${id}/approval`, { approval, note });
 
+// Each shop's own admin and seller-panel logins (main admin login only). panel: admin or seller.
+// -> { stores, admins: [{ id, email, stores, main, you }], sellers: [{ id, email, name, stores, main, active }] }
+export const listLogins = () => get('/admin/logins');
+export const createLogin = (values) => post('/admin/logins', values);
+export const setLoginPassword = (panel, id, password) => put(`/admin/logins/${panel}/${id}/password`, { password });
+export const removeLogin = (panel, id) => del(`/admin/logins/${panel}/${id}`);
+
 // Customer support. status: open, answered, closed, or '' for every request
 // { status, q, page, limit } -> { rows, total, all, page, limit }
 export const listSupportTickets = (params) => get(`/admin/support${queryOf(params)}`);

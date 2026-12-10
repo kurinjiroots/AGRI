@@ -172,7 +172,7 @@ export default function Accounts() {
                 <Divider sx={{ my: 1 }} />
                 <Line money={money} label="Owed to suppliers" value={r.owed.suppliers} to="/purchases" />
                 <Line money={money} label="Owed by buyers" value={r.owed.buyers} to="/sales" />
-                <Line money={money} label="Owed to sellers" value={r.owed.sellers} note="Both shops" to="/sellers" />
+                {!r.owed.sellers_hidden && <Line money={money} label="Owed to sellers" value={r.owed.sellers} note="Both shops" to="/sellers" />}
               </Panel>
             </Stack>
           </Box>

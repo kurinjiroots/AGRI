@@ -3,7 +3,15 @@
 //   SHIPROCKET_EMAIL=…   SHIPROCKET_PASSWORD=…
 // SHIPROCKET_API_URL can point somewhere else for testing.
 //
-// Test or live delivery is the admin's choice (Settings › Online orders, shipping_mode):
+// Each shop can have a Shiprocket account of its own (asked for on 10 Dec 2026: "need to maintain
+// separate payment gateway and shipping for agro"): AGRO_SHIPROCKET_EMAIL and
+// AGRO_SHIPROCKET_PASSWORD for the Agro shop (HILLS_… for Kurinji Roots). A shop without one uses
+// the login above, shared. Everything here works for one shop at a time: of(store) answers this
+// service for that shop, with its account (`account`: the shop's own, 'agro' or 'hills', or
+// 'shared') and its test or live delivery. A parcel remembers the account it was entered in, and
+// is booked and tracked with that one: of(store, account).
+//
+// Test or live delivery is the admin's choice (Settings › Online orders, shipping_mode, each shop its own):
 //   live  everything goes to the Shiprocket account: booking a courier books it, and Shiprocket
 //         charges for it
 //   test  nothing is booked. Entering an order and booking a courier only pretend, with order
@@ -15,16 +23,35 @@
 // the distance the way real ones do: the same district (first three digits of the PIN code) is
 // cheapest and quickest, the same postal region (first digit) next, then the rest.
 const Setting = require('../models/settingModel');
+const { isStore } = require('../config/sites');
 
 const BASE = (process.env.SHIPROCKET_API_URL || 'https://apiv2.shiprocket.in/v1/external').replace(/\/+$/, '');
 
-const hasLogin = () => !!(process.env.SHIPROCKET_EMAIL && process.env.SHIPROCKET_PASSWORD);
-const NO_LOGIN = 'SHIPROCKET_EMAIL and SHIPROCKET_PASSWORD are not set in backend/.env';
-// Nothing is really booked while delivery is in test
-const isTest = async () => (await Setting.shippingMode()) === 'test';
+// Whose login: 'shared' (SHIPROCKET_EMAIL, SHIPROCKET_PASSWORD) or a shop's own (AGRO_SHIPROCKET_…)
+const SHARED = 'shared';
+const env = (name) => String(process.env[name] || '').trim();
+const loginNames = (account = SHARED) => {
+  const prefix = account === SHARED ? '' : `${account.toUpperCase()}_`;
+  return [`${prefix}SHIPROCKET_EMAIL`, `${prefix}SHIPROCKET_PASSWORD`];
+};
+// A shop's own account once either of its login settings is there, else the shared one
+const accountOf = (store) => (isStore(store) && loginNames(store).some((name) => env(name)) ? store : SHARED);
+const loginOf = (account) => {
+  const [email, password] = loginNames(account).map(env);
+  return { email, password };
+};
+
+// `ctx` below is { store, account }: the shop, and whose login (of() makes it)
+const hasLogin = (ctx) => {
+  const { email, password } = loginOf(ctx.account);
+  return !!(email && password);
+};
+const noLogin = (ctx) => `${loginNames(ctx.account).join(' and ')} are not set in backend/.env`;
+// Nothing is really booked while the shop's delivery is in test
+const isTest = async (ctx) => (await Setting.shippingMode(ctx.store)) === 'test';
 // Rates, PIN code checks and pickup addresses are made up: in test, with no Shiprocket login
-const madeUp = async () => !hasLogin() && (await isTest());
-const configError = async () => (hasLogin() || (await isTest()) ? null : NO_LOGIN);
+const madeUp = async (ctx) => !hasLogin(ctx) && (await isTest(ctx));
+const configError = async (ctx) => (hasLogin(ctx) || (await isTest(ctx)) ? null : noLogin(ctx));
 // A tracking number from test mode
 const isTestAwb = (awb) => String(awb || '').startsWith('TEST');
 
@@ -59,26 +86,29 @@ const testMode = {
   }),
 };
 
-// The sign-in token lasts ten days; it is fetched again a day early, or when Shiprocket refuses it
-let session = null; // { token, until }
+// The sign-in token lasts ten days; it is fetched again a day early, or when Shiprocket refuses it.
+// One per account, kept with the login it was made from.
+const sessions = new Map(); // account -> { token, until, email }
 
-async function signIn() {
+async function signIn(ctx) {
+  const login = loginOf(ctx.account);
   const res = await fetch(`${BASE}/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email: process.env.SHIPROCKET_EMAIL, password: process.env.SHIPROCKET_PASSWORD }),
+    body: JSON.stringify(login),
     signal: AbortSignal.timeout(10000),
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok || !body.token) throw new Error(`Shiprocket did not accept the API login${body.message ? `: ${body.message}` : ''}`);
-  session = { token: body.token, until: Date.now() + 9 * 24 * 60 * 60 * 1000 };
-  return session.token;
+  sessions.set(ctx.account, { token: body.token, until: Date.now() + 9 * 24 * 60 * 60 * 1000, email: login.email });
+  return body.token;
 }
 
-// Calls Shiprocket and answers { status, body }. A refused token is renewed once.
-async function api(path, { method = 'GET', body } = {}, retried = false) {
-  if (!hasLogin()) throw new Error(NO_LOGIN);
-  const token = session && session.until > Date.now() ? session.token : await signIn();
+// Calls Shiprocket with the account's login and answers { status, body }. A refused token is renewed once.
+async function api(ctx, path, { method = 'GET', body } = {}, retried = false) {
+  if (!hasLogin(ctx)) throw new Error(noLogin(ctx));
+  const session = sessions.get(ctx.account);
+  const token = session && session.until > Date.now() && session.email === loginOf(ctx.account).email ? session.token : await signIn(ctx);
   const res = await fetch(BASE + path, {
     method,
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -86,8 +116,8 @@ async function api(path, { method = 'GET', body } = {}, retried = false) {
     signal: AbortSignal.timeout(12000),
   });
   if (res.status === 401 && !retried) {
-    session = null;
-    return api(path, { method, body }, true);
+    sessions.delete(ctx.account);
+    return api(ctx, path, { method, body }, true);
   }
   return { status: res.status, body: await res.json().catch(() => ({})) };
 }
@@ -97,29 +127,30 @@ const failure = (answer, what) => new Error(`Shiprocket could not ${what}: ${ans
 // Answers are kept for a while: the product page, the cart and checkout ask about the same route
 // again and again, and Shiprocket's rates do not change from minute to minute
 const RATE_CACHE_MS = 15 * 60 * 1000;
-const rates = new Map(); // "from|to|grams" -> { at, answer }
+const rates = new Map(); // "account|from|to|grams" -> { at, answer }
 
 // Can a parcel of `weightGrams` go from one pincode to the other, and what does it cost?
 // Answers { serviceable: false } or { serviceable: true, charge (minor units), courier, etd, days,
 // options (how many couriers serve the route), city, state (where it is delivered, when known) }.
 // The cheapest courier that serves the route is the one quoted.
-async function serviceability(pickupPincode, deliveryPincode, weightGrams) {
-  const fake = await madeUp();
-  const key = `${fake ? 'made-up' : 'real'}|${pickupPincode}|${deliveryPincode}|${Math.round(weightGrams)}`;
+async function serviceability(ctx, pickupPincode, deliveryPincode, weightGrams) {
+  const fake = await madeUp(ctx);
+  // Each account has its own rates with the couriers
+  const key = `${fake ? 'made-up' : ctx.account}|${pickupPincode}|${deliveryPincode}|${Math.round(weightGrams)}`;
   const kept = rates.get(key);
   if (kept && Date.now() - kept.at < RATE_CACHE_MS) return kept.answer;
-  const answer = fake ? testMode.serviceability(pickupPincode, deliveryPincode, weightGrams) : await liveRate(pickupPincode, deliveryPincode, weightGrams);
+  const answer = fake ? testMode.serviceability(pickupPincode, deliveryPincode, weightGrams) : await liveRate(ctx, pickupPincode, deliveryPincode, weightGrams);
   if (rates.size > 2000) rates.clear();
   rates.set(key, { at: Date.now(), answer });
   return answer;
 }
 
-async function liveRate(pickupPincode, deliveryPincode, weightGrams) {
+async function liveRate(ctx, pickupPincode, deliveryPincode, weightGrams) {
   const query = new URLSearchParams({
     pickup_postcode: pickupPincode, delivery_postcode: deliveryPincode, cod: '0',
     weight: (Math.max(weightGrams, 50) / 1000).toFixed(2),
   });
-  const answer = await api(`/courier/serviceability/?${query}`);
+  const answer = await api(ctx, `/courier/serviceability/?${query}`);
   const couriers = (answer.body.data && answer.body.data.available_courier_companies) || [];
   // "No courier serves this route" comes back as an empty list, or as a 404 with a message
   if (!couriers.length) {
@@ -178,13 +209,13 @@ function testCouriers({ from, to, weight, cod, value }) {
   };
 }
 
-async function liveCouriers({ from, to, weight, dims, cod, value }) {
+async function liveCouriers(ctx, { from, to, weight, dims, cod, value }) {
   const query = new URLSearchParams({
     pickup_postcode: from, delivery_postcode: to, cod: cod ? '1' : '0',
     weight: (weight.applicable / 1000).toFixed(2), declared_value: String(Math.round(value / 100)),
   });
   if (dims) for (const side of ['length', 'breadth', 'height']) query.set(side, String(dims[side]));
-  const answer = await api(`/courier/serviceability/?${query}`);
+  const answer = await api(ctx, `/courier/serviceability/?${query}`);
   const data = answer.body.data || {};
   const list = data.available_courier_companies || [];
   if (!list.length) {
@@ -216,9 +247,9 @@ async function liveCouriers({ from, to, weight, dims, cod, value }) {
 // it, in minor units. Answers { weight: { actual, volumetric, applicable }, serviceable, couriers:
 // [{ id, name, mode: air|surface, charge, freight, cod_charges, etd, days, rating, chargeable }]
 // cheapest first, cheapest, fastest and recommended (courier ids), city and state delivered to }.
-async function rateCard({ from, to, grams, dims = null, cod = false, value = 0 }) {
+async function rateCard(ctx, { from, to, grams, dims = null, cod = false, value = 0 }) {
   const weight = chargeableWeight(grams, dims);
-  const found = (await madeUp()) ? testCouriers({ from, to, weight, cod, value }) : await liveCouriers({ from, to, weight, dims, cod, value });
+  const found = (await madeUp(ctx)) ? testCouriers({ from, to, weight, cod, value }) : await liveCouriers(ctx, { from, to, weight, dims, cod, value });
   const couriers = [...found.couriers].sort((a, b) => a.charge - b.charge || (a.days || 99) - (b.days || 99));
   const quickest = couriers.reduce((best, c) => (c.days && (!best || c.days < best.days || (c.days === best.days && c.charge < best.charge)) ? c : best), null);
   return {
@@ -231,9 +262,9 @@ async function rateCard({ from, to, grams, dims = null, cod = false, value = 0 }
 // The pickup addresses saved in the Shiprocket account (Settings › Pickup Addresses there):
 // [{ name, pincode, city, state, address }]. `name` is what an order's pickup_location
 // must say, exactly.
-async function pickupLocations() {
-  if (await madeUp()) return testMode.pickupLocations();
-  const answer = await api('/settings/company/pickup');
+async function pickupLocations(ctx) {
+  if (await madeUp(ctx)) return testMode.pickupLocations();
+  const answer = await api(ctx, '/settings/company/pickup');
   const list = (answer.body.data && answer.body.data.shipping_address) || [];
   if (answer.status >= 400) throw failure(answer, 'list the pickup addresses');
   return list.map((p) => ({
@@ -244,10 +275,10 @@ async function pickupLocations() {
 
 // Confirms the API login works; used by the admin's "Test connection". In test mode too, so the
 // login can be tried before delivery goes live.
-const check = async () => {
-  if (!hasLogin()) throw new Error(NO_LOGIN);
-  session = null;
-  await signIn();
+const check = async (ctx) => {
+  if (!hasLogin(ctx)) throw new Error(noLogin(ctx));
+  sessions.delete(ctx.account);
+  await signIn(ctx);
 };
 
 // "2026-10-09 14:05" from the server's UTC "YYYY-MM-DD HH:MM:SS", in Indian time as Shiprocket expects
@@ -259,12 +290,12 @@ function orderDate(utc) {
 // Enters the order's `items` in Shiprocket as one shipment (nothing is charged yet). Answers
 // { orderId, shipmentId }. `parcel` is { weightGrams, pickupLocation, ref }: `ref` follows the
 // order number when an order is sent as several shipments (one per pickup point), e.g. "-2".
-async function createOrder(order, items, parcel) {
-  if (await isTest()) return testMode.createOrder(order, parcel);
+async function createOrder(ctx, order, items, parcel) {
+  if (await isTest(ctx)) return testMode.createOrder(order, parcel);
   // What these items cost after their share of any discount code
   const discount = items.reduce((sum, item) => sum + (item.discount || 0), 0);
   const goods = items.reduce((sum, item) => sum + item.price * item.quantity, 0) - discount;
-  const answer = await api('/orders/create/adhoc', {
+  const answer = await api(ctx, '/orders/create/adhoc', {
     method: 'POST',
     body: {
       order_id: `${order.order_no}${parcel.ref || ''}`,
@@ -298,22 +329,22 @@ async function createOrder(order, items, parcel) {
 // Books a courier for the shipment and asks for the pickup. This is the step Shiprocket charges for.
 // `courierId` (a courier_company_id from rateCard) books that courier; without it Shiprocket chooses
 // by the account's courier priority. Answers { awb, courier }.
-async function assignAwb(shipmentId, courierId = null) {
-  if (await isTest()) return testMode.assignAwb(shipmentId, courierId);
+async function assignAwb(ctx, shipmentId, courierId = null) {
+  if (await isTest(ctx)) return testMode.assignAwb(shipmentId, courierId);
   const body = { shipment_id: shipmentId, ...(courierId ? { courier_id: Number(courierId) } : {}) };
-  const answer = await api('/courier/assign/awb', { method: 'POST', body });
+  const answer = await api(ctx, '/courier/assign/awb', { method: 'POST', body });
   const data = (answer.body.response && answer.body.response.data) || {};
   if (answer.status >= 400 || !data.awb_code) throw failure({ status: answer.status, body: { message: data.awb_assign_error || answer.body.message } }, 'book a courier');
   // The pickup request can fail on its own (for example outside pickup hours); the AWB still stands
-  await api('/courier/generate/pickup', { method: 'POST', body: { shipment_id: [shipmentId] } }).catch(() => {});
+  await api(ctx, '/courier/generate/pickup', { method: 'POST', body: { shipment_id: [shipmentId] } }).catch(() => {});
   return { awb: String(data.awb_code), courier: String(data.courier_name || '') };
 }
 
 // Where the parcel is now. Answers { status, url, events: [{ date, text, place }] }. A parcel booked
 // in test mode has made-up tracking, and a real one is tracked for real, whatever the mode is now.
-async function track(awb) {
+async function track(ctx, awb) {
   if (isTestAwb(awb)) return testMode.track(awb);
-  const answer = await api(`/courier/track/awb/${encodeURIComponent(awb)}`);
+  const answer = await api(ctx, `/courier/track/awb/${encodeURIComponent(awb)}`);
   const data = answer.body.tracking_data;
   if (answer.status >= 400 || !data) throw failure(answer, 'track the parcel');
   const latest = (data.shipment_track && data.shipment_track[0]) || {};
@@ -324,4 +355,25 @@ async function track(awb) {
   };
 }
 
-module.exports = { isTest, madeUp, isTestAwb, hasLogin, configError, serviceability, rateCard, chargeableWeight, pickupLocations, check, createOrder, assignAwb, track };
+// This service for one shop: with its own account, or `account` when given (the one a parcel was
+// entered in: 'shared', or a shop's). Its `login` names the two settings its login is in, `own`
+// says whether that is the shop's own account.
+function of(store, account) {
+  const ctx = { store, account: account === undefined || account === null ? accountOf(store) : isStore(account) ? account : SHARED };
+  return {
+    store, account: ctx.account, own: ctx.account !== SHARED, login: loginNames(ctx.account),
+    isTest: () => isTest(ctx),
+    madeUp: () => madeUp(ctx),
+    hasLogin: () => hasLogin(ctx),
+    configError: () => configError(ctx),
+    serviceability: (...args) => serviceability(ctx, ...args),
+    rateCard: (parcel) => rateCard(ctx, parcel),
+    pickupLocations: () => pickupLocations(ctx),
+    check: () => check(ctx),
+    createOrder: (...args) => createOrder(ctx, ...args),
+    assignAwb: (...args) => assignAwb(ctx, ...args),
+    track: (awb) => track(ctx, awb),
+  };
+}
+
+module.exports = { SHARED, of, accountOf, loginNames, isTestAwb, chargeableWeight };

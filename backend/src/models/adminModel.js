@@ -1,5 +1,9 @@
-// Admin accounts (the admin panel)
+// Admin accounts (the admin panel). The main login (`stores` not set) works on both shops and
+// switches between them; a shop's own login (`stores`: ['agro'] or ['hills']) sees only that shop,
+// as the two shops are run as separate businesses. The main login adds and removes the shops'
+// logins (admin › Logins).
 const { col, nextId, now, PUBLIC } = require('../config/db');
+const { STORES } = require('../config/sites');
 
 const A = () => col('admins');
 
@@ -7,9 +11,14 @@ const count = () => A().countDocuments();
 const findById = (id) => A().findOne({ id }, PUBLIC);
 const findByEmail = (email) => A().findOne({ email }, PUBLIC);
 
-async function create(email, passwordHash) {
+// The shops a login works on, and whether it is the main one
+const isMain = (admin) => !(Array.isArray(admin.stores) && admin.stores.some((store) => STORES.includes(store)));
+const shopsOf = (admin) => (isMain(admin) ? [...STORES] : STORES.filter((store) => admin.stores.includes(store)));
+
+// `stores`: leave out for a main login
+async function create(email, passwordHash, stores) {
   const id = await nextId('admins');
-  await A().insertOne({ id, email, password_hash: passwordHash, created_at: now() });
+  await A().insertOne({ id, email, password_hash: passwordHash, ...(stores ? { stores } : {}), created_at: now() });
   return id;
 }
 
@@ -17,4 +26,14 @@ async function setPassword(id, passwordHash) {
   await A().updateOne({ id }, { $set: { password_hash: passwordHash } });
 }
 
-module.exports = { count, findById, findByEmail, create, setPassword };
+// Every login, without passwords: the main ones first, then by shop and email
+async function list() {
+  const admins = await A().find({}, { projection: { _id: 0, password_hash: 0 } }).sort({ id: 1 }).toArray();
+  return admins.map((admin) => ({ ...admin, main: isMain(admin), stores: shopsOf(admin) }))
+    .sort((a, b) => (b.main - a.main) || a.stores.join().localeCompare(b.stores.join()) || a.email.localeCompare(b.email));
+}
+
+// Only a shop's own login can be removed here; a main login stays
+const removeShopLogin = async (id) => (await A().deleteOne({ id, 'stores.0': { $exists: true } })).deletedCount === 1;
+
+module.exports = { count, findById, findByEmail, isMain, shopsOf, create, setPassword, list, removeShopLogin };

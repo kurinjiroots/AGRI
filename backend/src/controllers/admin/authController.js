@@ -2,6 +2,9 @@ const bcrypt = require('bcryptjs');
 const Admin = require('../../models/adminModel');
 const { text } = require('../../utils/helpers');
 
+// Who is signed in: `stores`, the shops this login works on; `main`, whether it is the main login
+const shown = (admin) => ({ email: admin.email, stores: Admin.shopsOf(admin), main: Admin.isMain(admin) });
+
 exports.login = async (req, res) => {
   const body = req.body || {};
   const admin = await Admin.findByEmail(text(body.email, 160).toLowerCase());
@@ -9,7 +12,7 @@ exports.login = async (req, res) => {
     return res.status(401).json({ error: 'Incorrect email or password' });
   }
   req.session.adminId = admin.id;
-  res.json({ email: admin.email });
+  res.json(shown(admin));
 };
 
 exports.logout = async (req, res) => {
@@ -18,7 +21,7 @@ exports.logout = async (req, res) => {
   res.json({ ok: true });
 };
 
-exports.me = async (req, res) => res.json({ email: req.admin.email });
+exports.me = async (req, res) => res.json(shown(req.admin));
 
 exports.changePassword = async (req, res) => {
   const body = req.body || {};

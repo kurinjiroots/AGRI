@@ -11,12 +11,13 @@ const AUDIENCES = ['all', 'new', 'chosen'];
 const idsOf = (value) => [...new Set((Array.isArray(value) ? value : String(value ?? '').split(',')).map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 500);
 
 // Reads and checks the form. `store` is the shop being managed, the code's shop unless it is for both.
-async function readCoupon(body, store, exceptId = null) {
+// `shopOnly`: a shop's own admin login, whose codes are always its shop's.
+async function readCoupon(body, store, exceptId = null, shopOnly = false) {
   const errors = {};
   const type = body.type === 'amount' ? 'amount' : 'percent';
   const values = {
     code: text(body.code, 20).toUpperCase().replace(/\s+/g, ''),
-    store: body.store === 'both' ? 'both' : STORES.includes(body.store) ? body.store : store,
+    store: shopOnly ? store : body.store === 'both' ? 'both' : STORES.includes(body.store) ? body.store : store,
     type,
     value: type === 'percent' ? Number(String(body.value ?? '').trim()) : toMinor(body.value),
     min_order: String(body.min_order ?? '').trim() === '' ? 0 : toMinor(body.min_order),
@@ -46,6 +47,22 @@ async function readCoupon(body, store, exceptId = null) {
   return { values, errors };
 }
 
+// The code :id, when this login may change it, else null with the answer sent: a shop's own login
+// changes its shop's codes only, not those for both shops
+async function couponFor(req, res) {
+  const coupon = await Coupon.findById(Number(req.params.id));
+  const theirs = coupon && (!req.shopOnly || coupon.store === req.store || coupon.store === 'both');
+  if (!theirs) {
+    res.status(404).json({ error: 'Code not found' });
+    return null;
+  }
+  if (req.shopOnly && coupon.store === 'both') {
+    res.status(403).json({ error: 'This code works in both shops: only the main admin login can change it' });
+    return null;
+  }
+  return coupon;
+}
+
 // Each code, those for chosen customers with who they are ({ id, name, email, phone, offers })
 exports.list = async (req, res) => {
   const coupons = await Coupon.list(req.store);
@@ -56,8 +73,8 @@ exports.list = async (req, res) => {
 // Emails a code for chosen customers to them, in the background: to those who asked for offers
 // (the others see it in their cart once signed in). Answers { sending: [names], skipped: [names] }.
 exports.send = async (req, res) => {
-  const coupon = await Coupon.findById(Number(req.params.id));
-  if (!coupon) return res.status(404).json({ error: 'Code not found' });
+  const coupon = await couponFor(req, res);
+  if (!coupon) return;
   if (coupon.audience !== 'chosen') return res.status(422).json({ error: 'Only a code for chosen customers is sent to them' });
   const people = await Customer.briefs(coupon.customer_ids || []);
   const sending = people.filter((p) => p.offers && p.email);
@@ -66,22 +83,22 @@ exports.send = async (req, res) => {
 };
 
 exports.create = async (req, res) => {
-  const { values, errors } = await readCoupon(req.body || {}, req.store);
+  const { values, errors } = await readCoupon(req.body || {}, req.store, null, !!req.shopOnly);
   if (Object.keys(errors).length) return res.status(422).json({ error: 'Please check the form', errors });
   res.status(201).json(await Coupon.create(values));
 };
 
 exports.update = async (req, res) => {
-  const coupon = await Coupon.findById(Number(req.params.id));
-  if (!coupon) return res.status(404).json({ error: 'Code not found' });
-  const { values, errors } = await readCoupon(req.body || {}, req.store, coupon.id);
+  const coupon = await couponFor(req, res);
+  if (!coupon) return;
+  const { values, errors } = await readCoupon(req.body || {}, req.store, coupon.id, !!req.shopOnly);
   if (Object.keys(errors).length) return res.status(422).json({ error: 'Please check the form', errors });
   res.json(await Coupon.update(coupon.id, values));
 };
 
 exports.remove = async (req, res) => {
-  const coupon = await Coupon.findById(Number(req.params.id));
-  if (!coupon) return res.status(404).json({ error: 'Code not found' });
+  const coupon = await couponFor(req, res);
+  if (!coupon) return;
   await Coupon.remove(coupon.id);
   res.json({ ok: true });
 };

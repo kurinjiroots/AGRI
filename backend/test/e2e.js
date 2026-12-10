@@ -17,7 +17,11 @@ const { MongoMemoryServer } = require('mongodb-memory-server');
 // The test server always uses the standard addresses, whatever a local .env says
 for (const name of ['AGRO_URL', 'HILLS_URL', 'ADMIN_URL', 'SELLER_URL', 'API_URL', 'BASE_URL', 'DEFAULT_SITE']) process.env[name] = '';
 // …and no contact details from a local .env, so the admin panel's values count (as on GitHub)
-for (const name of ['CONTACT_PHONE', 'CONTACT_EMAIL', 'SALES_EMAIL', 'WHATSAPP_NUMBER']) process.env[name] = '';
+for (const name of ['CONTACT_PHONE', 'CONTACT_EMAIL', 'SALES_EMAIL', 'WHATSAPP_NUMBER']) for (const shop of ['', 'AGRO_', 'HILLS_']) process.env[shop + name] = '';
+// …nor a shop's own mailboxes, WhatsApp number or sales inbox (the checks set what they need)
+const SHOP_CHANNELS = ['SMTP_USER', 'SMTP_PASSWORD', 'MAIL_FROM', 'SMTP_OFFERS_USER', 'SMTP_OFFERS_PASSWORD', 'MAIL_OFFERS_FROM', 'SMTP_HOST', 'SMTP_PORT',
+  'WHATSAPP_TOKEN', 'WHATSAPP_PHONE_NUMBER_ID', 'WHATSAPP_TEMPLATE_LANG', 'SALES_MAIL_USER', 'SALES_MAIL_PASSWORD', 'IMAP_HOST', 'IMAP_PORT'];
+for (const name of SHOP_CHANNELS) for (const shop of ['AGRO_', 'HILLS_']) process.env[shop + name] = '';
 const { URLS } = require('../src/config/sites');
 const { startImap } = require('./imapStandIn');
 
@@ -116,8 +120,9 @@ async function startServer() {
       ADMIN_EMAIL: ADMIN.email, ADMIN_PASSWORD: ADMIN.password, PAYMENT_PROVIDER: 'mock', SHIPROCKET_MODE: 'test',
       // Orders not paid in time are looked for every second, not every minute
       UNPAID_CHECK_SECONDS: '1',
-      // No Shiprocket login, whatever the developer's .env holds
+      // No Shiprocket login, whatever the developer's .env holds, and no shop with accounts of its own
       SHIPROCKET_EMAIL: '', SHIPROCKET_PASSWORD: '',
+      AGRO_RAZORPAY_TEST_KEY_ID: '', AGRO_RAZORPAY_TEST_KEY_SECRET: '', AGRO_RAZORPAY_LIVE_KEY_ID: '', AGRO_RAZORPAY_LIVE_KEY_SECRET: '', AGRO_SHIPROCKET_EMAIL: '', AGRO_SHIPROCKET_PASSWORD: '', HILLS_RAZORPAY_TEST_KEY_ID: '', HILLS_RAZORPAY_TEST_KEY_SECRET: '', HILLS_RAZORPAY_LIVE_KEY_ID: '', HILLS_RAZORPAY_LIVE_KEY_SECRET: '', HILLS_SHIPROCKET_EMAIL: '', HILLS_SHIPROCKET_PASSWORD: '',
       // Emails and WhatsApp messages are only written to the notifications log, never sent
       MAIL_MODE: 'log', WHATSAPP_MODE: 'log', SMTP_USER: '', SMTP_PASSWORD: '', WHATSAPP_TOKEN: '', WHATSAPP_PHONE_NUMBER_ID: '',
       // Order emails from one mailbox, registration welcomes and offers from another
@@ -379,6 +384,10 @@ async function run() {
   // Test or live payments and delivery, and the test customers (Settings › Online orders)
   check('payments and delivery start in test, with no test customers', hillsSettings.payment_mode === 'test' && hillsSettings.shipping_mode === 'test' && hillsSettings.test_customers === ''
     && hillsSettings.shipping && hillsSettings.shipping.login === false, JSON.stringify({ p: hillsSettings.payment_mode, s: hillsSettings.shipping_mode, t: hillsSettings.test_customers, sh: hillsSettings.shipping }));
+  // Each shop can have its own Shiprocket account; with none, the shared login is the one used
+  check('a shop without a Shiprocket account of its own uses the shared one, and is told the names for its own', hillsSettings.shipping.own === false
+    && JSON.stringify(hillsSettings.shipping.names) === '["SHIPROCKET_EMAIL","SHIPROCKET_PASSWORD"]' && JSON.stringify(hillsSettings.shipping.ownLogin) === '["HILLS_SHIPROCKET_EMAIL","HILLS_SHIPROCKET_PASSWORD"]'
+    && hillsSettings.payment.own === false, JSON.stringify({ sh: hillsSettings.shipping, own: hillsSettings.payment.own }));
   const publicSettings = (await call('hills', 'GET', '/api/store')).json.settings;
   check('shoppers are never told who the test customers are', !('test_customers' in publicSettings) && publicSettings.payment_mode === 'test', Object.keys(publicSettings).join(','));
   r = await resaveSettings(HILLS, { payment_mode: 'live' });
@@ -395,10 +404,16 @@ async function run() {
   check('while online orders are off, checkout is refused', r.status === 503 && r.json.closed === true && !r.json.url, `${r.status} ${JSON.stringify(r.json)}`);
   check('and no order is made', ((await call('admin', 'GET', '/api/admin/orders?filter=all', undefined, HILLS)).json || []).length === ordersBefore);
   check('the dashboard says online ordering is off', (await call('admin', 'GET', '/api/admin/dashboard', undefined, HILLS)).json.ordersOpen === false);
-  // Switched on from Agro's settings: it is one switch for both shops
+  // Each shop has its own switch (and its own gateway account): switched on in Agro, Kurinji Roots stays closed
   r = await resaveSettings(AGRO, { orders_open: true });
-  check('admin switches online orders on', r.status === 200, JSON.stringify(r.json));
-  check('online orders are then open in both shops', (await call('hills', 'GET', '/api/store')).json.settings.orders_open === true && (await call('agro', 'GET', '/api/store')).json.settings.orders_open === true);
+  check('admin switches online orders on in Agro', r.status === 200, JSON.stringify(r.json));
+  check('online orders are then open in Agro only', (await call('agro', 'GET', '/api/store')).json.settings.orders_open === true && (await call('hills', 'GET', '/api/store')).json.settings.orders_open === false);
+  r = await call('hills', 'POST', '/api/checkout', { address_id: addressId, items: [{ id: honeyProduct.id, qty: 2 }] }, { Origin: URLS.hills });
+  check('…so the Kurinji Roots checkout is still refused', r.status === 503 && r.json.closed === true, `${r.status} ${JSON.stringify(r.json)}`);
+  check('…and its dashboard says so, while the Agro dashboard says orders are on', (await call('admin', 'GET', '/api/admin/dashboard', undefined, HILLS)).json.ordersOpen === false
+    && (await call('admin', 'GET', '/api/admin/dashboard', undefined, AGRO)).json.ordersOpen === true);
+  r = await resaveSettings(HILLS, { orders_open: true });
+  check('admin switches online orders on in Kurinji Roots', r.status === 200 && (await call('hills', 'GET', '/api/store')).json.settings.orders_open === true, JSON.stringify(r.json));
   check('saving other settings without the switch leaves it as it is', (await resaveSettings(HILLS, { orders_open: undefined })).status === 200
     && (await call('hills', 'GET', '/api/store')).json.settings.orders_open === true);
 
@@ -411,15 +426,20 @@ async function run() {
     `${r.status} ${JSON.stringify(r.json.payment_check || r.json)}`);
   // Switched off again, an order already placed cannot be paid for either
   r = await resaveSettings(HILLS, { orders_open: false });
-  check('admin switches online orders off', r.status === 200 && (await call('agro', 'GET', '/api/store')).json.settings.orders_open === false, JSON.stringify(r.json));
+  check('admin switches online orders off in Kurinji Roots, and Agro stays open', r.status === 200 && (await call('hills', 'GET', '/api/store')).json.settings.orders_open === false
+    && (await call('agro', 'GET', '/api/store')).json.settings.orders_open === true, JSON.stringify(r.json));
   r = await call('hills', 'POST', `/api/orders/${token}/pay`, undefined, { Origin: URLS.hills });
   check('while online orders are off, an unpaid order cannot be paid', r.status === 503 && r.json.closed === true && !r.json.url, `${r.status} ${JSON.stringify(r.json)}`);
   r = await call('hills', 'POST', `/api/pay/mock/${token}`);
   check('nor paid on the test payment page', r.status === 503 && r.json.closed === true, `${r.status} ${JSON.stringify(r.json)}`);
   // A test customer can order all the same, to try the checkout on the real site
   check('a shopper is not a test customer at first', (await call('hills', 'GET', '/api/account')).json.customer.tester === false);
-  r = await resaveSettings(AGRO, { test_customers: `Someone@Example.test, ${email.toUpperCase()}` });
-  check('admin adds test customers (for both shops)', r.status === 200 && (await call('admin', 'GET', '/api/admin/settings', undefined, HILLS)).json.test_customers === `someone@example.test\n${email}`, JSON.stringify(r.json));
+  r = await resaveSettings(AGRO, { test_customers: email });
+  check('test customers are each shop\'s own: listed in Agro, the Kurinji Roots shopper is not one', r.status === 200 && (await call('hills', 'GET', '/api/account')).json.customer.tester === false, JSON.stringify(r.json));
+  await resaveSettings(AGRO, { test_customers: '' });
+  r = await resaveSettings(HILLS, { test_customers: `Someone@Example.test, ${email.toUpperCase()}` });
+  check('admin adds test customers to Kurinji Roots', r.status === 200 && (await call('admin', 'GET', '/api/admin/settings', undefined, HILLS)).json.test_customers === `someone@example.test\n${email}`
+    && (await call('admin', 'GET', '/api/admin/settings', undefined, AGRO)).json.test_customers === '', JSON.stringify(r.json));
   check('the shopper is then told they are a test customer', (await call('hills', 'GET', '/api/account')).json.customer.tester === true);
   check('…while the shop stays closed to everyone else', (await call('hills', 'GET', '/api/store')).json.settings.orders_open === false);
   r = await call('hills', 'POST', '/api/checkout', { address_id: 0, items: [{ id: honeyProduct.id, qty: 1 }] }, { Origin: URLS.hills });
@@ -530,10 +550,16 @@ async function run() {
   r = await call('admin', 'PUT', '/api/admin/settings', { ...invoiceSettings, ...sameMoney, fssai: '1234' }, HILLS);
   check('an FSSAI number that is not 14 digits is refused', r.status === 422 && !!r.json.errors.fssai, r.status);
   const LEGAL_NAME = 'Kurinji Roots Agro Private Limited';
-  r = await call('admin', 'PUT', '/api/admin/settings', { ...invoiceSettings, ...sameMoney, legal_name: LEGAL_NAME, store_address: '1 Main Road\nGudalur 643212', gstin: '33abcde1234f1z5', fssai: '1234 5678 9012 34', store_state: 'Tamil Nadu' }, HILLS);
+  r = await call('admin', 'PUT', '/api/admin/settings', { ...invoiceSettings, ...sameMoney, legal_name: LEGAL_NAME, store_address: '1 Main Road\nGudalur 643212', gstin: '33abcde1234f1z5', fssai: '1234 5678 9012 34', store_state: 'Tamil Nadu', invoice_prefix: 'krh' }, HILLS);
   const savedInvoiceSettings = (await call('admin', 'GET', '/api/admin/settings', undefined, HILLS)).json;
   check('the business details for invoices are saved, the GSTIN and FSSAI number tidied', r.status === 200 && savedInvoiceSettings.legal_name === LEGAL_NAME
     && savedInvoiceSettings.gstin === '33ABCDE1234F1Z5' && savedInvoiceSettings.fssai === '12345678901234', JSON.stringify([r.json, savedInvoiceSettings.gstin, savedInvoiceSettings.fssai]).slice(0, 200));
+  check('…with the shop\'s own invoice prefix', savedInvoiceSettings.invoice_prefix === 'KRH', savedInvoiceSettings.invoice_prefix);
+  const agroInvoiceSettings = (await call('admin', 'GET', '/api/admin/settings', undefined, AGRO)).json;
+  check('…for Kurinji Roots only: Agro keeps its own invoice details and numbers', agroInvoiceSettings.gstin !== '33ABCDE1234F1Z5' && agroInvoiceSettings.legal_name !== LEGAL_NAME && agroInvoiceSettings.invoice_prefix === 'INV',
+    JSON.stringify({ g: agroInvoiceSettings.gstin, p: agroInvoiceSettings.invoice_prefix }));
+  r = await call('admin', 'PUT', '/api/admin/settings', { ...invoiceSettings, ...sameMoney, invoice_prefix: 'K R/1' }, HILLS);
+  check('an invoice prefix of other characters is refused', r.status === 422 && !!r.json.errors.invoice_prefix, r.status);
   check('saving the invoice details leaves the delivery fee as it was', savedInvoiceSettings.shipping_fee === invoiceSettings.shipping_fee, savedInvoiceSettings.shipping_fee);
   r = await call('admin', 'GET', '/api/admin/shipping/status', undefined, HILLS);
   check('Shiprocket test mode without a login says what to add', r.status === 200 && r.json.test === true && r.json.ok === true && /No Shiprocket API login/.test(r.json.message), JSON.stringify(r.json).slice(0, 160));
@@ -545,6 +571,10 @@ async function run() {
   check('a courier is booked and the order is shipped, with an invoice', r.status === 200 && r.json.status === 'shipped' && !!r.json.awb && !!r.json.invoice, `${r.status} ${r.json.status}`);
   const invoice = r.json.invoice;
   const sheet = invoice && invoice.sheets && invoice.sheets[0];
+  check('the invoice number is in the shop\'s own series', !!invoice && /^KRH-\d{4}-\d{5}$/.test(invoice.number), invoice && invoice.number);
+  await call('admin', 'PUT', '/api/admin/settings', { ...savedInvoiceSettings, ...sameMoney, invoice_prefix: 'NEW' }, HILLS);
+  check('…and keeps it when the prefix changes later', (await call('admin', 'GET', `/api/admin/orders/${order.id}`, undefined, HILLS)).json.invoice?.number === invoice?.number, invoice && invoice.number);
+  await call('admin', 'PUT', '/api/admin/settings', { ...savedInvoiceSettings, ...sameMoney }, HILLS);
   check('the invoice is sold by the store: its registered name, GSTIN, FSSAI number and state', !!sheet && invoice.sheets.length === 1 && sheet.number === invoice.number
     && sheet.supplier.name === LEGAL_NAME && sheet.supplier.gstin === '33ABCDE1234F1Z5' && sheet.supplier.fssai === '12345678901234' && sheet.supplier.state_code === '33' && sheet.kind === (r.json.tax ? 'tax_invoice' : 'bill_of_supply'),
   JSON.stringify(sheet && { ...sheet.supplier, kind: sheet.kind }).slice(0, 240));
@@ -748,6 +778,7 @@ async function run() {
   r = await call('admin', 'PUT', '/api/admin/settings', { ...flatSettings, shipping_fee: (flatSettings.shipping_fee / 100).toFixed(2), free_shipping_over: '0',
     delivery_mode: 'shiprocket', pickup_pincode: '643001', pickup_location: 'Primary', pickup_city: 'Ooty', pickup_state: 'Tamil Nadu', default_weight: '500' }, HILLS);
   check('live courier rates are switched on, with the shop\'s pickup town', r.status === 200, `${r.status} ${JSON.stringify(r.json.errors || '')}`);
+  check('…in Kurinji Roots only: Agro keeps its own way of charging delivery', (await call('agro', 'GET', '/api/store')).json.settings.delivery_mode === 'flat');
   r = await call('hills', 'GET', `/api/shipping/check?pincode=600001&product=${cardamom.id}&qty=2`);
   check('a seller\'s product is quoted from the seller\'s PIN code', r.status === 200 && r.json.live && r.json.from.pincode === '641001' && r.json.from.seller === true && r.json.from.city === 'Coimbatore'
     && r.json.parcels.length === 1 && r.json.parcels[0].from.pincode === '641001' && r.json.weight === 500 && r.json.item_weight === 250 && r.json.qty === 2, JSON.stringify(r.json).slice(0, 300));
@@ -1629,12 +1660,15 @@ async function run() {
   r = await call('admin', 'GET', '/api/admin/notifications/log?page=0&limit=100&status=sent', undefined, HILLS);
   check('…and narrowed to how they went (here everything is only logged)', loggedOnly.total > 0 && loggedOnly.total === loggedOnly.all && loggedOnly.rows.every((m) => m.status === 'logged') && r.json.total === 0,
     JSON.stringify({ logged: loggedOnly.total, all: loggedOnly.all, sent: r.json.total }));
-  r = await call('admin', 'PUT', '/api/admin/notifications', { on: {}, alerts: { hills: 'not an email' } }, HILLS);
-  check('an order alert address must be an email address', r.status === 422 && !!r.json.errors.alert_hills, JSON.stringify(r.json));
-  r = await call('admin', 'PUT', '/api/admin/notifications', { on: { order_delivered: { email: false } }, alerts: { hills: 'Orders@Example.test', agro: '' } }, HILLS);
+  r = await call('admin', 'PUT', '/api/admin/notifications', { on: {}, alert: 'not an email' }, HILLS);
+  check('an order alert address must be an email address', r.status === 422 && !!r.json.errors.alert, JSON.stringify(r.json));
+  r = await call('admin', 'PUT', '/api/admin/notifications', { on: { order_delivered: { email: false } }, alert: 'Orders@Example.test' }, HILLS);
   const deliveredSwitch = r.json.events && r.json.events.find((e) => e.key === 'order_delivered');
   check('the admin turns a message off, and sends new order alerts to another address', r.status === 200 && deliveredSwitch.on.email === false && deliveredSwitch.on.whatsapp === true
-    && r.json.alerts.hills === 'orders@example.test', JSON.stringify(r.json.alerts));
+    && r.json.alert === 'orders@example.test' && r.json.store === 'hills', JSON.stringify(r.json.alert));
+  r = await call('admin', 'GET', '/api/admin/notifications', undefined, AGRO);
+  check('…in Kurinji Roots only: Agro keeps its own messages on and its alerts where they were', r.status === 200 && r.json.store === 'agro' && r.json.alert === ''
+    && r.json.events.find((e) => e.key === 'order_delivered').on.email === true, JSON.stringify([r.json.alert, (r.json.events || []).find((e) => e.key === 'order_delivered')]));
 
   // A second shopper, in their own browser, who asks for offers
   const FAN = local(HOSTS.hills);
@@ -1661,7 +1695,7 @@ async function run() {
   await call('admin', 'PUT', `/api/admin/orders/${fanOrder.id}/status`, { status: 'delivered' }, HILLS);
   await new Promise((resolve) => { setTimeout(resolve, 500); });
   check('a message the admin turned off is not sent', (await messagesWhere({ order_id: fanOrder.id, event: 'order_delivered' })).length === 0);
-  await call('admin', 'PUT', '/api/admin/notifications', { on: { order_delivered: { email: true } }, alerts: { hills: '', agro: '' } }, HILLS);
+  await call('admin', 'PUT', '/api/admin/notifications', { on: { order_delivered: { email: true } }, alert: '' }, HILLS);
 
   r = await call('admin', 'POST', '/api/admin/notifications/test-email', {}, HILLS);
   check('a test email goes to the admin', r.status === 200 && r.json.ok === true && /logged only/.test(r.json.message)
@@ -1886,6 +1920,86 @@ async function run() {
   r = await call('admin', 'PUT', '/api/admin/settings', { ...hillsSettingsNow, whatsapp: '12345' }, HILLS);
   check('a WhatsApp number must be a mobile number', r.status === 422 && !!r.json.errors.whatsapp);
 
+  // ---- Each shop's own logins: an admin login and a seller-panel login that see one shop only ----
+  // (Admin › Logins, the main login only. The main logins keep working on both shops.)
+  const SHOP_ADMIN = local(HOSTS.admin);
+  r = await call('admin', 'POST', '/api/admin/logins', { panel: 'admin', store: 'agro', email: 'Agro-Admin@Example.test', password: 'short' });
+  check('a shop login needs a password of 8 characters', r.status === 422 && !!r.json.errors.password, JSON.stringify(r.json));
+  r = await call('admin', 'POST', '/api/admin/logins', { panel: 'admin', store: 'agro', email: 'Agro-Admin@Example.test', password: 'agro-admin-password' });
+  const agroAdmin = (r.json.admins || []).find((a) => a.email === 'agro-admin@example.test');
+  check('the main admin adds an admin login for Agro alone', r.status === 200 && !!agroAdmin && agroAdmin.stores.join() === 'agro' && agroAdmin.main === false
+    && r.json.admins.some((a) => a.main && a.you && a.stores.length === 2), JSON.stringify(r.json.admins));
+  r = await call(SHOP_ADMIN, 'POST', '/api/admin/login', { email: 'agro-admin@example.test', password: 'agro-admin-password' });
+  check('…which signs in, and is told it works on Agro only', r.status === 200 && r.json.main === false && r.json.stores.join() === 'agro', JSON.stringify(r.json));
+  check('…can see who is signed in whichever shop the panel asks for', (await call(SHOP_ADMIN, 'GET', '/api/admin/me', undefined, HILLS)).status === 200);
+  r = await call(SHOP_ADMIN, 'GET', '/api/admin/orders', undefined, HILLS);
+  check('…but nothing of Kurinji Roots', r.status === 403 && /Agro shop only/.test(r.json.error) && r.json.shops.join() === 'agro', JSON.stringify(r.json));
+  check('…while Agro’s orders are its own', (await call(SHOP_ADMIN, 'GET', '/api/admin/orders', undefined, AGRO)).status === 200);
+  const otherShop = await Promise.all([
+    call(SHOP_ADMIN, 'GET', `/api/admin/orders/${sizedOrderId}`, undefined, AGRO),
+    call(SHOP_ADMIN, 'PUT', `/api/admin/orders/${sizedOrderId}/status`, { status: 'cancelled' }, AGRO),
+    call(SHOP_ADMIN, 'GET', `/api/admin/products/${sized.id}`, undefined, AGRO),
+    call(SHOP_ADMIN, 'PUT', `/api/admin/products/${sized.id}/active`, { active: false }, AGRO),
+    call(SHOP_ADMIN, 'GET', `/api/admin/customers/${fan.id}`, undefined, AGRO),
+    call(SHOP_ADMIN, 'GET', `/api/admin/orders?customer=${fan.id}&filter=all`, undefined, AGRO),
+  ]);
+  check('…and a Kurinji Roots order, product or customer cannot be opened or changed from Agro by its number', otherShop.slice(0, 5).every((x) => x.status === 404)
+    && otherShop[5].status === 200 && otherShop[5].json.length === 0, otherShop.map((x) => x.status).join());
+  check('…nor was the order touched', (await call('admin', 'GET', `/api/admin/orders/${sizedOrderId}`, undefined, HILLS)).json.status !== 'cancelled'
+    && ![0, false].includes((await call('admin', 'GET', `/api/admin/products/${sized.id}`, undefined, HILLS)).json.active));
+  r = await call(SHOP_ADMIN, 'GET', '/api/admin/sellers', undefined, AGRO);
+  check('sellers (who sell in either shop) and the logins are the main login’s', r.status === 403 && (await call(SHOP_ADMIN, 'GET', '/api/admin/logins', undefined, AGRO)).status === 403
+    && (await call(SHOP_ADMIN, 'GET', `/api/admin/pickups?seller=${seller.id}`, undefined, AGRO)).status === 404, r.status);
+  r = await call(SHOP_ADMIN, 'GET', '/api/admin/inbox', undefined, AGRO);
+  check('the shared sales mailbox is not shown to a shop’s own login', r.status === 200 && r.json.ready === false && /AGRO_SALES_MAIL_USER/.test(r.json.error)
+    && (await call(SHOP_ADMIN, 'GET', '/api/admin/inbox/message?folder=inbox&uid=2', undefined, AGRO)).status === 409, JSON.stringify(r.json).slice(0, 200));
+  r = await call(SHOP_ADMIN, 'POST', '/api/admin/coupons', { code: 'AGROLOGIN5', store: 'both', type: 'percent', value: '5' }, AGRO);
+  check('a code a shop’s own login makes works in its shop only', r.status === 201 && r.json.store === 'agro', JSON.stringify(r.json));
+  r = await call(SHOP_ADMIN, 'GET', '/api/admin/notifications/log?page=0&limit=100', undefined, AGRO);
+  check('its messages log has only Agro’s messages', r.status === 200 && r.json.rows.every((m) => !m.store || m.store === 'agro')
+    && (await call('admin', 'GET', '/api/admin/notifications/log?page=0&limit=100', undefined, HILLS)).json.rows.every((m) => m.store === 'hills'), JSON.stringify((r.json.rows || []).map((m) => m.store)));
+  r = await call(SHOP_ADMIN, 'GET', '/api/admin/dashboard', undefined, AGRO);
+  check('its dashboard leaves out the sellers’ money, which covers both shops', r.status === 200 && r.json.pendingSellers === 0 && r.json.money.owedToSellers === 0, JSON.stringify(r.json.money));
+
+  // The seller-panel login for Agro's own products
+  r = await call('admin', 'POST', '/api/admin/logins', { panel: 'seller', store: 'agro', email: 'agro-shop@example.test', password: 'agro-shop-password' });
+  const agroHouse = (r.json.sellers || []).find((s) => s.email === 'agro-shop@example.test');
+  check('the main admin adds a seller-panel login for Agro’s own products', r.status === 200 && !!agroHouse && agroHouse.stores.join() === 'agro' && !agroHouse.main
+    && r.json.sellers.some((s) => s.main && s.stores.length === 2), JSON.stringify(r.json.sellers));
+  const sellerJar = jars[HOSTS.seller];
+  delete jars[HOSTS.seller];
+  try {
+    r = await call('seller', 'POST', '/api/seller/login', { email: 'agro-shop@example.test', password: 'agro-shop-password' });
+    check('…which signs in to the seller panel as the shop, for Agro only', r.status === 200 && r.json.house === 1 && r.json.stores.join() === 'agro', JSON.stringify(r.json).slice(0, 160));
+    r = await call('seller', 'GET', '/api/seller/products');
+    const agroOwn = r.json;
+    check('…sees Agro’s own products only', Array.isArray(agroOwn) && agroOwn.length > 0 && agroOwn.every((p) => p.store === 'agro' && p.seller_id === null), `${(agroOwn || []).length}`);
+    r = await call('seller', 'GET', '/api/seller/orders');
+    check('…and Agro’s orders only', Array.isArray(r.json) && r.json.every((o) => o.store !== 'hills') && (await call('seller', 'GET', `/api/seller/orders/${sizedOrderId}`)).status === 404,
+      JSON.stringify((r.json || []).map((o) => o.store)));
+    r = await call('seller', 'POST', '/api/seller/products', { store: 'hills', name: 'Not Mine', price: '10', stock: '1', tax_rate: '5' });
+    check('…cannot add to Kurinji Roots', r.status === 422 && /Agro shop only/.test((r.json.errors || {}).store || ''), JSON.stringify(r.json).slice(0, 160));
+    check('…nor see or change its pickup points', (await call('seller', 'GET', '/api/seller/pickups?store=hills')).status === 404
+      && (await call('seller', 'POST', '/api/seller/pickups?store=hills', { name: 'X', address: 'Y', pincode: '643001', city: 'Ooty', state: 'Tamil Nadu' })).status === 422);
+    check('…nor book couriers on a Kurinji Roots order', (await call('seller', 'GET', `/api/seller/orders/${sizedOrderId}/rates`)).status === 404);
+    r = await call(HOUSE, 'GET', '/api/seller/products');
+    check('the main house login still works on both shops’ own products', ['agro', 'hills'].every((shop) => (r.json || []).some((p) => p.store === shop)), `${(r.json || []).length}`);
+
+    // A new password, then the logins removed: they can no longer sign in
+    r = await call('admin', 'PUT', `/api/admin/logins/admin/${agroAdmin.id}/password`, { password: 'agro-admin-new-password' });
+    check('the main admin sets a new password for a shop login', r.status === 200
+      && (await call(SHOP_ADMIN, 'POST', '/api/admin/login', { email: 'agro-admin@example.test', password: 'agro-admin-new-password' })).status === 200, JSON.stringify(r.json));
+    const mainLogin = (await call('admin', 'GET', '/api/admin/logins')).json.admins.find((a) => a.main);
+    check('the main admin login cannot be removed there', (await call('admin', 'DELETE', `/api/admin/logins/admin/${mainLogin.id}`)).status === 422);
+    r = await call('admin', 'DELETE', `/api/admin/logins/admin/${agroAdmin.id}`);
+    const gone = await call('admin', 'DELETE', `/api/admin/logins/seller/${agroHouse.id}`);
+    check('a shop’s logins are removed, and whoever used them is signed out', r.status === 200 && gone.status === 200 && !gone.json.sellers.some((s) => s.id === agroHouse.id)
+      && (await call(SHOP_ADMIN, 'GET', '/api/admin/me')).status === 401 && (await call('seller', 'GET', '/api/seller/me')).status === 401, `${r.status} ${gone.status}`);
+    check('…while the shop’s own products stay', (await call(HOUSE, 'GET', '/api/seller/products')).json.filter((p) => p.store === 'agro').length === agroOwn.length);
+  } finally {
+    jars[HOSTS.seller] = sellerJar;
+  }
+
   // ---- Each part of the API only on its own domain ----
   check('admin sign-in is refused on a shop domain', (await call('hills', 'POST', '/api/admin/login', ADMIN)).status === 404);
   check('the seller API is refused on the admin domain', (await call('admin', 'GET', '/api/seller/me')).status === 404);
@@ -2041,6 +2155,7 @@ async function run() {
   await checkFreshStart();
   await checkPasswordReset();
   await checkMailServer();
+  await checkShopChannels();
   checkSetEnv();
   checkModes();
   checkInvoiceSheets();
@@ -2259,6 +2374,8 @@ async function checkLiveStart() {
     // A database from before the rename: the Agro shop and a banner still carry the old name
     await col('settings').insertOne({ _id: 'store_name', value: 'Agrinanban' });
     await col('banners').insertOne({ id: 9001, store: 'agro', title: 'Agrinanban', active: 1, sort: 0 });
+    // Invoice details from when both shops shared them
+    await col('settings').insertOne({ _id: 'gstin', value: '33ABCDE1234F1Z5' });
     await bootstrap();
     const houseAccount = await col('sellers').findOne({ house: 1 });
     check('the live server gets the house seller account, signing in with the admin email and password', !!houseAccount && houseAccount.email === 'live-admin@example.test'
@@ -2273,7 +2390,14 @@ async function checkLiveStart() {
     const [hillsSet, agroSet] = await Promise.all([Setting.all('hills'), Setting.all('agro')]);
     check('contact details in .env are used in both shops and marked as such', hillsSet.contact_email === 'info@example.test' && agroSet.sales_email === 'sales@example.test'
       && hillsSet.contact_from_env.includes('contact_email') && !hillsSet.contact_from_env.includes('contact_phone'), JSON.stringify(hillsSet.contact_from_env));
-    Object.assign(process.env, { CONTACT_EMAIL: '', SALES_EMAIL: '' });
+    Object.assign(process.env, { AGRO_CONTACT_PHONE: '9000000001' });
+    const [hillsOwn, agroOwn] = await Promise.all([Setting.all('hills'), Setting.all('agro')]);
+    check('a shop\'s own contact details in .env are used in that shop only', agroOwn.contact_phone === '9000000001' && hillsOwn.contact_phone !== '9000000001'
+      && agroOwn.contact_from_env.includes('contact_phone') && !hillsOwn.contact_from_env.includes('contact_phone') && agroOwn.contact_email === 'info@example.test', JSON.stringify([agroOwn.contact_phone, hillsOwn.contact_phone]));
+    Object.assign(process.env, { CONTACT_EMAIL: '', SALES_EMAIL: '', AGRO_CONTACT_PHONE: '' });
+    check('settings both shops shared before carry on in each', hillsOwn.gstin === '33ABCDE1234F1Z5' && agroOwn.gstin === '33ABCDE1234F1Z5', JSON.stringify([hillsOwn.gstin, agroOwn.gstin]));
+    await Setting.set('gstin', '29ABCDE1234F1Z5', 'agro');
+    check('…and are then each shop\'s own', (await Setting.all('hills')).gstin === '33ABCDE1234F1Z5' && (await Setting.all('agro')).gstin === '29ABCDE1234F1Z5');
     check('the old name Agrinanban becomes Kurinji Roots Agro', agroName === 'Kurinji Roots Agro' && bannerTitle === 'Kurinji Roots Agro', `${agroName} / ${bannerTitle}`);
     const [hills, agro] = await counts();
     check('the live server starts both shops with no products (they are added in the seller panel)', hills === 0 && agro === 0, `hills ${hills}, agro ${agro}`);
@@ -2429,7 +2553,7 @@ async function checkSalesInbox() {
     check('without the mailbox settings the inbox says which are missing', !inbox.status().ready && /SALES_MAIL_USER and SALES_MAIL_PASSWORD are not set/.test(inbox.status().error), inbox.status().error);
     Object.assign(process.env, { SALES_MAIL_USER: SALES.user, SALES_MAIL_PASSWORD: 'wrong', IMAP_HOST: '127.0.0.1', IMAP_PORT: String(salesImap.port) });
     let refused = '';
-    try { await inbox.list({}); } catch (err) { refused = err.message; }
+    try { await inbox.list('agro', {}); } catch (err) { refused = err.message; }
     check("a wrong password says so, with the mail server's reason", /refused the mailbox login \(check SALES_MAIL_USER and SALES_MAIL_PASSWORD\): NO \[AUTHENTICATIONFAILED\]/.test(refused), refused);
   } finally {
     for (const key of keys) {
@@ -2473,7 +2597,7 @@ async function checkMailServer() {
         if (/^EHLO/i.test(line)) socket.write('250-stand-in\r\n250-AUTH PLAIN LOGIN\r\n250 8BITMIME\r\n');
         else if (/^AUTH PLAIN /i.test(line)) {
           const login = Buffer.from(line.slice(11), 'base64').toString();
-          const known = ['\0orders@example.test\0mail-password', '\0hello@example.test\0hello-password'].includes(login);
+          const known = ['\0orders@example.test\0mail-password', '\0hello@example.test\0hello-password', '\0hills-orders@example.test\0hills-password'].includes(login);
           if (known) logins.push(login.split('\0')[1]);
           socket.write(known ? '235 2.7.0 ok\r\n' : '535 5.7.8 bad login\r\n');
         }
@@ -2485,7 +2609,7 @@ async function checkMailServer() {
     });
   });
   await new Promise((resolve) => { stand.listen(0, '127.0.0.1', resolve); });
-  const keys = ['MAIL_MODE', 'SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASSWORD', 'MAIL_FROM', 'SMTP_OFFERS_USER', 'SMTP_OFFERS_PASSWORD', 'MAIL_OFFERS_FROM'];
+  const keys = ['MAIL_MODE', 'SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASSWORD', 'MAIL_FROM', 'SMTP_OFFERS_USER', 'SMTP_OFFERS_PASSWORD', 'MAIL_OFFERS_FROM', 'HILLS_SMTP_USER', 'HILLS_SMTP_PASSWORD'];
   const saved = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
   Object.assign(process.env, { MAIL_MODE: '', SMTP_HOST: '127.0.0.1', SMTP_PORT: String(stand.address().port), SMTP_USER: 'orders@example.test', SMTP_PASSWORD: 'mail-password', MAIL_FROM: '',
     SMTP_OFFERS_USER: '', SMTP_OFFERS_PASSWORD: '', MAIL_OFFERS_FROM: '' });
@@ -2534,12 +2658,53 @@ async function checkMailServer() {
     refused = '';
     try { await mail.send({ to: 'buyer@example.test', subject: 'x', html: 'x', text: 'x' }); } catch (err) { refused = err.message; }
     check('a wrong mailbox password says to check it', /mailbox login \(check SMTP_USER and SMTP_PASSWORD\): 535/.test(refused), refused);
+
+    // A shop with mailboxes of its own sends from them; the other keeps the shared ones
+    Object.assign(process.env, { SMTP_PASSWORD: 'mail-password', SMTP_OFFERS_PASSWORD: 'hello-password', HILLS_SMTP_USER: 'hills-orders@example.test', HILLS_SMTP_PASSWORD: 'hills-password' });
+    const hillsSent = await mail.send({ to: 'buyer@example.test', subject: 'Order confirmed', html: 'x', text: 'x', fromName: 'Kurinji Roots', store: 'hills' });
+    const hillsFrom = fromLine();
+    await mail.send({ to: 'buyer@example.test', subject: 'Welcome', html: 'x', text: 'x', fromName: 'Kurinji Roots', sender: 'offers', store: 'hills' });
+    check("a shop with a mailbox of its own signs in to it and sends from it (welcomes and offers too, until it has an offers one)", hillsSent.from === 'hills-orders@example.test'
+      && hillsFrom.includes('<hills-orders@example.test>') && logins.slice(-2).join() === 'hills-orders@example.test,hills-orders@example.test' && fromLine().includes('<hills-orders@example.test>'), `${logins.slice(-2).join()} ${hillsFrom}`);
+    await mail.send({ to: 'buyer@example.test', subject: 'Order confirmed', html: 'x', text: 'x', fromName: 'Kurinji Roots Agro', store: 'agro' });
+    check('…while the other shop keeps sending from the shared mailboxes', logins[logins.length - 1] === 'orders@example.test' && fromLine().includes('<orders@example.test>'), fromLine());
+    check('the admin panel is told whose mailboxes each shop sends from', mail.status('hills').shopOwn && mail.status('hills').from === 'hills-orders@example.test'
+      && !mail.status('agro').shopOwn && mail.status('agro').ownNames.includes('AGRO_SMTP_USER'), JSON.stringify(mail.status('agro')));
+    process.env.HILLS_SMTP_PASSWORD = '';
+    check("a shop with only part of its own mailbox settings names its own that are missing, never using the shared ones", /HILLS_SMTP_USER and HILLS_SMTP_PASSWORD are not set/.test(mail.configError('orders', 'hills') || ''),
+      mail.configError('orders', 'hills'));
   } finally {
     for (const key of keys) {
       if (saved[key] === undefined) delete process.env[key];
       else process.env[key] = saved[key];
     }
     stand.close();
+  }
+}
+
+// Each shop's own WhatsApp number and sales mailbox (this process's own copy of the services)
+async function checkShopChannels() {
+  const keys = ['WHATSAPP_MODE', 'WHATSAPP_TOKEN', 'WHATSAPP_PHONE_NUMBER_ID', 'AGRO_WHATSAPP_TOKEN', 'AGRO_WHATSAPP_PHONE_NUMBER_ID', 'HILLS_WHATSAPP_TOKEN', 'HILLS_WHATSAPP_PHONE_NUMBER_ID',
+    'SALES_MAIL_USER', 'SALES_MAIL_PASSWORD', 'HILLS_SALES_MAIL_USER', 'HILLS_SALES_MAIL_PASSWORD', 'IMAP_HOST', 'IMAP_PORT'];
+  const saved = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  try {
+    const whatsapp = require('../src/services/whatsappService');
+    Object.assign(process.env, { WHATSAPP_MODE: '', WHATSAPP_TOKEN: 'shared-token', WHATSAPP_PHONE_NUMBER_ID: '1001', AGRO_WHATSAPP_TOKEN: 'agro-token', AGRO_WHATSAPP_PHONE_NUMBER_ID: '', HILLS_WHATSAPP_TOKEN: '', HILLS_WHATSAPP_PHONE_NUMBER_ID: '' });
+    check("a shop with its own WhatsApp settings uses only its own, and names its own that are missing", /AGRO_WHATSAPP_TOKEN and AGRO_WHATSAPP_PHONE_NUMBER_ID are not set/.test(whatsapp.configError('agro') || '')
+      && whatsapp.status('agro').shopOwn && whatsapp.configError('hills') === null && !whatsapp.status('hills').shopOwn, whatsapp.configError('agro'));
+
+    const inbox = require('../src/services/inboxService');
+    Object.assign(process.env, { SALES_MAIL_USER: SALES.user, SALES_MAIL_PASSWORD: SALES.password, HILLS_SALES_MAIL_USER: SALES.user, HILLS_SALES_MAIL_PASSWORD: 'wrong', IMAP_HOST: '127.0.0.1', IMAP_PORT: String(salesImap.port) });
+    let refused = '';
+    try { await inbox.list('hills', {}); } catch (err) { refused = err.message; }
+    const shared = await inbox.list('agro', {});
+    check("a shop with a sales mailbox of its own reads that one (its wrong password named by the shop's own settings), the other shop the shared one",
+      /check HILLS_SALES_MAIL_USER and HILLS_SALES_MAIL_PASSWORD/.test(refused) && shared.items.length > 0 && inbox.status('hills').shopOwn && !inbox.status('agro').shopOwn, refused);
+  } finally {
+    for (const key of keys) {
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+    }
   }
 }
 
@@ -2551,10 +2716,14 @@ function checkModes() {
     && openToEveryone({ ordersOpen: true, paymentMode: 'test', provider: 'mock' }) && !openToEveryone({ ordersOpen: false, paymentMode: 'test', provider: 'mock' }));
   const { spawnSync } = require('child_process');
   const keys = { RAZORPAY_KEY_ID: '', RAZORPAY_KEY_SECRET: '', RAZOR_PAY_KEY_ID: '', RAZOR_PAY_KEY: '', RAZOR_PAY_KEY_SECRET: '', RAZOR_PAY_SECRET: '',
-    RAZORPAY_TEST_KEY_ID: '', RAZORPAY_TEST_KEY_SECRET: '', RAZORPAY_LIVE_KEY_ID: '', RAZORPAY_LIVE_KEY_SECRET: '' };
+    RAZORPAY_TEST_KEY_ID: '', RAZORPAY_TEST_KEY_SECRET: '', RAZORPAY_LIVE_KEY_ID: '', RAZORPAY_LIVE_KEY_SECRET: '', SHIPROCKET_EMAIL: '', SHIPROCKET_PASSWORD: '',
+    ...Object.fromEntries(['AGRO', 'HILLS'].flatMap((shop) => ['RAZORPAY_TEST_KEY_ID', 'RAZORPAY_TEST_KEY_SECRET', 'RAZORPAY_LIVE_KEY_ID', 'RAZORPAY_LIVE_KEY_SECRET', 'SHIPROCKET_EMAIL', 'SHIPROCKET_PASSWORD'].map((name) => [`${shop}_${name}`, '']))) };
   const ask = (env) => {
     const script = `const p = require(${JSON.stringify(path.join(BACKEND, 'src', 'services', 'paymentService'))});
-      (async () => console.log(JSON.stringify({ test: await p.configError('test'), live: await p.configError('live'), older: p.modeOf({}), kept: p.modeOf({ payment_mode: 'test' }) })))();`;
+      const s = require(${JSON.stringify(path.join(BACKEND, 'src', 'services', 'shiprocketService'))});
+      (async () => console.log(JSON.stringify({ test: await p.configError(undefined, 'test'), live: await p.configError(undefined, 'live'), older: p.modeOf({}), kept: p.modeOf({ payment_mode: 'test' }),
+        agro: p.accountOf('agro'), hills: p.accountOf('hills'), agroTest: await p.configError('agro', 'test'), agroLive: await p.configError('agro', 'live'), hillsLive: await p.configError('hills', 'live'),
+        ship: { agro: s.of('agro').account, hills: s.of('hills').account, agroLogin: s.of('agro').login, hillsLogin: s.of('hills').login, entered: s.of('agro', 'shared').account, agroHas: s.of('agro').hasLogin(), hillsHas: s.of('hills').hasLogin() } })))();`;
     const result = spawnSync(process.execPath, ['-e', script], { env: { ...process.env, ...keys, PAYMENT_PROVIDER: 'razorpay', ...env }, encoding: 'utf8' });
     try { return JSON.parse(result.stdout); } catch { return { failed: result.stderr }; }
   };
@@ -2566,6 +2735,19 @@ function checkModes() {
   check('…or when test keys were put in as the live ones', /is not one of Razorpay's live keys/.test(got.live || ''), JSON.stringify(got));
   got = ask({ RAZORPAY_KEY_ID: 'rzp_live_old999', RAZORPAY_KEY_SECRET: 'secret-old' });
   check('a pair under the older names counts as live or test by its key id', got.live === null && /RAZORPAY_TEST_KEY_ID/.test(got.test || '') && got.older === 'live', JSON.stringify(got));
+
+  // A shop with a Razorpay account and a Shiprocket account of its own (AGRO_…), beside the shared ones
+  const shared = { RAZORPAY_TEST_KEY_ID: 'rzp_test_abc123', RAZORPAY_TEST_KEY_SECRET: 'secret-one', RAZORPAY_LIVE_KEY_ID: 'rzp_live_xyz789', RAZORPAY_LIVE_KEY_SECRET: 'secret-two',
+    SHIPROCKET_EMAIL: 'api@shared.test', SHIPROCKET_PASSWORD: 'shared-pass' };
+  got = ask(shared);
+  check('without keys of their own, both shops use the shared Razorpay keys and Shiprocket login', got.agro === 'shared' && got.hills === 'shared' && got.agroLive === null
+    && got.ship.agro === 'shared' && got.ship.hills === 'shared' && got.ship.agroHas === true, JSON.stringify(got));
+  got = ask({ ...shared, AGRO_RAZORPAY_TEST_KEY_ID: 'rzp_test_agro111', AGRO_RAZORPAY_TEST_KEY_SECRET: 'agro-secret', AGRO_SHIPROCKET_EMAIL: 'api@agro.test' });
+  check('a shop with keys of its own uses only its own', got.agro === 'agro' && got.agroTest === null && got.hills === 'shared' && got.hillsLive === null, JSON.stringify(got));
+  check('…never the shared live keys, when its own live keys are missing', /AGRO_RAZORPAY_LIVE_KEY_ID/.test(got.agroLive || ''), JSON.stringify(got));
+  check('a shop with a Shiprocket login of its own uses that account, and says when half of it is missing', got.ship.agro === 'agro' && got.ship.agroHas === false
+    && JSON.stringify(got.ship.agroLogin) === '["AGRO_SHIPROCKET_EMAIL","AGRO_SHIPROCKET_PASSWORD"]' && got.ship.hills === 'shared' && got.ship.hillsHas === true, JSON.stringify(got.ship));
+  check('a parcel entered in the shared account is still booked and tracked with it', got.ship.entered === 'shared', JSON.stringify(got.ship));
 }
 
 // The deploy writes settings kept as GitHub secrets into the server's .env (scripts/set-env.js)

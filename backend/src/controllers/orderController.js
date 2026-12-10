@@ -5,7 +5,7 @@ const Setting = require('../models/settingModel');
 const payments = require('../services/paymentService');
 const orderService = require('../services/orderService');
 const ordering = require('../services/orderingService');
-const shiprocket = require('../services/shiprocketService');
+const shipments = require('../services/shipmentService');
 const { storeUrl } = require('../config/sites');
 const { timeIn } = require('../config/db');
 const { text } = require('../utils/helpers');
@@ -46,7 +46,7 @@ const ORDERS_CLOSED = { error: 'Online ordering opens soon. Your cart is saved: 
 // Requires a signed-in customer (see routes). The customer picks one entry from their own
 // address book; it carries both the delivery address and the billing address.
 exports.checkout = async (req, res) => {
-  if (!(await ordering.canOrder(req.customer))) return res.status(503).json(ORDERS_CLOSED);
+  if (!(await ordering.canOrder(req.customer, req.store))) return res.status(503).json(ORDERS_CLOSED);
   const body = req.body || {};
   const address = await Address.findForCustomer(Number(body.address_id), req.customer.id);
   if (!address) {
@@ -74,15 +74,15 @@ exports.checkout = async (req, res) => {
     return res.status(422).json({ error: message, errors: { address_id: message } });
   }
 
-  const configError = await payments.configError();
+  const configError = await payments.configError(req.store);
   if (configError) {
     console.error(`Payment not configured: ${configError}`);
     return res.status(503).json({ error: 'Card payment is not available right now. Please try again later.' });
   }
 
   const order = await Order.create({
-    store: req.store, customer: req.customer, delivery, billing, notes: text(body.notes, 500), cart: await orderService.addCommission(cart),
-    currency: (await Setting.all(req.store)).currency, provider: payments.PROVIDER, paymentMode: await payments.mode(),
+    store: req.store, customer: req.customer, delivery, billing, notes: text(body.notes, 500), cart: await orderService.addCommission(cart, req.store),
+    currency: (await Setting.all(req.store)).currency, provider: payments.PROVIDER, paymentMode: await payments.mode(req.store),
     // Order updates on WhatsApp too, unless they untick it at checkout
     whatsappUpdates: body.whatsapp_updates !== false,
   });
@@ -125,7 +125,8 @@ exports.track = async (req, res) => {
   const other = Order.manualShipment(order, awb);
   if (other) return res.json(other);
   try {
-    res.json(await shiprocket.track(awb));
+    // With the Shiprocket account the parcel was entered in
+    res.json(await shipments.trackerFor(order, awb).track(awb));
   } catch (err) {
     res.status(502).json({ error: 'Tracking is not available right now. Please try again later.' });
   }
@@ -141,7 +142,7 @@ exports.pay = async (req, res) => {
   if (order.payment_status === 'paid' || order.status === 'cancelled') {
     return res.status(400).json({ error: 'This order cannot be paid' });
   }
-  if (!(await ordering.canOrder(req.customer))) return res.status(503).json(ORDERS_CLOSED);
+  if (!(await ordering.canOrder(req.customer, order.store))) return res.status(503).json(ORDERS_CLOSED);
   try {
     res.json({ url: await orderService.startPayment(order, storeUrl(order.store, req)) });
   } catch (err) {
@@ -155,7 +156,7 @@ exports.mockPay = async (req, res) => {
   const order = await Order.findByToken(req.params.token);
   if (!order || order.status === 'cancelled') return res.status(404).json({ error: 'Order not found' });
   // The order's own customer decides (a test customer can pay while orders are closed)
-  if (!(await ordering.canOrder({ email: order.email }))) return res.status(503).json(ORDERS_CLOSED);
+  if (!(await ordering.canOrder({ email: order.email }, order.store))) return res.status(503).json(ORDERS_CLOSED);
   await Order.setMockPaid(order.id);
   res.json(await publicOrder(await orderService.refreshPayment(await Order.findById(order.id))));
 };

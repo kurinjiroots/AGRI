@@ -18,6 +18,10 @@
 //                                                    product showing through and the label wrapped round, 2000 px
 //                                                    square, into <out>/jars/: a PNG on a clear ground and a JPG
 //                                                    on the brand's cream; and all the jars together
+//   node brand/packs/make.js --covers [keys]         instead, each product's cover for the marketplaces (Meesho's first
+//                                                    picture): its jar on white, 2000 px square, and the same with
+//                                                    the product spilled in front, into <out>/covers/; no words but
+//                                                    the label's own
 //   node brand/packs/make.js --card ["Name" "Title"] instead, the visiting card (brand/card/card.html), 3.5 × 2 in, in
 //                     [--style arch|ivory]         each style (or the one named), the shop's or with a person's
 //                                                    name and title on it, into <out>/card/:
@@ -42,6 +46,7 @@ const only = args.filter((a, i) => !a.startsWith('--') && !['--out', '--style'].
 const FRONTS = args.includes('--fronts');
 const POSTER = args.includes('--poster');
 const JARS = args.includes('--jars');
+const COVERS = args.includes('--covers');
 const CARD = args.includes('--card');
 const CHROME = process.env.CHROME || ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome'].find((p) => fs.existsSync(p));
@@ -185,7 +190,7 @@ async function poster(page, base, size) {
 }
 
 // A jar picture (jar.html): taken at twice its size, as a PNG on a clear ground or a JPG
-async function jarShot(page, url, file, { clear = false } = {}) {
+async function jarShot(page, url, file, { clear = false, dir = 'jars', size = 0 } = {}) {
   await page.send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1100, deviceScaleFactor: 1, mobile: false });
   await page.send('Emulation.setDefaultBackgroundColorOverride', clear ? { color: { r: 0, g: 0, b: 0, a: 0 } } : {});
   await page.send('Page.navigate', { url });
@@ -198,9 +203,9 @@ async function jarShot(page, url, file, { clear = false } = {}) {
   }
   if (!box) throw new Error(`${file}: the page did not finish`);
   const format = file.endsWith('.png') ? 'png' : 'jpeg';
-  const { data } = await page.send('Page.captureScreenshot', { format, ...(format === 'jpeg' ? { quality: 92 } : {}), captureBeyondViewport: true, clip: { ...box, scale: 2 } });
-  fs.writeFileSync(path.join(OUT, 'jars', file), Buffer.from(data, 'base64'));
-  console.log(`  jars/${file}`);
+  const { data } = await page.send('Page.captureScreenshot', { format, ...(format === 'jpeg' ? { quality: 92 } : {}), captureBeyondViewport: true, clip: { ...box, scale: size ? size / box.width : 2 } });
+  fs.writeFileSync(path.join(OUT, dir, file), Buffer.from(data, 'base64'));
+  console.log(`  ${dir}/${file}`);
 }
 
 // The visiting card, the shop's or with a person's name and title: the PDF (each side a page with its
@@ -240,7 +245,7 @@ async function card(page, base, style, [name, title] = []) {
 async function main() {
   if (!CHROME) throw new Error('Google Chrome was not found: set CHROME to the path of chrome.exe');
   if (!fs.existsSync(FOLDERS['/fonts/'])) throw new Error('The brand fonts are missing: run "npm install" in brand/source first');
-  fs.mkdirSync(path.join(OUT, CARD ? 'card' : POSTER ? 'poster' : JARS ? 'jars' : FRONTS ? 'fronts' : 'proofs'), { recursive: true });
+  fs.mkdirSync(path.join(OUT, CARD ? 'card' : COVERS ? 'covers' : POSTER ? 'poster' : JARS ? 'jars' : FRONTS ? 'fronts' : 'proofs'), { recursive: true });
   const { PRODUCTS } = await import(pathToFileURL(path.join(__dirname, 'products.js')).href);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const page = await openChrome();
@@ -259,6 +264,15 @@ async function main() {
       for (const size of only.length ? only : ['6x2']) {
         console.log(`The shop board, ${size.replace('x', ' × ')} ft`);
         await poster(page, base, size);
+      }
+      return console.log(`Done: ${OUT}`);
+    }
+    if (COVERS) {
+      for (const [key, product] of Object.entries(PRODUCTS)) {
+        if (product.common || (only.length && !only.includes(key))) continue;
+        console.log(product.name);
+        await jarShot(page, `${base}/packs/jar.html?product=${key}&cover=1`, `kurinji-roots-cover-${key}.jpg`, { dir: 'covers', size: 2000 });
+        await jarShot(page, `${base}/packs/jar.html?product=${key}&cover=spill`, `kurinji-roots-cover-${key}-spill.jpg`, { dir: 'covers', size: 2000 });
       }
       return console.log(`Done: ${OUT}`);
     }

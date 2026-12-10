@@ -5,7 +5,9 @@
 // One account is the "house" seller (`house`: 1, made in bootstrap.js): the store's own login to the
 // seller panel, where the shop's own products (those of no seller, `seller_id` null) are added and
 // edited like any seller's, their orders processed and the shop's pickup points set. Booking couriers
-// and the money stay in the admin panel.
+// and the money stay in the admin panel. That main house login works on both shops; each shop can
+// also have house logins of its own (`house`: 1 with `stores`: ['agro'] or ['hills'], added by
+// the main admin under Logins), which see only that shop's own products and orders.
 const { col, nextId, now, PUBLIC } = require('../config/db');
 
 const { matchWords, numberOf, pageOf } = require('../utils/listQuery');
@@ -14,18 +16,26 @@ const S = () => col('sellers');
 
 const findById = (id) => S().findOne({ id }, PUBLIC);
 const findByEmail = (email) => S().findOne({ email }, PUBLIC);
-const findHouse = () => S().findOne({ house: 1 }, PUBLIC);
+// The main house login (both shops)
+const findHouse = () => S().findOne({ house: 1, stores: { $exists: false } }, PUBLIC);
+// Every house login: the main one first, then the shops' own
+const houses = async () => (await S().find({ house: 1 }, { projection: { _id: 0, password_hash: 0 } }).sort({ id: 1 }).toArray())
+  .map((seller) => ({ ...seller, main: !isShopHouse(seller), stores: storesOf(seller) }))
+  .sort((a, b) => (b.main - a.main) || a.stores.join().localeCompare(b.stores.join()) || a.email.localeCompare(b.email));
+// A shop's own house login (not the main one) can be removed; its products are the shop's and stay
+const removeShopHouse = async (id) => (await S().deleteOne({ id, house: 1, 'stores.0': { $exists: true } })).deletedCount === 1;
 
 // The `seller_id` of the products this seller manages: their own id, or null (the shop's own) for the house account
 const ownerOf = (seller) => (seller.house ? null : seller.id);
 
 // The shops a seller sells in (asked for on 3 Dec 2026: a seller adds products, and works with
-// them, only in the shops the store assigns them). Set by the admin under Sellers; the house
-// account sells in both. A seller from before the choice existed has both until it is set
-// (bootstrap.js narrows them to the shops of their products).
+// them, only in the shops the store assigns them). Set by the admin under Sellers; the main house
+// login works on both, a shop's own house login on its shop. A seller from before the choice
+// existed has both until it is set (bootstrap.js narrows them to the shops of their products).
 const STORES = ['hills', 'agro'];
+const isShopHouse = (seller) => !!seller.house && Array.isArray(seller.stores) && seller.stores.some((store) => STORES.includes(store));
 const storesOf = (seller) => {
-  if (seller.house) return [...STORES];
+  if (seller.house) return isShopHouse(seller) ? STORES.filter((store) => seller.stores.includes(store)) : [...STORES];
   const chosen = Array.isArray(seller.stores) ? STORES.filter((store) => seller.stores.includes(store)) : [];
   return chosen.length ? chosen : [...STORES];
 };
@@ -83,6 +93,15 @@ async function money(sellerId) {
   return { ...figures, paid, due: figures.earned - paid };
 }
 
+// The orders a house login sees: those of its shops (Agro's include orders from before orders said
+// their shop). Nothing narrowed for the main house login or a seller, who sends their items
+// whichever shop the order came from.
+function ordersIn(seller) {
+  if (!isShopHouse(seller)) return {};
+  const stores = storesOf(seller);
+  return { store: { $in: stores.includes('agro') ? [...stores, null] : stores } };
+}
+
 // How many products the seller manages, how many wait for the store's approval, and how many
 // orders have something of theirs still to send (none for the house: the admin sends the shop's)
 async function counts(seller) {
@@ -90,7 +109,7 @@ async function counts(seller) {
   const [products, pendingProducts, toShip] = await Promise.all([
     col('products').countDocuments({ seller_id: owner, store: { $in: storesOf(seller) } }),
     col('products').countDocuments({ seller_id: owner, store: { $in: storesOf(seller) }, approval: 'pending' }),
-    col('orders').countDocuments({ ...SOLD_ORDER, items: { $elemMatch: { seller_id: owner, status: 'processing' } } }),
+    col('orders').countDocuments({ ...SOLD_ORDER, ...ordersIn(seller), items: { $elemMatch: { seller_id: owner, status: 'processing' } } }),
   ]);
   return { products, pendingProducts, toShip };
 }
@@ -120,7 +139,7 @@ async function create(v, passwordHash) {
     id, name: v.name, contact_name: v.contact_name || '', email: v.email, phone: v.phone || '', address: v.address || '', gstin: v.gstin || '', fssai: v.fssai || '',
     pickup_pincode: v.pickup_pincode || '', pickup_city: v.pickup_city || '', pickup_state: v.pickup_state || '',
     commission_rate: v.commission_rate ?? null, password_hash: passwordHash, active: 1, approval: v.approval || 'approved', created_at: now(),
-    ...(v.house ? { house: 1 } : { stores: v.stores && v.stores.length ? v.stores : [...STORES] }),
+    ...(v.house ? { house: 1, ...(v.stores && v.stores.length ? { stores: v.stores } : {}) } : { stores: v.stores && v.stores.length ? v.stores : [...STORES] }),
   });
   return findById(id);
 }
@@ -165,4 +184,4 @@ async function addPayout(sellerId, amount, note) {
   await col('seller_payouts').insertOne({ id: await nextId('seller_payouts'), seller_id: sellerId, amount, note, created_at: now() });
 }
 
-module.exports = { STORES, storesOf, readStores, giveStores, findById, findByEmail, findHouse, ownerOf, toPublic, money, counts, list, search, create, update, readPickup, setPickup, setPassword, setApproval, countPending, payouts, addPayout };
+module.exports = { STORES, storesOf, isShopHouse, ordersIn, houses, removeShopHouse, readStores, giveStores, findById, findByEmail, findHouse, ownerOf, toPublic, money, counts, list, search, create, update, readPickup, setPickup, setPassword, setApproval, countPending, payouts, addPayout };

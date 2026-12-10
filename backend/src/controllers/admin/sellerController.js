@@ -58,9 +58,10 @@ async function readSeller(body, existing) {
 
 const detail = async (seller) => ({
   ...Seller.toPublic(seller), stores: Seller.storesOf(seller), ...await Seller.counts(seller), money: await Seller.money(seller.id), payouts: await Seller.payouts(seller.id),
-  commission: seller.commission_rate === null ? (await Setting.all()).commission_rate : seller.commission_rate,
-  // The house account's products are the shop's own (see sellerModel)
-  products: await Product.search({ owner: Seller.ownerOf(seller) }, readList({})),
+  // The seller's own rate, or the usual one of the (first) shop they sell in: each shop has its own
+  commission: seller.commission_rate === null ? (await Setting.all(Seller.storesOf(seller)[0])).commission_rate : seller.commission_rate,
+  // The house account's products are the shop's own (see sellerModel), in the shops it works on
+  products: await Product.search({ owner: Seller.ownerOf(seller), ...(seller.house ? { stores: Seller.storesOf(seller) } : {}) }, readList({})),
   // Where their parcels are picked up from (the house account's are the shop's, under Settings)
   pickups: seller.house ? [] : await Pickup.list(Pickup.sellerOf(seller.id)),
 });
@@ -73,10 +74,10 @@ async function keepMainPickup(seller, values) {
   else await Pickup.mirror(Pickup.sellerOf(seller.id));
 }
 
-// Every seller, with the store's usual commission and how many are waiting for approval.
+// Every seller, with the usual commission of the shop being managed and how many are waiting for approval.
 // ?q searches them; with ?page (and ?limit) `sellers` is one page: { rows, total, all, page, limit }.
 exports.list = async (req, res) => res.json({
-  sellers: await Seller.search(readList(req.query)), commission: (await Setting.all()).commission_rate, waiting: await Seller.countPending(),
+  sellers: await Seller.search(readList(req.query)), commission: (await Setting.all(req.store)).commission_rate, waiting: await Seller.countPending(),
 });
 
 exports.show = async (req, res) => {
@@ -100,6 +101,8 @@ exports.update = async (req, res) => {
   const seller = await Seller.findById(Number(req.params.id));
   if (!seller) return res.status(404).json({ error: 'Seller not found' });
   const { values, errors, password } = await readSeller(req.body || {}, seller);
+  // A house login's shops are set when it is made (admin › Logins), not here
+  if (seller.house) { delete values.stores; delete errors.stores; }
   if (Object.keys(errors).length) return res.status(422).json({ error: 'Please check the form', errors });
   await Seller.update(seller.id, values);
   await keepMainPickup(seller, values);

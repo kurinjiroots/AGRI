@@ -49,6 +49,7 @@ import LocalMallOutlinedIcon from '@mui/icons-material/LocalMallOutlined';
 import PointOfSaleOutlinedIcon from '@mui/icons-material/PointOfSaleOutlined';
 import PaymentsOutlinedIcon from '@mui/icons-material/PaymentsOutlined';
 import AccountBalanceOutlinedIcon from '@mui/icons-material/AccountBalanceOutlined';
+import ManageAccountsOutlinedIcon from '@mui/icons-material/ManageAccountsOutlined';
 import { adminLogin, adminLogout, fetchAdmin } from '../slices/adminAuthSlice.js';
 import { getInboxUnread, saveSharePicture, sharePicturesNeeded } from '../services/adminService.js';
 import { makeSharePicturesSoon } from '../utils/sharePictures.js';
@@ -80,6 +81,7 @@ import Purchases from './Purchases.jsx';
 import OfflineSales from './OfflineSales.jsx';
 import Expenses from './Expenses.jsx';
 import Accounts from './Accounts.jsx';
+import Logins from './Logins.jsx';
 import { brand } from '../brand.js';
 import PasswordField from '../components/PasswordField.jsx';
 
@@ -89,7 +91,8 @@ const TOPBAR = 64;
 const SIDEBAR_KEY = 'adminSidebar';
 
 // The side menu, in the order the work is done: selling first, settings last. `badge` names a
-// figure from the dashboard summary to show as a count on the item.
+// figure from the dashboard summary to show as a count on the item. `main`: for the main admin
+// login only (a shop's own login sees its shop only, and sellers sell in either shop).
 const NAV = [
   { items: [
     { to: '/', label: 'Dashboard', icon: <SpaceDashboardOutlinedIcon />, exact: true },
@@ -105,7 +108,7 @@ const NAV = [
     { to: '/products', label: 'Products', icon: <Inventory2OutlinedIcon />, badge: 'pendingProducts' },
     { to: '/categories', label: 'Categories', icon: <CategoryOutlinedIcon /> },
     { to: '/reviews', label: 'Reviews', icon: <RateReviewOutlinedIcon />, badge: 'pendingReviews' },
-    { to: '/sellers', label: 'Sellers', icon: <StoreMallDirectoryOutlinedIcon />, badge: 'pendingSellers' },
+    { to: '/sellers', label: 'Sellers', icon: <StoreMallDirectoryOutlinedIcon />, badge: 'pendingSellers', main: true },
   ] },
   { group: 'Inventory & accounts', items: [
     { to: '/stock', label: 'Stock', icon: <WarehouseOutlinedIcon /> },
@@ -127,6 +130,7 @@ const NAV = [
     { to: '/rate-calculator', label: 'Rate calculator', icon: <CalculateOutlinedIcon /> },
     { to: '/settings/notifications', label: 'Notifications', icon: <NotificationsActiveOutlinedIcon /> },
     { to: '/settings/search', label: 'Google search', icon: <TravelExploreOutlinedIcon /> },
+    { to: '/logins', label: 'Logins', icon: <ManageAccountsOutlinedIcon />, main: true },
   ] },
 ];
 const isActive = (item, pathname) => (item.exact ? pathname === item.to : pathname.startsWith(item.to));
@@ -136,19 +140,23 @@ const STORE = currentStore();
 const STORE_URL = siteUrl(STORE);
 
 // Which shop the panel is working on. Products, categories, banners, orders, support and the
-// shop's own settings all belong to one shop; customers and sellers are shared by both.
+// shop's own settings all belong to one shop; sellers are shared by both.
 // Switching starts the panel again on the other shop, in the same section (but not on an
-// item of the shop being left, such as one order).
-function StoreSwitcher() {
+// item of the shop being left, such as one order). A shop's own login has only its shop.
+function StoreSwitcher({ admin }) {
   const { pathname } = useLocation();
   const target = pathname.startsWith('/settings') ? pathname : `/${pathname.split('/')[1] || ''}`;
+  const shops = STORES.filter((store) => (admin.stores || []).includes(store.id));
+  if (shops.length < 2) {
+    return <Typography sx={{ fontWeight: 600, fontSize: '.9rem', color: 'primary.main', px: 1.25, py: 0.5, bgcolor: look.soft, borderRadius: 2, border: 1, borderColor: 'divider' }}>{storeLabel(STORE)}</Typography>;
+  }
   return (
     <ToggleButtonGroup exclusive size="small" value={STORE} aria-label="Shop being managed" data-store-switch
       onChange={(event, id) => { if (id && id !== STORE) switchAdminStore(id, target); }}
       sx={{ bgcolor: look.soft, borderRadius: 2, p: 0.4, border: 1, borderColor: 'divider', flexShrink: 0,
         '& .MuiToggleButton-root': { border: 0, borderRadius: '6px !important', px: { xs: 1.25, sm: 1.75 }, py: 0.35, fontWeight: 600, fontSize: '.85rem', textTransform: 'none', color: 'text.secondary' },
         '& .MuiToggleButton-root.Mui-selected, & .MuiToggleButton-root.Mui-selected:hover': { color: 'primary.main', bgcolor: '#fff', boxShadow: '0 1px 2px rgba(15,23,42,.12)' } }}>
-      {STORES.map((store) => (
+      {shops.map((store) => (
         <ToggleButton key={store.id} value={store.id} aria-label={`${store.name} shop`}>
           <Tooltip title={store.description}><span>{store.name}</span></Tooltip>
         </ToggleButton>
@@ -224,7 +232,7 @@ function Login() {
 }
 
 // `compact` shows icons only (with the names as tooltips)
-function Sidebar({ storeName, compact, counts }) {
+function Sidebar({ storeName, compact, counts, main }) {
   const { pathname } = useLocation();
 
   return (
@@ -239,7 +247,7 @@ function Sidebar({ storeName, compact, counts }) {
             {section.group && (compact
               ? <Divider sx={{ borderColor: 'rgba(148,163,184,.14)', my: 1.25, mx: 1 }} />
               : <Typography sx={{ px: 1.5, pt: 2, pb: 0.5, fontSize: '.7rem', fontWeight: 600, letterSpacing: '.08em', color: '#64748b' }}>{section.group.toUpperCase()}</Typography>)}
-            {section.items.map((item) => {
+            {section.items.filter((item) => main || !item.main).map((item) => {
               const active = isActive(item, pathname);
               const count = item.badge ? counts?.[item.badge] || 0 : 0;
               const link = (
@@ -279,7 +287,7 @@ function AccountButton({ admin, onSignOut }) {
         <Avatar sx={{ width: 32, height: 32, fontSize: '.9rem', fontWeight: 700, bgcolor: 'primary.main' }}>{admin.email.charAt(0).toUpperCase()}</Avatar>
         <Box sx={{ display: { xs: 'none', sm: 'block' }, textAlign: 'left', lineHeight: 1.2 }}>
           <Typography sx={{ fontSize: '.85rem', fontWeight: 600, maxWidth: 190 }} noWrap>{admin.email}</Typography>
-          <Typography variant="caption" color="text.secondary">Administrator</Typography>
+          <Typography variant="caption" color="text.secondary">{admin.main === false ? `${(admin.stores || []).map(storeLabel).join(' and ')} admin` : 'Administrator'}</Typography>
         </Box>
       </Button>
       <Menu id="admin-account-menu" anchorEl={anchor} open={!!anchor} onClose={close}
@@ -348,12 +356,12 @@ function Shell() {
     <Box sx={{ display: 'flex', minHeight: '100vh', bgcolor: 'background.default', color: 'text.primary' }}>
       {/* Phones and tablets: the menu slides in */}
       <Drawer open={menuOpen} onClose={() => setMenuOpen(false)} sx={{ display: { md: 'none' }, '& .MuiDrawer-paper': { width: WIDE, border: 0 } }}>
-        <Sidebar storeName={storeName} counts={counts} />
+        <Sidebar storeName={storeName} counts={counts} main={admin.main !== false} />
       </Drawer>
       {/* Computers: always there, wide or icons only */}
       <Box sx={{ display: { xs: 'none', md: 'block' }, width, flexShrink: 0, transition: `width .25s ${ease}` }}>
         <Box data-admin-sidebar={compact ? 'compact' : 'wide'} sx={{ position: 'fixed', top: 0, bottom: 0, left: 0, width, transition: `width .25s ${ease}`, overflow: 'hidden' }}>
-          <Sidebar storeName={storeName} compact={compact} counts={counts} />
+          <Sidebar storeName={storeName} compact={compact} counts={counts} main={admin.main !== false} />
         </Box>
       </Box>
 
@@ -367,7 +375,7 @@ function Shell() {
             </IconButton>
           </Tooltip>
           <Typography variant="body2" color="text.secondary" sx={{ display: { xs: 'none', sm: 'block' }, ml: 1 }}>Shop</Typography>
-          <StoreSwitcher />
+          <StoreSwitcher admin={admin} />
           <Box sx={{ flex: 1 }} />
           <Button component="a" href={STORE_URL} target="_blank" rel="noreferrer" color="inherit" size="small" endIcon={<OpenInNewIcon sx={{ fontSize: '16px !important' }} />}
             sx={{ display: { xs: 'none', md: 'inline-flex' }, mr: 1, color: 'text.secondary', fontWeight: 500, textTransform: 'none' }}>View shop</Button>
@@ -385,8 +393,9 @@ function Shell() {
               <Route path="categories" element={<Categories />} />
               <Route path="customers" element={<CustomerList />} />
               <Route path="customers/:id" element={<CustomerDetail />} />
-              <Route path="sellers" element={<SellerList />} />
-              <Route path="sellers/:id" element={<SellerDetail />} />
+              {admin.main !== false && <Route path="sellers" element={<SellerList />} />}
+              {admin.main !== false && <Route path="sellers/:id" element={<SellerDetail />} />}
+              {admin.main !== false && <Route path="logins" element={<Logins />} />}
               <Route path="support" element={<SupportList />} />
               <Route path="support/:id" element={<SupportDetail />} />
               <Route path="banner" element={<Banner />} />
@@ -422,12 +431,15 @@ function Shell() {
 export default function AdminApp() {
   const dispatch = useDispatch();
   const { admin, checked } = useSelector((state) => state.adminAuth);
+  // A shop's own login opened on the other shop (the shop chosen last in this browser) starts again on its own
+  const otherShop = !!admin && Array.isArray(admin.stores) && admin.stores.length > 0 && !admin.stores.includes(STORE);
 
   useEffect(() => { dispatch(fetchAdmin()); }, [dispatch]);
+  useEffect(() => { if (otherShop) switchAdminStore(admin.stores[0], '/'); }, [otherShop, admin]);
 
   return (
     <ThemeProvider theme={adminTheme}>
-      {!checked ? <Loading fullPage /> : admin ? <Shell /> : <Login />}
+      {!checked || otherShop ? <Loading fullPage /> : admin ? <Shell /> : <Login />}
     </ThemeProvider>
   );
 }

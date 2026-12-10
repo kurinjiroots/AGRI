@@ -33,6 +33,7 @@ import { Pager, useTable } from './tableTools.jsx';
 import { ExportButton } from './ExportMenu.jsx';
 import { salesReport } from './exportColumns.js';
 import { brand } from '../brand.js';
+import { currentStore, storeLabel } from '../site.js';
 
 const STATUS_COLORS = { awaiting_payment: '#94a3b8', processing: '#f59e0b', shipped: '#3b82f6', delivered: '#16a34a', cancelled: '#ef4444' };
 
@@ -196,7 +197,7 @@ export default function Dashboard() {
       {!data.ordersForEveryone && (
         <Alert severity="info" data-orders-closed sx={{ mb: 0 }}
           action={<Button component={RouterLink} to="/settings/orders" color="inherit" size="small" sx={{ whiteSpace: 'nowrap' }}>Online orders</Button>}>
-          <strong>{data.ordersOpen ? 'Online orders are on, but payments are in test.' : 'Online ordering is off.'}</strong> Shoppers can browse and fill their carts in both shops, but cannot order or pay
+          <strong>{data.ordersOpen ? 'Online orders are on, but payments are in test.' : 'Online ordering is off.'}</strong> Shoppers can browse and fill their carts in the {storeLabel(currentStore())} shop, but cannot order or pay
           {data.ordersOpen ? ' until payments are live.' : '.'}
           {data.testCustomers > 0 && ` Your ${data.testCustomers === 1 ? 'test customer' : `${data.testCustomers} test customers`} can order${data.paymentTest ? ' with test payments' : ''}.`}
         </Alert>

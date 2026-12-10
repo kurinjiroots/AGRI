@@ -125,12 +125,7 @@ export const formValues = (product) => ({
 // store's decision (admin panel), so the form does not have them.
 export function ProductForm({ id, initial, save, listPath = '/products' }) {
   const navigate = useNavigate();
-  const { currency, tax_enabled: taxOn, tax_label: taxLabel = 'Tax', tax_rates: taxRates = [] } = useSelector((state) => state.store.settings);
-  // The rates from the Taxes settings. A rate this product already has stays on offer even if it
-  // has since been taken off that list.
-  const rateChoices = initial.tax_rate !== '' && !taxRates.some((entry) => String(entry.rate) === initial.tax_rate)
-    ? [...taxRates, { name: `${taxLabel} ${initial.tax_rate}%`, rate: Number(initial.tax_rate) }].sort((x, y) => x.rate - y.rate)
-    : taxRates;
+  const panelSettings = useSelector((state) => state.store.settings);
   // The shops the store lets this seller sell in (both for the house account)
   const mine = useSelector((state) => state.seller.seller?.stores) || STORES.map((store) => store.id);
   const house = useSelector((state) => !!state.seller.seller?.house);
@@ -147,6 +142,13 @@ export function ProductForm({ id, initial, save, listPath = '/products' }) {
     return () => { live = false; };
   }, [shopStore]);
   const shop = chosenShop || { categories: [], brands: [] };
+  // Currency and tax are the chosen shop's own (each shop has its own settings)
+  const { currency, tax_enabled: taxOn, tax_label: taxLabel = 'Tax', tax_rates: taxRates = [] } = shop.settings || panelSettings;
+  // The rates from the shop's Taxes settings. A rate this product already has stays on offer even
+  // if it has since been taken off that list.
+  const rateChoices = initial.tax_rate !== '' && !taxRates.some((entry) => String(entry.rate) === initial.tax_rate)
+    ? [...taxRates, { name: `${taxLabel} ${initial.tax_rate}%`, rate: Number(initial.tax_rate) }].sort((x, y) => x.rate - y.rate)
+    : taxRates;
   const categories = useMemo(() => categoryTree(shop.categories || []), [shop.categories]);
   const knownBrands = [...new Set((shop.brands || []).map((brand) => brand.name))].sort((a, b) => a.localeCompare(b));
   // The places the product can ship from: the seller's pickup points, or for the house account the

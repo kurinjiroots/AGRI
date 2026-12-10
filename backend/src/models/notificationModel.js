@@ -17,9 +17,12 @@ async function add(entry) {
 }
 
 // One page of the log, newest first, for Settings › Notifications: `list` is readList()'s search
-// and page; `status` (sent, failed, logged) and `channel` (email, whatsapp) narrow it
-async function page(list, { status, channel } = {}) {
+// and page; `status` (sent, failed, logged) and `channel` (email, whatsapp) narrow it. Only `store`'s
+// messages (Agro's include any logged before messages said their shop).
+async function page(list, { status, channel, store = 'agro' } = {}) {
+  const shop = store === 'agro' ? { store: { $in: ['agro', null] } } : { store };
   return pageOf(N(), {
+    scope: shop,
     where: allOf(await matchWords(list.q, SEARCHED), STATUSES.includes(status) ? { status } : {}, CHANNELS.includes(channel) ? { channel } : {}),
     list: { ...list, paged: true },
   });

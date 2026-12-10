@@ -19,8 +19,10 @@ const { readList, pageOfRows } = require('../utils/listQuery');
 const uploaded = (req) => (req.files || []).map((file) => file.filename);
 const discard = (filenames) => filenames.forEach(removeImage);
 
-// The commission the store keeps from this seller, in percent
-const rateOf = async (seller) => (seller.commission_rate === null ? (await Setting.all()).commission_rate : seller.commission_rate);
+// The shop a seller's figures are shown in the settings of (currency, commission): the first they sell in
+const shopOfSeller = (seller) => Seller.storesOf(seller)[0] || 'agro';
+// The commission the store keeps from this seller, in percent: their own rate, or their shop's usual one
+const rateOf = async (seller) => (seller.commission_rate === null ? (await Setting.all(shopOfSeller(seller))).commission_rate : seller.commission_rate);
 // `stores`: the shops the seller sells in, set by the store (both for the house account)
 const profile = async (seller) => ({ ...Seller.toPublic(seller), stores: Seller.storesOf(seller), commission: await rateOf(seller) });
 
@@ -75,7 +77,7 @@ const pickupOwner = (req, store) => (req.seller.house ? Pickup.shopOf(store) : P
 exports.pickups = async (req, res) => {
   if (req.seller.house) {
     const store = req.query.store;
-    if (store !== undefined && !isStore(store)) return res.status(404).json({ error: 'No such shop' });
+    if (store !== undefined && !(isStore(store) && Seller.storesOf(req.seller).includes(store))) return res.status(404).json({ error: 'No such shop' });
     const stores = store ? [store] : Seller.storesOf(req.seller);
     const points = [];
     for (const each of stores) points.push(...await Pickup.list(Pickup.shopOf(each)));
@@ -89,7 +91,7 @@ exports.pickups = async (req, res) => {
 // null when the house account has not said which shop.
 const pickupsChanged = (req) => {
   if (!req.seller.house) return { owner: Pickup.sellerOf(req.seller.id), shop: false };
-  return isStore(req.query.store) ? { owner: Pickup.shopOf(req.query.store), shop: true } : null;
+  return isStore(req.query.store) && Seller.storesOf(req.seller).includes(req.query.store) ? { owner: Pickup.shopOf(req.query.store), shop: true } : null;
 };
 
 // POST /api/seller/pickups, PUT /api/seller/pickups/:id { name, address, pincode, city, state, is_default }
@@ -117,13 +119,17 @@ exports.removePickup = async (req, res) => {
   res.json({ ok: true, moved: await Pickup.remove(owner, Number(req.params.id)) });
 };
 
-// GET /api/seller/shipping/pickups: the pickup addresses saved in Shiprocket, to fill one of the
-// shop's points in from (house account only: sellers' parcels are not booked through Shiprocket)
+// GET /api/seller/shipping/pickups?store=hills|agro: the pickup addresses saved in that shop's
+// Shiprocket account (each shop can have its own), to fill one of the shop's points in from (house
+// account only: sellers' parcels are not booked through Shiprocket). Agro's when no shop is named.
 exports.shiprocketPickups = async (req, res) => {
-  const missing = await shiprocket.configError();
+  const store = req.query.store === undefined ? shopOfSeller(req.seller) : req.query.store;
+  if (!isStore(store) || !Seller.storesOf(req.seller).includes(store)) return res.status(404).json({ error: 'No such shop' });
+  const ship = shiprocket.of(store);
+  const missing = await ship.configError();
   if (missing) return res.status(422).json({ error: missing });
   try {
-    res.json(await shiprocket.pickupLocations());
+    res.json(await ship.pickupLocations());
   } catch (err) {
     res.status(502).json({ error: err.message });
   }
@@ -140,8 +146,8 @@ exports.changePassword = async (req, res) => {
 // The last CHART_DAYS days, oldest first, with what the seller sold on each (zeros on days without)
 const CHART_DAYS = 30;
 const dayKey = (date) => date.toISOString().slice(0, 10);
-async function salesChart(sellerId) {
-  const byDay = new Map((await Order.sellerDailySales(sellerId, CHART_DAYS)).map((row) => [row.day, row]));
+async function salesChart(sellerId, shops) {
+  const byDay = new Map((await Order.sellerDailySales(sellerId, CHART_DAYS, shops)).map((row) => [row.day, row]));
   const today = new Date();
   const days = [];
   for (let back = CHART_DAYS - 1; back >= 0; back--) {
@@ -152,12 +158,14 @@ async function salesChart(sellerId) {
   return days;
 }
 
-// The house account's figures are the shop's own items (in both shops); its money is in the admin panel
+// The house account's figures are the shop's own items (in both shops, or a shop's own house
+// login's shop); its money is in the admin panel
 exports.dashboard = async (req, res) => {
   const owner = Seller.ownerOf(req.seller);
+  const shops = Seller.ordersIn(req.seller);
   const counts = await Seller.counts(req.seller);
-  const { currency } = await Setting.all();
-  const common = { ...counts, currency, chart: await salesChart(owner), recentOrders: (await Order.listForSeller(owner)).slice(0, 5) };
+  const { currency } = await Setting.all(shopOfSeller(req.seller));
+  const common = { ...counts, currency, chart: await salesChart(owner, shops), recentOrders: (await Order.listForSeller(owner, '', shops)).slice(0, 5) };
   if (req.seller.house) return res.json({ ...common, house: true });
   res.json({ ...common, money: await Seller.money(req.seller.id), commission: await rateOf(req.seller) });
 };
@@ -285,14 +293,15 @@ exports.orders = async (req, res) => {
   const list = readList(req.query);
   const status = SELLER_STATUSES.includes(req.query.status) ? req.query.status : null;
   const owner = Seller.ownerOf(req.seller);
-  const every = await Order.listForSeller(owner);
-  const found = list.q ? await Order.listForSeller(owner, list.q) : every;
+  const shops = Seller.ordersIn(req.seller);
+  const every = await Order.listForSeller(owner, '', shops);
+  const found = list.q ? await Order.listForSeller(owner, list.q, shops) : every;
   const rows = status ? found.filter((order) => order.status === status) : found;
   if (!list.paged) return res.json(rows);
   const counts = { all: every.length };
   for (const name of SELLER_STATUSES) counts[name] = every.filter((order) => order.status === name).length;
   counts.processingValue = every.filter((order) => order.status === 'processing').reduce((sum, order) => sum + order.total, 0);
-  counts.currency = (await Setting.all()).currency;
+  counts.currency = (await Setting.all(shopOfSeller(req.seller))).currency;
   res.json({ ...pageOfRows(rows, list), all: status ? counts[status] : counts.all, counts });
 };
 
@@ -301,8 +310,8 @@ exports.orders = async (req, res) => {
 // each is on its way). The house account also gets what the admin's order page shows for sending
 // the shop's parcels: the delivery quoted at checkout (`parcels`), what the customer paid for
 // delivery (`shipping`), whether sellers send some of it (`sellers_too`), and test orders.
-async function orderView(owner, id) {
-  const part = await Order.findForSeller(id, owner);
+async function orderView(owner, id, shops = {}) {
+  const part = await Order.findForSeller(id, owner, shops);
   if (!part) return null;
   const order = await Order.findById(id);
   const items = await Order.items(id);
@@ -314,7 +323,7 @@ async function orderView(owner, id) {
 }
 
 exports.order = async (req, res) => {
-  const order = await orderView(Seller.ownerOf(req.seller), Number(req.params.id));
+  const order = await orderView(Seller.ownerOf(req.seller), Number(req.params.id), Seller.ordersIn(req.seller));
   if (!order) return res.status(404).json({ error: 'Order not found' });
   res.json(order);
 };
@@ -323,15 +332,16 @@ exports.order = async (req, res) => {
 // shop, for the house account), then answers with the order as orderView gives it
 const shipAct = (work) => async (req, res) => {
   const owner = Seller.ownerOf(req.seller);
+  const shops = Seller.ordersIn(req.seller);
   const id = Number(req.params.id);
-  if (!(await Order.findForSeller(id, owner))) return res.status(404).json({ error: 'Order not found' });
+  if (!(await Order.findForSeller(id, owner, shops))) return res.status(404).json({ error: 'Order not found' });
   try {
     await work(await Order.findById(id), req.body || {}, owner);
   } catch (err) {
     if (!(err instanceof Shipments.Refused)) throw err;
     return res.status(err.status).json({ error: err.message, ...(err.errors ? { errors: err.errors } : {}) });
   }
-  res.json(await orderView(owner, id));
+  res.json(await orderView(owner, id, shops));
 };
 
 // Sent without Shiprocket, one of the seller's parcels ({ key }): delivered by hand ({ method:
@@ -349,7 +359,7 @@ exports.assignAwb = shipAct((order, body) => Shipments.bookCourier(order, body))
 // What each courier charges to send the order (house account)
 exports.orderRates = async (req, res) => {
   const id = Number(req.params.id);
-  if (!(await Order.findForSeller(id, null))) return res.status(404).json({ error: 'Order not found' });
+  if (!(await Order.findForSeller(id, null, Seller.ordersIn(req.seller)))) return res.status(404).json({ error: 'Order not found' });
   try {
     res.json(await Shipments.rates(await Order.findById(id)));
   } catch (err) {
@@ -362,7 +372,7 @@ exports.orderRates = async (req, res) => {
 exports.trackShipment = async (req, res) => {
   const owner = Seller.ownerOf(req.seller);
   const id = Number(req.params.id);
-  if (!(await Order.findForSeller(id, owner))) return res.status(404).json({ error: 'Order not found' });
+  if (!(await Order.findForSeller(id, owner, Seller.ordersIn(req.seller)))) return res.status(404).json({ error: 'Order not found' });
   try {
     res.json(await Shipments.track(await Order.findById(id), req.query.awb, owner));
   } catch (err) {
@@ -375,11 +385,12 @@ exports.trackShipment = async (req, res) => {
 // own items go back into stock. The customer is refunded from the payment provider.
 exports.cancelOrder = async (req, res) => {
   const id = Number(req.params.id);
-  if (!(await Order.findForSeller(id, null))) return res.status(404).json({ error: 'Order not found' });
+  const shops = Seller.ordersIn(req.seller);
+  if (!(await Order.findForSeller(id, null, shops))) return res.status(404).json({ error: 'Order not found' });
   const order = await Order.findById(id);
   if (order.status === 'cancelled') return res.status(422).json({ error: 'This order is already cancelled' });
   await Order.setStatus(order, 'cancelled');
-  res.json(await orderView(null, id));
+  res.json(await orderView(null, id, shops));
 };
 
 // The seller moves their own items of an order on: shipped, then delivered. The house account
@@ -388,15 +399,16 @@ exports.setOrderStatus = async (req, res) => {
   const status = (req.body || {}).status;
   if (!['processing', 'shipped', 'delivered'].includes(status)) return res.status(422).json({ error: 'Choose a valid status' });
   const owner = Seller.ownerOf(req.seller);
-  const order = await Order.findForSeller(Number(req.params.id), owner);
+  const shops = Seller.ordersIn(req.seller);
+  const order = await Order.findForSeller(Number(req.params.id), owner, shops);
   if (!order) return res.status(404).json({ error: 'Order not found' });
   if (order.status === 'cancelled') return res.status(422).json({ error: 'This order was cancelled' });
   await Order.setSellerItemsStatus(order.id, owner, status);
-  res.json(await orderView(owner, order.id));
+  res.json(await orderView(owner, order.id, shops));
 };
 
 // ---- Earnings ----
 
 exports.earnings = async (req, res) => {
-  res.json({ money: await Seller.money(req.seller.id), commission: await rateOf(req.seller), payouts: await Seller.payouts(req.seller.id), currency: (await Setting.all()).currency });
+  res.json({ money: await Seller.money(req.seller.id), commission: await rateOf(req.seller), payouts: await Seller.payouts(req.seller.id), currency: (await Setting.all(shopOfSeller(req.seller))).currency });
 };
