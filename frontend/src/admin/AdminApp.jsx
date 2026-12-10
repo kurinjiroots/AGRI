@@ -59,7 +59,7 @@ import { LogoMark } from '../components/Logo.jsx';
 import { LOGO_MARKS } from '../components/logoMarks.js';
 import { ErrorAlert, Loading } from '../components/ui.jsx';
 import { admin as look, adminTheme, ease } from '../theme.js';
-import { currentStore, panelShops, siteUrl, storeLabel, STORES, switchAdminStore } from '../site.js';
+import { currentStore, siteUrl, storeLabel, STORES, switchAdminStore } from '../site.js';
 import Dashboard from './Dashboard.jsx';
 import { ProductList, ProductView } from './Products.jsx';
 import Categories from './Categories.jsx';
@@ -142,13 +142,11 @@ const STORE_URL = siteUrl(STORE);
 // Which shop the panel is working on. Products, categories, banners, orders, support and the
 // shop's own settings all belong to one shop; sellers are shared by both.
 // Switching starts the panel again on the other shop, in the same section (but not on an
-// item of the shop being left, such as one order). A shop's own login has only its shop. When each
-// shop runs as an app of its own (the live server), a login has its shop, and the shops this
-// browser signed in to with the same email and password (panelShops).
+// item of the shop being left, such as one order). A shop's own login has only its shop.
 function StoreSwitcher({ admin }) {
   const { pathname } = useLocation();
   const target = pathname.startsWith('/settings') ? pathname : `/${pathname.split('/')[1] || ''}`;
-  const shops = STORES.filter((store) => (admin.stores || []).includes(store.id) || panelShops().includes(store.id));
+  const shops = STORES.filter((store) => (admin.stores || []).includes(store.id));
   if (shops.length < 2) {
     return <Typography sx={{ fontWeight: 600, fontSize: '.9rem', color: 'primary.main', px: 1.25, py: 0.5, bgcolor: look.soft, borderRadius: 2, border: 1, borderColor: 'divider' }}>{storeLabel(STORE)}</Typography>;
   }

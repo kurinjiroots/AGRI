@@ -20,7 +20,8 @@ module.exports = async function bootstrap() {
   // The fresh start before opening (freshStart.js): everything but the banners and settings goes,
   // and the store gets its own admin and seller-panel logins. Once, on the live server and on a
   // computer the store is developed on alike. (An earlier, live-only plan used `fresh_start_done`.)
-  // Never in a shop's own database (SHOP), which was made from the shared one long after.
+  // Never in an app that runs one shop (SHOP): its database is that shop's alone (or filled from
+  // the shared one long after, config/importShop.js).
   if (!(await Setting.get('store_emptied'))) {
     const gone = SHOP ? null : await require('./freshStart').freshStart(email);
     if (gone) console.log(`Fresh start: deleted ${Object.entries(gone).map(([name, count]) => `${count} ${name}`).join(', ')}; admin and seller-panel logins made`);
@@ -47,8 +48,8 @@ module.exports = async function bootstrap() {
 
   // The admin account named in .env is created if it does not exist yet, except the one the fresh
   // start replaced (its email is kept as `admin_replaced`). An account that already exists is left
-  // alone, so a password changed in the admin panel is never reset. A shop's own database (SHOP)
-  // has its own logins: there it is made only in a new one, with no admin at all.
+  // alone, so a password changed in the admin panel is never reset. An app that runs one shop (SHOP)
+  // has that shop's own logins: there it is made only in a new database, with no admin at all.
   if (email && process.env.ADMIN_PASSWORD) {
     if (!(await Admin.findByEmail(email)) && (await Setting.get('admin_replaced')) !== email && !(SHOP && (await Admin.count()) > 0)) {
       await Admin.create(email, bcrypt.hashSync(process.env.ADMIN_PASSWORD, 12));

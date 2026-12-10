@@ -1,8 +1,7 @@
-// Sets a new password on the store's logins when the old one is lost: the admin account
-// admin@kurinjiroots.com and the seller-panel login for the shop's own products,
-// sales@kurinjiroots.com. The admin account is made if it does not exist. When each shop runs apart
-// (SEPARATE_SHOPS=1, config/separate.js), each shop's in its own database: those two in Kurinji
-// Roots', admin@agrinanban.com and sales@agrinanban.com in Agro's.
+// Sets a new password on the shop's logins when the old one is lost: its admin account and the
+// seller-panel login for the shop's own products. Kurinji Roots' are admin@kurinjiroots.com and
+// sales@kurinjiroots.com, Agro's admin@agrinanban.com and sales@agrinanban.com: those of the shop
+// this app runs (SHOP), else Kurinji Roots'. The admin account is made if it does not exist.
 //
 // The password is read from standard input (never from the command line, where other users of the
 // server could see it), and never printed. Run on the server, in the backend folder:
@@ -19,13 +18,13 @@ const Admin = require('../src/models/adminModel');
 const Seller = require('../src/models/sellerModel');
 const Setting = require('../src/models/settingModel');
 const { ADMIN_EMAIL, SELLER_EMAIL } = require('../src/config/freshStart');
-const { SEPARATE, LOGINS, anyMade } = require('../src/config/separate');
-const { STORES } = require('../src/config/sites');
+const { LOGINS } = require('../src/config/importShop');
+const { SHOP } = require('../src/config/sites');
 
-// Sets `password` on one database's admin and seller-panel logins (`shop`: a shop's own database)
-async function reset(password, { admin: adminEmail, seller: sellerEmail }, shop) {
-  await connect(undefined, shop);
-  const where = shop ? ` (${shop})` : '';
+// Sets `password` on the admin and seller-panel logins
+async function reset(password, { admin: adminEmail, seller: sellerEmail }) {
+  await connect();
+  const where = SHOP ? ` (${SHOP})` : '';
   try {
     const applied = await Setting.get('password_reset_applied');
     if (applied && bcrypt.compareSync(password, applied)) {
@@ -68,9 +67,7 @@ function readInput() {
     console.error('The new password must have at least 8 characters. Nothing was changed.');
     process.exit(1);
   }
-  // Each shop's own logins once the shops run apart (their databases made); else the shared ones
-  if (SEPARATE && await anyMade()) for (const shop of STORES) await reset(password, LOGINS[shop], shop);
-  else await reset(password, { admin: ADMIN_EMAIL, seller: SELLER_EMAIL });
+  await reset(password, SHOP ? LOGINS[SHOP] : { admin: ADMIN_EMAIL, seller: SELLER_EMAIL });
 })().catch((err) => {
   console.error(`Could not set the password: ${err.message}`);
   process.exit(1);

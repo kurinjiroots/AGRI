@@ -32,7 +32,7 @@ const SHOPS = {
     ],
   },
   agro: {
-    folder: 'kurinji-roots-agro', site: 'agro.kurinjiroots.com',
+    folder: 'kurinji-roots-agro', site: 'kurinjiagro.com',
     night: '#0b3b38', deep: '#062624', light: '#f3f7f6', gold: '#84cc16', goldLight: '#c8ef8a', goldDark: '#4d7c0f',
     closing: ['Farm supplies you can rely on,', 'delivered to your door.'],
     footer: 'SEEDS  ·  FERTILIZERS  ·  TOOLS  ·  FEED',

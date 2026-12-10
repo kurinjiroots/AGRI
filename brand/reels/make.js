@@ -50,7 +50,7 @@ const TYPES = {
 
 // The products a live shop lists, with its phone number, and their photos, for the covers: put in a
 // folder of their own, which the page reads as /photos/ (products.json and the photos)
-const SITES = { hills: 'kurinjiroots.com', agro: 'agro.kurinjiroots.com' };
+const SITES = { hills: 'kurinjiroots.com', agro: 'kurinjiagro.com' };
 async function liveProducts(shop) {
   const site = `https://${SITES[shop]}`;
   const get = async (url, as) => {

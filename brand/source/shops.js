@@ -7,7 +7,7 @@ const SHOPS = {
     dark: { bg: '#2b1d47', ink: '#f8f4ec', tag: '#ecc56f' },
   },
   agro: {
-    folder: 'kurinji-roots-agro', title: 'Kurinji Roots Agro', tag: 'AGRO  ·  FARM SUPPLIES', sprig: true, site: 'agro.kurinjiroots.com',
+    folder: 'kurinji-roots-agro', title: 'Kurinji Roots Agro', tag: 'AGRO  ·  FARM SUPPLIES', sprig: true, site: 'kurinjiagro.com',
     ink: '#0f766e', deep: '#134e4a', accent: '#84cc16', tagInk: '#4d7c0f', bg: '#f3f7f6',
     dark: { bg: '#0b3b38', ink: '#f3f7f6', tag: '#a3e635' },
   },

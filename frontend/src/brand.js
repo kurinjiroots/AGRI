@@ -5,8 +5,8 @@
 //   Kurinji Roots  the violet of the Kurinji flower that blooms on the hills, with honey gold,
 //                  on warm cream; a soft serif for headings, pill-shaped buttons, hills
 //
-// The seller panel uses Kurinji Roots' colours; the admin panel those of the shop it is working on.
-import { currentStore, SITE } from './site.js';
+// The seller panel uses this project's shop's colours; the admin panel those of the shop it is working on.
+import { currentStore, HOME, SITE } from './site.js';
 
 const BRANDS = {
   agro: {
@@ -147,9 +147,9 @@ const BRANDS = {
 function pick() {
   if (SITE === 'hills') return BRANDS.hills;
   // The admin panel wears the colours of the shop it is working on, so it is plain which one
-  // that is (and banner previews look as they will in the shop). The seller panel wears Kurinji
-  // Roots', the main brand. Both keep their own type and shapes.
-  if (SITE === 'seller' || (SITE === 'admin' && currentStore() === 'hills')) {
+  // that is (and banner previews look as they will in the shop). The seller panel wears this
+  // project's shop's (HOME). Both keep their own type and shapes.
+  if ((SITE === 'seller' && HOME === 'hills') || (SITE === 'admin' && currentStore() === 'hills')) {
     const { fonts, buttonRadius, markRadius, style } = BRANDS.agro;
     return { ...BRANDS.hills, fonts, buttonRadius, markRadius, style };
   }

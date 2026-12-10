@@ -3,10 +3,9 @@
 // MONGODB_URI in .env says where the database is, e.g.
 //   mongodb://kurinji:password@127.0.0.1:27017/kurinjiroots?authSource=admin
 // The database is the one named in the address (kurinjiroots when it names none; MONGODB_DB names
-// another). When each shop runs as an app of its own (SHOP, config/sites.js), each has a database
-// of its own: that name with the shop after it, kurinjiroots_agro and kurinjiroots_hills (made from
-// the shared one by config/separate.js). Collections and their indexes are set up when the server
-// starts.
+// another). Each project has its own: Kurinji Roots' is kurinjiroots, the Agro project's
+// agrokurinji (filled once from kurinjiroots' Agro records, config/importShop.js). Collections and
+// their indexes are set up when the server starts.
 //
 // Every record keeps a numeric `id` (as the site's addresses and the API use), handed out in
 // order by nextId(), next to MongoDB's own _id, which is never sent anywhere. Dates are kept as
@@ -14,7 +13,6 @@
 const fs = require('fs');
 const path = require('path');
 const { MongoClient } = require('mongodb');
-const { SHOP } = require('./sites');
 
 // DATA_DIR in .env moves the uploaded photos elsewhere (on the server: outside the app folder)
 const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(__dirname, '..', '..', 'data');
@@ -58,23 +56,20 @@ const INDEXES = {
 // Indexes from before that would now be wrong: one account per email across both shops
 const DROPPED = { customers: ['email_1'] };
 
-// The shared database's name, for a connected client: MONGODB_DB, else the one MONGODB_URI names,
-// else kurinjiroots
-function sharedName(mongoClient) {
+// The database a client's address names: MONGODB_DB, else the one in the address, else kurinjiroots
+// (`own`: false for another database's address, which MONGODB_DB does not change)
+function dbName(mongoClient, own = true) {
   const named = mongoClient.options.dbName;
-  return process.env.MONGODB_DB || (named && named !== 'test' ? named : 'kurinjiroots');
+  return (own && process.env.MONGODB_DB) || (named && named !== 'test' ? named : 'kurinjiroots');
 }
-// A shop's own database, when each shop runs apart: kurinjiroots_agro, kurinjiroots_hills
-const shopName = (mongoClient, shop) => `${sharedName(mongoClient)}_${shop}`;
 
-// Connects once, at start-up (server.js), and prepares the collections. The database is this app's
-// shop's own (SHOP), else the shared one; `shop` picks a shop's own (scripts/set-password.js).
-async function connect(uri = process.env.MONGODB_URI, shop = SHOP) {
+// Connects once, at start-up (server.js), and prepares the collections
+async function connect(uri = process.env.MONGODB_URI) {
   if (database) return database;
   if (!uri) throw new Error('MONGODB_URI is not set. Add it to backend/.env (see .env.example).');
   client = new MongoClient(uri);
   await client.connect();
-  database = client.db(shop ? shopName(client, shop) : sharedName(client));
+  database = client.db(dbName(client));
   for (const [name, indexes] of Object.entries(INDEXES)) {
     for (const [keys, options] of indexes) await database.collection(name).createIndex(keys, options || {});
   }
@@ -119,4 +114,4 @@ const dayBefore = (back) => new Date(Date.now() - back * 86400000).toISOString()
 // Leaves out MongoDB's own _id from what is read
 const PUBLIC = { projection: { _id: 0 } };
 
-module.exports = { connect, close, sharedName, shopName, col, nextId, bumpId, now, timeIn, dayBefore, PUBLIC, UPLOAD_DIR, DATA_DIR };
+module.exports = { connect, close, dbName, col, nextId, bumpId, now, timeIn, dayBefore, PUBLIC, UPLOAD_DIR, DATA_DIR };

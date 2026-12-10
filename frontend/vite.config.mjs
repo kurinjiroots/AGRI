@@ -11,11 +11,15 @@ import { LOGO_ART as AGRO_ART } from './src/components/logoArt.agro.js';
 // The backend serves each dist/<site> folder on that site's domain (see backend/src/app.js).
 const SITES = ['agro', 'hills', 'admin', 'seller'];
 const PORTS = { agro: 5173, hills: 5174, admin: 5175, seller: 5176 };
+// The shop this project is (Kurinji Roots; the Agro shop is a project of its own, kurinjiagro.com,
+// as in backend/src/config/sites.js): its panels wear its name, colours and logo, at its domain
+const HOME = 'hills';
+const SHOP_DOMAINS = { hills: 'kurinjiroots.com', agro: 'kurinjiagro.com' };
 const DOMAINS = {
-  agro: 'https://agro.kurinjiroots.com',
-  hills: 'https://kurinjiroots.com',
-  admin: 'https://admin.kurinjiroots.com',
-  seller: 'https://seller.kurinjiroots.com',
+  agro: `https://${SHOP_DOMAINS.agro}`,
+  hills: `https://${SHOP_DOMAINS.hills}`,
+  admin: `https://admin.${SHOP_DOMAINS[HOME]}`,
+  seller: `https://seller.${SHOP_DOMAINS[HOME]}`,
 };
 
 // The backend (see ../backend), which serves the API, uploaded images and payment webhooks
@@ -23,15 +27,16 @@ const API = 'http://localhost:3000';
 
 // What index.html shows before the app starts (tab title, icon, loader) differs per site.
 // The colours match src/brand.js. The loader shows the shop's KR monogram (the panels show
-// Kurinji Roots'), as the app's own loader does once it has started.
-const PAGE = {
+// this project's shop's), as the app's own loader does once it has started.
+const SHOP_PAGE = {
   agro: { title: 'Kurinji Roots Agro', colour: '#0f766e', track: '#d3ebe7', bg: '#f3f7f6', text: '#566a69', mark: AGRO_ART.mark },
   hills: { title: 'Kurinji Roots', colour: '#5b3d8f', track: '#e6dcf2', bg: '#f8f4ec', text: '#6b6275', mark: HILLS_ART.mark },
-  admin: { title: 'Admin · Kurinji Roots', colour: '#5b3d8f', track: '#e6dcf2', bg: '#f3f5f9', text: '#64748b', mark: HILLS_ART.mark },
-  seller: { title: 'Seller panel · Kurinji Roots', colour: '#5b3d8f', track: '#e6dcf2', bg: '#f3f5f9', text: '#64748b', mark: HILLS_ART.mark },
 };
-// The folder of icons a site uses: each shop its own, the panels Kurinji Roots'
-const iconsOf = (site) => (site === 'agro' ? 'agro' : 'hills');
+const panelPage = (name) => ({ ...SHOP_PAGE[HOME], title: `${name} · ${SHOP_PAGE[HOME].title}`, bg: '#f3f5f9', text: '#64748b' });
+const PAGE = { ...SHOP_PAGE, admin: panelPage('Admin'), seller: panelPage('Seller panel') };
+// The shop whose icons and logo a site uses: each shop its own, the panels this project's shop's
+const shopOf = (site) => (site === 'agro' || site === 'hills' ? site : HOME);
+const iconsOf = shopOf;
 // A file or folder next to this config, wherever the build is started from
 const here = (relative) => fileURLToPath(new URL(relative, import.meta.url));
 // The icons are files in public/<shop>/ (favicon.svg, favicon-48.png, apple-touch-icon.png,
@@ -64,6 +69,7 @@ export default defineConfig(({ command, mode }) => {
     plugins: [react(), sitePage(site)],
     define: {
       __SITE__: JSON.stringify(site),
+      __HOME_SHOP__: JSON.stringify(HOME),
       __SITE_URLS__: JSON.stringify(urls),
     },
     server: {
@@ -71,10 +77,10 @@ export default defineConfig(({ command, mode }) => {
       strictPort: true,
       proxy: { '/api': API, '/uploads': API, '/webhooks': API },
     },
-    // Files copied into the site as they are (the icons): each shop its own folder, the panels Kurinji Roots'
+    // Files copied into the site as they are (the icons): each shop its own folder, the panels this project's shop's
     publicDir: fs.existsSync(here(`public/${iconsOf(site)}`)) ? here(`public/${iconsOf(site)}`) : false,
-    // The logo drawn in the site's header and footer: only this site's shop's (the panels use Kurinji Roots')
-    resolve: { alias: { '@logo-art': here(`src/components/logoArt.${site === 'agro' ? 'agro' : 'hills'}.js`) } },
+    // The logo drawn in the site's header and footer: only this site's shop's (the panels this project's shop's)
+    resolve: { alias: { '@logo-art': here(`src/components/logoArt.${shopOf(site)}.js`) } },
     build: { outDir: `dist/${site}`, emptyOutDir: true },
   };
 });

@@ -15,7 +15,7 @@ const path = require('path');
 const { MongoMemoryServer } = require('mongodb-memory-server');
 
 // The test server always uses the standard addresses, whatever a local .env says
-for (const name of ['AGRO_URL', 'HILLS_URL', 'ADMIN_URL', 'SELLER_URL', 'API_URL', 'BASE_URL', 'DEFAULT_SITE']) process.env[name] = '';
+for (const name of ['AGRO_URL', 'HILLS_URL', 'ADMIN_URL', 'SELLER_URL', 'API_URL', 'BASE_URL', 'DEFAULT_SITE', 'SHOP', 'IMPORT_FROM', 'SEPARATE_SHOPS']) process.env[name] = '';
 // …and no contact details from a local .env, so the admin panel's values count (as on GitHub)
 for (const name of ['CONTACT_PHONE', 'CONTACT_EMAIL', 'SALES_EMAIL', 'WHATSAPP_NUMBER']) for (const shop of ['', 'AGRO_', 'HILLS_']) process.env[shop + name] = '';
 // …nor a shop's own mailboxes, WhatsApp number or sales inbox (the checks set what they need)

@@ -1,10 +1,12 @@
-/* global __SITE__, __SITE_URLS__ */
+/* global __SITE__, __SITE_URLS__, __HOME_SHOP__ */
 // Which site this build is, set by vite.config.mjs from the mode it was built or run in:
-//   'hills'  the Kurinji Roots shop (kurinjiroots.com), hill products: the main site
-//   'agro'   the Agro shop       (agro.kurinjiroots.com)
-//   'admin'  the admin panel     (admin.kurinjiroots.com), manages both shops
+//   'hills'  the Kurinji Roots shop (kurinjiroots.com), hill products: this project's shop
+//   'agro'   the Agro shop       (kurinjiagro.com: a project of its own; here only while developing)
+//   'admin'  the admin panel     (admin.kurinjiroots.com)
 //   'seller' the seller panel    (seller.kurinjiroots.com)
 export const SITE = __SITE__;
+// The shop this project is (vite.config.mjs): the panels are its
+export const HOME = __HOME_SHOP__;
 
 // The shops, each with its own catalogue, banners, orders and settings
 export const STORES = [
@@ -50,11 +52,11 @@ const COPY = {
 };
 export const shopCopy = COPY[isShop ? SITE : 'agro'];
 
-// The business behind both shops (its main shop's name), for the panels that are not one shop's
-export const BUSINESS_NAME = 'Kurinji Roots';
+// The business behind the panels: this project's shop's name
+export const BUSINESS_NAME = HOME === 'agro' ? 'Kurinji Roots Agro' : 'Kurinji Roots';
 
 // Opened on this computer as <name>.localhost (see backend/src/config/sites.js)? Then links to the
-// other sites stay on this computer too: agro.kurinjiroots.com -> agro.kurinjiroots.localhost:3000
+// other sites stay on this computer too: kurinjiagro.com -> kurinjiagro.localhost:3000
 const onThisComputer = typeof window !== 'undefined' && window.location.hostname.endsWith('.localhost');
 
 // The address of a site, with `path` added: siteUrl('seller', '/register')
@@ -76,9 +78,9 @@ function savedAdminStore() {
     const asked = new URLSearchParams(window.location.search).get('shop');
     if (STORES.some((store) => store.id === asked)) localStorage.setItem(ADMIN_STORE_KEY, asked);
     const saved = localStorage.getItem(ADMIN_STORE_KEY);
-    return STORES.some((store) => store.id === saved) ? saved : 'hills';
+    return STORES.some((store) => store.id === saved) ? saved : HOME;
   } catch {
-    return 'hills';
+    return HOME;
   }
 }
 
@@ -86,38 +88,9 @@ function savedAdminStore() {
 // shop chosen at the top; the seller panel names a shop per product and is otherwise Agro.
 export const currentStore = () => (isShop ? SITE : SITE === 'admin' ? savedAdminStore() : 'agro');
 
-// ---- When each shop runs as an app of its own (the live server: backend/src/front.js) ----
-// The panels are signed in per shop then. The server's front keeps the shop this browser's panel
-// is on in the panel_shop cookie, and every shop it is signed in to in panel_shops ("hills.agro").
-
-function cookie(name) {
-  try {
-    const found = new RegExp(`(?:^|;\\s*)${name}=([^;]*)`).exec(document.cookie);
-    return found ? decodeURIComponent(found[1]) : '';
-  } catch {
-    return '';
-  }
-}
-
-// The shops this browser is signed in to on this panel when the shops run apart (else none)
-export const panelShops = () => cookie('panel_shops').split('.').filter((id) => STORES.some((store) => store.id === id));
-
-// Sends this panel's next visits to the shop's app (when the shops run apart; else it changes nothing)
-function choosePanelShop(id) {
-  const secure = window.location.protocol === 'https:' ? '; secure' : '';
-  document.cookie = `panel_shop=${id}; path=/; max-age=31536000; samesite=lax${secure}`;
-}
-
-// The seller panel of a seller signed in to both shops' apps: starts again on the other shop's
-export function switchPanelShop(id, path = '/') {
-  choosePanelShop(id);
-  window.location.assign(path);
-}
-
 // Switches the admin panel to another shop. Everything on screen belongs to the shop it was
 // loaded for, so the panel starts again at `path` with the other shop's data.
 export function switchAdminStore(id, path = '/') {
   try { localStorage.setItem(ADMIN_STORE_KEY, id); } catch { /* ignore */ }
-  choosePanelShop(id);
   window.location.assign(path);
 }

@@ -1,6 +1,12 @@
-# Tests, builds and deploys the Kurinji Roots sites (both shops, admin, seller and the API) to
-# the VPS. Every push to main goes live once the checks pass; pull requests are only checked.
+# Tests, builds and deploys the Kurinji Roots sites (the shop, admin, seller and the API) to the
+# VPS. Every push to main goes live once the checks pass; pull requests are only checked.
 # It can also be run by hand from the Actions tab ("Run workflow").
+#
+# The Agro shop is a project of its own since 10 Dec 2026 (kurinjiagro.com, its own repository and
+# deploy). Until it is up, this app runs both shops on the shared database, as before; the first
+# deploy after kurinjiagro.com answers moves it onto Kurinji Roots' own database ("Kurinji Roots
+# on a database of its own" below), and agro.kurinjiroots.com then sends visitors on to
+# kurinjiagro.com.
 #
 # One-time setup of the server and of the repository secrets: DEPLOY.md, "Going live".
 name: Test and deploy
@@ -160,11 +166,9 @@ jobs:
       # Shiprocket, the Razorpay keys (see DEPLOY.md). Only the secrets
       # that exist are written, each replacing its own line; the rest of .env stays as it is. The
       # values go through the SSH connection's input, never on a command line or in the log.
-      # SEPARATE_SHOPS is no secret: it runs each shop as an app of its own, on a database of its own
-      # (asked for on 10 Dec 2026; backend/src/front.js, DEPLOY.md).
+      # (SEPARATE_SHOPS, from a way of running the shops apart that was never used, is taken out.)
       - name: Server settings from GitHub secrets
         env:
-          SEPARATE_SHOPS: '1'
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           MAIL_FROM: ${{ secrets.MAIL_FROM }}
@@ -226,32 +230,47 @@ jobs:
           HILLS_WHATSAPP_TOKEN: ${{ secrets.HILLS_WHATSAPP_TOKEN }}
           HILLS_WHATSAPP_PHONE_NUMBER_ID: ${{ secrets.HILLS_WHATSAPP_PHONE_NUMBER_ID }}
         run: |
-          : > /tmp/settings
-          for key in SEPARATE_SHOPS SMTP_USER SMTP_PASSWORD MAIL_FROM SMTP_OFFERS_USER SMTP_OFFERS_PASSWORD MAIL_OFFERS_FROM SALES_MAIL_USER SALES_MAIL_PASSWORD WHATSAPP_TOKEN WHATSAPP_PHONE_NUMBER_ID SHIPROCKET_EMAIL SHIPROCKET_PASSWORD SHIPROCKET_MODE RAZORPAY_KEY_ID RAZORPAY_KEY_SECRET RAZORPAY_TEST_KEY_ID RAZORPAY_TEST_KEY_SECRET RAZORPAY_LIVE_KEY_ID RAZORPAY_LIVE_KEY_SECRET AGRO_RAZORPAY_TEST_KEY_ID AGRO_RAZORPAY_TEST_KEY_SECRET AGRO_RAZORPAY_LIVE_KEY_ID AGRO_RAZORPAY_LIVE_KEY_SECRET AGRO_SHIPROCKET_EMAIL AGRO_SHIPROCKET_PASSWORD HILLS_RAZORPAY_TEST_KEY_ID HILLS_RAZORPAY_TEST_KEY_SECRET HILLS_RAZORPAY_LIVE_KEY_ID HILLS_RAZORPAY_LIVE_KEY_SECRET HILLS_SHIPROCKET_EMAIL HILLS_SHIPROCKET_PASSWORD AGRO_CONTACT_PHONE AGRO_CONTACT_EMAIL AGRO_SALES_EMAIL AGRO_WHATSAPP_NUMBER HILLS_CONTACT_PHONE HILLS_CONTACT_EMAIL HILLS_SALES_EMAIL HILLS_WHATSAPP_NUMBER AGRO_SMTP_USER AGRO_SMTP_PASSWORD AGRO_MAIL_FROM AGRO_SMTP_OFFERS_USER AGRO_SMTP_OFFERS_PASSWORD AGRO_MAIL_OFFERS_FROM AGRO_SALES_MAIL_USER AGRO_SALES_MAIL_PASSWORD AGRO_WHATSAPP_TOKEN AGRO_WHATSAPP_PHONE_NUMBER_ID HILLS_SMTP_USER HILLS_SMTP_PASSWORD HILLS_MAIL_FROM HILLS_SMTP_OFFERS_USER HILLS_SMTP_OFFERS_PASSWORD HILLS_MAIL_OFFERS_FROM HILLS_SALES_MAIL_USER HILLS_SALES_MAIL_PASSWORD HILLS_WHATSAPP_TOKEN HILLS_WHATSAPP_PHONE_NUMBER_ID; do
+          printf '%s\n' '-SEPARATE_SHOPS' > /tmp/settings
+          for key in SMTP_USER SMTP_PASSWORD MAIL_FROM SMTP_OFFERS_USER SMTP_OFFERS_PASSWORD MAIL_OFFERS_FROM SALES_MAIL_USER SALES_MAIL_PASSWORD WHATSAPP_TOKEN WHATSAPP_PHONE_NUMBER_ID SHIPROCKET_EMAIL SHIPROCKET_PASSWORD SHIPROCKET_MODE RAZORPAY_KEY_ID RAZORPAY_KEY_SECRET RAZORPAY_TEST_KEY_ID RAZORPAY_TEST_KEY_SECRET RAZORPAY_LIVE_KEY_ID RAZORPAY_LIVE_KEY_SECRET AGRO_RAZORPAY_TEST_KEY_ID AGRO_RAZORPAY_TEST_KEY_SECRET AGRO_RAZORPAY_LIVE_KEY_ID AGRO_RAZORPAY_LIVE_KEY_SECRET AGRO_SHIPROCKET_EMAIL AGRO_SHIPROCKET_PASSWORD HILLS_RAZORPAY_TEST_KEY_ID HILLS_RAZORPAY_TEST_KEY_SECRET HILLS_RAZORPAY_LIVE_KEY_ID HILLS_RAZORPAY_LIVE_KEY_SECRET HILLS_SHIPROCKET_EMAIL HILLS_SHIPROCKET_PASSWORD AGRO_CONTACT_PHONE AGRO_CONTACT_EMAIL AGRO_SALES_EMAIL AGRO_WHATSAPP_NUMBER HILLS_CONTACT_PHONE HILLS_CONTACT_EMAIL HILLS_SALES_EMAIL HILLS_WHATSAPP_NUMBER AGRO_SMTP_USER AGRO_SMTP_PASSWORD AGRO_MAIL_FROM AGRO_SMTP_OFFERS_USER AGRO_SMTP_OFFERS_PASSWORD AGRO_MAIL_OFFERS_FROM AGRO_SALES_MAIL_USER AGRO_SALES_MAIL_PASSWORD AGRO_WHATSAPP_TOKEN AGRO_WHATSAPP_PHONE_NUMBER_ID HILLS_SMTP_USER HILLS_SMTP_PASSWORD HILLS_MAIL_FROM HILLS_SMTP_OFFERS_USER HILLS_SMTP_OFFERS_PASSWORD HILLS_MAIL_OFFERS_FROM HILLS_SALES_MAIL_USER HILLS_SALES_MAIL_PASSWORD HILLS_WHATSAPP_TOKEN HILLS_WHATSAPP_PHONE_NUMBER_ID; do
             value=$(printenv "$key" | tr -d '\r' || true)
             if [ -n "$value" ]; then printf '%s %s\n' "$key" "$(printf '%s' "$value" | base64 -w0)" >> /tmp/settings; fi
           done
-          if [ ! -s /tmp/settings ]; then
-            echo "No settings secrets, so backend/.env is left as it is."
-          else
-            ssh vps "cd '$APP_DIR/backend' && node scripts/set-env.js" < /tmp/settings
-          fi
+          ssh vps "cd '$APP_DIR/backend' && node scripts/set-env.js" < /tmp/settings
           rm -f /tmp/settings
 
-      # Each shop runs on a database of its own (SEPARATE_SHOPS). When MongoDB asks for sign-in, the
-      # shop's database user (MONGODB_URI) may use only the shared one until it is given the shops'
-      # too: with the repository secret MONGODB_ADMIN_URI (a MongoDB admin's address, DEPLOY.md) it
-      # is given them here (backend/scripts/grant-shop-dbs.js), through the SSH connection's input,
-      # never on a command line or in the log. Nothing changes once it has them.
-      - name: Database access for each shop (only with the MONGODB_ADMIN_URI secret)
-        env:
-          ADMIN_URI: ${{ secrets.MONGODB_ADMIN_URI }}
+      # Kurinji Roots on a database of its own, kurinjiroots_shop, filled once from the shared one
+      # (kurinjiroots, left as it was, as a backup; backend/src/config/importShop.js). Only once the
+      # Agro project's app answers at kurinjiagro.com (until then this app runs both shops, as
+      # before), and only when its database user may use the new database (scripts/own-database.js
+      # tries; the Agro project's deploy/setup-server.sh gives it access). Then SHOP, MONGODB_DB and
+      # IMPORT_FROM are set in backend/.env; if the app does not start with them, the check below
+      # takes them out again.
+      - name: Kurinji Roots on a database of its own (once kurinjiagro.com is up)
+        id: own
         run: |
-          if [ -z "$ADMIN_URI" ]; then
-            echo "No MONGODB_ADMIN_URI secret, so no database access is given."
+          cat > /tmp/own.sh <<'REMOTE'
+          cd "$APP_DIR/backend"
+          answer=$(node scripts/own-database.js hills kurinjiroots_shop 2>/dev/null | tail -n 1)
+          if [ "$answer" = "already" ]; then echo "Kurinji Roots runs on its own database."; exit 0; fi
+          # The Agro project's own app must answer there (its API's sign of life names it): an earlier
+          # nginx site sent the domain to this app, which knows the Agro shop too
+          if ! curl -fsS --max-time 20 -o /tmp/agro-store.json https://kurinjiagro.com/api/store 2>/dev/null || ! grep -q '"store":"agro"' /tmp/agro-store.json \
+            || ! curl -fsS --max-time 20 https://api.kurinjiagro.com/ 2>/dev/null | grep -q 'Kurinji Roots Agro API'; then
+            echo "kurinjiagro.com does not answer as the Agro shop yet, so this app runs both shops on the shared database, as before."
             exit 0
           fi
-          printf '%s\n' "$ADMIN_URI" | ssh vps "cd '$APP_DIR/backend' && node scripts/grant-shop-dbs.js"
+          case "$answer" in
+            ready\ *)
+              from=${answer#ready }
+              printf 'SHOP %s\nMONGODB_DB %s\nIMPORT_FROM %s\n' "$(printf hills | base64 -w0)" "$(printf kurinjiroots_shop | base64 -w0)" "$(printf '%s' "$from" | base64 -w0)" | node scripts/set-env.js
+              echo "MOVED: Kurinji Roots moves onto its own database (kurinjiroots_shop), filled from $from as the app starts." ;;
+            *)
+              echo "::warning::Kurinji Roots stays on the shared database for now: ${answer#not-yet }. Run deploy/setup-server.sh from the Agro project on the server (DEPLOY.md), then run this deploy again." ;;
+          esac
+          REMOTE
+          out=$(ssh vps "APP_DIR='$APP_DIR' bash -s" < /tmp/own.sh)
+          echo "$out"
+          case "$out" in *MOVED:*) echo "moved=1" >> "$GITHUB_OUTPUT" ;; esac
 
       # Restarts the app however the server runs it: the PM2 app started from this folder (the
       # live server), or else the systemd service SERVICE (a server set up as in DEPLOY.md)
@@ -288,6 +307,7 @@ jobs:
 
       # A lost password: with the repository secret ADMIN_RESET_PASSWORD set, admin@kurinjiroots.com
       # and the seller-panel login sales@kurinjiroots.com get it (backend/scripts/set-password.js).
+      # (Agro's admin@agrinanban.com and sales@agrinanban.com: the Agro project's own deploy.)
       # It goes to the server through the SSH connection's input, so it is never in a log or on a
       # command line. Each password is applied once, so the secret can stay without undoing a
       # password changed later in the admin panel; deleting it afterwards is tidier.
@@ -301,36 +321,41 @@ jobs:
           fi
           printf '%s\n' "$RESET_PASSWORD" | ssh vps "cd '$APP_DIR/backend' && node scripts/set-password.js"
 
+      # After a move onto its own database (above), an app that does not start is put back as it was
+      # (both shops on the shared database) and restarted, and the deploy fails, saying why: only the
+      # app's own lines about the move are shown, as a public repository's run pages are public.
       - name: Check every site answers
+        env:
+          MOVED: ${{ steps.own.outputs.moved }}
         run: |
-          ok=0
-          for i in $(seq 1 20); do
-            if ssh vps "curl -fsS -o /dev/null -H 'Host: kurinjiroots.com' http://127.0.0.1:$APP_PORT/api/store"; then ok=1; break; fi
-            sleep 3
-          done
-          if [ "$ok" != 1 ]; then
-            echo "::error::The server did not answer after the restart. Its latest log lines:"
-            ssh vps "journalctl -u '$SERVICE' -n 60 --no-pager" || true
+          answers() {
+            for i in $(seq 1 30); do
+              if ssh vps "curl -fsS -o /dev/null -H 'Host: kurinjiroots.com' http://127.0.0.1:$APP_PORT/api/store"; then return 0; fi
+              sleep 3
+            done
+            return 1
+          }
+          if ! answers; then
+            echo "::error::The server did not answer after the restart."
+            if [ "$MOVED" = "1" ]; then
+              echo "Why, from the app's log:"
+              ssh vps "tail -q -n 300 ~/.pm2/logs/*-error.log 2>/dev/null | grep -E 'Could not|IMPORT_FROM|SHOP|already has records' | tail -n 10" || true
+              echo "Putting it back on the shared database:"
+              printf '%s\n' '-SHOP' '-MONGODB_DB' '-IMPORT_FROM' | ssh vps "cd '$APP_DIR/backend' && node scripts/set-env.js"
+              ssh vps "APP_DIR='$APP_DIR' SERVICE='$SERVICE' bash -s" < /tmp/restart.sh
+              answers && echo "::error::Kurinji Roots did not start on its own database, so it runs both shops on the shared database again, as before. The lines above say why."
+            fi
+            ssh vps "journalctl -u '$SERVICE' -n 60 --no-pager" 2>/dev/null || true
             exit 1
           fi
           for host in kurinjiroots.com agro.kurinjiroots.com admin.kurinjiroots.com seller.kurinjiroots.com api.kurinjiroots.com; do
-            ssh vps "curl -fsS -o /dev/null -w '$host %{http_code}\n' -H 'Host: $host' http://127.0.0.1:$APP_PORT/"
+            ssh vps "curl -sS -o /dev/null -w '$host %{http_code} %{redirect_url}\n' -H 'Host: $host' http://127.0.0.1:$APP_PORT/"
           done
-
-      # Each shop runs as an app of its own on its own database (SEPARATE_SHOPS above): the front on
-      # APP_PORT says both shops' apps are running. Only the front's own lines of the log are shown,
-      # as a public repository's run pages are public.
-      - name: Check each shop runs apart
-        run: |
-          state=""
-          for i in $(seq 1 20); do
-            state=$(ssh vps "curl -fsS http://127.0.0.1:$APP_PORT/__shops" 2>/dev/null || true)
-            case "$state" in *'"agro":"ready"'*'"hills":"ready"'*) echo "Each shop runs apart: $state"; exit 0 ;; esac
-            sleep 3
-          done
-          echo "::error::The shops are not running apart (the front answered: ${state:-nothing}). The sites are still up, as one app on the shared database. If the lines below say the database user may not use the shops' databases, add the MONGODB_ADMIN_URI secret (DEPLOY.md) and run the deploy again. The front's latest lines:"
-          ssh vps "pm2 logs --nostream --lines 300 2>/dev/null | grep -F '[front]' | tail -n 20" || true
-          exit 1
+          if ssh vps "grep -q '^SHOP=' '$APP_DIR/backend/.env'"; then
+            echo "Kurinji Roots runs on its own database; agro.kurinjiroots.com sends visitors on to kurinjiagro.com."
+          else
+            echo "::notice::This app still runs both shops on the shared database. It moves onto Kurinji Roots' own once kurinjiagro.com is up: run this deploy again then (Actions › Test and deploy › Run workflow)."
+          fi
 
       # Only when a deploy fails after signing in: what the server has (where the app runs, how it
       # is started, which ports, what this user may do), shown on the run's summary page so the

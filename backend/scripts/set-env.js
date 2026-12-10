@@ -1,7 +1,8 @@
 // Writes settings into backend/.env. The deploy (.github/workflows/deploy.yml) uses it to put
 // settings kept as GitHub secrets on the server: the mailbox for emails, the WhatsApp Cloud API,
 // Shiprocket and the Razorpay keys. Reads lines "KEY BASE64-VALUE" from its input; each KEY's line in .env is
-// replaced (or added at the end), everything else in the file is kept. It prints the names of the
+// replaced (or added at the end), everything else in the file is kept. A line "-KEY" takes one of
+// a few settings out (REMOVABLE). It prints the names of the
 // settings it wrote, never their values. (ENV_FILE names another file, for the tests.)
 const fs = require('fs');
 const path = require('path');
@@ -22,9 +23,13 @@ const ALLOWED = new Set([
   'AGRO_RAZORPAY_TEST_KEY_ID', 'AGRO_RAZORPAY_TEST_KEY_SECRET', 'AGRO_RAZORPAY_LIVE_KEY_ID', 'AGRO_RAZORPAY_LIVE_KEY_SECRET', 'AGRO_SHIPROCKET_EMAIL', 'AGRO_SHIPROCKET_PASSWORD', 'HILLS_RAZORPAY_TEST_KEY_ID', 'HILLS_RAZORPAY_TEST_KEY_SECRET', 'HILLS_RAZORPAY_LIVE_KEY_ID', 'HILLS_RAZORPAY_LIVE_KEY_SECRET', 'HILLS_SHIPROCKET_EMAIL', 'HILLS_SHIPROCKET_PASSWORD',
   // Each shop's own mailboxes, sales inbox and WhatsApp number
   'AGRO_SMTP_USER', 'AGRO_SMTP_PASSWORD', 'AGRO_MAIL_FROM', 'AGRO_SMTP_OFFERS_USER', 'AGRO_SMTP_OFFERS_PASSWORD', 'AGRO_MAIL_OFFERS_FROM', 'AGRO_SALES_MAIL_USER', 'AGRO_SALES_MAIL_PASSWORD', 'AGRO_WHATSAPP_TOKEN', 'AGRO_WHATSAPP_PHONE_NUMBER_ID', 'HILLS_SMTP_USER', 'HILLS_SMTP_PASSWORD', 'HILLS_MAIL_FROM', 'HILLS_SMTP_OFFERS_USER', 'HILLS_SMTP_OFFERS_PASSWORD', 'HILLS_MAIL_OFFERS_FROM', 'HILLS_SALES_MAIL_USER', 'HILLS_SALES_MAIL_PASSWORD', 'HILLS_WHATSAPP_TOKEN', 'HILLS_WHATSAPP_PHONE_NUMBER_ID',
-  // Each shop as an app of its own, on a database of its own (config/separate.js, src/front.js)
-  'SEPARATE_SHOPS',
+  // The one shop this app runs (config/sites.js), on a database of its own filled once from the
+  // one used before (config/importShop.js, scripts/own-database.js)
+  'SHOP', 'MONGODB_DB', 'IMPORT_FROM',
 ]);
+// What a line "-KEY" may take out of .env: a setting no longer used, or the move onto a database of
+// its own (when the app does not start after it, the deploy puts it back as it was)
+const REMOVABLE = new Set(['SEPARATE_SHOPS', 'SHOP', 'MONGODB_DB', 'IMPORT_FROM']);
 
 // A value in quotes .env keeps whole (unquoted, everything from a # on would be dropped)
 function quoted(value) {
@@ -37,9 +42,18 @@ function quoted(value) {
 let input = '';
 process.stdin.on('data', (chunk) => { input += chunk; }).on('end', () => {
   const values = new Map();
+  const removed = new Set();
   for (const line of input.split(/\r?\n/)) {
     const [key, encoded = ''] = line.trim().split(/\s+/);
     if (!key) continue;
+    if (key.startsWith('-')) {
+      if (REMOVABLE.has(key.slice(1))) removed.add(key.slice(1));
+      else {
+        console.error(`${key.slice(1)} is not a setting this can take out`);
+        process.exitCode = 1;
+      }
+      continue;
+    }
     if (!ALLOWED.has(key)) {
       console.error(`${key} is not a setting this can write`);
       process.exitCode = 1;
@@ -53,18 +67,18 @@ process.stdin.on('data', (chunk) => { input += chunk; }).on('end', () => {
     }
     values.set(key, value);
   }
-  if (!values.size) {
+  if (!values.size && !removed.size) {
     console.log('No settings to write');
     return;
   }
   const before = fs.existsSync(FILE) ? fs.readFileSync(FILE, 'utf8') : '';
   const kept = before.split(/\r?\n/).filter((line) => {
     const found = line.match(/^\s*(?:export\s+)?([\w.-]+)\s*=/);
-    return !(found && values.has(found[1]));
+    return !(found && (values.has(found[1]) || removed.has(found[1])));
   });
   while (kept.length && kept[kept.length - 1].trim() === '') kept.pop();
   const after = `${[...kept, ...[...values].map(([key, value]) => `${key}=${quoted(value)}`)].join('\n')}\n`;
-  const names = [...values.keys()].join(', ');
+  const names = [...values.keys(), ...[...removed].map((key) => `${key} (taken out)`)].join(', ');
   if (after === before) {
     console.log(`backend/.env already has these: ${names}`);
     return;

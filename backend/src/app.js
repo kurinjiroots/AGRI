@@ -4,7 +4,7 @@ const helmet = require('helmet');
 const compression = require('compression');
 const cookieSession = require('cookie-session');
 const { UPLOAD_DIR } = require('./config/db');
-const { isStore, siteForHost, SHOP } = require('./config/sites');
+const { isStore, siteForHost, movedTo, SHOP } = require('./config/sites');
 const orders = require('./controllers/orderController');
 const seo = require('./seo');
 const { site } = require('./middleware/site');
@@ -25,6 +25,15 @@ const app = express();
 
 // Behind a reverse proxy in production, so secure cookies, req.protocol and req.hostname work
 if (isProd) app.set('trust proxy', 1);
+
+// A site's old address sends its visitors on to the site's address now, the same page:
+// agro.kurinjiroots.com/... goes to kurinjiagro.com/... (the Agro shop is a project of its own since
+// 10 Dec 2026). Forms and payment notifications sent there keep their method (308).
+app.use((req, res, next) => {
+  const to = movedTo(req.get('host'), req.originalUrl, isProd ? 'https' : req.protocol);
+  if (!to) return next();
+  res.redirect(['GET', 'HEAD'].includes(req.method) ? 301 : 308, to);
+});
 
 // One address per page for search engines: www.kurinjiroots.com/... goes to kurinjiroots.com/...
 app.use((req, res, next) => {
@@ -63,19 +72,14 @@ app.use('/uploads', express.static(UPLOAD_DIR, { maxAge: '7d', fallthrough: fals
 app.use(express.json({ limit: '100kb' }));
 // The cookie belongs to the one domain that set it, so signing in to a shop, the admin panel
 // or the seller panel is separate on each.
-const sessionOptions = {
+app.use(cookieSession({
+  name: 'session',
   keys: [process.env.SESSION_SECRET],
   httpOnly: true,
   sameSite: 'lax',
   secure: isProd,
   maxAge: 7 * 24 * 60 * 60 * 1000,
-};
-const shopSession = cookieSession({ name: 'session', ...sessionOptions });
-// When each shop runs as an app of its own (SHOP), both apps answer on the admin and seller panels'
-// domains (src/front.js), so each signs its panels' cookie under its own name: as the signature
-// covers the name, a sign-in to one shop never counts in the other's
-const panelSession = SHOP ? cookieSession({ name: `${SHOP}_session`, ...sessionOptions }) : shopSession;
-app.use((req, res, next) => (['admin', 'seller'].includes(req.site) ? panelSession : shopSession)(req, res, next));
+}));
 
 // Outside /api because payment providers cannot send the header the API requires
 app.post('/webhooks/payment', orders.webhook);
