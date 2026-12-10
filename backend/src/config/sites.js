@@ -6,7 +6,10 @@
 //   seller  seller.kurinjiroots.com   the seller panel
 //   api     api.kurinjiroots.com      the shared API on its own (payment webhooks)
 //
-// Each shop has its own catalogue, banners, orders and support requests in the one database.
+// Each shop has its own catalogue, banners, orders and support requests. On the live server each
+// shop runs as an app of its own, with a database of its own (SEPARATE_SHOPS, src/front.js), told
+// its shop in SHOP. Without it (a computer the store is developed on, the tests), one app runs
+// both shops in one database.
 // The addresses can be changed in .env (AGRO_URL, HILLS_URL, ...).
 //
 // On your own computer each site has the same address with .localhost in place of .com, which
@@ -18,6 +21,11 @@
 
 const STORES = ['agro', 'hills'];
 const SITES = [...STORES, 'admin', 'seller', 'api'];
+
+// The one shop this app runs when each shop runs as an app of its own (SHOP, set by src/front.js),
+// else null; and the shops this app runs: that one, or both
+const SHOP = STORES.includes(String(process.env.SHOP || '').trim()) ? String(process.env.SHOP).trim() : null;
+const SHOPS = SHOP ? [SHOP] : [...STORES];
 
 const DEFAULT_URLS = {
   agro: 'https://agro.kurinjiroots.com',
@@ -76,4 +84,4 @@ function storeUrl(store, req) {
   return trim(req.get('origin')) || `${req.protocol}://${req.get('host')}`;
 }
 
-module.exports = { STORES, SITES, URLS, localUrls, siteForHost, isStore, storeUrl };
+module.exports = { STORES, SHOP, SHOPS, SITES, URLS, localUrls, siteForHost, isStore, storeUrl };

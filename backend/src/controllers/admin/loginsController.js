@@ -6,11 +6,12 @@
 //     which see only that shop's own products, orders and pickup points (the main house login
 //     works on both).
 // Outside sellers stay under Sellers, where the main login chooses the shops each sells in.
+// An app that runs one shop (SHOP, config/sites.js) adds logins of that shop only.
 const bcrypt = require('bcryptjs');
 const Admin = require('../../models/adminModel');
 const Seller = require('../../models/sellerModel');
 const Setting = require('../../models/settingModel');
-const { STORES, isStore } = require('../../config/sites');
+const { SHOPS } = require('../../config/sites');
 const { text, EMAIL } = require('../../utils/helpers');
 
 const PANELS = ['admin', 'seller'];
@@ -21,7 +22,7 @@ const shownSeller = (seller) => ({ id: seller.id, email: seller.email, name: sel
 // { admins: [...], sellers: [...] }: every admin login and every house login, the main ones first
 exports.list = async (req, res) => {
   res.json({
-    stores: STORES,
+    stores: SHOPS,
     admins: (await Admin.list()).map((admin) => shownAdmin(admin, req.admin.id)),
     sellers: (await Seller.houses()).map(shownSeller),
   });
@@ -39,7 +40,7 @@ exports.create = async (req, res) => {
   const body = req.body || {};
   const errors = {};
   const panel = PANELS.includes(body.panel) ? body.panel : null;
-  const store = isStore(body.store) ? body.store : null;
+  const store = SHOPS.includes(body.store) ? body.store : null;
   const email = text(body.email, 160).toLowerCase();
   if (!panel) errors.panel = 'Choose the admin panel or the seller panel';
   if (!store) errors.store = 'Choose the shop';

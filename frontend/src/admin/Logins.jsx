@@ -30,22 +30,29 @@ const PANELS = {
   admin: {
     title: 'Admin panel logins',
     text: 'A shop’s own login sees and changes only that shop. The main login sees both shops and switches between them.',
+    textOne: 'An added login sees and changes this shop, but not Sellers or Logins. The main login is the shop owner’s.',
     icon: <AdminPanelSettingsOutlinedIcon />,
     main: 'Main login · both shops',
   },
   seller: {
     title: 'Seller panel logins for the shops’ own products',
     text: 'A shop’s own login adds and edits only that shop’s own products and sends its orders. The main one works on both shops. Outside sellers are under Sellers.',
+    textOne: 'These add and edit the shop’s own products and send its orders. Outside sellers are under Sellers.',
     icon: <StorefrontOutlinedIcon />,
     main: 'Main login · both shops',
   },
 };
 
-const shopsOf = (login) => (login.main ? PANELS.admin.main : `${login.stores.map(storeLabel).join(' and ')} only`);
+// `stores`: the shops this app runs: both, or one when each shop runs as an app of its own (the
+// live server), where the main login is that shop's owner
+const shopsOf = (login, stores) => {
+  if (!login.main) return `${login.stores.map(storeLabel).join(' and ')} only`;
+  return stores.length > 1 ? PANELS.admin.main : `Main login · ${storeLabel(stores[0])}`;
+};
 
 // A new login for one shop, or a new password for one (`login` given)
-function LoginDialog({ panel, login, onClose, onDone }) {
-  const [values, setValues] = useState({ store: STORES[0].id, email: '', password: '' });
+function LoginDialog({ panel, login, stores, onClose, onDone }) {
+  const [values, setValues] = useState({ store: stores[0], email: '', password: '' });
   const [errors, setErrors] = useState({});
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -76,9 +83,11 @@ function LoginDialog({ panel, login, onClose, onDone }) {
           {error && <ErrorAlert sx={{ mb: 0 }}>{error}</ErrorAlert>}
           {!login && (
             <>
-              <TextField select label="Shop" value={values.store} onChange={set('store')} error={!!errors.store} helperText={errors.store || 'It sees this shop only'}>
-                {STORES.map((store) => <MenuItem key={store.id} value={store.id}>{store.name}</MenuItem>)}
-              </TextField>
+              {stores.length > 1 && (
+                <TextField select label="Shop" value={values.store} onChange={set('store')} error={!!errors.store} helperText={errors.store || 'It sees this shop only'}>
+                  {STORES.filter((store) => stores.includes(store.id)).map((store) => <MenuItem key={store.id} value={store.id}>{store.name}</MenuItem>)}
+                </TextField>
+              )}
               <TextField label="Email" type="email" required autoComplete="off" value={values.email} onChange={set('email')} error={!!errors.email} helperText={errors.email} />
             </>
           )}
@@ -94,7 +103,7 @@ function LoginDialog({ panel, login, onClose, onDone }) {
   );
 }
 
-function LoginTable({ panel, logins, onPassword, onRemove }) {
+function LoginTable({ panel, logins, stores, onPassword, onRemove }) {
   return (
     <TablePanel>
       <Table size="small">
@@ -114,7 +123,7 @@ function LoginTable({ panel, logins, onPassword, onRemove }) {
                 {panel === 'seller' && login.active === false && <Typography variant="caption" color="error">Switched off</Typography>}
               </TableCell>
               <TableCell>
-                <Chip size="small" variant="outlined" color={login.main ? 'default' : 'primary'} label={shopsOf(login)} />
+                <Chip size="small" variant="outlined" color={login.main ? 'default' : 'primary'} label={shopsOf(login, stores)} />
               </TableCell>
               <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
                 {!(panel === 'admin' && login.main) && <Button size="small" onClick={() => onPassword(login)}>New password</Button>}
@@ -156,17 +165,21 @@ export default function Logins() {
   }
 
   if (!data) return error ? <ErrorAlert>{error}</ErrorAlert> : <Loading />;
+  const stores = data.stores || STORES.map((store) => store.id);
+  const single = stores.length === 1;
 
   return (
     <>
-      <PageHeader title="Logins" subtitle="Who can sign in to each shop. Agro and Kurinji Roots are run separately, so each can have logins that see only that shop." />
+      <PageHeader title="Logins" subtitle={single
+        ? `Who can sign in to ${storeLabel(stores[0])}. It is run on its own, with its own logins, sellers and data.`
+        : 'Who can sign in to each shop. Agro and Kurinji Roots are run separately, so each can have logins that see only that shop.'} />
       {error && <ErrorAlert>{error}</ErrorAlert>}
       {notice && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setNotice(null)}>{notice}</Alert>}
       {['admin', 'seller'].map((panel) => (
         <Panel key={panel} sx={{ mb: 3 }}>
-          <SectionHead icon={PANELS[panel].icon} title={PANELS[panel].title} text={PANELS[panel].text}
+          <SectionHead icon={PANELS[panel].icon} title={PANELS[panel].title} text={single ? PANELS[panel].textOne : PANELS[panel].text}
             action={<Button variant="contained" onClick={() => setDialog({ panel })}>Add a shop login</Button>} />
-          <LoginTable panel={panel} logins={panel === 'admin' ? data.admins : data.sellers}
+          <LoginTable panel={panel} stores={stores} logins={panel === 'admin' ? data.admins : data.sellers}
             onPassword={(login) => setDialog({ panel, login })} onRemove={(login) => remove(panel, login)} />
           <Typography variant="body2" color="text.secondary" sx={{ mt: 1.5 }}>
             Signs in at {panel === 'admin' ? siteUrl('admin') : siteUrl('seller')}
@@ -175,10 +188,12 @@ export default function Logins() {
       ))}
       <Box>
         <Typography variant="body2" color="text.secondary">
-          A shop’s own admin login does not see Sellers or this page: outside sellers can sell in either shop, so they stay with the main login.
+          {single
+            ? 'An added admin login does not see Sellers or this page: those stay with the main login.'
+            : 'A shop’s own admin login does not see Sellers or this page: outside sellers can sell in either shop, so they stay with the main login.'}
         </Typography>
       </Box>
-      {dialog && <LoginDialog panel={dialog.panel} login={dialog.login} onClose={() => setDialog(null)} onDone={done} />}
+      {dialog && <LoginDialog panel={dialog.panel} login={dialog.login} stores={stores} onClose={() => setDialog(null)} onDone={done} />}
     </>
   );
 }

@@ -3,7 +3,7 @@ const Coupon = require('../../models/couponModel');
 const Customer = require('../../models/customerModel');
 const notify = require('../../services/notifyService');
 const { toMinor, text } = require('../../utils/helpers');
-const { STORES } = require('../../config/sites');
+const { STORES, SHOP } = require('../../config/sites');
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const AUDIENCES = ['all', 'new', 'chosen'];
@@ -11,13 +11,14 @@ const AUDIENCES = ['all', 'new', 'chosen'];
 const idsOf = (value) => [...new Set((Array.isArray(value) ? value : String(value ?? '').split(',')).map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 500);
 
 // Reads and checks the form. `store` is the shop being managed, the code's shop unless it is for both.
-// `shopOnly`: a shop's own admin login, whose codes are always its shop's.
+// `shopOnly`: a shop's own admin login, whose codes are always its shop's (as are all codes of an
+// app that runs one shop, SHOP).
 async function readCoupon(body, store, exceptId = null, shopOnly = false) {
   const errors = {};
   const type = body.type === 'amount' ? 'amount' : 'percent';
   const values = {
     code: text(body.code, 20).toUpperCase().replace(/\s+/g, ''),
-    store: shopOnly ? store : body.store === 'both' ? 'both' : STORES.includes(body.store) ? body.store : store,
+    store: shopOnly || SHOP ? store : body.store === 'both' ? 'both' : STORES.includes(body.store) ? body.store : store,
     type,
     value: type === 'percent' ? Number(String(body.value ?? '').trim()) : toMinor(body.value),
     min_order: String(body.min_order ?? '').trim() === '' ? 0 : toMinor(body.min_order),

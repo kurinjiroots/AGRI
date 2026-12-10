@@ -4,7 +4,7 @@ const helmet = require('helmet');
 const compression = require('compression');
 const cookieSession = require('cookie-session');
 const { UPLOAD_DIR } = require('./config/db');
-const { isStore, siteForHost } = require('./config/sites');
+const { isStore, siteForHost, SHOP } = require('./config/sites');
 const orders = require('./controllers/orderController');
 const seo = require('./seo');
 const { site } = require('./middleware/site');
@@ -18,8 +18,8 @@ const isProd = process.env.NODE_ENV === 'production';
 const DIST_DIR = path.join(__dirname, '..', '..', 'frontend', 'dist');
 const APPS = ['agro', 'hills', 'admin', 'seller'];
 // The app shown at an address that is none of the sites' (the server's IP address, plain
-// localhost). DEFAULT_SITE in .env changes it.
-const DEFAULT_APP = APPS.includes(process.env.DEFAULT_SITE) ? process.env.DEFAULT_SITE : 'hills';
+// localhost). DEFAULT_SITE in .env changes it. An app that runs one shop (SHOP) shows its own.
+const DEFAULT_APP = SHOP || (APPS.includes(process.env.DEFAULT_SITE) ? process.env.DEFAULT_SITE : 'hills');
 
 const app = express();
 
@@ -63,14 +63,19 @@ app.use('/uploads', express.static(UPLOAD_DIR, { maxAge: '7d', fallthrough: fals
 app.use(express.json({ limit: '100kb' }));
 // The cookie belongs to the one domain that set it, so signing in to a shop, the admin panel
 // or the seller panel is separate on each.
-app.use(cookieSession({
-  name: 'session',
+const sessionOptions = {
   keys: [process.env.SESSION_SECRET],
   httpOnly: true,
   sameSite: 'lax',
   secure: isProd,
   maxAge: 7 * 24 * 60 * 60 * 1000,
-}));
+};
+const shopSession = cookieSession({ name: 'session', ...sessionOptions });
+// When each shop runs as an app of its own (SHOP), both apps answer on the admin and seller panels'
+// domains (src/front.js), so each signs its panels' cookie under its own name: as the signature
+// covers the name, a sign-in to one shop never counts in the other's
+const panelSession = SHOP ? cookieSession({ name: `${SHOP}_session`, ...sessionOptions }) : shopSession;
+app.use((req, res, next) => (['admin', 'seller'].includes(req.site) ? panelSession : shopSession)(req, res, next));
 
 // Outside /api because payment providers cannot send the header the API requires
 app.post('/webhooks/payment', orders.webhook);

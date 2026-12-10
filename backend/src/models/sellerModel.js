@@ -9,6 +9,7 @@
 // also have house logins of its own (`house`: 1 with `stores`: ['agro'] or ['hills'], added by
 // the main admin under Logins), which see only that shop's own products and orders.
 const { col, nextId, now, PUBLIC } = require('../config/db');
+const { SHOPS } = require('../config/sites');
 
 const { matchWords, numberOf, pageOf } = require('../utils/listQuery');
 
@@ -32,7 +33,8 @@ const ownerOf = (seller) => (seller.house ? null : seller.id);
 // them, only in the shops the store assigns them). Set by the admin under Sellers; the main house
 // login works on both, a shop's own house login on its shop. A seller from before the choice
 // existed has both until it is set (bootstrap.js narrows them to the shops of their products).
-const STORES = ['hills', 'agro'];
+// An app that runs one shop (SHOP, config/sites.js) has only that shop's sellers, each in it alone.
+const STORES = ['hills', 'agro'].filter((store) => SHOPS.includes(store));
 const isShopHouse = (seller) => !!seller.house && Array.isArray(seller.stores) && seller.stores.some((store) => STORES.includes(store));
 const storesOf = (seller) => {
   if (seller.house) return isShopHouse(seller) ? STORES.filter((store) => seller.stores.includes(store)) : [...STORES];

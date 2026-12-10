@@ -3,7 +3,7 @@
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const { col } = require('./db');
-const { STORES } = require('./sites');
+const { SHOP, SHOPS } = require('./sites');
 const Setting = require('../models/settingModel');
 const Admin = require('../models/adminModel');
 const Banner = require('../models/bannerModel');
@@ -20,8 +20,9 @@ module.exports = async function bootstrap() {
   // The fresh start before opening (freshStart.js): everything but the banners and settings goes,
   // and the store gets its own admin and seller-panel logins. Once, on the live server and on a
   // computer the store is developed on alike. (An earlier, live-only plan used `fresh_start_done`.)
+  // Never in a shop's own database (SHOP), which was made from the shared one long after.
   if (!(await Setting.get('store_emptied'))) {
-    const gone = await require('./freshStart').freshStart(email);
+    const gone = SHOP ? null : await require('./freshStart').freshStart(email);
     if (gone) console.log(`Fresh start: deleted ${Object.entries(gone).map(([name, count]) => `${count} ${name}`).join(', ')}; admin and seller-panel logins made`);
     await Setting.set('store_emptied', '1');
   }
@@ -33,7 +34,7 @@ module.exports = async function bootstrap() {
   // Emails and WhatsApp messages: offers a restart cut short are marked stopped, old log entries go
   await require('../services/notifyService').tidy();
   // Each shop sends from its own mailboxes and WhatsApp number once it has them (else the shared ones)
-  for (const shop of STORES) {
+  for (const shop of SHOPS) {
     const mail = require('../services/mailService').status(shop);
     const chat = require('../services/whatsappService').status(shop);
     const offers = mail.senders.offers;
@@ -46,9 +47,10 @@ module.exports = async function bootstrap() {
 
   // The admin account named in .env is created if it does not exist yet, except the one the fresh
   // start replaced (its email is kept as `admin_replaced`). An account that already exists is left
-  // alone, so a password changed in the admin panel is never reset.
+  // alone, so a password changed in the admin panel is never reset. A shop's own database (SHOP)
+  // has its own logins: there it is made only in a new one, with no admin at all.
   if (email && process.env.ADMIN_PASSWORD) {
-    if (!(await Admin.findByEmail(email)) && (await Setting.get('admin_replaced')) !== email) {
+    if (!(await Admin.findByEmail(email)) && (await Setting.get('admin_replaced')) !== email && !(SHOP && (await Admin.count()) > 0)) {
       await Admin.create(email, bcrypt.hashSync(process.env.ADMIN_PASSWORD, 12));
       console.log(`Admin account created for ${email}`);
     }
@@ -59,7 +61,7 @@ module.exports = async function bootstrap() {
   // The home page starts with one banner. On a store that had the earlier single banner,
   // its text and photo are carried over. Runs once, so deleting every banner stays deleted.
   if (!(await Setting.get('banners_ready'))) {
-    if ((await Banner.count('agro')) === 0) {
+    if (SHOPS.includes('agro') && (await Banner.count('agro')) === 0) {
       const store = await Setting.all('agro');
       const old = async (key, fallback) => (await Setting.get(`banner_${key}`)) ?? fallback;
       await Banner.create({
@@ -80,7 +82,7 @@ module.exports = async function bootstrap() {
 
   // The Kurinji Roots shop ('hills') starts with a banner of its own. Runs once, like the one above.
   if (!(await Setting.get('hills_banners_ready'))) {
-    if ((await Banner.count('hills')) === 0) {
+    if (SHOPS.includes('hills') && (await Banner.count('hills')) === 0) {
       const hills = await Setting.all('hills');
       await Banner.create({
         image: '', badge: 'From the hills', title: hills.store_name, text: hills.tagline,
@@ -111,7 +113,7 @@ module.exports = async function bootstrap() {
 
   // Orders placed while checkout saved no currency (a bug, fixed 2 Dec 2026) get the store's. Their
   // payment can then be confirmed: the check compares the paid currency with the order's.
-  for (const store of ['agro', 'hills']) {
+  for (const store of SHOPS) {
     const { currency } = await Setting.all(store);
     const fixed = await col('orders').updateMany({ $and: [
       // An order from before there were two shops has none: it is Agro's
@@ -128,7 +130,7 @@ module.exports = async function bootstrap() {
   // deleted once; one that had been ordered is switched off instead (seed.js). Products added since
   // stay. A shop that was never given the sample range (a new install) has nothing to clear.
   if (!(await Setting.get('hills_products_cleared'))) {
-    if (await Setting.get('hills_seeded')) {
+    if (SHOPS.includes('hills') && await Setting.get('hills_seeded')) {
       const { deleted, switchedOff } = await clearHillsProducts(HILLS_CLEARED_BEFORE);
       if (deleted || switchedOff) console.log(`Kurinji Roots: ${deleted} earlier product(s) deleted, ${switchedOff} that had been ordered switched off`);
     }
@@ -138,7 +140,7 @@ module.exports = async function bootstrap() {
   // Kurinji Roots' own banner design goes first on its home page (seed.js). Runs once, so a slide
   // the admin deletes stays deleted.
   if (!(await Setting.get('hills_banner_design'))) {
-    if (await addHillsBanner(await Setting.all('hills'))) console.log('Kurinji Roots: its banner design added to the home page');
+    if (SHOPS.includes('hills') && await addHillsBanner(await Setting.all('hills'))) console.log('Kurinji Roots: its banner design added to the home page');
     await Setting.set('hills_banner_design', '1');
   }
 
@@ -146,14 +148,14 @@ module.exports = async function bootstrap() {
   // (seed.js), so the shop is not empty. Runs once, into an empty shop, and never on a live server
   // (NODE_ENV=production), whose shop has what is added in the seller panel.
   if (process.env.NODE_ENV !== 'production' && !(await Setting.get('hills_seeded'))) {
-    if (await seedHills()) console.log('Kurinji Roots: sample products added');
+    if (SHOPS.includes('hills') && await seedHills()) console.log('Kurinji Roots: sample products added');
     await Setting.set('hills_seeded', '1');
   }
 
   // ...with a photo each (backend/sample-photos). Runs once; a shop seeded before the photos
   // existed gets them here too. Photos the admin removes or replaces later stay as the admin left them.
   if (process.env.NODE_ENV !== 'production' && !(await Setting.get('hills_photos_added'))) {
-    const added = await addHillsPhotos();
+    const added = SHOPS.includes('hills') ? await addHillsPhotos() : 0;
     if (added) console.log(`Kurinji Roots: ${added} sample photos added`);
     await Setting.set('hills_photos_added', '1');
   }
@@ -161,7 +163,7 @@ module.exports = async function bootstrap() {
   // Agro's range (seed.js), so a fresh install is not empty while developing. Runs once, and never
   // on a new live server (NODE_ENV=production), whose Agro shop starts with what the admin adds.
   if (process.env.NODE_ENV !== 'production' && !(await Setting.get('seeded'))) {
-    await seedAgro();
+    if (SHOPS.includes('agro')) await seedAgro();
     await Setting.set('seeded', '1');
   }
 
@@ -169,8 +171,8 @@ module.exports = async function bootstrap() {
   // the range: photos, pack sizes, MRP and full details. Only products still exactly as first added
   // change. The first banner slide gets its photo, and a second slide follows. Runs once.
   if (!(await Setting.get('agro_sample_refreshed'))) {
-    const { updated, added } = await refreshAgroSample();
-    const slides = await refreshAgroBanners();
+    const { updated, added } = SHOPS.includes('agro') ? await refreshAgroSample() : {};
+    const slides = SHOPS.includes('agro') ? await refreshAgroBanners() : 0;
     if (updated || added || slides) console.log(`Kurinji Roots Agro: ${updated} sample products updated, ${added} added, ${slides} banner slide(s) with photos`);
     await Setting.set('agro_sample_refreshed', '1');
   }
@@ -187,7 +189,7 @@ module.exports = async function bootstrap() {
     if (await Seller.findByEmail(login.email)) {
       console.warn('Seller panel: no house account made, as a seller already uses ' + login.email);
     } else {
-      const name = (await Setting.get('store_name', 'hills')) || 'Kurinji Roots';
+      const name = (await Setting.get('store_name', SHOP || 'hills')) || 'Kurinji Roots';
       await Seller.create({ name, contact_name: '', email: login.email, commission_rate: 0, approval: 'approved', house: true }, login.hash);
       console.log('Seller panel: house account made for the shop’s own products, signing in as ' + login.email);
     }

@@ -1,6 +1,7 @@
 // Store settings, one record per setting: { _id: key, value } (values are text, as entered).
 // Every setting below is each shop's own (PER_STORE).
 const { col } = require('../config/db');
+const { SHOP, SHOPS } = require('../config/sites');
 
 // Money settings (shipping_fee, free_shipping_over) are stored in minor units, like prices.
 const DEFAULTS = {
@@ -88,7 +89,7 @@ const envContact = (key, store) => {
   return own || String(process.env[name] || '').trim();
 };
 // The shop's contact settings .env decides (the admin panel cannot change them)
-const fromEnv = (store = 'agro') => Object.keys(CONTACT).filter((key) => envContact(key, store));
+const fromEnv = (store = SHOP || 'agro') => Object.keys(CONTACT).filter((key) => envContact(key, store));
 
 // Each shop has every setting of its own: name, contact details, currency, tax, invoice details,
 // delivery, commission, online orders and test customers, so the two can be run as entirely
@@ -96,7 +97,8 @@ const fromEnv = (store = 'agro') => Object.keys(CONTACT).filter((key) => envCont
 // shipping for agro", then "entirely separate needed"). Until then some were shared: each shop
 // starts from what they were (ensureDefaults).
 // Agro's own values stay under the plain key, as before there were two shops; another shop's
-// are kept under "<shop>:<key>", e.g. "hills:store_name".
+// are kept under "<shop>:<key>", e.g. "hills:store_name". In an app that runs one shop (SHOP,
+// config/sites.js) a setting asked for without a shop is that shop's.
 const PER_STORE = Object.keys(DEFAULTS);
 // What a shop other than Agro starts with, where it should not simply copy Agro
 const STORE_DEFAULTS = {
@@ -110,16 +112,19 @@ const STORE_DEFAULTS = {
   },
 };
 
-const keyFor = (key, store) => (store && store !== 'agro' && PER_STORE.includes(key) ? `${store}:${key}` : key);
+const keyFor = (key, store) => {
+  const shop = store || SHOP;
+  return shop && shop !== 'agro' && PER_STORE.includes(key) ? `${shop}:${key}` : key;
+};
 
 async function ensureDefaults() {
   const S = col('settings');
   for (const [key, value] of Object.entries(DEFAULTS)) await S.updateOne({ _id: key }, { $setOnInsert: { value } }, { upsert: true });
   // A shop without a value of its own yet starts from its default, or else from Agro's (so the
   // settings shared until 10 Dec 2026 carry on as they were in both shops)
-  for (const [store, defaults] of Object.entries(STORE_DEFAULTS)) {
+  for (const [store, defaults] of Object.entries(STORE_DEFAULTS).filter(([shop]) => SHOPS.includes(shop))) {
     for (const key of PER_STORE) {
-      const value = defaults[key] ?? (await get(key)) ?? DEFAULTS[key];
+      const value = defaults[key] ?? (await get(key, 'agro')) ?? DEFAULTS[key];
       await S.updateOne({ _id: keyFor(key, store) }, { $setOnInsert: { value } }, { upsert: true });
     }
   }
@@ -131,9 +136,9 @@ async function get(key, store) {
   return row ? row.value : undefined;
 }
 
-// The settings of one shop (Agro unless another is named): its own values where it has them,
+// The settings of one shop (this app's, or Agro, unless another is named): its own values where it has them,
 // and the shared ones. Shown to its shoppers and edited by the admin.
-async function all(store = 'agro') {
+async function all(store = SHOP || 'agro') {
   // `store`: which shop these are, for the services that work per shop (Shiprocket's account, …)
   const out = { store };
   const saved = new Map((await col('settings').find().toArray()).map((row) => [row._id, row.value]));

@@ -13,10 +13,12 @@
 const { col, nextId, now } = require('../config/db');
 const Setting = require('./settingModel');
 const { text } = require('../utils/helpers');
+const { SHOPS } = require('../config/sites');
 
 const P = () => col('pickups');
 const PINCODE = /^\d{6}$/;
-const STORES = ['agro', 'hills'];
+// The shops this app runs (both, or the one it runs: config/sites.js)
+const STORES = SHOPS;
 
 // Whose list: the shop's in one shop ({ sellerId: null, store }) or a seller's ({ sellerId })
 const shopOf = (store) => ({ sellerId: null, store });

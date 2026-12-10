@@ -71,7 +71,7 @@ import { earningsReport, PRODUCT_COLUMNS, productSizes, sellerOrderColumns } fro
 import * as sellerService from '../services/sellerService.js';
 import { EMPTY, formValues, ProductForm } from './ProductForm.jsx';
 import { makeSharePicturesSoon } from '../utils/sharePictures.js';
-import { BUSINESS_NAME, siteUrl, storeLabel, STORES } from '../site.js';
+import { BUSINESS_NAME, panelShops, siteUrl, storeLabel, STORES, switchPanelShop } from '../site.js';
 import { brand } from '../brand.js';
 import PasswordField from '../components/PasswordField.jsx';
 
@@ -825,6 +825,7 @@ function Shell() {
         <Box component="header" sx={{ position: 'sticky', top: 0, zIndex: 1100, minHeight: 64, display: 'flex', alignItems: 'center', gap: 1.5, px: { xs: 2, sm: 3 }, bgcolor: 'rgba(255,255,255,.9)', backdropFilter: 'blur(12px)', borderBottom: 1, borderColor: 'divider' }}>
           <Typography noWrap sx={{ fontWeight: 600, display: { md: 'none' } }}>Seller panel</Typography>
           <Box sx={{ flex: 1 }} />
+          <ShopSwitch seller={seller} />
           <Avatar sx={{ width: 38, height: 38, bgcolor: 'primary.main', fontWeight: 700 }}>{seller.name.trim().charAt(0).toUpperCase()}</Avatar>
           <Box sx={{ minWidth: 0, display: { xs: 'none', sm: 'block' } }}>
             <Typography noWrap sx={{ fontWeight: 600, lineHeight: 1.2 }}>{seller.name}</Typography>
@@ -853,6 +854,22 @@ function Shell() {
         </Box>
       </Box>
     </Box>
+  );
+}
+
+
+// A seller of both shops, when each shop runs as an app of its own (the live server), is signed in
+// to each shop's separately, with the same email and password: this moves the panel between them
+function ShopSwitch({ seller }) {
+  const shops = STORES.filter((store) => panelShops().includes(store.id));
+  const here = (seller.stores || [])[0];
+  if (shops.length < 2 || !here) return null;
+  return (
+    <ToggleButtonGroup exclusive size="small" value={here} aria-label="Shop" data-panel-shop-switch
+      onChange={(event, id) => { if (id && id !== here) switchPanelShop(id, '/'); }}
+      sx={{ '& .MuiToggleButton-root': { px: 1.5, py: 0.35, fontWeight: 600, textTransform: 'none' } }}>
+      {shops.map((store) => <ToggleButton key={store.id} value={store.id}>{store.name}</ToggleButton>)}
+    </ToggleButtonGroup>
   );
 }
 

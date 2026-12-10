@@ -2,6 +2,7 @@
 // was spent), the GST collected and paid, the money in and out, and, as things stand now, what
 // the stock is worth and who owes what.
 import { useEffect, useState } from 'react';
+import { useSelector } from 'react-redux';
 import { Link as RouterLink } from 'react-router';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -64,6 +65,8 @@ function Figure({ label, value, note, color }) {
 
 export default function Accounts() {
   const money = useMoney();
+  // Sellers sell in both shops when one app runs both; else each shop has its own
+  const bothShops = useSelector((state) => (state.adminAuth.admin?.stores || []).length > 1);
   const choices = periods();
   const [period, setPeriod] = useState('month');
   const [custom, setCustom] = useState({ from: choices.month.from, to: choices.month.to });
@@ -172,7 +175,7 @@ export default function Accounts() {
                 <Divider sx={{ my: 1 }} />
                 <Line money={money} label="Owed to suppliers" value={r.owed.suppliers} to="/purchases" />
                 <Line money={money} label="Owed by buyers" value={r.owed.buyers} to="/sales" />
-                {!r.owed.sellers_hidden && <Line money={money} label="Owed to sellers" value={r.owed.sellers} note="Both shops" to="/sellers" />}
+                {!r.owed.sellers_hidden && <Line money={money} label="Owed to sellers" value={r.owed.sellers} note={bothShops ? 'Both shops' : undefined} to="/sellers" />}
               </Panel>
             </Stack>
           </Box>

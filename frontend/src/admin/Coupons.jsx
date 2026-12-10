@@ -142,7 +142,8 @@ function CouponDialog({ open, coupon, onClose, onSaved }) {
 
   const store = currentStore();
   // A shop's own admin login makes codes for its shop only
-  const shopOnly = useSelector((state) => state.adminAuth.admin?.main === false);
+  // A shop's own login, or an app that runs one shop (the live server): its codes are its shop's
+  const shopOnly = useSelector((state) => state.adminAuth.admin?.main === false || (state.adminAuth.admin?.stores || []).length < 2);
   return (
     <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm" component="form" onSubmit={submit} noValidate>
       <DialogTitle>{coupon ? `Edit ${coupon.code}` : 'New discount code'}</DialogTitle>

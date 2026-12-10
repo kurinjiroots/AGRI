@@ -11,6 +11,8 @@
 All five run from **one Node server** (`backend/`) on the BigRock VPS (64.247.186.38). It looks
 at the domain of each request to decide which site to serve (`backend/src/config/sites.js`).
 Every site calls the API at its own address (`/api/...`), so each site has its own sign-in.
+On the live server **each shop runs as an app of its own, with a database of its own** (see
+"Each shop on its own" below); on your own computer one app runs both shops.
 
 ## What belongs to which shop
 
@@ -19,7 +21,8 @@ Every site calls the API at its own address (`/api/...`), so each site has its o
   charges and pickup points. The same email can have one account in each shop: they are
   separate accounts, with separate passwords, addresses and orders. Accounts made before
   the shops were split belong to the shop of their last order (Agro if they had none).
-- **Shared by both:** sellers, admins, currency, tax, invoice details, seller commission.
+- **Shared by both:** nothing on the live server, where each shop has its own database, admin
+  logins, sellers and settings ("Each shop on its own" below).
 - **Pickup points:** the shop (in each shop) and every seller can have several places
   parcels are picked up from, one of them the main one. Each product ships from the main
   point or the one chosen on its page in the seller panel. Every seller, and the shop's own
@@ -35,7 +38,8 @@ Every site calls the API at its own address (`/api/...`), so each site has its o
   that parcel; "Ship with this" on a courier sends the parcel to Shiprocket and books that
   courier in one step (charged to the Shiprocket wallet), giving the tracking number.
   "Create shipment only" and "Let Shiprocket choose" still work as before.
-- **Admin panel:** the **Kurinji Roots | Agro** switch at the top picks the shop you are working on.
+- **Admin panel:** on the live server each admin login is one shop's, and the panel shows only
+  that shop. (On your own computer, the **Kurinji Roots | Agro** switch at the top picks the shop.)
 - **Emails and WhatsApp messages:** each shop sends its own, in its own colours and name:
   a welcome when a customer registers; order confirmed, shipped (with tracking numbers),
   delivered and cancelled to the customer; a new order alert to the shop; a new order email to
@@ -88,9 +92,12 @@ throwaway MongoDB and server, so your data is never touched.
 
 ## The database
 
-The shops use **MongoDB** (the official `mongodb` driver). Everything (both shops, customers,
-orders, sellers, settings) is in one MongoDB database, `kurinjiroots`; product and banner
-photos are files in an `uploads` folder. The collections and their indexes are set up by
+The shops use **MongoDB** (the official `mongodb` driver). On your own computer everything
+(both shops, customers, orders, sellers, settings) is in one MongoDB database, `kurinjiroots`.
+On the live server each shop has a database of its own, `kurinjiroots_agro` and
+`kurinjiroots_hills`, made from `kurinjiroots` on 10 Dec 2026, which has been kept as it was that
+day as a backup ("Each shop on its own" below). Product and banner photos are files in an
+`uploads` folder. The collections and their indexes are set up by
 `backend/src/config/db.js` whenever the server starts. Every record keeps a numeric `id`
 (the API and the sites' addresses use it), next to MongoDB's own `_id`.
 
@@ -491,10 +498,58 @@ are only needed in the server's `.env` when its mailboxes are on another mail se
 shared ones, and each shop turns its own messages on and off there and chooses where its new
 order alerts go. The messages log there shows the chosen shop's messages only.
 
+#### Each shop on its own (two apps, two databases)
+
+Asked for on 10 Dec 2026: the two shops are separate businesses, down to the database. With
+`SEPARATE_SHOPS=1` in the server's `.env` (the deploy writes it), the server runs:
+
+- **a front** on port 3000, where nginx sends all six addresses (`backend/src/front.js`). It
+  passes agro.kurinjiroots.com to Agro's app, kurinjiroots.com to Kurinji Roots' app, and payment
+  notifications to both (each looks only for its own orders).
+- **each shop's app**, on a port of its own that only the server reaches, on its own database:
+  `kurinjiroots_agro` and `kurinjiroots_hills`. An app that stops is started again.
+
+The admin and seller panels stay at admin.kurinjiroots.com and seller.kurinjiroots.com for both
+shops: a sign-in is tried in both shops' apps, and the panel then works in the shop the login
+belongs to. Each login is one shop's:
+
+| Login | Shop |
+|---|---|
+| admin@kurinjiroots.com (admin panel) | Kurinji Roots only |
+| admin@agrinanban.com (admin panel) | Agro only |
+| sales@kurinjiroots.com (seller panel) | Kurinji Roots' own products |
+| sales@agrinanban.com (seller panel) | Agro's own products |
+
+admin@agrinanban.com and sales@agrinanban.com started with the passwords admin@kurinjiroots.com
+and sales@kurinjiroots.com had that day: change them after signing in. Sellers are each shop's
+own too: one who sold in both is in both, with the same email and password, and the seller panel
+then has a **Kurinji Roots | Agro** switch at the top. Each shop pays its own sellers.
+
+The first time it starts this way, each shop's database is made from `kurinjiroots`: every product,
+order, customer, banner, discount code, review, stock and accounts record goes to its shop (those
+from before there were two shops to Agro), each shop's settings to it, and the numbers handed out
+so far to both. `kurinjiroots` itself is only read, never changed, and stays as a backup of that
+day; the shops never go back to it. Product photos stay in the one `uploads` folder.
+
+**When MongoDB asks for sign-in** (as set up above), the shop's database user may use only
+`kurinjiroots` until it is given the shops' databases. Until then the sites keep running as one
+app on `kurinjiroots`, and the deploy's "Check each shop runs apart" step fails saying so. To give
+it access, add a repository secret `MONGODB_ADMIN_URI` holding the MongoDB admin user's address,
+e.g. `mongodb://kurinjiAdmin:PASSWORD@127.0.0.1:27017/admin`, and run the deploy again
+(`backend/scripts/grant-shop-dbs.js`; on the server itself, run that and paste the address). Once
+the shops run apart the secret can be deleted. Or, in `mongosh` as the admin:
+
+```js
+use kurinjiroots
+db.grantRolesToUser("kurinjiApp", [{ role: "readWrite", db: "kurinjiroots_agro" }, { role: "readWrite", db: "kurinjiroots_hills" }])
+```
+
 #### Each shop's own logins
 
-The main admin login works on both shops and switches between them. Under **Logins** (Settings
-group, main login only) it can add, for one shop:
+On the live server the main admin login is the shop owner's: it adds that shop's other logins
+under **Logins**, which see the shop without Sellers and Logins. On your own computer (one app for
+both shops), the main admin login works on both shops and switches between them. Under **Logins**
+(Settings group, main login only) it can add, for one shop:
 
 - **admin panel logins** that see and change only that shop: its orders, products, customers,
   settings, stock and accounts. They do not see Sellers (outside sellers can sell in either shop
@@ -544,18 +599,20 @@ the test customers can. The way to open a shop:
 On GitHub, open **Settings › Secrets and variables › Actions** and add a repository secret
 named `ADMIN_RESET_PASSWORD` holding the new password (8 characters or more). The next deploy
 (a push, or **Run workflow** in the Actions tab) gives it to `admin@kurinjiroots.com` and to the
-seller-panel login `sales@kurinjiroots.com`. Each password is applied only once, so leaving the
+seller-panel login `sales@kurinjiroots.com`, and, with the shops on their own databases, to
+`admin@agrinanban.com` and `sales@agrinanban.com` too. Each password is applied only once, so leaving the
 secret does not undo a later change; delete it afterwards all the same. On the server itself,
 `cd` to the backend folder and run `node scripts/set-password.js`, then type the password.
 
 ### Backups
 
-The whole shop is the MongoDB database plus the photos in `/var/lib/kurinjiroots/uploads`.
-A nightly copy of the database, kept for two weeks in `/var/lib/kurinjiroots/backups` (add with
-`crontab -e` as the deploy user; `mongodump` comes with MongoDB):
+The whole shop is the two shops' MongoDB databases plus the photos in
+`/var/lib/kurinjiroots/uploads`. A nightly copy of both databases, kept for two weeks in
+`/var/lib/kurinjiroots/backups` (add with `crontab -e` as the deploy user; `mongodump` comes with
+MongoDB):
 
 ```cron
-30 2 * * * mkdir -p /var/lib/kurinjiroots/backups && mongodump --quiet --uri="mongodb://kurinjiApp:THE-PASSWORD@127.0.0.1:27017/kurinjiroots" --gzip --archive=/var/lib/kurinjiroots/backups/kurinjiroots-$(date +\%F).gz && find /var/lib/kurinjiroots/backups -name '*.gz' -mtime +14 -delete
+30 2 * * * mkdir -p /var/lib/kurinjiroots/backups && for db in kurinjiroots_agro kurinjiroots_hills; do mongodump --quiet --uri="mongodb://kurinjiApp:THE-PASSWORD@127.0.0.1:27017/$db?authSource=kurinjiroots" --gzip --archive=/var/lib/kurinjiroots/backups/$db-$(date +\%F).gz; done; find /var/lib/kurinjiroots/backups -name '*.gz' -mtime +14 -delete
 ```
 
 To bring one back: `mongorestore --uri="..." --gzip --archive=<file> --drop`.

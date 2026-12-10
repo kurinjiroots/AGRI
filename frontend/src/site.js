@@ -86,9 +86,38 @@ function savedAdminStore() {
 // shop chosen at the top; the seller panel names a shop per product and is otherwise Agro.
 export const currentStore = () => (isShop ? SITE : SITE === 'admin' ? savedAdminStore() : 'agro');
 
+// ---- When each shop runs as an app of its own (the live server: backend/src/front.js) ----
+// The panels are signed in per shop then. The server's front keeps the shop this browser's panel
+// is on in the panel_shop cookie, and every shop it is signed in to in panel_shops ("hills.agro").
+
+function cookie(name) {
+  try {
+    const found = new RegExp(`(?:^|;\\s*)${name}=([^;]*)`).exec(document.cookie);
+    return found ? decodeURIComponent(found[1]) : '';
+  } catch {
+    return '';
+  }
+}
+
+// The shops this browser is signed in to on this panel when the shops run apart (else none)
+export const panelShops = () => cookie('panel_shops').split('.').filter((id) => STORES.some((store) => store.id === id));
+
+// Sends this panel's next visits to the shop's app (when the shops run apart; else it changes nothing)
+function choosePanelShop(id) {
+  const secure = window.location.protocol === 'https:' ? '; secure' : '';
+  document.cookie = `panel_shop=${id}; path=/; max-age=31536000; samesite=lax${secure}`;
+}
+
+// The seller panel of a seller signed in to both shops' apps: starts again on the other shop's
+export function switchPanelShop(id, path = '/') {
+  choosePanelShop(id);
+  window.location.assign(path);
+}
+
 // Switches the admin panel to another shop. Everything on screen belongs to the shop it was
 // loaded for, so the panel starts again at `path` with the other shop's data.
 export function switchAdminStore(id, path = '/') {
   try { localStorage.setItem(ADMIN_STORE_KEY, id); } catch { /* ignore */ }
+  choosePanelShop(id);
   window.location.assign(path);
 }

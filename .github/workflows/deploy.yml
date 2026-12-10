@@ -160,8 +160,11 @@ jobs:
       # Shiprocket, the Razorpay keys (see DEPLOY.md). Only the secrets
       # that exist are written, each replacing its own line; the rest of .env stays as it is. The
       # values go through the SSH connection's input, never on a command line or in the log.
+      # SEPARATE_SHOPS is no secret: it runs each shop as an app of its own, on a database of its own
+      # (asked for on 10 Dec 2026; backend/src/front.js, DEPLOY.md).
       - name: Server settings from GitHub secrets
         env:
+          SEPARATE_SHOPS: '1'
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           MAIL_FROM: ${{ secrets.MAIL_FROM }}
@@ -224,7 +227,7 @@ jobs:
           HILLS_WHATSAPP_PHONE_NUMBER_ID: ${{ secrets.HILLS_WHATSAPP_PHONE_NUMBER_ID }}
         run: |
           : > /tmp/settings
-          for key in SMTP_USER SMTP_PASSWORD MAIL_FROM SMTP_OFFERS_USER SMTP_OFFERS_PASSWORD MAIL_OFFERS_FROM SALES_MAIL_USER SALES_MAIL_PASSWORD WHATSAPP_TOKEN WHATSAPP_PHONE_NUMBER_ID SHIPROCKET_EMAIL SHIPROCKET_PASSWORD SHIPROCKET_MODE RAZORPAY_KEY_ID RAZORPAY_KEY_SECRET RAZORPAY_TEST_KEY_ID RAZORPAY_TEST_KEY_SECRET RAZORPAY_LIVE_KEY_ID RAZORPAY_LIVE_KEY_SECRET AGRO_RAZORPAY_TEST_KEY_ID AGRO_RAZORPAY_TEST_KEY_SECRET AGRO_RAZORPAY_LIVE_KEY_ID AGRO_RAZORPAY_LIVE_KEY_SECRET AGRO_SHIPROCKET_EMAIL AGRO_SHIPROCKET_PASSWORD HILLS_RAZORPAY_TEST_KEY_ID HILLS_RAZORPAY_TEST_KEY_SECRET HILLS_RAZORPAY_LIVE_KEY_ID HILLS_RAZORPAY_LIVE_KEY_SECRET HILLS_SHIPROCKET_EMAIL HILLS_SHIPROCKET_PASSWORD AGRO_CONTACT_PHONE AGRO_CONTACT_EMAIL AGRO_SALES_EMAIL AGRO_WHATSAPP_NUMBER HILLS_CONTACT_PHONE HILLS_CONTACT_EMAIL HILLS_SALES_EMAIL HILLS_WHATSAPP_NUMBER AGRO_SMTP_USER AGRO_SMTP_PASSWORD AGRO_MAIL_FROM AGRO_SMTP_OFFERS_USER AGRO_SMTP_OFFERS_PASSWORD AGRO_MAIL_OFFERS_FROM AGRO_SALES_MAIL_USER AGRO_SALES_MAIL_PASSWORD AGRO_WHATSAPP_TOKEN AGRO_WHATSAPP_PHONE_NUMBER_ID HILLS_SMTP_USER HILLS_SMTP_PASSWORD HILLS_MAIL_FROM HILLS_SMTP_OFFERS_USER HILLS_SMTP_OFFERS_PASSWORD HILLS_MAIL_OFFERS_FROM HILLS_SALES_MAIL_USER HILLS_SALES_MAIL_PASSWORD HILLS_WHATSAPP_TOKEN HILLS_WHATSAPP_PHONE_NUMBER_ID; do
+          for key in SEPARATE_SHOPS SMTP_USER SMTP_PASSWORD MAIL_FROM SMTP_OFFERS_USER SMTP_OFFERS_PASSWORD MAIL_OFFERS_FROM SALES_MAIL_USER SALES_MAIL_PASSWORD WHATSAPP_TOKEN WHATSAPP_PHONE_NUMBER_ID SHIPROCKET_EMAIL SHIPROCKET_PASSWORD SHIPROCKET_MODE RAZORPAY_KEY_ID RAZORPAY_KEY_SECRET RAZORPAY_TEST_KEY_ID RAZORPAY_TEST_KEY_SECRET RAZORPAY_LIVE_KEY_ID RAZORPAY_LIVE_KEY_SECRET AGRO_RAZORPAY_TEST_KEY_ID AGRO_RAZORPAY_TEST_KEY_SECRET AGRO_RAZORPAY_LIVE_KEY_ID AGRO_RAZORPAY_LIVE_KEY_SECRET AGRO_SHIPROCKET_EMAIL AGRO_SHIPROCKET_PASSWORD HILLS_RAZORPAY_TEST_KEY_ID HILLS_RAZORPAY_TEST_KEY_SECRET HILLS_RAZORPAY_LIVE_KEY_ID HILLS_RAZORPAY_LIVE_KEY_SECRET HILLS_SHIPROCKET_EMAIL HILLS_SHIPROCKET_PASSWORD AGRO_CONTACT_PHONE AGRO_CONTACT_EMAIL AGRO_SALES_EMAIL AGRO_WHATSAPP_NUMBER HILLS_CONTACT_PHONE HILLS_CONTACT_EMAIL HILLS_SALES_EMAIL HILLS_WHATSAPP_NUMBER AGRO_SMTP_USER AGRO_SMTP_PASSWORD AGRO_MAIL_FROM AGRO_SMTP_OFFERS_USER AGRO_SMTP_OFFERS_PASSWORD AGRO_MAIL_OFFERS_FROM AGRO_SALES_MAIL_USER AGRO_SALES_MAIL_PASSWORD AGRO_WHATSAPP_TOKEN AGRO_WHATSAPP_PHONE_NUMBER_ID HILLS_SMTP_USER HILLS_SMTP_PASSWORD HILLS_MAIL_FROM HILLS_SMTP_OFFERS_USER HILLS_SMTP_OFFERS_PASSWORD HILLS_MAIL_OFFERS_FROM HILLS_SALES_MAIL_USER HILLS_SALES_MAIL_PASSWORD HILLS_WHATSAPP_TOKEN HILLS_WHATSAPP_PHONE_NUMBER_ID; do
             value=$(printenv "$key" | tr -d '\r' || true)
             if [ -n "$value" ]; then printf '%s %s\n' "$key" "$(printf '%s' "$value" | base64 -w0)" >> /tmp/settings; fi
           done
@@ -234,6 +237,21 @@ jobs:
             ssh vps "cd '$APP_DIR/backend' && node scripts/set-env.js" < /tmp/settings
           fi
           rm -f /tmp/settings
+
+      # Each shop runs on a database of its own (SEPARATE_SHOPS). When MongoDB asks for sign-in, the
+      # shop's database user (MONGODB_URI) may use only the shared one until it is given the shops'
+      # too: with the repository secret MONGODB_ADMIN_URI (a MongoDB admin's address, DEPLOY.md) it
+      # is given them here (backend/scripts/grant-shop-dbs.js), through the SSH connection's input,
+      # never on a command line or in the log. Nothing changes once it has them.
+      - name: Database access for each shop (only with the MONGODB_ADMIN_URI secret)
+        env:
+          ADMIN_URI: ${{ secrets.MONGODB_ADMIN_URI }}
+        run: |
+          if [ -z "$ADMIN_URI" ]; then
+            echo "No MONGODB_ADMIN_URI secret, so no database access is given."
+            exit 0
+          fi
+          printf '%s\n' "$ADMIN_URI" | ssh vps "cd '$APP_DIR/backend' && node scripts/grant-shop-dbs.js"
 
       # Restarts the app however the server runs it: the PM2 app started from this folder (the
       # live server), or else the systemd service SERVICE (a server set up as in DEPLOY.md)
@@ -298,6 +316,21 @@ jobs:
           for host in kurinjiroots.com agro.kurinjiroots.com admin.kurinjiroots.com seller.kurinjiroots.com api.kurinjiroots.com; do
             ssh vps "curl -fsS -o /dev/null -w '$host %{http_code}\n' -H 'Host: $host' http://127.0.0.1:$APP_PORT/"
           done
+
+      # Each shop runs as an app of its own on its own database (SEPARATE_SHOPS above): the front on
+      # APP_PORT says both shops' apps are running. Only the front's own lines of the log are shown,
+      # as a public repository's run pages are public.
+      - name: Check each shop runs apart
+        run: |
+          state=""
+          for i in $(seq 1 20); do
+            state=$(ssh vps "curl -fsS http://127.0.0.1:$APP_PORT/__shops" 2>/dev/null || true)
+            case "$state" in *'"agro":"ready"'*'"hills":"ready"'*) echo "Each shop runs apart: $state"; exit 0 ;; esac
+            sleep 3
+          done
+          echo "::error::The shops are not running apart (the front answered: ${state:-nothing}). The sites are still up, as one app on the shared database. If the lines below say the database user may not use the shops' databases, add the MONGODB_ADMIN_URI secret (DEPLOY.md) and run the deploy again. The front's latest lines:"
+          ssh vps "pm2 logs --nostream --lines 300 2>/dev/null | grep -F '[front]' | tail -n 20" || true
+          exit 1
 
       # Only when a deploy fails after signing in: what the server has (where the app runs, how it
       # is started, which ports, what this user may do), shown on the run's summary page so the

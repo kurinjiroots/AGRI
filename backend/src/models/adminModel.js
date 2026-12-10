@@ -2,8 +2,10 @@
 // switches between them; a shop's own login (`stores`: ['agro'] or ['hills']) sees only that shop,
 // as the two shops are run as separate businesses. The main login adds and removes the shops'
 // logins (admin › Logins).
+// When each shop runs as an app of its own (SHOP, config/sites.js), its database holds only its
+// own logins: its main login is the shop's owner, who adds the shop's other logins.
 const { col, nextId, now, PUBLIC } = require('../config/db');
-const { STORES } = require('../config/sites');
+const { STORES, SHOPS } = require('../config/sites');
 
 const A = () => col('admins');
 
@@ -11,9 +13,9 @@ const count = () => A().countDocuments();
 const findById = (id) => A().findOne({ id }, PUBLIC);
 const findByEmail = (email) => A().findOne({ email }, PUBLIC);
 
-// The shops a login works on, and whether it is the main one
+// The shops a login works on (of those this app runs), and whether it is the main one
 const isMain = (admin) => !(Array.isArray(admin.stores) && admin.stores.some((store) => STORES.includes(store)));
-const shopsOf = (admin) => (isMain(admin) ? [...STORES] : STORES.filter((store) => admin.stores.includes(store)));
+const shopsOf = (admin) => (isMain(admin) ? [...SHOPS] : SHOPS.filter((store) => admin.stores.includes(store)));
 
 // `stores`: leave out for a main login
 async function create(email, passwordHash, stores) {

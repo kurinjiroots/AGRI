@@ -61,6 +61,9 @@ function SellerDialog({ open, seller, usual, onClose }) {
 
 function SellerForm({ seller, usual, onClose }) {
   const dispatch = useDispatch();
+  // The shops a seller can be given: both, or the one this app runs (each shop runs apart, the live server)
+  const adminStores = useSelector((state) => state.adminAuth.admin?.stores);
+  const shops = STORES.filter((store) => (adminStores || STORES.map((s) => s.id)).includes(store.id));
   const [form, setForm] = useState(() => (seller
     ? { ...EMPTY, ...Object.fromEntries(Object.keys(EMPTY).map((key) => [key, seller[key] ?? EMPTY[key]])), commission_rate: seller.commission_rate === null ? '' : String(seller.commission_rate), password: '', active: !!seller.active, stores: seller.stores || STORES.map((store) => store.id) }
     : EMPTY));
@@ -120,11 +123,11 @@ function SellerForm({ seller, usual, onClose }) {
           {!seller && field('pickup_city', 'Pickup town or city')}
           {!seller && field('pickup_state', 'Pickup state', { className: 'wide' })}
           {/* The shops the seller may sell in: they add products, and see them, only there */}
-          {!seller?.house && (
+          {!seller?.house && shops.length > 1 && (
             <Box className="wide" data-seller-stores={form.stores.join(',')}>
               <Typography sx={{ fontWeight: 600 }}>Sells in</Typography>
               <Stack direction="row" sx={{ flexWrap: 'wrap', columnGap: 2 }}>
-                {STORES.map((store) => (
+                {shops.map((store) => (
                   <FormControlLabel key={store.id} label={`${store.name} — ${store.description}`}
                     control={<Checkbox name={`store_${store.id}`} checked={form.stores.includes(store.id)}
                       onChange={(event) => setForm({ ...form, stores: STORES.map((s) => s.id).filter((id) => (id === store.id ? event.target.checked : form.stores.includes(id))) })} />} />
