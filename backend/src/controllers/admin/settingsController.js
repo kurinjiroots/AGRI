@@ -3,6 +3,10 @@ const Setting = require('../../models/settingModel');
 const Pickup = require('../../models/pickupModel');
 const { toMinor, text, EMAIL } = require('../../utils/helpers');
 const shiprocket = require('../../services/shiprocketService');
+const dtdc = require('../../services/dtdcService');
+const delhivery = require('../../services/delhiveryService');
+const partners = require('../../services/partnerService');
+const shipping = require('../../services/shippingService');
 const { isGstin, isFssai } = require('../../services/invoiceService');
 const payments = require('../../services/paymentService');
 const seo = require('../../seo');
@@ -33,14 +37,24 @@ function readRates(list, label) {
 // `payment` is how the shop's payment gateway is set up and `shipping` how its Shiprocket account
 // is (each shop can have its own: `own`, and `login` the names of the two settings its login is in,
 // `ownLogin` those a login of the shop's own goes in), shown beside the online orders switch and the
-// test or live choices; `test_customers` one email per line.
+// test or live choices; `partners` how its account with each delivery partner it can book directly
+// is (partnerService: { dtdc, delhivery }, each the same, with `tracking`: whether its tracking works
+// too; DTDC's with its rate card's `zones` and the `services` a parcel can be booked as, Delhivery's
+// with its `modes`); `test_customers` one email per line.
 exports.show = async (req, res) => {
   const settings = await Setting.all(req.store);
   const payment = await payments.status(req.store);
   const ship = shiprocket.of(req.store);
   const shipping = { mode: settings.shipping_mode, login: ship.hasLogin(), own: ship.own, names: ship.login, ownLogin: shiprocket.loginNames(req.store) };
+  const partnerState = {};
+  for (const key of partners.KEYS) {
+    const service = partners.of(key, req.store);
+    partnerState[key] = { name: service.name, login: service.hasLogin(), tracking: service.canTrack(), own: service.own, names: Object.values(service.names), ownNames: Object.values(partners.PARTNERS[key].namesOf(req.store)), loginNames: service.login, ownLogin: partners.PARTNERS[key].loginNames(req.store) };
+  }
+  Object.assign(partnerState.dtdc, { zones: dtdc.ZONES, services: dtdc.SERVICES });
+  Object.assign(partnerState.delhivery, { modes: delhivery.MODES });
   const testCustomers = (await Setting.testCustomers(req.store)).join('\n');
-  res.json({ ...settings, store: req.store, perStore: Setting.PER_STORE, search: await seo.home(req.store, settings), payment, shipping, test_customers: testCustomers });
+  res.json({ ...settings, store: req.store, perStore: Setting.PER_STORE, search: await seo.home(req.store, settings), payment, shipping, partners: partnerState, test_customers: testCustomers });
 };
 
 // Test or live, from the form: 'test', 'live', or undefined when not sent
@@ -87,9 +101,9 @@ exports.update = async (req, res) => {
   // Left out of the request (an older form): the saved business name and FSSAI number stay
   if (body.legal_name === undefined) delete values.legal_name;
   if (body.fssai === undefined) delete values.fssai;
-  // Delivery by Shiprocket, when the form sends it
+  // How delivery is charged (flat, Shiprocket's rates or a delivery partner's), when the form sends it
   if (body.delivery_mode !== undefined) {
-    values.delivery_mode = body.delivery_mode === 'shiprocket' ? 'shiprocket' : 'flat';
+    values.delivery_mode = body.delivery_mode === 'shiprocket' || partners.isPartner(body.delivery_mode) ? body.delivery_mode : 'flat';
     const weight = Number(String(body.default_weight ?? '').trim() || '500');
     if (!(weight >= 1 && weight <= 100000)) errors.default_weight = 'Enter a weight in grams';
     else values.default_weight = Math.round(weight);
@@ -99,7 +113,47 @@ exports.update = async (req, res) => {
     if (body.pickup_pincode !== undefined && !(await Pickup.mainOf(shop))) {
       await Pickup.setMainFromFields(shop, { pickup_pincode: text(body.pickup_pincode, 10).replace(/\s+/g, ''), pickup_city: text(body.pickup_city, 80), pickup_state: text(body.pickup_state, 80), pickup_location: text(body.pickup_location, 60) });
     }
-    if (values.delivery_mode === 'shiprocket' && !(await Pickup.mainOf(shop))) errors.pickup = 'Add a pickup point first: live courier rates are worked out from it';
+    if (values.delivery_mode !== 'flat' && !(await Pickup.mainOf(shop))) errors.pickup = 'Add a pickup point first: live courier rates are worked out from it';
+  }
+  // DTDC booked directly: its rate card as typed (dtdc_card: { <zone>: { first, extra (rupees), days } },
+  // kept as dtdc_rates in paise, so the settings read back and saved again change nothing) and the
+  // service parcels are booked as, when the form sends them
+  if (body.dtdc_card !== undefined) {
+    const card = {};
+    for (const [zone, name] of dtdc.ZONES) {
+      const row = (body.dtdc_card && body.dtdc_card[zone]) || {};
+      const first = toMinor(row.first);
+      const extra = toMinor(row.extra ?? '0');
+      const days = Number(String(row.days ?? '').trim());
+      if (first === null || first <= 0 || extra === null || !(Number.isInteger(days) && days >= 1 && days <= 30)) errors[`dtdc_${zone}`] = `${name}: enter the price of the first 500 g, of each further 500 g, and the days (1 to 30)`;
+      else card[zone] = { first, extra, days };
+    }
+    if (!dtdc.ZONES.some(([zone]) => errors[`dtdc_${zone}`])) values.dtdc_rates = JSON.stringify(card);
+  }
+  if (body.dtdc_service !== undefined) {
+    if (!dtdc.SERVICES.includes(body.dtdc_service)) errors.dtdc_service = 'Choose a DTDC service';
+    else values.dtdc_service = body.dtdc_service;
+  }
+  // Delhivery: by road or by air, and the name of the pickup location registered in its panel
+  if (body.delhivery_mode !== undefined) {
+    if (!delhivery.MODES.includes(body.delhivery_mode)) errors.delhivery_mode = 'Choose Surface or Express';
+    else values.delhivery_mode = body.delhivery_mode;
+  }
+  if (body.delhivery_warehouse !== undefined) values.delhivery_warehouse = text(body.delhivery_warehouse, 60);
+  // The shop's Shiprocket couriers and how one is picked among them, when the form sends them
+  if (body.couriers !== undefined) {
+    if (!Array.isArray(body.couriers) || body.couriers.length > 60) errors.couriers = 'Choose from the list of couriers';
+    else {
+      const list = body.couriers.map((c) => ({ id: Number(c && c.id), name: text(c && c.name, 80) }));
+      if (list.some((c) => !(Number.isInteger(c.id) && c.id > 0) || !c.name)) errors.couriers = 'Choose from the list of couriers';
+      else values.couriers = JSON.stringify(Setting.readCouriers(JSON.stringify(list)));
+    }
+  }
+  if (body.courier_rule !== undefined) {
+    if (!Setting.COURIER_RULES.includes(body.courier_rule)) errors.courier_rule = 'Choose how the courier is picked';
+    else values.courier_rule = body.courier_rule;
+    const listed = values.couriers !== undefined ? JSON.parse(values.couriers) : (await Setting.all(req.store)).couriers;
+    if (values.courier_rule === 'preferred' && !listed.length) errors.courier_rule = 'Tick your couriers first, in the order you prefer them';
   }
   // The WhatsApp chat number, when the form sends it: digits only, with the country code or without
   if (body.whatsapp !== undefined) {
@@ -128,12 +182,19 @@ exports.update = async (req, res) => {
       if (missing) errors.payment_mode = `Live payments need the live keys: ${missing}`;
     }
   }
-  // Test or live delivery (this shop). Live needs the Shiprocket login the shop uses on the server.
+  // Test or live delivery (this shop). Live needs the login of the delivery partner the shop
+  // charges by on the server: that partner's when it charges by DTDC or Delhivery, else Shiprocket's
   const shippingMode = readMode(body.shipping_mode);
   if (shippingMode) {
     values.shipping_mode = shippingMode;
-    const ship = shiprocket.of(req.store);
-    if (shippingMode === 'live' && !ship.hasLogin()) errors.shipping_mode = `Live delivery needs the Shiprocket API login: ${ship.login.join(' and ')}`;
+    const chargedBy = values.delivery_mode ?? (await Setting.get('delivery_mode', req.store));
+    if (shippingMode === 'live' && partners.isPartner(chargedBy)) {
+      const direct = partners.of(chargedBy, req.store);
+      if (!direct.hasLogin()) errors.shipping_mode = `Live delivery with ${direct.name} needs the ${direct.name} API login: ${direct.login.join(' and ')}`;
+    } else if (shippingMode === 'live') {
+      const ship = shiprocket.of(req.store);
+      if (!ship.hasLogin()) errors.shipping_mode = `Live delivery needs the Shiprocket API login: ${ship.login.join(' and ')}`;
+    }
   }
   // The shop's test customers' emails, kept one per line
   if (body.test_customers !== undefined) {
@@ -205,6 +266,28 @@ exports.shippingStatus = async (req, res) => {
   }
 };
 
+// GET /api/admin/shipping/partner/:partner/status: is the shop's account with a delivery partner
+// (dtdc, delhivery) set up, and does its login work? For the partner's "Test connection" button
+exports.partnerStatus = async (req, res) => {
+  const key = req.params.partner;
+  if (!partners.isPartner(key)) return res.status(404).json({ error: 'No such delivery partner' });
+  const direct = partners.of(key, req.store);
+  const { name } = direct;
+  const whose = direct.own ? `This shop has its own ${name} account. ` : '';
+  const test = await direct.isTest();
+  if (!direct.hasLogin()) {
+    return res.json({ ok: test, test, message: test ? `Delivery is in test: booking ${name} only pretends, and tracking numbers start with TEST. No ${name} login is set yet: add ${direct.login.join(' and ')} (from ${name}) to the server's settings.` : `No ${name} login: add ${direct.login.join(' and ')} to the server's settings.` });
+  }
+  try {
+    await direct.check();
+    const more = Object.values(direct.names).filter((setting) => !direct.login.includes(setting));
+    const tracking = direct.canTrack() || !more.length ? '' : ` To show ${name}'s tracking here, add ${more.join(' and ')} too; until then customers get ${name}'s tracking page.`;
+    res.json({ ok: true, test, message: `${whose}Connected to ${name}. ${test ? `Delivery is in test (Settings › Online orders): booking ${name} only pretends.` : `Delivery is live: booking ${name} books it for real, on your ${name} account.`}${tracking}` });
+  } catch (err) {
+    res.json({ ok: false, test, message: `${whose}${err.message}` });
+  }
+};
+
 // The pickup addresses saved in the shop's Shiprocket account, so the admin can pick the shop's one
 // instead of typing its name (which must match Shiprocket's exactly)
 exports.pickupLocations = async (req, res) => {
@@ -229,11 +312,32 @@ exports.rate = async (req, res) => {
   if (!/^\d{6}$/.test(to)) errors.to = 'Enter a 6-digit PIN code';
   if (!(weight >= 1 && weight <= 100000)) errors.weight = 'Enter a weight in grams';
   if (Object.keys(errors).length) return res.status(422).json({ error: 'Please check the route', errors });
-  const ship = shiprocket.of(req.store);
+  // With the delivery partner the shop charges by (DTDC, Delhivery), else Shiprocket
+  const settings = await Setting.all(req.store);
+  const partner = partners.isPartner(settings.delivery_mode) ? settings.delivery_mode : 'shiprocket';
+  const ship = partner === 'shiprocket' ? shiprocket.of(req.store) : partners.of(partner, req.store);
   const missing = await ship.configError();
   if (missing) return res.status(422).json({ error: missing });
   try {
-    res.json({ from, to, weight, ...(await ship.serviceability(from, to, weight)) });
+    res.json({ from, to, weight, partner, ...(await shipping.carrierOf({ ...settings, delivery_mode: partner }).serviceability(from, to, weight)) });
+  } catch (err) {
+    res.status(502).json({ error: err.message });
+  }
+};
+
+// GET /api/admin/shipping/couriers: the couriers of the shop's Shiprocket account that collect from
+// its main pickup point, for choosing the shop's couriers (Settings › Shipping › Couriers), with
+// any already chosen that the list no longer has. { from, test, couriers: [{ id, name, mode }] }
+exports.couriers = async (req, res) => {
+  const ship = shiprocket.of(req.store);
+  const missing = await ship.configError();
+  if (missing) return res.status(422).json({ error: missing });
+  const main = await Pickup.mainOf(Pickup.shopOf(req.store));
+  if (!main || !/^\d{6}$/.test(main.pincode || '')) return res.status(422).json({ error: 'Add a pickup point first: the couriers are the ones that collect from it' });
+  try {
+    const list = await ship.courierList(main.pincode);
+    for (const saved of (await Setting.all(req.store)).couriers) if (!list.some((c) => c.id === saved.id)) list.push({ id: saved.id, name: saved.name, mode: '', missing: true });
+    res.json({ from: main.pincode, test: await ship.madeUp(), couriers: list });
   } catch (err) {
     res.status(502).json({ error: err.message });
   }

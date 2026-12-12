@@ -80,6 +80,8 @@ router.post('/orders/:id/verify', orders.verifyPayment);
 router.post('/orders/:id/shipment', orders.createShipment);
 router.post('/orders/:id/shipment/awb', orders.assignAwb);
 router.post('/orders/:id/shipment/manual', orders.sendManually);
+router.post('/orders/:id/shipment/direct', orders.bookDirect);
+router.get('/orders/:id/shipment/label', orders.partnerLabel);
 router.get('/orders/:id/shipment/track', orders.trackShipment);
 router.get('/orders/:id/rates', orders.rates);
 
@@ -98,6 +100,7 @@ router.delete('/enquiries/:id', enquiries.remove);
 router.get('/settings', settings.show);
 router.put('/settings', settings.update);
 router.get('/shipping/status', settings.shippingStatus);
+router.get('/shipping/partner/:partner/status', settings.partnerStatus);
 router.get('/shipping/pickups', settings.pickupLocations);
 // The shop's pickup points in the shop being managed, or with ?seller=<id> a seller's
 router.get('/pickups', pickups.list);
@@ -106,6 +109,7 @@ router.put('/pickups/:id', pickups.save);
 router.delete('/pickups/:id', pickups.remove);
 router.get('/shipping/rate', settings.rate);
 router.get('/shipping/calculator', settings.calculate);
+router.get('/shipping/couriers', settings.couriers);
 
 router.get('/coupons', coupons.list);
 router.post('/coupons', coupons.create);

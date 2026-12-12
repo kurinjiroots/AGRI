@@ -95,6 +95,13 @@ app.get('/sitemap.xml', async (req, res) => {
   if (!store) return res.status(404).type('text/plain').send('Not found');
   res.type('application/xml').set('Cache-Control', 'public, max-age=3600').send(await seo.sitemap(req, store));
 });
+// Every product on sale with its photo and price, for Google Merchant Center (Google Shopping),
+// Meta Commerce Manager (Facebook, Instagram), Microsoft Merchant Center (Bing) and Pinterest
+app.get('/product-feed.xml', async (req, res) => {
+  const store = shopHere(req);
+  if (!store) return res.status(404).type('text/plain').send('Not found');
+  res.type('application/xml').set('Cache-Control', 'public, max-age=3600').send(await seo.productFeed(req, store));
+});
 // The title and <head> tags of a shop page, for the app when a visitor moves to another page
 app.get('/api/meta', async (req, res) => {
   const store = shopHere(req);

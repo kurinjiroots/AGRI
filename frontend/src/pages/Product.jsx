@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
-import { Link as RouterLink, useNavigate, useParams } from 'react-router';
+import { Link as RouterLink, useNavigate, useParams, useSearchParams } from 'react-router';
 import Accordion from '@mui/material/Accordion';
 import AccordionDetails from '@mui/material/AccordionDetails';
 import AccordionSummary from '@mui/material/AccordionSummary';
@@ -120,16 +120,19 @@ export default function Product() {
   const ordersOpen = useOrdersOpen();
   const { data: product, error, loading } = useLoad(fetchProduct, (state) => state.products.detail, slug);
   const [sizeId, setSizeId] = useState(null);
+  // A link to one pack size (?size=, as from Google Shopping or Facebook) opens with that size chosen
+  const [searchParams] = useSearchParams();
+  const linkedSize = Number(searchParams.get('size')) || null;
   const [qty, setQty] = useState(1);
   const [added, setAdded] = useState(false);
 
   const sizes = useMemo(() => (product && product.variants) || [], [product]);
-  // The first size in stock is chosen to start with
+  // The size linked to, else the first size in stock, is chosen to start with
   useEffect(() => {
     setQty(1);
     setAdded(false);
-    setSizeId(sizes.length ? (sizes.find((s) => s.stock > 0) || sizes[0]).id : null);
-  }, [slug, sizes]);
+    setSizeId(sizes.length ? (sizes.find((s) => s.id === linkedSize) || sizes.find((s) => s.stock > 0) || sizes[0]).id : null);
+  }, [slug, sizes, linkedSize]);
 
   const size = sizes.find((s) => s.id === sizeId) || null;
   const inCart = useSelector(selectInCart(product ? product.id : 0, size ? size.id : null));

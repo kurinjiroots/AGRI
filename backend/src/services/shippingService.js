@@ -1,7 +1,9 @@
 // What delivery costs, and whether an order can be delivered at all.
-// Two ways, chosen for each shop under Settings › Shipping in the admin panel:
+// The way is chosen for each shop under Settings › Shipping in the admin panel:
 //   flat        the fixed fee from the settings, everywhere
-//   shiprocket  Shiprocket's live rate to the customer's pincode; pincodes no courier serves are refused
+//   shiprocket  Shiprocket's live rate to the customer's pincode, from the shop's couriers (pincodes
+//               none of them serves are refused)
+//   dtdc, delhivery  the same with that delivery partner, booked directly (partnerService)
 // "Free delivery over" applies either way, and so does free delivery within the PIN code a
 // parcel is sent from (sentWithin). Products the store takes out of free delivery (excludedFrom)
 // are charged for either way.
@@ -14,6 +16,7 @@
 // owner who has not added a pickup point yet) is never given a made-up price: it cannot be
 // delivered until one is added (asked for on 3 Dec 2026: "all need to check with Shiprocket").
 const shiprocket = require('./shiprocketService');
+const partners = require('./partnerService');
 const Seller = require('../models/sellerModel');
 const Pickup = require('../models/pickupModel');
 
@@ -22,7 +25,11 @@ const PINCODE = /^\d{6}$/;
 // The weight of a cart, in grams: each product's own weight, or the store's usual one
 const weightOf = (lines, settings) => lines.reduce((sum, line) => sum + (line.product.weight || settings.default_weight) * line.qty, 0);
 
-const usesShiprocket = (settings) => settings.delivery_mode === 'shiprocket';
+// Live rates: the courier's charge to the customer's PIN code, from Shiprocket or from a delivery
+// partner booked directly (partnerService: DTDC's rate card, Delhivery's own charges), whichever
+// the shop charges by (Settings › Shipping)
+const usesLiveRates = (settings) => settings.delivery_mode === 'shiprocket' || partners.isPartner(settings.delivery_mode);
+const carrierOf = (settings) => (partners.isPartner(settings.delivery_mode) ? partners.of(settings.delivery_mode, settings.store) : shiprocket.of(settings.store));
 
 // A pickup point as a parcel's origin. `point` is the point's own name ("Ooty factory"), `name`
 // the shop's or seller's; `location` is the shop's name for it in Shiprocket.
@@ -97,7 +104,7 @@ const namesOf = (lines) => [...new Set(lines.map((line) => line.product.name))];
 // sending it would have cost.
 async function localRate(from, to, grams, settings) {
   let live = { serviceable: false };
-  try { live = await shiprocket.of(settings.store).serviceability(from.pincode, to, grams); } catch { /* not needed to deliver it */ }
+  try { live = await carrierOf(settings).serviceability(from.pincode, to, grams); } catch { /* not needed to deliver it */ }
   if (live.serviceable) return { ...live, charge: 0, cost: live.charge };
   return { serviceable: true, charge: 0, cost: 0, courier: '', etd: '', days: null, options: 0, city: from.city, state: from.state };
 }
@@ -106,7 +113,7 @@ async function localRate(from, to, grams, settings) {
 // or the fixed fee where no courier goes (the shop takes it itself)
 async function partRate(from, to, grams, settings) {
   try {
-    const live = await shiprocket.of(settings.store).serviceability(from.pincode, to, grams);
+    const live = await carrierOf(settings).serviceability(from.pincode, to, grams);
     if (live.serviceable) return live.charge;
   } catch { /* the fixed fee, as below */ }
   return settings.shipping_fee;
@@ -147,7 +154,7 @@ async function quote({ subtotal, lines, pincode }, settings) {
     if (free) return { ...flat, charge: 0 };
     return (await allSentWithin(lines, settings, to)) ? { ...flat, charge: 0, local: true } : { ...flat, charge: settings.shipping_fee };
   };
-  if (!usesShiprocket(settings) || !lines.length) return fixed();
+  if (!usesLiveRates(settings) || !lines.length) return fixed();
 
   if (!to) return { ...rule, charge: null, pending: true };
   if (!PINCODE.test(to)) return { ...rule, charge: null, serviceable: false, pincode: to, message: 'Enter a valid 6-digit PIN code' };
@@ -159,7 +166,7 @@ async function quote({ subtotal, lines, pincode }, settings) {
       const local = sentWithin(from, to);
       // No pickup PIN code to price this parcel from: it cannot be delivered yet (`unset`)
       const live = !PINCODE.test(from.pincode || '') ? { serviceable: false, unset: true }
-        : local ? await localRate(from, to, grams, settings) : await shiprocket.of(settings.store).serviceability(from.pincode, to, grams);
+        : local ? await localRate(from, to, grams, settings) : await carrierOf(settings).serviceability(from.pincode, to, grams);
       const parcel = {
         from: { name: from.name, point: from.point, pickup_id: from.pickup_id, pincode: from.pincode, city: from.city, state: from.state, seller_id: from.seller_id },
         items: contents(held), weight: grams, serviceable: live.serviceable,
@@ -210,4 +217,4 @@ async function quote({ subtotal, lines, pincode }, settings) {
   }
 }
 
-module.exports = { quote, weightOf, usesShiprocket, parcelsOf, fromOf, excludedFrom, PINCODE };
+module.exports = { quote, weightOf, usesLiveRates, carrierOf, parcelsOf, fromOf, excludedFrom, PINCODE };

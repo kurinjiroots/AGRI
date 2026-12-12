@@ -125,6 +125,8 @@ const findActiveById = async (id, store = 'agro') => P().findOne({ $and: [{ id, 
 // For search engines (seo.js): every product on sale in a shop, and one with a photo
 const forSitemap = async (store) => P().find({ $and: [{ store }, await onSale()] }, { projection: { _id: 0, slug: 1, category_id: 1, image: 1, images: 1, created_at: 1, updated_at: 1 } })
   .sort({ id: 1 }).toArray();
+// For the product feed (seo.js): every product on sale in a shop, whole, with its categories
+const forFeed = async (store) => decorateAll(await P().find({ $and: [{ store }, await onSale()] }, PUBLIC).sort({ id: 1 }).toArray());
 const anyWithPhoto = async (store) => P().findOne({ $and: [{ store, image: { $ne: null } }, await onSale()] }, { projection: { _id: 0, name: 1, image: 1 }, sort: { featured: -1, id: 1 } });
 
 // ---- Admin: every product ----
@@ -486,6 +488,6 @@ const lowStock = (store) => P().find({ active: 1, stock: { $lte: 5 }, store }, {
   .sort({ stock: 1, name: 1 }).limit(10).toArray();
 
 module.exports = {
-  listPublic, brandsShown, findPublicBySlug, findActiveById, forSitemap, anyWithPhoto, listAll, search, brands, setApproval, countPending, stockCounts, findById, findShown, create, update, remove, isOrdered, setActive, setFeatured, setFreeDelivery, usingCodes, fillMissingCodes, isGtin, gtinCheckDigit, adjustStock, countActive, lowStock,
+  listPublic, brandsShown, findPublicBySlug, findActiveById, forSitemap, forFeed, anyWithPhoto, listAll, search, brands, setApproval, countPending, stockCounts, findById, findShown, create, update, remove, isOrdered, setActive, setFeatured, setFreeDelivery, usingCodes, fillMissingCodes, isGtin, gtinCheckDigit, adjustStock, countActive, lowStock,
   inSize, withSizeTotals, setRating, onSale, sharePicture, needingSharePicture, setSharePicture,
 };

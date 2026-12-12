@@ -125,8 +125,9 @@ exports.track = async (req, res) => {
   const other = Order.manualShipment(order, awb);
   if (other) return res.json(other);
   try {
-    // With the Shiprocket account the parcel was entered in
-    res.json(await shipments.trackerFor(order, awb).track(awb));
+    // With the delivery partner it was booked with directly (DTDC, Delhivery), else the Shiprocket
+    // account it was entered in
+    res.json(await shipments.track(order, awb));
   } catch (err) {
     res.status(502).json({ error: 'Tracking is not available right now. Please try again later.' });
   }

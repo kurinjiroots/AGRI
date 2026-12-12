@@ -36,7 +36,8 @@ const DEFAULTS = {
   tax_inclusive: '1',
   store_state: '',
   // Delivery (each shop its own): 'flat' charges shipping_fee everywhere; 'shiprocket' asks Shiprocket for the rate to
-  // the customer's pincode and refuses pincodes no courier serves. The shop's parcels leave from
+  // the customer's pincode and refuses pincodes no courier serves; 'dtdc' or 'delhivery' the same
+  // with that delivery partner, booked directly (partnerService). The shop's parcels leave from
   // pickup_pincode (in pickup_city, pickup_state, shown to shoppers as where it ships from), from
   // the pickup address Shiprocket knows as pickup_location; sellers' parcels from their own
   // pickup address. A product without a weight of its own counts as default_weight grams.
@@ -46,6 +47,25 @@ const DEFAULTS = {
   pickup_city: '',
   pickup_state: '',
   default_weight: '500',
+  // Which Shiprocket couriers the shop sends with (Settings › Shipping › Couriers), as JSON
+  // [{ id, name }]: Shiprocket's courier_company_id and name. None listed is every courier.
+  // courier_rule picks among them, for the live delivery charge at checkout and for the courier a
+  // parcel is booked with: 'cheapest', 'fastest', or 'preferred' (the first of `couriers`, in
+  // their order, that serves the route). Asked for on 12 Dec 2026: "we can choose which delivery
+  // partner need from admin".
+  couriers: '[]',
+  courier_rule: 'cheapest',
+  // DTDC booked directly, with the shop's own DTDC contract (dtdcService): delivery_mode 'dtdc'
+  // charges from its rate card, as JSON { <zone>: { first, extra, days } } (first 500 g and each
+  // further 500 g, in minor units, and the days it takes; dtdcService.ZONES), and parcels are
+  // booked as dtdc_service (a DTDC service type, e.g. "B2C PRIORITY")
+  dtdc_rates: '',
+  dtdc_service: '',
+  // Delhivery booked directly, with the shop's own Delhivery account (delhiveryService): delivery_mode
+  // 'delhivery' charges what Delhivery asks, sent as delhivery_mode ('surface' or 'express'), from
+  // the pickup location registered in Delhivery as delhivery_warehouse (empty: the pickup point's name)
+  delhivery_mode: 'surface',
+  delhivery_warehouse: '',
   // The store's share of what a seller sells, in percent, unless the seller has their own rate
   commission_rate: '10',
   // Google search (Settings › Google search): the home page's own title and description in search
@@ -112,6 +132,24 @@ const STORE_DEFAULTS = {
   },
 };
 
+// How the courier is picked among the shop's couriers (courier_rule above)
+const COURIER_RULES = ['cheapest', 'fastest', 'preferred'];
+// The shop's couriers as saved (couriers above): [{ id, name }], in the shop's order
+function readCouriers(value) {
+  let list;
+  try { list = JSON.parse(value || '[]'); } catch { return []; }
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  return list.map((c) => ({ id: Number(c && c.id), name: String((c && c.name) || '') }))
+    .filter((c) => Number.isInteger(c.id) && c.id > 0 && !seen.has(c.id) && seen.add(c.id));
+}
+// A shop's courier choice, for the courier services: { ids (in the shop's order; none: every
+// courier), rule }
+async function courierChoice(store) {
+  const rule = await get('courier_rule', store);
+  return { ids: readCouriers(await get('couriers', store)).map((c) => c.id), rule: COURIER_RULES.includes(rule) ? rule : 'cheapest' };
+}
+
 const keyFor = (key, store) => {
   const shop = store || SHOP;
   return shop && shop !== 'agro' && PER_STORE.includes(key) ? `${shop}:${key}` : key;
@@ -158,6 +196,14 @@ async function all(store = SHOP || 'agro') {
   out.tax_rate = Number(out.tax_rate) || 0;
   out.commission_rate = Number(out.commission_rate) || 0;
   out.default_weight = Number(out.default_weight) || 500;
+  out.couriers = readCouriers(out.couriers);
+  out.courier_rule = COURIER_RULES.includes(out.courier_rule) ? out.courier_rule : 'cheapest';
+  // The DTDC rate card, every zone filled in (its defaults where the shop has not set one)
+  const dtdc = require('../services/dtdcService'); // eslint-disable-line global-require -- it reads these settings too
+  out.dtdc_rates = dtdc.readRates(out.dtdc_rates);
+  out.dtdc_service = dtdc.SERVICES.includes(out.dtdc_service) ? out.dtdc_service : dtdc.SERVICES[0];
+  out.delhivery_mode = out.delhivery_mode === 'express' ? 'express' : 'surface';
+  out.delhivery_warehouse = String(out.delhivery_warehouse || '');
   // The contact details: from .env (the shop's own there, else the shared ones), else as saved,
   // else the business's own
   for (const [key, { fallback }] of Object.entries(CONTACT)) {
@@ -197,4 +243,4 @@ async function setMany(values, store) {
   })));
 }
 
-module.exports = { PER_STORE, CONTACT, fromEnv, ensureDefaults, get, all, set, setMany, ordersOpen, paymentMode, shippingMode, emailsIn, testCustomers, isTestCustomer };
+module.exports = { PER_STORE, CONTACT, COURIER_RULES, fromEnv, ensureDefaults, get, all, set, setMany, ordersOpen, paymentMode, shippingMode, courierChoice, readCouriers, emailsIn, testCustomers, isTestCustomer };

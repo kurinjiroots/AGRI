@@ -88,7 +88,7 @@ exports.checkPincode = async (req, res) => {
   // Where this product is sent from, its weight, and how far the order is from free delivery
   const [{ from }] = await shipping.parcelsOf(lines, settings);
   res.json({
-    ...quote, pincode, live: shipping.usesShiprocket(settings), qty,
+    ...quote, pincode, live: shipping.usesLiveRates(settings), qty,
     from: { name: from.name, pincode: from.pincode, city: from.city, state: from.state, seller: !!from.seller_id },
     item_weight: product.weight || settings.default_weight, weight_known: !!product.weight,
     // Nothing to add for a product that is never delivered free (`excluded`)

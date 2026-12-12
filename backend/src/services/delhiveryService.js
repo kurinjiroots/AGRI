@@ -1,0 +1,294 @@
+// Delhivery, booked directly with the shop's own Delhivery business account (asked for on 12 Dec
+// 2026: "Delivery courior also add"), next to Shiprocket and DTDC (partnerService). Delhivery gives
+// a business customer an API token (Delhivery One › Settings › API setup). In backend/.env:
+//   DELHIVERY_TOKEN=…
+// A shop's own account: the same name with the shop in front (AGRO_DELHIVERY_TOKEN), as with
+// Shiprocket; a shop without one uses the name above. DELHIVERY_API_URL can point somewhere else
+// (Delhivery's test server is https://staging-express.delhivery.com, with a test token).
+//
+// Delhivery prices a parcel itself, by the shop's own contract: its charges are asked for each
+// route and weight, as Surface or Express (Settings › Shipping › Delhivery, delhivery_mode). A
+// parcel is collected from a pickup location the shop has registered in Delhivery's panel, under
+// the name given in delhivery_warehouse (else the pickup point's own name), exactly as registered.
+// Delhivery collects only once asked to: each booking asks for a pickup there (one a day is enough
+// for every parcel ready at that location; an account on daily auto-pickup needs none).
+//
+// Delhivery's API, as its developer portal (one.delhivery.com/developer-portal) gives it: PIN codes
+// /c/api/pin-codes/json, charges /api/kinko/v1/invoice/charges/.json (at most 50 asks in 5 minutes,
+// so they are kept for hours), booking /api/cmu/create.json, pickups /fm/request/new/, labels
+// /api/p/packing_slip, tracking /api/v1/packages/json. A wrong token answers 401; too many asks 403.
+//
+// Test or live delivery is the shop's own choice (Settings › Online orders, shipping_mode), as for
+// Shiprocket. In test nothing is booked: booking only pretends, with tracking numbers that start
+// with TEST, and without a token the PIN code checks and charges are made up too (PIN codes
+// starting with 99 are not served).
+const Setting = require('../models/settingModel');
+const { isStore } = require('../config/sites');
+
+const KEY = 'delhivery';
+const NAME = 'Delhivery';
+
+const env = (name) => String(process.env[name] || '').trim();
+const API = () => (env('DELHIVERY_API_URL') || 'https://track.delhivery.com').replace(/\/+$/, '');
+// Where a customer follows a Delhivery parcel
+const trackingPage = (awb) => `https://www.delhivery.com/track-v2/package/${encodeURIComponent(awb)}`;
+
+// How parcels go: by road (cheaper) or by air (quicker)
+const MODES = ['surface', 'express'];
+
+// ---- The account ----
+
+const SHARED = 'shared';
+const namesOf = (account = SHARED) => ({ TOKEN: account === SHARED ? 'DELHIVERY_TOKEN' : `${account.toUpperCase()}_DELHIVERY_TOKEN` });
+const accountOf = (store) => (isStore(store) && env(namesOf(store).TOKEN) ? store : SHARED);
+const tokenOf = (account) => env(namesOf(account).TOKEN);
+const loginNames = (account) => [namesOf(account).TOKEN];
+
+const hasLogin = (ctx) => !!tokenOf(ctx.account);
+const noLogin = (ctx) => `${namesOf(ctx.account).TOKEN} is not set in backend/.env`;
+const isTest = async (ctx) => (await Setting.shippingMode(ctx.store)) === 'test';
+const madeUp = async (ctx) => !hasLogin(ctx) && (await isTest(ctx));
+const configError = async (ctx) => (hasLogin(ctx) || (await isTest(ctx)) ? null : noLogin(ctx));
+const isTestAwb = (awb) => String(awb || '').startsWith('TEST');
+
+const failure = (what, detail) => new Error(`Delhivery could not ${what}${detail ? `: ${detail}` : ''}`);
+
+async function call(ctx, path, { method = 'GET', form, json, raw = false, wait = 15000 } = {}) {
+  const headers = { Authorization: `Token ${tokenOf(ctx.account)}`, Accept: 'application/json' };
+  let body;
+  if (form !== undefined) {
+    headers['Content-Type'] = 'application/x-www-form-urlencoded';
+    body = new URLSearchParams(form).toString();
+  } else if (json !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    body = JSON.stringify(json);
+  }
+  const res = await fetch(`${API()}${path}`, { method, headers, body, signal: AbortSignal.timeout(wait) });
+  if (raw) return res;
+  const text = await res.text();
+  let parsed = null;
+  try { parsed = JSON.parse(text); } catch { parsed = null; }
+  return { status: res.status, body: parsed, text };
+}
+
+// A wrong or missing token answers 401; too many asks in a few minutes answer 403 (Delhivery's firewall)
+function mustBeLetIn(answer, what) {
+  if (answer.status === 401) throw failure('accept the API token', `answer ${answer.status}`);
+  if (answer.status === 403) throw failure(what, 'too many requests just now: try again in a minute');
+}
+
+// ---- Made-up answers (test mode without a token), priced like a contract's zones ----
+
+const dtdc = () => require('./dtdcService'); // eslint-disable-line global-require -- its PIN code zones
+const MADE_UP = { local: [3500, 3000, 2], state: [4500, 4000, 3], zone: [5500, 4500, 4], metro: [6000, 5000, 4], national: [7500, 6500, 5], special: [11000, 9000, 7] };
+function madeUpRate(from, to, grams, mode) {
+  if (String(to).startsWith('99')) return { serviceable: false };
+  const zone = dtdc().zoneOf(String(from), String(to));
+  const [first, extra, days] = MADE_UP[zone];
+  const slabs = Math.max(1, Math.ceil(Math.max(grams, 1) / 500));
+  const air = mode === 'express';
+  return { serviceable: true, charge: Math.round((first + (slabs - 1) * extra) * (air ? 1.6 : 1)), days: air ? Math.max(1, days - 2) : days, zone, city: '', state: '' };
+}
+
+// ---- Which PIN codes Delhivery serves, and what it charges ----
+
+// PIN codes and charges are kept for 6 hours: Delhivery allows only 50 charge asks in 5 minutes
+const CACHE_MS = 6 * 60 * 60 * 1000;
+const kept = new Map(); // "account|what|…" -> { at, answer }
+async function cached(key, work) {
+  const hit = kept.get(key);
+  if (hit && Date.now() - hit.at < CACHE_MS) return hit.answer;
+  const answer = await work();
+  if (kept.size > 2000) kept.clear();
+  kept.set(key, { at: Date.now(), answer });
+  return answer;
+}
+
+// A PIN code as Delhivery serves it: { known (Delhivery serves it), prepaid (delivers prepaid
+// parcels there now), city, state, embargo }. A PIN code it does not serve is not listed; one with
+// remarks ("Embargo") is not served for now. (Its `pickup` flag is for return pickups, not ours.)
+async function pincode(ctx, pin) {
+  return cached(`${ctx.account}|pin|${pin}`, async () => {
+    const answer = await call(ctx, `/c/api/pin-codes/json/?${new URLSearchParams({ filter_codes: pin })}`);
+    mustBeLetIn(answer, 'check the PIN code');
+    if (answer.status >= 400 || !answer.body) throw failure('check the PIN code', `answer ${answer.status}`);
+    const code = [].concat(answer.body.delivery_codes || []).map((entry) => (entry && entry.postal_code) || {}).find((entry) => String(entry.pin) === String(pin));
+    if (!code) return { known: false, prepaid: false, city: '', state: '', embargo: false };
+    const embargo = String(code.remarks || '').trim() !== '';
+    return { known: !embargo, prepaid: String(code.pre_paid || '').toUpperCase() === 'Y' && !embargo, city: String(code.city || code.district || ''), state: String(code.state_code || ''), embargo };
+  });
+}
+
+// The weight a parcel is priced at: each started 500 g, as couriers charge (so one price serves
+// every parcel in the same slab, and Delhivery is asked less often)
+const slabGrams = (grams) => Math.max(1, Math.ceil(Math.max(grams, 1) / 500)) * 500;
+
+// What Delhivery charges for a prepaid parcel of `grams` from one PIN code to another, by the
+// shop's way of sending (surface or express), with tax: { charge (minor units), zone }. Delhivery
+// works it out for the shop's own account; a test (staging) account has no prices and answers 0.
+async function charges(ctx, from, to, grams, mode) {
+  const query = new URLSearchParams({ md: mode === 'express' ? 'E' : 'S', ss: 'Delivered', d_pin: to, o_pin: from, cgm: String(slabGrams(grams)), pt: 'Pre-paid' });
+  return cached(`${ctx.account}|rate|${query}`, async () => {
+    const answer = await call(ctx, `/api/kinko/v1/invoice/charges/.json?${query}`, { wait: 25000 });
+    mustBeLetIn(answer, 'work out the charge');
+    const first = Array.isArray(answer.body) ? answer.body[0] : null;
+    if (answer.status >= 400 || !first || first.total_amount === undefined) throw failure('work out the charge', (answer.body && !Array.isArray(answer.body) && (answer.body.error || answer.body.detail)) || `answer ${answer.status}`);
+    const charge = Math.round(Number(first.total_amount) * 100);
+    if (!(charge > 0)) throw failure('work out the charge', 'it gave no price for this route (a test account has none)');
+    return { charge, zone: String(first.zone || '') };
+  });
+}
+
+// Days to deliver by Delhivery's zones (A nearest, E farthest), when it gives no date of its own
+const ZONE_DAYS = { surface: { A: 2, B: 3, C: 4, D: 5, E: 7 }, express: { A: 1, B: 2, C: 2, D: 3, E: 4 } };
+const etdIn = (days) => new Date(Date.now() + days * 24 * 60 * 60 * 1000).toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
+
+// Can a parcel go, and what does it cost? { serviceable, charge, days, zone, city, state }
+async function rate(ctx, from, to, grams) {
+  const mode = (await Setting.all(ctx.store)).delhivery_mode;
+  if (await madeUp(ctx)) return { ...madeUpRate(from, to, grams, mode), mode };
+  const [origin, destination] = await Promise.all([pincode(ctx, from), pincode(ctx, to)]);
+  if (!origin.known || !destination.prepaid) return { serviceable: false, mode, why: !origin.known ? `Delhivery does not collect from ${from}` : `Delhivery does not deliver to ${to}${destination.embargo ? ' for now' : ''}` };
+  const price = await charges(ctx, from, to, grams, mode);
+  const days = (ZONE_DAYS[mode] || ZONE_DAYS.surface)[price.zone.toUpperCase()] || (mode === 'express' ? 3 : 5);
+  return { serviceable: true, charge: price.charge, days, zone: price.zone, mode, city: destination.city, state: destination.state };
+}
+
+// The delivery charge, as Shiprocket's serviceability answers
+async function serviceability(ctx, from, to, grams) {
+  const found = await rate(ctx, String(from), String(to), grams);
+  if (!found.serviceable) return { serviceable: false };
+  return { serviceable: true, charge: found.charge, courier: NAME, courier_id: null, etd: etdIn(found.days), days: found.days, options: 1, city: found.city, state: found.state };
+}
+
+// The same for a parcel on an order's page: { serviceable, charge, days, etd, zone_name, service, chargeable }
+async function quote(ctx, { from, to, grams }) {
+  const found = await rate(ctx, String(from), String(to), grams);
+  const service = found.mode === 'express' ? 'Express' : 'Surface';
+  if (!found.serviceable) return { serviceable: false, service, message: found.why || '' };
+  return {
+    serviceable: true, charge: found.charge, days: found.days, etd: etdIn(found.days), service,
+    zone_name: found.zone ? `Zone ${String(found.zone).toUpperCase()}` : '', chargeable: slabGrams(grams),
+  };
+}
+
+// ---- Booking ----
+
+const digits = (phone) => String(phone || '').replace(/\D/g, '').slice(-10);
+const line = (value, max = 200) => String(value || '').replace(/\n/g, ', ').replace(/[&#%;\\]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+
+// India's time now, as "YYYY-MM-DD" and the hour, for asking for a pickup
+function indiaNow(at = new Date()) {
+  const ist = new Date(at.getTime() + 5.5 * 60 * 60 * 1000); // India is UTC+5:30 all year
+  return { day: ist.toISOString().slice(0, 10), hour: ist.getUTCHours(), plusDay: new Date(ist.getTime() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10) };
+}
+
+// Asks Delhivery to collect from the pickup location: today at 2 pm when asked in the morning,
+// else tomorrow at 11 am. Answers a note for the admin when it was not booked for the parcel (one
+// already asked for today is enough: Delhivery takes every parcel ready there), '' when it was.
+async function askPickup(ctx, location) {
+  const now = indiaNow();
+  const [day, time] = now.hour < 11 ? [now.day, '14:00:00'] : [now.plusDay, '11:00:00'];
+  try {
+    const answer = await call(ctx, '/fm/request/new/', { method: 'POST', json: { pickup_location: location, pickup_date: day, pickup_time: time, expected_package_count: 1 } });
+    if (answer.status < 300 && answer.body && answer.body.pickup_id) return '';
+    const why = answer.body ? Object.values(answer.body).flat().filter((v) => typeof v === 'string').join('; ') : answer.text.slice(0, 160);
+    if (/already exist/i.test(why)) return '';
+    if (/auto pickup/i.test(why)) return '';
+    return `Delhivery did not take the pickup request (${why || `answer ${answer.status}`}): ask for a pickup in Delhivery's panel`;
+  } catch (err) {
+    return `Delhivery did not take the pickup request (${err.message}): ask for a pickup in Delhivery's panel`;
+  }
+}
+
+// Books one parcel with Delhivery (it charges the shop's account once the parcel is collected),
+// asks for its pickup and answers { awb, courier, pickup_note }. `parcel` is { ref (after the
+// order number), weightGrams, from: the pickup point { name, address, pincode, city, state, phone,
+// contact } }. The pickup location is the one registered in Delhivery under the shop's name for it
+// (delhivery_warehouse), else the pickup point's name.
+async function book(ctx, order, items, parcel) {
+  if (await isTest(ctx)) return { awb: `TEST${String(order.id).padStart(5, '0')}${String(parcel.ref || '').replace(/\D/g, '').padStart(3, '0')}`, courier: NAME };
+  const settings = await Setting.all(ctx.store);
+  const value = items.reduce((sum, item) => sum + item.price * item.quantity - (item.discount || 0), 0);
+  // Goods worth ₹50,000 or more travel with an e-way bill, which this does not make
+  if (value >= 5000000) throw failure('book the parcel', 'goods worth ₹50,000 or more need an e-way bill: book this one in Delhivery\'s panel');
+  const location = settings.delhivery_warehouse || parcel.from.name;
+  const shipment = {
+    name: line(order.customer_name, 80), add: line(order.address), pin: String(order.pincode), city: line(order.city, 60), state: line(order.state, 60), country: 'India',
+    phone: digits(order.phone), order: `${order.order_no}${parcel.ref || ''}`.slice(0, 50), payment_mode: 'Prepaid', cod_amount: 0, total_amount: Number((value / 100).toFixed(2)),
+    products_desc: line(items.map((item) => `${item.quantity} x ${item.name}`).join(', '), 240), hsn_code: items.map((item) => item.hsn).filter(Boolean).join(','),
+    quantity: String(items.reduce((sum, item) => sum + item.quantity, 0)), order_date: String(order.created_at || '').replace('T', ' ').slice(0, 19),
+    seller_name: line(parcel.from.contact || parcel.from.name, 80), seller_add: line(parcel.from.address), seller_inv: '', seller_gst_tin: settings.gstin || '',
+    waybill: '', weight: Math.max(Math.round(parcel.weightGrams), 50), shipment_length: 20, shipment_width: 15, shipment_height: 10,
+    shipping_mode: settings.delhivery_mode === 'express' ? 'Express' : 'Surface', address_type: 'home',
+  };
+  const data = { pickup_location: { name: location }, shipments: [shipment] };
+  const answer = await call(ctx, '/api/cmu/create.json', { method: 'POST', form: { format: 'json', data: JSON.stringify(data) }, wait: 30000 });
+  mustBeLetIn(answer, 'book the parcel');
+  const body = answer.body || {};
+  const pack = [].concat(body.packages || [])[0] || {};
+  if (answer.status >= 400 || body.success === false || !pack.waybill || String(pack.status || '').toLowerCase() !== 'success') {
+    const why = [].concat(pack.remarks || []).filter(Boolean).join('; ') || body.rmk || (typeof body.error === 'string' && body.error) || body.detail || `answer ${answer.status}`;
+    throw failure('book the parcel', /ClientWarehouse matching/i.test(why) ? `no pickup location named "${location}" in your Delhivery account: add it there (Settings › Pickup locations), or type its exact name under Settings › Shipping › Delhivery` : why);
+  }
+  return { awb: String(pack.waybill), courier: NAME, pickup_note: await askPickup(ctx, location) };
+}
+
+// The parcel's shipping label: { type, data (a PDF) }. Delhivery answers with a link to the PDF.
+async function label(ctx, awb) {
+  const answer = await call(ctx, `/api/p/packing_slip?${new URLSearchParams({ wbns: awb, pdf: 'true', pdf_size: '4R' })}`);
+  mustBeLetIn(answer, 'give the label');
+  const pack = (answer.body && [].concat(answer.body.packages || [])[0]) || {};
+  const link = pack.pdf_download_link;
+  if (answer.status >= 400 || !link) throw failure('give the label', answer.body && answer.body.packages_found === 0 ? 'it has no parcel with that tracking number yet' : `answer ${answer.status}`);
+  const res = await fetch(link, { signal: AbortSignal.timeout(15000) });
+  if (!res.ok) throw failure('give the label', `answer ${res.status}`);
+  return { type: 'application/pdf', data: Buffer.from(await res.arrayBuffer()) };
+}
+
+// "2026-12-12T14:05:33.000" as Delhivery gives it: "2026-12-12 14:05"
+const when = (value) => String(value || '').replace('T', ' ').slice(0, 16);
+
+// Where the parcel is now: { status, url, events: [{ date, text, place }] }
+async function track(ctx, awb) {
+  const url = trackingPage(awb);
+  if (isTestAwb(awb)) {
+    return { status: 'Booked (test)', url: '', events: [{ date: new Date().toISOString().slice(0, 16).replace('T', ' '), text: 'Booked with Delhivery (made-up test tracking)', place: 'Pickup point' }] };
+  }
+  const answer = await call(ctx, `/api/v1/packages/json/?${new URLSearchParams({ waybill: awb })}`);
+  mustBeLetIn(answer, 'track the parcel');
+  const shipment = (answer.body && ([].concat(answer.body.ShipmentData || [])[0] || {}).Shipment) || null;
+  if (answer.status >= 400 || !shipment) throw failure('track the parcel', (answer.body && answer.body.Error) || `answer ${answer.status}`);
+  const scans = [].concat(shipment.Scans || []).map((scan) => scan.ScanDetail || scan).reverse().slice(0, 20);
+  return {
+    status: String((shipment.Status && shipment.Status.Status) || 'Booked'), url,
+    events: scans.map((scan) => ({ date: when(scan.ScanDateTime || scan.StatusDateTime), text: String(scan.Instructions || scan.Scan || ''), place: String(scan.ScannedLocation || '') })),
+  };
+}
+
+// Confirms the token works, for the admin's "Test connection", without booking anything
+async function check(ctx) {
+  if (!hasLogin(ctx)) throw new Error(noLogin(ctx));
+  kept.clear();
+  await pincode(ctx, '110001');
+}
+
+function of(store, account) {
+  const ctx = { store, account: account === undefined || account === null || account === '' ? accountOf(store) : isStore(account) ? account : SHARED };
+  return {
+    key: KEY, name: NAME, store, account: ctx.account, own: ctx.account !== SHARED, login: loginNames(ctx.account), names: namesOf(ctx.account),
+    isTest: () => isTest(ctx),
+    madeUp: () => madeUp(ctx),
+    hasLogin: () => hasLogin(ctx),
+    canTrack: () => hasLogin(ctx),
+    configError: () => configError(ctx),
+    serviceability: (...args) => serviceability(ctx, ...args),
+    quote: (parcel) => quote(ctx, parcel),
+    book: (...args) => book(ctx, ...args),
+    label: (awb) => label(ctx, awb),
+    track: (awb) => track(ctx, awb),
+    check: () => check(ctx),
+  };
+}
+
+module.exports = { KEY, NAME, SHARED, MODES, of, accountOf, namesOf, loginNames, isTestAwb, trackingPage };

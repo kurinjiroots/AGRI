@@ -22,6 +22,7 @@ const mail = require('./mailService');
 const whatsapp = require('./whatsappService');
 const L = require('./emailLayout');
 const coupons = require('./couponService');
+const partners = require('./partnerService');
 
 // ---- What is sent, and when ----
 
@@ -185,7 +186,7 @@ const placeLine = (order) => [order.city, order.state].filter(Boolean).join(', '
 const addressLines = (order) => [order.customer_name, order.address, placeLine(order), order.phone ? `Phone ${order.phone}` : ''];
 // The tracking numbers and couriers of an order's parcels. `direct`: the shop delivers some of it
 // itself (no courier, no tracking number), with its `notes` for the customer; `links`: the
-// tracking pages of couriers the shop booked itself [{ courier, url }].
+// tracking pages of couriers the shop booked itself, and of DTDC and Delhivery [{ courier, url }].
 function tracking(order) {
   const shipments = order.shipments || [];
   const own = shipments.filter((s) => s.method === 'direct');
@@ -193,7 +194,7 @@ function tracking(order) {
   return {
     // `direct`: the shop delivers some of it itself; `sellerDirect`: a seller does, for their items
     awbs: Order.awbsOf(order), courier: couriers.join(', '), direct: own.some((s) => !s.seller_id), sellerDirect: own.some((s) => !!s.seller_id), notes: own.map((s) => s.note).filter(Boolean),
-    links: shipments.filter((s) => s.method === 'other' && s.tracking_url).map((s) => ({ courier: s.courier, url: s.tracking_url })),
+    links: shipments.filter((s) => (s.method === 'other' || partners.isPartner(s.method)) && s.tracking_url).map((s) => ({ courier: s.courier, url: s.tracking_url })),
     // Each tracking number with its courier (an order from before parcels were kept apart has one)
     labelled: shipments.some((s) => s.awb) ? shipments.filter((s) => s.awb).map((s) => ({ awb: s.awb, courier: s.courier || '' }))
       : order.awb ? [{ awb: order.awb, courier: order.courier || '' }] : [],

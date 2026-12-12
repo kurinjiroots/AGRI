@@ -318,7 +318,9 @@ async function orderView(owner, id, shops = {}) {
   const parcels = await Shipments.parcelsOf(order, owner, items);
   return {
     ...part, shipments: parcels.map(Shipments.shown),
-    ...(owner === null ? { parcels: order.parcels || [], shipping: order.shipping || 0, sellers_too: items.some((item) => item.seller_id && item.status !== 'cancelled'), payment_mode: order.payment_mode || null } : {}),
+    ...(owner === null ? { parcels: order.parcels || [], shipping: order.shipping || 0, sellers_too: items.some((item) => item.seller_id && item.status !== 'cancelled'), payment_mode: order.payment_mode || null,
+      // Booking a delivery partner directly is for the admin panel only
+      sending: { ...(await Shipments.sendingFor(order.store)), partners: [] } } : {}),
   };
 }
 

@@ -104,11 +104,15 @@ export function CourierList({ card, cod = false, onPick = null, busy = false, bo
             </TableHead>
             <TableBody>
               {shown.map((c) => (
-                <TableRow key={`${c.id}-${c.name}`} hover data-courier={c.name} selected={bookedId !== null && c.id === bookedId}>
+                <TableRow key={`${c.id}-${c.name}`} hover data-courier={c.name} data-courier-allowed={c.allowed === false ? 'no' : 'yes'} selected={bookedId !== null && c.id === bookedId}
+                  sx={c.allowed === false ? { '& td': { color: 'text.disabled' } } : undefined}>
                   <TableCell>
-                    <Typography sx={{ fontWeight: 600 }}>{c.name}</Typography>
+                    <Typography sx={{ fontWeight: 600, color: c.allowed === false ? 'text.secondary' : undefined }}>{c.name}</Typography>
                     <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 0.5, mt: 0.5, alignItems: 'center' }}>
                       <Chip size="small" variant="outlined" icon={MODES[c.mode].icon} label={MODES[c.mode].label} />
+                      {/* The one the shop's couriers and rule pick (Settings › Shipping › Couriers) */}
+                      {c.id !== null && c.id === card.chosen && (card.limited || card.rule !== 'cheapest') && <Chip size="small" color="secondary" label="Your choice" data-courier-chosen />}
+                      {c.allowed === false && <Chip size="small" variant="outlined" label="Not one of your couriers" data-courier-not-yours />}
                       {c.id !== null && c.id === card.cheapest && <Chip size="small" color="success" label="Cheapest" />}
                       {c.id !== null && c.id === card.fastest && <Chip size="small" color="info" label="Fastest" />}
                       {c.id !== null && c.id === card.recommended && <Chip size="small" color="primary" variant="outlined" label="Recommended" />}
@@ -127,7 +131,7 @@ export function CourierList({ card, cod = false, onPick = null, busy = false, bo
                   {onPick && (
                     <TableCell align="right">
                       {c.id !== null && (
-                        <Button size="small" variant={c.id === card.recommended ? 'contained' : 'outlined'} disabled={busy} onClick={() => onPick(c)}
+                        <Button size="small" variant={c.id === (card.limited || card.rule !== 'cheapest' ? card.chosen : card.recommended) ? 'contained' : 'outlined'} disabled={busy} onClick={() => onPick(c)}
                           startIcon={<LocalShippingOutlinedIcon />} sx={{ whiteSpace: 'nowrap' }} data-ship-with={c.id}>Ship with this</Button>
                       )}
                     </TableCell>

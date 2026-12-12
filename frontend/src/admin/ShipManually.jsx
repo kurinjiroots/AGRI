@@ -18,10 +18,13 @@ const COURIERS = ['DTDC', 'India Post (Speed Post)', 'Professional Couriers', 'S
   'Shree Maruti Courier', 'Trackon', 'Shadowfax'];
 
 const METHODS = [['shiprocket', 'Shiprocket'], ['direct', 'Own delivery'], ['other', 'Other courier']];
+// With delivery partners booked directly, on the shop's own account with each ([{ key, name }]: DTDC, Delhivery)
+export const methodsWith = (partners) => [['shiprocket', 'Shiprocket'], ...partners.map(({ key, name }) => [key, name]), ['direct', 'Own delivery'], ['other', 'Other courier']];
 
 // The choice of how a parcel not yet on its way is sent, with what that way needs below it.
-// `methods`: the ways offered (a seller's parcels: own delivery or another courier only).
-export function SendChoice({ shipment, busy, shiprocket, onSave, methods = METHODS }) {
+// `methods`: the ways offered (a seller's parcels: own delivery or another courier only; with
+// methodsWith(), delivery partners booked directly too, whose buttons are `partners`: { <key>: node }).
+export function SendChoice({ shipment, busy, shiprocket, partners = {}, onSave, methods = METHODS }) {
   const offered = methods.map(([value]) => value);
   const [method, setMethod] = useState(offered.includes(shipment.method) ? shipment.method : offered.includes('shiprocket') ? 'shiprocket' : offered[offered.length - 1]);
   return (
@@ -30,7 +33,7 @@ export function SendChoice({ shipment, busy, shiprocket, onSave, methods = METHO
       <ToggleButtonGroup exclusive size="small" color="primary" value={method} onChange={(event, value) => value && setMethod(value)} sx={{ mb: 1.5, flexWrap: 'wrap' }}>
         {methods.map(([value, label]) => <ToggleButton key={value} value={value} data-send-method={value} sx={{ px: 2, textTransform: 'none', fontWeight: 600 }}>{label}</ToggleButton>)}
       </ToggleButtonGroup>
-      {method === 'shiprocket' ? shiprocket : <ManualForm key={method} method={method} shipment={shipment} busy={busy} onSave={onSave} />}
+      {method === 'shiprocket' ? shiprocket : partners[method] ? partners[method] : <ManualForm key={method} method={method} shipment={shipment} busy={busy} onSave={onSave} />}
     </Box>
   );
 }

@@ -13,6 +13,8 @@ export const createShipment = thunk('adminOrders/createShipment', ({ id, key }) 
 export const assignAwb = thunk('adminOrders/assignAwb', ({ id, key, courierId }) => adminService.assignAwb(id, key, courierId));
 // Sent another way: the shop's own delivery, or a courier the shop booked itself
 export const sendManually = thunk('adminOrders/sendManually', ({ id, ...body }) => adminService.sendManually(id, body));
+// Booked directly with a delivery partner (DTDC, Delhivery), on the shop's own account with it
+export const bookDirect = thunk('adminOrders/bookDirect', ({ id, key, partner }) => adminService.bookDirect(id, key, partner));
 
 // The list of orders is not kept here: the page asks the server for each page of it (admin/tableTools.jsx).
 // All of these answer with the updated order
@@ -27,7 +29,7 @@ const adminOrderSlice = createSlice({
   extraReducers: (builder) => {
     addLoad(builder, fetchAdminOrder, 'detail');
     builder.addCase(setOrderStatus.fulfilled, orderUpdated).addCase(verifyOrderPayment.fulfilled, orderUpdated)
-      .addCase(createShipment.fulfilled, orderUpdated).addCase(assignAwb.fulfilled, orderUpdated).addCase(sendManually.fulfilled, orderUpdated);
+      .addCase(createShipment.fulfilled, orderUpdated).addCase(assignAwb.fulfilled, orderUpdated).addCase(sendManually.fulfilled, orderUpdated).addCase(bookDirect.fulfilled, orderUpdated);
   },
 });
 

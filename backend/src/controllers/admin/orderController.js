@@ -12,13 +12,14 @@ const orderFor = async (req) => {
   return adminMay(req, order) ? order : null;
 };
 
-// An order with all its lines, the shop's own parcels (`shipments`: what the admin sends) and the
-// sellers' (`seller_shipments`: what each seller sends, and how far they have got)
+// An order with all its lines, the shop's own parcels (`shipments`: what the admin sends), the
+// sellers' (`seller_shipments`: what each seller sends, and how far they have got) and how the
+// shop's can be sent (`sending`: Shipments.sendingFor)
 const detail = async ({ invoice_suppliers, ...order }) => {
   const items = await Order.items(order.id);
   const shipments = (await Shipments.shopShipments(order, items, await Setting.all(order.store))).map(Shipments.shown);
   const sellerShipments = (await Shipments.sellersParcels(order, items)).map(Shipments.shown);
-  return { ...order, items, shipments, seller_shipments: sellerShipments, invoice: await Order.invoiceFor({ ...order, invoice_suppliers }, items) };
+  return { ...order, items, shipments, seller_shipments: sellerShipments, sending: await Shipments.sendingFor(order.store), invoice: await Order.invoiceFor({ ...order, invoice_suppliers }, items) };
 };
 
 // The orders of the shop being managed (req.store) under ?filter (see Order.FILTERS), or with
@@ -94,6 +95,24 @@ exports.assignAwb = act((order, body) => Shipments.bookCourier(order, body));
 // Sent without Shiprocket: by the shop itself ({ method: 'direct', note }) or with a courier the
 // shop booked itself ({ method: 'other', courier, awb, tracking_url })
 exports.sendManually = act((order, body) => Shipments.sendManually(order, body, null));
+
+// Booked directly with a delivery partner ({ partner: 'dtdc' | 'delhivery', key: which parcel}), on
+// the shop's own account with it
+exports.bookDirect = act((order, body) => Shipments.bookDirect(order, body));
+
+// The shipping label of one of the order's parcels booked with a delivery partner (?awb=), a PDF to print
+exports.partnerLabel = async (req, res) => {
+  const order = await orderFor(req);
+  if (!order) return res.status(404).json({ error: 'Order not found' });
+  try {
+    const awb = String(req.query.awb || '');
+    const label = await Shipments.partnerLabel(order, awb);
+    res.type(label.type).set('Content-Disposition', `inline; filename="label-${awb.replace(/[^A-Za-z0-9-]/g, '')}.pdf"`).send(label.data);
+  } catch (err) {
+    if (!(err instanceof Shipments.Refused)) throw err;
+    res.status(err.status).json({ error: err.message });
+  }
+};
 
 // What each courier would charge to send this order, parcel by parcel
 exports.rates = async (req, res) => {

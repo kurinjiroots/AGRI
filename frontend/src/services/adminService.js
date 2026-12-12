@@ -1,5 +1,6 @@
 // Admin panel API. Every call except login needs a signed-in admin.
 import { del, get, post, put, queryOf } from './http.js';
+import { currentStore } from '../site.js';
 
 // Sign-in
 export const getAdmin = () => get('/admin/me');
@@ -52,11 +53,30 @@ export const createShipment = (id, key) => post(`/admin/orders/${id}/shipment`, 
 export const assignAwb = (id, key, courierId) => post(`/admin/orders/${id}/shipment/awb`, { key, ...(courierId ? { courier_id: courierId } : {}) });
 // Sent without Shiprocket: { key, method: 'direct', note } or { key, method: 'other', courier, awb, tracking_url }
 export const sendManually = (id, body) => post(`/admin/orders/${id}/shipment/manual`, body);
+// Booked directly with a delivery partner ('dtdc' | 'delhivery'), on the shop's own account with
+// it: key names the parcel
+export const bookDirect = (id, key, partner) => post(`/admin/orders/${id}/shipment/direct`, { key, partner });
+// The shipping label of a parcel booked with a delivery partner: downloads the PDF to print
+export async function downloadLabel(id, awb) {
+  const res = await fetch(`/api/admin/orders/${id}/shipment/label${queryOf({ awb })}`, { headers: { 'X-Requested-With': 'fetch', 'X-Store': currentStore() }, credentials: 'same-origin' });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error || 'Could not get the label. Please try again.');
+  }
+  const url = URL.createObjectURL(await res.blob());
+  const link = Object.assign(document.createElement('a'), { href: url, download: `label-${awb}.pdf` });
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
 export const trackShipment = (id, awb) => get(`/admin/orders/${id}/shipment/track${queryOf({ awb })}`);
 // What each courier would charge to send the order: one rate card per parcel (place it is sent from)
 export const orderRates = (id) => get(`/admin/orders/${id}/rates`);
 // { ok, message }: is Shiprocket set up and does its login work?
 export const getShippingStatus = () => get('/admin/shipping/status');
+// { ok, test, message }: is a delivery partner ('dtdc' | 'delhivery') set up for the shop, and does its login work?
+export const getPartnerStatus = (partner) => get(`/admin/shipping/partner/${partner}/status`);
 // The pickup addresses saved in the Shiprocket account: [{ name, pincode, city, state, address }]
 export const getPickupLocations = () => get('/admin/shipping/pickups');
 // Pickup points: the shop's in the shop being managed, or with `seller` (an id) that seller's.
@@ -67,6 +87,9 @@ export const savePickup = (id, values, seller) => (id ? put : post)(`/admin/pick
 export const removePickup = (id, seller) => del(`/admin/pickups/${id}${queryOf({ seller })}`);
 // What Shiprocket charges for one parcel: { serviceable, charge, courier, etd, days, options }
 export const getShippingRate = (params) => get(`/admin/shipping/rate${queryOf(params)}`);
+// The couriers of the shop's Shiprocket account that collect from its main pickup point:
+// { from, test, couriers: [{ id, name, mode, missing }] }
+export const getCouriers = () => get('/admin/shipping/couriers');
 // The rate calculator: { from, to, weight (kg), length, breadth, height (cm), cod: '1'|'0', value (rupees) }.
 // Answers every courier for the parcel, with its actual, volumetric and applicable weight.
 export const calculateShipping = (params) => get(`/admin/shipping/calculator${queryOf(params)}`);

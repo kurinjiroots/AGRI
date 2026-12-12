@@ -72,7 +72,6 @@ function testRate(pickup, delivery, weightGrams) {
   return { serviceable: true, charge: Math.round((base + perKg * kg) * 100), courier: TEST_COURIER, etd: testEtd(days), days, options: 1, city: '', state: '' };
 }
 const testMode = {
-  serviceability: testRate,
   pickupLocations: () => [{ name: 'Primary', pincode: '643001', city: 'Ooty', state: 'Tamil Nadu', address: 'Test pickup address (test mode)' }],
   createOrder: (order, parcel = {}) => ({ orderId: `TEST-O${order.id}${parcel.ref || ''}`, shipmentId: `TEST-S${order.id}${parcel.ref || ''}` }),
   // A courier chosen from real rates keeps its own name (the booking saves the one quoted)
@@ -129,23 +128,61 @@ const failure = (answer, what) => new Error(`Shiprocket could not ${what}: ${ans
 const RATE_CACHE_MS = 15 * 60 * 1000;
 const rates = new Map(); // "account|from|to|grams" -> { at, answer }
 
+// The courier the shop's choice picks from `couriers` (each { id, charge, days }): only the shop's
+// own couriers when it has listed some (`choice.ids`), then by its rule (Setting.courierChoice):
+// the cheapest, the fastest, or the first of its list that serves the route. Null when none of
+// them serves it.
+function pick(couriers, choice = { ids: [], rule: 'cheapest' }) {
+  const ids = choice.ids || [];
+  const allowed = ids.length ? couriers.filter((c) => ids.includes(c.id)) : couriers;
+  if (!allowed.length) return null;
+  const days = (c) => c.days || 99;
+  const cheaper = (a, b) => a.charge - b.charge || days(a) - days(b);
+  const order = choice.rule === 'fastest' ? (a, b) => days(a) - days(b) || a.charge - b.charge
+    : choice.rule === 'preferred' && ids.length ? (a, b) => ids.indexOf(a.id) - ids.indexOf(b.id) || cheaper(a, b)
+      : cheaper;
+  return [...allowed].sort(order)[0];
+}
+
 // Can a parcel of `weightGrams` go from one pincode to the other, and what does it cost?
-// Answers { serviceable: false } or { serviceable: true, charge (minor units), courier, etd, days,
-// options (how many couriers serve the route), city, state (where it is delivered, when known) }.
-// The cheapest courier that serves the route is the one quoted.
+// Answers { serviceable: false } or { serviceable: true, charge (minor units), courier, courier_id,
+// etd, days, options (how many of the shop's couriers serve the route), rule, city, state (where
+// it is delivered, when known) }. The courier quoted is the one the shop's choice picks (pick
+// above). Every courier serves the route but none of the shop's: { serviceable: false, others }.
 async function serviceability(ctx, pickupPincode, deliveryPincode, weightGrams) {
+  const found = await routeCouriers(ctx, pickupPincode, deliveryPincode, weightGrams);
+  if (!found.serviceable) return { serviceable: false };
+  const choice = await Setting.courierChoice(ctx.store);
+  const best = pick(found.couriers, choice);
+  if (!best) return { serviceable: false, others: found.couriers.length };
+  return {
+    serviceable: true, charge: best.charge, courier: best.name, courier_id: best.id, etd: best.etd, days: best.days,
+    options: choice.ids.length ? found.couriers.filter((c) => choice.ids.includes(c.id)).length : found.couriers.length,
+    rule: choice.rule, city: found.city, state: found.state,
+  };
+}
+
+// Every courier that serves a route for a parcel of `weightGrams`, prepaid: { serviceable,
+// couriers: [{ id, name, mode, charge, etd, days }], city, state }. Kept for a while (RATE_CACHE_MS).
+async function routeCouriers(ctx, pickupPincode, deliveryPincode, weightGrams) {
   const fake = await madeUp(ctx);
   // Each account has its own rates with the couriers
   const key = `${fake ? 'made-up' : ctx.account}|${pickupPincode}|${deliveryPincode}|${Math.round(weightGrams)}`;
   const kept = rates.get(key);
   if (kept && Date.now() - kept.at < RATE_CACHE_MS) return kept.answer;
-  const answer = fake ? testMode.serviceability(pickupPincode, deliveryPincode, weightGrams) : await liveRate(ctx, pickupPincode, deliveryPincode, weightGrams);
+  const answer = fake ? testRoute(pickupPincode, deliveryPincode, weightGrams) : await liveRoute(ctx, pickupPincode, deliveryPincode, weightGrams);
   if (rates.size > 2000) rates.clear();
   rates.set(key, { at: Date.now(), answer });
   return answer;
 }
 
-async function liveRate(ctx, pickupPincode, deliveryPincode, weightGrams) {
+// The made-up couriers of a route (test mode without a Shiprocket login), as the rate calculator's
+function testRoute(pickupPincode, deliveryPincode, weightGrams) {
+  const found = testCouriers({ from: pickupPincode, to: deliveryPincode, weight: chargeableWeight(Math.max(weightGrams, 50), null), cod: false, value: 0 });
+  return { serviceable: found.serviceable, city: '', state: '', couriers: found.couriers.map(({ id, name, mode, charge, etd, days }) => ({ id, name, mode, charge, etd, days })) };
+}
+
+async function liveRoute(ctx, pickupPincode, deliveryPincode, weightGrams) {
   const query = new URLSearchParams({
     pickup_postcode: pickupPincode, delivery_postcode: deliveryPincode, cod: '0',
     weight: (Math.max(weightGrams, 50) / 1000).toFixed(2),
@@ -155,19 +192,32 @@ async function liveRate(ctx, pickupPincode, deliveryPincode, weightGrams) {
   // "No courier serves this route" comes back as an empty list, or as a 404 with a message
   if (!couriers.length) {
     if (answer.status >= 500 || answer.status === 401 || answer.status === 403) throw failure(answer, 'check the pincode');
-    return { serviceable: false };
+    return { serviceable: false, couriers: [], city: '', state: '' };
   }
-  const best = couriers.reduce((a, b) => (Number(b.rate) < Number(a.rate) ? b : a));
+  const first = couriers.find((c) => typeof c.city === 'string' && c.city) || {};
   return {
     serviceable: true,
-    charge: Math.round(Number(best.rate) * 100),
-    courier: String(best.courier_name || ''),
-    etd: String(best.etd || ''),
-    days: Number(best.estimated_delivery_days) || null,
-    options: couriers.length,
-    city: typeof best.city === 'string' ? best.city : '',
-    state: typeof best.state === 'string' ? best.state : '',
+    city: first.city || '', state: typeof first.state === 'string' ? first.state : '',
+    couriers: couriers.map((c) => ({
+      id: Number(c.courier_company_id) || null, name: String(c.courier_name || ''), mode: modeOf(c),
+      charge: Math.round(Number(c.rate) * 100), etd: String(c.etd || ''), days: Number(c.estimated_delivery_days) || null,
+    })),
   };
+}
+
+// The couriers of the shop's Shiprocket account that collect from a PIN code (its main pickup
+// point), for choosing the shop's couriers: every courier that serves any of a spread of places
+// across India. [{ id, name, mode }] by name.
+const SAMPLE_PINCODES = ['110001', '400001', '560001', '600001', '700001', '500001', '781001', '682001', '380001', '226001'];
+async function courierList(ctx, from) {
+  const seen = new Map();
+  const answers = await Promise.all(SAMPLE_PINCODES.filter((to) => to !== from).map((to) => routeCouriers(ctx, from, to, 500).catch((err) => ({ error: err }))));
+  const failed = answers.find((a) => a.error);
+  if (failed && answers.every((a) => a.error)) throw failed.error;
+  for (const answer of answers) {
+    for (const c of answer.couriers || []) if (c.id && !seen.has(c.id)) seen.set(c.id, { id: c.id, name: c.name, mode: c.mode });
+  }
+  return [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 // ---- The rate calculator (admin panel), as in Shiprocket's own "Shipping Rate Calculator" ----
@@ -245,17 +295,24 @@ async function liveCouriers(ctx, { from, to, weight, dims, cod, value }) {
 // Every courier that serves the route for this parcel. `grams` is its actual weight; `dims`
 // { length, breadth, height } in cm, or null; `cod` true for cash on delivery; `value` what is in
 // it, in minor units. Answers { weight: { actual, volumetric, applicable }, serviceable, couriers:
-// [{ id, name, mode: air|surface, charge, freight, cod_charges, etd, days, rating, chargeable }]
-// cheapest first, cheapest, fastest and recommended (courier ids), city and state delivered to }.
+// [{ id, name, mode: air|surface, charge, freight, cod_charges, etd, days, rating, chargeable,
+// allowed (one of the shop's couriers) }] cheapest first, cheapest, fastest and recommended
+// (courier ids), chosen (the one the shop's choice picks: pick above; null when none of its
+// couriers serves the route), rule, limited (the shop sends with only some couriers), city and
+// state delivered to }.
 async function rateCard(ctx, { from, to, grams, dims = null, cod = false, value = 0 }) {
   const weight = chargeableWeight(grams, dims);
   const found = (await madeUp(ctx)) ? testCouriers({ from, to, weight, cod, value }) : await liveCouriers(ctx, { from, to, weight, dims, cod, value });
-  const couriers = [...found.couriers].sort((a, b) => a.charge - b.charge || (a.days || 99) - (b.days || 99));
+  const choice = await Setting.courierChoice(ctx.store);
+  const couriers = [...found.couriers].sort((a, b) => a.charge - b.charge || (a.days || 99) - (b.days || 99))
+    .map((c) => ({ ...c, allowed: !choice.ids.length || choice.ids.includes(c.id) }));
   const quickest = couriers.reduce((best, c) => (c.days && (!best || c.days < best.days || (c.days === best.days && c.charge < best.charge)) ? c : best), null);
+  const chosen = pick(couriers, choice);
   return {
     weight, ...found, couriers,
     cheapest: couriers[0] ? couriers[0].id : null,
     fastest: quickest ? quickest.id : null,
+    chosen: chosen ? chosen.id : null, rule: choice.rule, limited: choice.ids.length > 0,
   };
 }
 
@@ -368,6 +425,7 @@ function of(store, account) {
     configError: () => configError(ctx),
     serviceability: (...args) => serviceability(ctx, ...args),
     rateCard: (parcel) => rateCard(ctx, parcel),
+    courierList: (from) => courierList(ctx, from),
     pickupLocations: () => pickupLocations(ctx),
     check: () => check(ctx),
     createOrder: (...args) => createOrder(ctx, ...args),
@@ -376,4 +434,4 @@ function of(store, account) {
   };
 }
 
-module.exports = { SHARED, of, accountOf, loginNames, isTestAwb, chargeableWeight };
+module.exports = { SHARED, of, accountOf, loginNames, isTestAwb, chargeableWeight, pick };

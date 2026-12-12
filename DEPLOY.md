@@ -445,6 +445,13 @@ Nothing from the mailbox is stored on the server: each page asks the mail server
 `SHIPROCKET_PASSWORD` (the API user). Whether couriers are really booked is chosen in the admin
 panel (below); `SHIPROCKET_MODE` is no longer used.
 
+**DTDC** and **Delhivery**, booked directly on the shop's own account with each, the same way:
+`DTDC_API_KEY` and `DTDC_CUSTOMER_CODE` (from DTDC, which gives its API to business customers
+only), and for tracking on the site `DTDC_TRACKING_USERNAME` and `DTDC_TRACKING_PASSWORD`;
+`DELHIVERY_TOKEN` (Delhivery One › Settings › API setup). The rest is set in the admin panel under
+Settings › Shipping: DTDC's rate card and service, Delhivery's service and the exact name of the
+pickup location registered in Delhivery, and whether delivery is charged by one of them.
+
 **Razorpay** too, with both kinds of keys from the Razorpay dashboard (**Account & Settings ›
 API keys**): the secrets `RAZORPAY_TEST_KEY_ID` (starts `rzp_test_`) and
 `RAZORPAY_TEST_KEY_SECRET`, made with the dashboard in Test Mode, and `RAZORPAY_LIVE_KEY_ID`

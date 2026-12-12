@@ -32,7 +32,7 @@ import ReceiptLongOutlinedIcon from '@mui/icons-material/ReceiptLongOutlined';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import { useLoad } from '../hooks.js';
 import { fetchDashboard } from '../slices/adminDashboardSlice.js';
-import { assignAwb, createShipment, fetchAdminOrder, sendManually, setOrderStatus, verifyOrderPayment } from '../slices/adminOrderSlice.js';
+import { assignAwb, bookDirect, createShipment, fetchAdminOrder, sendManually, setOrderStatus, verifyOrderPayment } from '../slices/adminOrderSlice.js';
 import { OrderShipping } from './OrderShipping.jsx';
 import { formatDate, formatMoney, STATUS_LABELS } from '../utils/format.js';
 import { AddressLines, billingOf, deliveryOf } from '../components/Address.jsx';
@@ -307,6 +307,8 @@ export function OrderDetail() {
     createShipment: (key) => dispatch(createShipment({ id, key })).unwrap(),
     assignAwb: (key, courierId) => dispatch(assignAwb({ id, key, courierId })).unwrap(),
     sendManually: (key, body) => dispatch(sendManually({ id, key, ...body })).unwrap(),
+    bookDirect: (key, partner) => dispatch(bookDirect({ id, key, partner })).unwrap(),
+    partnerLabel: (awb) => adminService.downloadLabel(id, awb),
     rates: () => adminService.orderRates(id),
     track: (awb) => adminService.trackShipment(id, awb),
   }), [dispatch, id]);

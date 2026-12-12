@@ -4,6 +4,8 @@ import { Link as RouterLink } from 'react-router';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import Checkbox from '@mui/material/Checkbox';
+import Chip from '@mui/material/Chip';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import MenuItem from '@mui/material/MenuItem';
 import Radio from '@mui/material/Radio';
@@ -16,6 +18,8 @@ import Tooltip from '@mui/material/Tooltip';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import AddIcon from '@mui/icons-material/Add';
+import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
+import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
 import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
 import { useLoad, useMoney } from '../hooks.js';
 import { changePassword } from '../slices/adminAuthSlice.js';
@@ -36,7 +40,7 @@ import { LOGO_MARKS } from '../components/logoMarks.js';
 const SHOP = storeLabel(currentStore());
 const SCOPE = {
   store: <>Everything here is for the <b>{SHOP}</b> shop only: its name, contact details, currency, seller commission and invoice details (its own business name, GSTIN and invoice numbers).</>,
-  delivery: <>Everything here is for the <b>{SHOP}</b> shop only: how delivery is charged, the fees, pickup points, parcel weight and its Shiprocket account.</>,
+  delivery: <>Everything here is for the <b>{SHOP}</b> shop only: how delivery is charged, the fees, pickup points, parcel weight, its couriers, and its Shiprocket, DTDC and Delhivery accounts.</>,
   tax: <>Tax settings are for the <b>{SHOP}</b> shop only.</>,
   search: <>Everything here is for the <b>{SHOP}</b> shop only: to Google each shop is a site of its own.</>,
   orders: <>Everything here is for the <b>{SHOP}</b> shop only, test customers included: each shop can take payments into its own Razorpay account and send parcels through its own Shiprocket account.</>,
@@ -148,22 +152,26 @@ function PaymentMode({ form, update, error }) {
   );
 }
 
-// Test or live delivery with Shiprocket, in the shop's own account or the shared one
+// Test or live delivery with Shiprocket (or the delivery partner the shop charges by: DTDC,
+// Delhivery), in the shop's own account or the shared one
 function ShippingMode({ form, update, error }) {
-  const shipping = form.shipping || {};
+  const key = form.delivery_mode;
+  const direct = form.partners?.[key] || null;
+  const shipping = direct ? { ...direct, names: direct.loginNames || [], ownLogin: direct.ownLogin || [] } : form.shipping || {};
+  const partner = direct ? direct.name : 'Shiprocket';
   const login = !!shipping.login;
   const loginLine = login
-    ? <NeedLine ok>The Shiprocket API login is set (try it with Test connection under Shipping)</NeedLine>
-    : <NeedLine>No Shiprocket API login yet: {(shipping.names || []).join(' and ')}</NeedLine>;
+    ? <NeedLine ok>The {partner} API login is set (try it with Test connection under Shipping)</NeedLine>
+    : <NeedLine>No {partner} API login yet: {(shipping.names || []).join(' and ')}</NeedLine>;
   return (
     <>
-      <AccountNote own={shipping.own} what="Shiprocket account" shared={shipping.names} ownNames={shipping.ownLogin} />
+      <AccountNote own={shipping.own} what={`${partner} account`} shared={shipping.names} ownNames={shipping.ownLogin} />
       <RadioGroup name="shipping_mode" value={form.shipping_mode} onChange={update} data-shipping-mode={form.shipping_mode}>
         <ModeOption value="test" title="Test" status={login ? loginLine : null}
-          text={login ? 'Delivery charges and PIN code checks are the real ones from Shiprocket, but booking a courier only pretends: nothing is booked or charged, and tracking numbers start with TEST.'
-            : 'Delivery charges, couriers and tracking are made up, and nothing is booked or charged. Tracking numbers start with TEST.'} />
+          text={login ? `Delivery charges and PIN code checks are the real ones${key === 'dtdc' ? ' (your DTDC rate card, and DTDC’s PIN codes)' : ` from ${partner}`}, but booking a courier only pretends: nothing is booked or charged, and tracking numbers start with TEST.`
+            : `${key === 'dtdc' ? 'PIN code checks' : direct ? 'Delivery charges, PIN code checks' : 'Delivery charges, couriers'} and tracking are made up, and nothing is booked or charged. Tracking numbers start with TEST.`} />
         <ModeOption value="live" title="Live" status={login ? null : loginLine} disabled={!login && form.shipping_mode !== 'live'}
-          text="Booking a courier from an order's page books it with Shiprocket, and Shiprocket charges your wallet for it." />
+          text={direct ? `Booking ${partner} from an order’s page books it on your ${partner} account, and ${partner} charges you by your contract. Bookings through Shiprocket are real too.` : 'Booking a courier from an order’s page books it with Shiprocket, and Shiprocket charges your wallet for it. Bookings with DTDC or Delhivery are real too.'} />
       </RadioGroup>
       {error && <Alert severity="error" sx={{ mt: 1 }}>{error}</Alert>}
     </>
@@ -224,7 +232,8 @@ function ShiprocketStatus() {
 
 // Tries a route: what Shiprocket would charge for one parcel from a pickup PIN code (the main
 // point's to start with) to another
-function RateTester({ start, weight }) {
+// `by`: who prices delivery (Shiprocket, or the delivery partner the shop charges by)
+function RateTester({ start, weight, by = 'Shiprocket' }) {
   const money = useMoney();
   const [from, setFrom] = useState(start || '');
   const [to, setTo] = useState('');
@@ -244,23 +253,225 @@ function RateTester({ start, weight }) {
     <Box data-rate-tester sx={{ mt: 3, p: 2, borderRadius: 2.5, bgcolor: 'action.hover' }}>
       <Typography sx={{ fontWeight: 600 }}>Try a delivery rate</Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-        What Shiprocket charges for one parcel from one of your pickup points to a PIN code.
+        What {by === 'DTDC' ? 'your DTDC rate card charges' : `${by} charges`} for one parcel from one of your pickup points to a PIN code.
         For every courier, box sizes and cash on delivery, use the <Link component={RouterLink} to="/rate-calculator" sx={{ fontWeight: 600 }}>rate calculator</Link>.
       </Typography>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ alignItems: { sm: 'center' } }}>
         <TextField size="small" label="From PIN code" name="rate_from" value={from} onChange={(e) => setFrom(e.target.value.replace(/\D/g, '').slice(0, 6))} slotProps={{ htmlInput: { inputMode: 'numeric' } }} sx={{ bgcolor: 'background.paper' }} />
         <TextField size="small" label="Deliver to PIN code" name="rate_to" value={to} onChange={(e) => setTo(e.target.value.replace(/\D/g, '').slice(0, 6))} slotProps={{ htmlInput: { inputMode: 'numeric' } }} sx={{ bgcolor: 'background.paper' }} />
         <TextField size="small" label="Weight (grams)" name="rate_weight" value={grams} onChange={(e) => setGrams(e.target.value.replace(/\D/g, ''))} slotProps={{ htmlInput: { inputMode: 'numeric' } }} sx={{ bgcolor: 'background.paper', maxWidth: { sm: 150 } }} />
-        <Button variant="outlined" onClick={check} sx={{ whiteSpace: 'nowrap', flexShrink: 0 }} disabled={!/^\d{6}$/.test(from || '') || to.length !== 6 || state === 'loading'}>{state === 'loading' ? 'Asking Shiprocket…' : 'Check rate'}</Button>
+        <Button variant="outlined" onClick={check} sx={{ whiteSpace: 'nowrap', flexShrink: 0 }} disabled={!/^\d{6}$/.test(from || '') || to.length !== 6 || state === 'loading'}>{state === 'loading' ? `Asking ${by}…` : 'Check rate'}</Button>
       </Stack>
       {state?.error && <Alert severity="warning" sx={{ mt: 1.5 }}>{state.error}</Alert>}
       {rate && (
         <Alert severity={rate.serviceable ? 'success' : 'warning'} sx={{ mt: 1.5 }} data-rate-result={rate.serviceable ? 'yes' : 'no'}>
           {rate.serviceable
-            ? <>{formatWeight(rate.weight)} from {rate.from} to {rate.to}{rate.city ? ` (${rate.city})` : ''}: <b>{money(rate.charge)}</b> with {rate.courier || 'a courier'}{rate.options > 1 ? `, the cheapest of ${rate.options}` : ''}{rate.days ? `, about ${rate.days} day${rate.days === 1 ? '' : 's'}` : ''}{rate.etd ? ` (by ${rate.etd})` : ''}.</>
-            : <>No courier delivers from {rate.from} to {rate.to}.</>}
+            ? <>{formatWeight(rate.weight)} from {rate.from} to {rate.to}{rate.city ? ` (${rate.city})` : ''}: <b>{money(rate.charge)}</b> with {rate.courier || 'a courier'}{rate.options > 1 ? `, the ${{ fastest: 'quickest', preferred: 'first in your order' }[rate.rule] || 'cheapest'} of ${rate.options}` : ''}{rate.days ? `, about ${rate.days} day${rate.days === 1 ? '' : 's'}` : ''}{rate.etd ? ` (by ${rate.etd})` : ''}.</>
+            : rate.others ? <>None of your couriers delivers from {rate.from} to {rate.to} ({rate.others} other{rate.others === 1 ? ' does' : 's do'}).</>
+              : <>No courier delivers from {rate.from} to {rate.to}.</>}
         </Alert>
       )}
+    </Box>
+  );
+}
+
+const RULES = {
+  cheapest: ['The cheapest of my couriers', 'Customers pay the lowest price any of your couriers asks for their PIN code, and the parcel is booked with that courier.'],
+  fastest: ['The quickest of my couriers', 'Customers pay the price of the courier that delivers soonest to their PIN code, and the parcel is booked with it.'],
+  preferred: ['My couriers in my order', 'The first courier in your list that delivers to the PIN code: its price is charged and the parcel is booked with it. Use the arrows to put them in order.'],
+};
+
+// Which of the Shiprocket account's couriers the shop sends with, and how one is picked among them
+// (form.couriers: [{ id, name }] in the shop's order, none for every courier; form.courier_rule)
+function CourierChoice({ form, setForm, errors, live }) {
+  const [state, setState] = useState(null); // null while loading, { couriers, from, test } or { error }
+  const load = async () => {
+    setState(null);
+    try {
+      setState(await adminService.getCouriers());
+    } catch (err) {
+      setState({ error: err.message });
+    }
+  };
+  useEffect(() => { load(); }, []);
+  const chosen = form.couriers || [];
+  const ids = chosen.map((c) => c.id);
+  const set = (couriers) => setForm({ ...form, couriers, ...(couriers.length ? {} : form.courier_rule === 'preferred' ? { courier_rule: 'cheapest' } : {}) });
+  const toggle = (courier) => set(ids.includes(courier.id) ? chosen.filter((c) => c.id !== courier.id) : [...chosen, { id: courier.id, name: courier.name }]);
+  const move = (index, by) => {
+    const list = [...chosen];
+    [list[index], list[index + by]] = [list[index + by], list[index]];
+    set(list);
+  };
+  const all = state?.couriers || [];
+  // The ticked ones first, in the shop's order, then the rest by name
+  const rows = [...chosen.map((c) => all.find((x) => x.id === c.id) || { ...c, mode: '', missing: true }), ...all.filter((c) => !ids.includes(c.id))];
+  const preferred = form.courier_rule === 'preferred';
+  return (
+    <Box data-courier-choice sx={{ mt: 4 }}>
+      <Typography variant="h2" sx={{ mb: 0.5 }}>Couriers</Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+        Choose which couriers send this shop&rsquo;s parcels, and how one is picked for each order.
+        {live ? ' The live delivery charge at checkout comes from them, and so does the courier a parcel is booked with.' : ' Customers pay the fixed fee; these decide the courier a parcel is booked with.'}
+        {' '}Tick none to use every courier of your Shiprocket account.
+      </Typography>
+      <TextField select name="courier_rule" label="Pick the courier by" size="medium" fullWidth value={form.courier_rule || 'cheapest'} onChange={(event) => setForm({ ...form, courier_rule: event.target.value })}
+        error={!!errors.courier_rule} helperText={errors.courier_rule || RULES[form.courier_rule || 'cheapest'][1]} slotProps={{ htmlInput: { 'data-courier-rule': true } }}>
+        {Object.entries(RULES).map(([value, [label]]) => <MenuItem key={value} value={value} disabled={value === 'preferred' && !chosen.length}>{label}{value === 'preferred' && !chosen.length ? ' (tick your couriers first)' : ''}</MenuItem>)}
+      </TextField>
+      {errors.couriers && <Alert severity="error" sx={{ mt: 1.5 }}>{errors.couriers}</Alert>}
+      <Box sx={{ mt: 2, border: 1, borderColor: 'divider', borderRadius: 2.5, overflow: 'hidden' }}>
+        <Stack direction="row" sx={{ px: 2, py: 1.25, bgcolor: 'action.hover', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+          <Typography variant="body2" sx={{ fontWeight: 600 }} data-couriers-summary={chosen.length}>
+            {chosen.length ? `${chosen.length} courier${chosen.length === 1 ? '' : 's'} ticked: only ${chosen.length === 1 ? 'it is' : 'these are'} used` : `Every courier is used${all.length ? ` (${all.length})` : ''}`}
+          </Typography>
+          <Stack direction="row" spacing={0.5}>
+            {chosen.length > 0 && <Button size="small" onClick={() => set([])} data-couriers-clear>Use every courier</Button>}
+            <Button size="small" onClick={load} disabled={!state}>{state ? 'Refresh list' : 'Loading…'}</Button>
+          </Stack>
+        </Stack>
+        {state?.error && <Alert severity="warning" sx={{ m: 2 }}>{state.error}</Alert>}
+        {state?.test && <Alert severity="info" sx={{ m: 2 }} data-couriers-test>No Shiprocket login is set yet, so these are made-up couriers for trying it out. Your real couriers show once the server has the Shiprocket API login.</Alert>}
+        {state && !state.error && (
+          <Box data-courier-rows={rows.length} sx={{ maxHeight: 420, overflowY: 'auto' }}>
+            {rows.map((courier) => {
+              const index = ids.indexOf(courier.id);
+              const ticked = index >= 0;
+              return (
+                <Stack key={courier.id} direction="row" data-courier-row={courier.id} sx={{ px: 1, py: 0.25, alignItems: 'center', borderTop: 1, borderColor: 'divider', bgcolor: ticked ? 'rgba(46,125,50,.05)' : undefined }}>
+                  <FormControlLabel sx={{ flex: 1, mr: 0, minWidth: 0 }} control={<Checkbox checked={ticked} onChange={() => toggle(courier)} slotProps={{ input: { 'data-courier-tick': courier.id } }} />}
+                    label={(
+                      <Stack direction="row" spacing={1} sx={{ alignItems: 'center', minWidth: 0 }}>
+                        {preferred && ticked && <Chip size="small" color="primary" label={index + 1} sx={{ minWidth: 28 }} />}
+                        <Typography noWrap sx={{ fontWeight: ticked ? 600 : 400 }}>{courier.name}</Typography>
+                        {courier.mode && <Chip size="small" variant="outlined" label={courier.mode === 'air' ? 'Air' : 'Surface'} />}
+                        {courier.missing && <Chip size="small" color="warning" variant="outlined" label="Not offered from your pickup point now" />}
+                      </Stack>
+                    )} />
+                  {preferred && ticked && (
+                    <Stack direction="row">
+                      <IconButton size="small" aria-label={`Move ${courier.name} up`} disabled={index === 0} onClick={() => move(index, -1)}><ArrowUpwardIcon fontSize="small" /></IconButton>
+                      <IconButton size="small" aria-label={`Move ${courier.name} down`} disabled={index === chosen.length - 1} onClick={() => move(index, 1)}><ArrowDownwardIcon fontSize="small" /></IconButton>
+                    </Stack>
+                  )}
+                </Stack>
+              );
+            })}
+            {!rows.length && <Typography color="text.secondary" sx={{ p: 2 }}>No courier collects from your pickup point {state.from} yet.</Typography>}
+          </Box>
+        )}
+      </Box>
+      {chosen.length > 0 && live && (
+        <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+          A PIN code none of your ticked couriers delivers to cannot be ordered to. On an order&rsquo;s page you can still book any courier.
+        </Typography>
+      )}
+    </Box>
+  );
+}
+
+// Says whether a delivery partner (dtdc, delhivery) is set up for the shop and its login works,
+// with a button to try it again
+function PartnerStatus({ partner, name }) {
+  const [state, setState] = useState(null); // null while checking, then { ok, test, message }
+  const check = async () => {
+    setState(null);
+    try {
+      setState(await adminService.getPartnerStatus(partner));
+    } catch (err) {
+      setState({ ok: false, message: err.message });
+    }
+  };
+  useEffect(() => { check(); }, [partner]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <Alert severity={!state ? 'info' : !state.ok ? 'warning' : state.test ? 'info' : 'success'} data-partner-status={partner} data-status={!state ? 'checking' : !state.ok ? 'error' : state.test ? 'test' : 'ok'}
+      action={<Button color="inherit" size="small" disabled={!state} onClick={check} sx={{ whiteSpace: 'nowrap' }}>{state ? 'Test connection' : 'Checking…'}</Button>}>
+      {!state ? `Checking the ${name} connection…` : state.message}
+    </Alert>
+  );
+}
+
+// DTDC booked directly, with the shop's own DTDC contract: its login (on the server), the service
+// parcels are booked as, and its rate card (form.dtdc_card: { <zone>: { first, extra, days } },
+// rupees as typed), which prices delivery when the shop charges by DTDC's rates
+function DtdcSettings({ form, setForm, errors, update }) {
+  const dtdc = form.partners?.dtdc || { zones: [], services: [] };
+  const byDtdc = form.delivery_mode === 'dtdc';
+  const setRow = (zone, change) => setForm({ ...form, dtdc_card: { ...form.dtdc_card, [zone]: { ...(form.dtdc_card[zone] || {}), ...change } } });
+  const rowErrors = dtdc.zones.map(([zone]) => errors[`dtdc_${zone}`]).filter(Boolean);
+  return (
+    <Box data-dtdc-settings sx={{ mt: 4 }}>
+      <Typography variant="h2" sx={{ mb: 0.5 }}>DTDC</Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+        Book parcels with DTDC directly, on your own DTDC business account, as well as through Shiprocket. DTDC gives you an API key and a customer code:
+        they go in <b>backend/.env</b> as {names(dtdc.names?.slice(0, 2))}, and for tracking here its username and password as {names(dtdc.names?.slice(2))}.
+        {!dtdc.own && <> For a DTDC account of this shop&rsquo;s own, use {names(dtdc.ownNames?.slice(0, 2))} instead.</>} Restart the server after changing them.
+        {' '}DTDC gives its API only to its business customers: ask your DTDC branch for the API key.
+      </Typography>
+      <PartnerStatus partner="dtdc" name="DTDC" />
+      <Box sx={{ ...formGrid, mt: 2.5 }}>
+        <TextField select name="dtdc_service" label="DTDC service" size="medium" value={form.dtdc_service || dtdc.services[0] || ''} onChange={update}
+          error={!!errors.dtdc_service} helperText={errors.dtdc_service || 'What parcels are booked as. Use the one on your DTDC contract.'}>
+          {dtdc.services.map((service) => <MenuItem key={service} value={service}>{service}</MenuItem>)}
+        </TextField>
+      </Box>
+      <Typography sx={{ fontWeight: 600, mt: 3 }}>Your DTDC rate card</Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+        DTDC has no price list to ask: type in your contract&rsquo;s prices (with fuel charge and GST, as customers pay them).
+        {byDtdc ? ' These are what customers pay for delivery.' : ' Choose “DTDC rates” above to charge customers by them; until then they show on an order’s page.'}
+        {' '}A parcel is charged for each started 500 g: the first, then each further one.
+      </Typography>
+      {rowErrors.length > 0 && <Alert severity="error" sx={{ mb: 1.5 }}>{rowErrors[0]}</Alert>}
+      <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 2.5, overflow: 'hidden' }} data-dtdc-rates>
+        {dtdc.zones.map(([zone, name, note], index) => {
+          const row = form.dtdc_card?.[zone] || {};
+          const input = (key, label, width) => (
+            <TextField size="small" label={label} value={row[key] ?? ''} onChange={(event) => setRow(zone, { [key]: event.target.value })} error={!!errors[`dtdc_${zone}`]}
+              slotProps={{ htmlInput: { inputMode: key === 'days' ? 'numeric' : 'decimal', 'data-dtdc-rate': `${zone}-${key}` } }} sx={{ width, bgcolor: 'background.paper' }} />
+          );
+          return (
+            <Stack key={zone} direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ p: 1.5, alignItems: { sm: 'center' }, borderTop: index ? 1 : 0, borderColor: 'divider' }}>
+              <Box sx={{ flex: 1, minWidth: 0 }}>
+                <Typography sx={{ fontWeight: 600 }}>{name}</Typography>
+                <Typography variant="caption" color="text.secondary">{note}</Typography>
+              </Box>
+              <Stack direction="row" spacing={1}>
+                {input('first', 'First 500 g (₹)', 120)}
+                {input('extra', 'Each 500 g more (₹)', 140)}
+                {input('days', 'Days', 70)}
+              </Stack>
+            </Stack>
+          );
+        })}
+      </Box>
+    </Box>
+  );
+}
+
+// Delhivery booked directly, with the shop's own Delhivery business account: its token (on the
+// server), how parcels go (delhivery_mode: surface or express) and the name of the pickup location
+// registered in Delhivery's panel (delhivery_warehouse). Delhivery prices each parcel itself.
+function DelhiverySettings({ form, errors, update }) {
+  const delhivery = form.partners?.delhivery || { modes: [] };
+  const byDelhivery = form.delivery_mode === 'delhivery';
+  const MODE_NAMES = { surface: 'Surface (by road, cheaper)', express: 'Express (by air, quicker)' };
+  return (
+    <Box data-delhivery-settings sx={{ mt: 4 }}>
+      <Typography variant="h2" sx={{ mb: 0.5 }}>Delhivery</Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+        Book parcels with Delhivery directly, on your own Delhivery business account. Its API token (Delhivery One › Settings › API setup) goes in <b>backend/.env</b> as {names(delhivery.loginNames)}.
+        {!delhivery.own && <> For a Delhivery account of this shop&rsquo;s own, use {names(delhivery.ownLogin)} instead.</>} Restart the server after changing it.
+        {' '}Delhivery prices each parcel by your contract{byDelhivery ? ': those prices are what customers pay for delivery.' : '. Choose “Delhivery rates” above to charge customers by them; until then they show on an order’s page.'}
+      </Typography>
+      <PartnerStatus partner="delhivery" name="Delhivery" />
+      <Box sx={{ ...formGrid, mt: 2.5 }}>
+        <TextField select name="delhivery_mode" label="Delhivery service" size="medium" value={form.delhivery_mode || 'surface'} onChange={update}
+          error={!!errors.delhivery_mode} helperText={errors.delhivery_mode || 'How parcels are booked and priced'}>
+          {delhivery.modes.map((mode) => <MenuItem key={mode} value={mode}>{MODE_NAMES[mode] || mode}</MenuItem>)}
+        </TextField>
+        <TextField name="delhivery_warehouse" label="Pickup location name in Delhivery" size="medium" value={form.delhivery_warehouse || ''} onChange={update}
+          error={!!errors.delhivery_warehouse} helperText={errors.delhivery_warehouse || 'Exactly as registered in Delhivery One › Settings › Pickup locations. Empty uses your pickup point’s name.'} />
+      </Box>
     </Box>
   );
 }
@@ -289,6 +500,8 @@ function StoreSettings({ section }) {
     tax_rates: (settings.tax_rates || []).map((entry) => ({ name: entry.name, rate: String(entry.rate) })),
     shipping_fee: (settings.shipping_fee / 100).toFixed(2),
     free_shipping_over: (settings.free_shipping_over / 100).toFixed(2),
+    // The DTDC rate card as typed: rupees, and days (saved as dtdc_card)
+    dtdc_card: Object.fromEntries(Object.entries(settings.dtdc_rates || {}).map(([zone, row]) => [zone, { first: (row.first / 100).toFixed(2), extra: (row.extra / 100).toFixed(2), days: String(row.days) }])),
   };
   return <StoreSettingsForm initial={initial} section={section} />;
 }
@@ -330,7 +543,10 @@ function StoreSettingsForm({ initial, section }) {
 
   const setRate = (index, change) => setForm({ ...form, tax_rates: form.tax_rates.map((row, i) => (i === index ? { ...row, ...change } : row)) });
 
-  const live = form.delivery_mode === 'shiprocket';
+  // Live rates: Shiprocket's, the shop's DTDC rate card, or Delhivery's prices for its contract
+  const live = form.delivery_mode !== 'flat';
+  const byShiprocket = form.delivery_mode === 'shiprocket';
+  const chargedBy = byShiprocket ? 'Shiprocket' : form.partners?.[form.delivery_mode]?.name || 'the delivery partner';
   // Google search: the shop's address, its domain, and the home page's title and description made
   // for it when none are written (from the server, seo.js)
   const shopUrl = siteUrl(currentStore());
@@ -389,11 +605,17 @@ function StoreSettingsForm({ initial, section }) {
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>What a customer pays to have an order delivered. The amounts are in {form.currency}.</Typography>
       <Box sx={formGrid}>
         <TextField select name="delivery_mode" label="Delivery charge" size="medium" className="wide" value={form.delivery_mode} onChange={update}
-          helperText={live ? 'Shiprocket is asked for the courier rate to the customer\'s PIN code. PIN codes no courier serves cannot be ordered to.' : 'Every order pays the same delivery fee, wherever it goes.'}>
+          helperText={byShiprocket ? 'Shiprocket is asked for the courier rate to the customer\'s PIN code, from your couriers below. PIN codes they do not serve cannot be ordered to.'
+            : form.delivery_mode === 'dtdc' ? 'Your DTDC rate card below prices each parcel by its weight and zone. PIN codes DTDC does not serve cannot be ordered to.'
+              : form.delivery_mode === 'delhivery' ? 'Delhivery is asked for its price to the customer\'s PIN code, by your contract (its service below). PIN codes Delhivery does not serve cannot be ordered to.'
+                : 'Every order pays the same delivery fee, wherever it goes.'}
+          slotProps={{ htmlInput: { 'data-delivery-mode': form.delivery_mode } }}>
           <MenuItem value="flat">A fixed fee for every order</MenuItem>
           <MenuItem value="shiprocket">Live courier rates from Shiprocket</MenuItem>
+          <MenuItem value="dtdc">DTDC rates (your own DTDC contract)</MenuItem>
+          <MenuItem value="delhivery">Delhivery rates (your own Delhivery contract)</MenuItem>
         </TextField>
-        {field('shipping_fee', live ? 'Fallback delivery fee' : 'Delivery fee', live ? 'Used if Shiprocket cannot be reached, so customers can still order' : 'Charged once per order. 0 for free delivery on every order')}
+        {field('shipping_fee', live ? 'Fallback delivery fee' : 'Delivery fee', live ? `Used if ${chargedBy} cannot be reached, so customers can still order` : 'Charged once per order. 0 for free delivery on every order')}
         {field('free_shipping_over', 'Free delivery over', 'Orders of this value or more are delivered free. 0 to turn off')}
       </Box>
       {/* Always shown: shipments can be booked with Shiprocket even while a fixed fee is charged */}
@@ -401,7 +623,7 @@ function StoreSettingsForm({ initial, section }) {
         <Box data-shiprocket-settings>
           <Typography variant="h2" sx={{ mt: 4, mb: 0.5 }}>Shiprocket</Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            Used to book shipments from an order's page{live ? ' and for the live delivery charge' : ''}. The API login goes in <b>backend/.env</b> as {names(form.shipping?.names)} (create an API user in Shiprocket under Settings → API). Restart the server after changing it.
+            Used to book shipments from an order's page{byShiprocket ? ' and for the live delivery charge' : ''}. The API login goes in <b>backend/.env</b> as {names(form.shipping?.names)} (create an API user in Shiprocket under Settings → API). Restart the server after changing it.
             {!form.shipping?.own && <> To send this shop&rsquo;s parcels through a Shiprocket account of its own, use {names(form.shipping?.ownLogin)} instead.</>}
             Whether couriers are really booked (test or live) is chosen under <Link component={RouterLink} to="/settings/orders">Online orders</Link>.
           </Typography>
@@ -410,8 +632,11 @@ function StoreSettingsForm({ initial, section }) {
             {field('default_weight', 'Usual parcel weight (grams)', 'Used for products that have no weight of their own')}
           </Box>
           {errors.pickup && <Alert severity="warning" sx={{ mt: 2 }} data-settings-pickup-error>{errors.pickup}</Alert>}
+          <CourierChoice form={form} setForm={setForm} errors={errors} live={byShiprocket} />
         </Box>
       )}
+      <DtdcSettings form={form} setForm={setForm} errors={errors} update={update} />
+      <DelhiverySettings form={form} errors={errors} update={update} />
         </>
       )}
       {section === 'orders' && (
@@ -433,7 +658,7 @@ function StoreSettingsForm({ initial, section }) {
           <PaymentMode form={form} update={update} error={errors.payment_mode} />
 
           <Typography variant="h2" sx={{ mt: 3, mb: 0.5 }}>Delivery: test or live</Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>Whether booking a courier with Shiprocket is real.</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>Whether booking a courier, with Shiprocket, DTDC or Delhivery, is real.</Typography>
           <ShippingMode form={form} update={update} error={errors.shipping_mode} />
 
           <Typography variant="h2" sx={{ mt: 3, mb: 0.5 }}>Test customers</Typography>
@@ -482,6 +707,27 @@ function StoreSettingsForm({ initial, section }) {
           <Typography variant="body2" sx={{ mt: 1.5 }} data-search-files>
             What Google reads: <Link href={`${shopUrl}/sitemap.xml`} target="_blank" rel="noopener">sitemap.xml</Link> (the home page, every category and every product on sale, with photos) and <Link href={`${shopUrl}/robots.txt`} target="_blank" rel="noopener">robots.txt</Link>.
           </Typography>
+
+          <Typography variant="h2" sx={{ mt: 4, mb: 0.5 }}>Show the products in Google Shopping, Facebook and Instagram</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+            The shop’s product feed lists every product on sale with its photo, price, offer and stock, and stays up to date by itself (within an hour of a change).
+            Each platform reads it once a day. Products need a photo to be listed.
+          </Typography>
+          <Typography variant="body2" sx={{ mb: 1.5 }} data-product-feed>
+            Product feed: <Link href={`${shopUrl}/product-feed.xml`} target="_blank" rel="noopener"><b>{shopUrl}/product-feed.xml</b></Link>
+          </Typography>
+          <Box component="ol" data-feed-steps sx={{ pl: 2.5, my: 0, '& li': { mb: 1 } }}>
+            <Typography component="li" variant="body2">
+              <b>Google Shopping</b> (free listings): open <Link href="https://merchants.google.com" target="_blank" rel="noopener">Google Merchant Center</Link>, add the business and <b>{shopUrl}</b>,
+              set delivery and returns, then under <b>Products › Add products › Add from a file › Enter a link to your file</b> give the product feed’s address, daily.
+            </Typography>
+            <Typography component="li" variant="body2">
+              <b>Facebook, Instagram and WhatsApp</b>: in <Link href="https://business.facebook.com/commerce" target="_blank" rel="noopener">Meta Commerce Manager</Link>, make a catalogue, then <b>Data sources › Add items › Data feed › Scheduled feed</b> with the same address.
+            </Typography>
+            <Typography component="li" variant="body2">
+              <b>Bing</b>: in <Link href="https://ads.microsoft.com" target="_blank" rel="noopener">Microsoft Merchant Center</Link>, add a store and a scheduled file feed with the same address.
+            </Typography>
+          </Box>
         </>
       )}
       {section === 'tax' && (
@@ -550,7 +796,7 @@ function ShopPickups() {
       <PickupPoints api={api} shop editable={false}
         readOnlyNote={<>Until one is added the shop&rsquo;s products cannot be delivered, as delivery is worked out with Shiprocket from its PIN code. Add one in the seller panel, signed in with the shop&rsquo;s own account.</>}
         intro={<>Where couriers collect the <b>{SHOP}</b> shop&rsquo;s own parcels. These are set in the <Link href={siteUrl('seller')} target="_blank" rel="noopener">seller panel</Link>, signed in with the shop&rsquo;s own account (under Sellers), as sellers set theirs. Each product ships from the main point or the one chosen on its page, and an order with products from more than one place travels as one parcel per place.</>} />
-      <RateTester start={main} weight={settings?.default_weight} />
+      <RateTester start={main} weight={settings?.default_weight} by={settings?.partners?.[settings?.delivery_mode]?.name || 'Shiprocket'} />
     </Panel>
   );
 }
@@ -593,7 +839,7 @@ function PasswordForm() {
 const TITLES = {
   store: ['Store details', 'Your store name, contact details and what is printed on invoices'],
   tax: ['Taxes', 'Whether tax is charged, at what rate, and how it is shown'],
-  delivery: ['Shipping', 'What customers pay for delivery, and booking parcels with Shiprocket'],
+  delivery: ['Shipping', 'What customers pay for delivery, and booking parcels with Shiprocket, DTDC or Delhivery'],
   search: ['Google search', 'How the shop shows in Google, and telling Google about it'],
   orders: ['Online orders', 'Who can order, and test or live payments and delivery'],
 };

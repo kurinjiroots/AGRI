@@ -1,8 +1,9 @@
 // Search engines and link previews (Google, WhatsApp, Facebook). Every shop page is sent with its
 // own title, description, canonical address, preview picture and Google product data, written
 // into the page by the server so they are there before any script runs; the app asks for the
-// same (GET /api/meta) when a visitor moves to another page. Also each domain's robots.txt and
-// each shop's sitemap.xml. The admin and seller panels and the API stay out of search (app.js).
+// same (GET /api/meta) when a visitor moves to another page. Also each domain's robots.txt, and
+// each shop's sitemap.xml and product feed (product-feed.xml, for Google Shopping, Facebook,
+// Instagram and Bing). The admin and seller panels and the API stay out of search (app.js).
 //
 // The shop pages are the routes in frontend/src/App.jsx. A new public page there also goes in
 // PAGES below, otherwise it is sent as "not found" (404) to search engines.
@@ -153,7 +154,11 @@ async function describe(req, store, url) {
     try { slug = decodeURIComponent(pathOnly.slice('/product/'.length)); } catch { return finish(notFound()); }
     const p = await Product.findPublicBySlug(slug, store);
     if (!p) return finish(notFound());
-    const price = (p.price / 100).toFixed(2);
+    const sizes = p.variants || [];
+    // A link to one of its pack sizes (?size=, as the product feed gives): that size's price and stock
+    const chosen = sizes.find((size) => String(size.id) === searchParams.get('size'));
+    const bought = chosen ? Product.inSize(p, chosen.id) : p;
+    const price = (bought.price / 100).toFixed(2);
     const currency = settings.currency || 'INR';
     const images = (p.images && p.images.length ? p.images : [p.image]).filter(Boolean).map((image) => photo(base, image));
     // Its own title and description for Google (the product form), else its name and description
@@ -164,10 +169,9 @@ async function describe(req, store, url) {
       canonical: `${base}/product/${encodeURIComponent(p.slug)}`,
     });
     page.extra.push(['product:price:amount', price], ['product:price:currency', currency]);
-    const availability = p.stock > 0 ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock';
-    const sizes = p.variants || [];
-    // Several pack sizes: the range of their prices; otherwise the one price
-    const offers = sizes.length > 1
+    const availability = bought.stock > 0 ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock';
+    // Several pack sizes: the range of their prices; otherwise (or for the size linked to) the one price
+    const offers = sizes.length > 1 && !chosen
       ? {
         '@type': 'AggregateOffer', url: page.canonical, priceCurrency: currency, offerCount: sizes.length, availability,
         lowPrice: (Math.min(...sizes.map((s) => s.price)) / 100).toFixed(2), highPrice: (Math.max(...sizes.map((s) => s.price)) / 100).toFixed(2),
@@ -339,4 +343,74 @@ async function sitemap(req, store) {
   ].join('\n');
 }
 
-module.exports = { describe, inject, shell, robots, sitemap, clip, home };
+// ---- Product feed ----
+
+// Every product on sale, as a product feed in the Google Merchant Center format (RSS 2.0 with its
+// g: fields), which Meta Commerce Manager (Facebook, Instagram, WhatsApp), Microsoft Merchant
+// Center (Bing) and Pinterest read too: so the shop's products can show with their photo and price
+// in Google Shopping and in those apps. A product in pack sizes is an item for each size, grouped
+// by item_group_id, each linking to its page with that size chosen (?size=), so the price on the
+// page is the item's. A product without a photo is left out: every platform turns those away.
+async function productFeed(req, store) {
+  const base = baseUrl(req, store);
+  const settings = await Setting.all(store);
+  const name = settings.store_name;
+  const currency = settings.currency || 'INR';
+  const amount = (minor) => `${(minor / 100).toFixed(2)} ${currency}`;
+  // Delivery at the shop's fixed fee, free from the free-delivery amount (shippingService.js), for
+  // one of the item. With live courier rates it depends on the PIN code: set on each platform instead.
+  const delivery = (product) => (settings.delivery_mode === 'flat'
+    ? amount(!product.no_free_delivery && settings.free_shipping_over > 0 && product.price >= settings.free_shipping_over ? 0 : settings.shipping_fee)
+    : null);
+  const field = (key, value) => (value === null || value === undefined || value === '' ? null : `      <g:${key}>${xml(value)}</g:${key}>`);
+  const items = [];
+  for (const p of await Product.forFeed(store)) {
+    const images = (p.images && p.images.length ? p.images : [p.image]).filter(Boolean);
+    if (!images.length) continue;
+    const link = `${base}/product/${encodeURIComponent(p.slug)}`;
+    const kind = [p.top_category_name, p.parent_category_name, p.category_name].filter(Boolean).join(' > ');
+    const sizes = p.variants || [];
+    for (const size of sizes.length ? sizes : [null]) {
+      const one = size ? Product.inSize(p, size.id) : p;
+      const reduced = one.mrp > one.price;
+      const shipping = delivery(one);
+      items.push([
+        '    <item>',
+        field('id', one.sku || (size ? `${p.id}-${size.id}` : String(p.id))),
+        field('title', clip(size ? `${p.name} – ${size.label}` : p.name, 150)),
+        field('description', clean(p.description).slice(0, 5000) || `${p.name} from ${name}.`),
+        field('link', size ? `${link}?size=${size.id}` : link),
+        // The JPEG copy of the main photo where a panel has made one: not every app takes WebP
+        field('image_link', photo(base, Product.sharePicture(p) || images[0])),
+        ...images.slice(1, 11).map((image) => field('additional_image_link', photo(base, image))),
+        field('availability', one.stock > 0 ? 'in_stock' : 'out_of_stock'),
+        // Below its MRP: the MRP, and the price it sells at as the sale price
+        field('price', amount(reduced ? one.mrp : one.price)),
+        reduced ? field('sale_price', amount(one.price)) : null,
+        field('condition', 'new'),
+        field('brand', clean(p.brand) || name),
+        // Only a real product barcode; the shop's own codes (starting 2) would be turned away
+        Product.isGtin(one.barcode) ? field('gtin', one.barcode) : field('identifier_exists', 'no'),
+        field('product_type', kind),
+        size ? field('item_group_id', `P${p.id}`) : null,
+        size ? field('size', size.label) : null,
+        shipping && `      <g:shipping>\n        <g:country>IN</g:country>\n        <g:price>${xml(shipping)}</g:price>\n      </g:shipping>`,
+        '    </item>',
+      ].filter(Boolean).join('\n'));
+    }
+  }
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<rss version="2.0" xmlns:g="http://base.google.com/ns/1.0">',
+    '  <channel>',
+    `    <title>${xml(name)}</title>`,
+    `    <link>${xml(`${base}/`)}</link>`,
+    `    <description>${xml(clean(settings.tagline) || `Products from ${name}`)}</description>`,
+    ...items,
+    '  </channel>',
+    '</rss>',
+    '',
+  ].join('\n');
+}
+
+module.exports = { describe, inject, shell, robots, sitemap, productFeed, clip, home };

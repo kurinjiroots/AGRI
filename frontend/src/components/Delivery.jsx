@@ -280,7 +280,7 @@ export function Tracking({ order, ...rest }) {
   return <CourierTracking order={order} {...rest} />;
 }
 
-// A parcel booked through Shiprocket: where it is, asked for on request
+// A parcel booked through Shiprocket, or directly with DTDC or Delhivery: where it is, asked for on request
 function CourierTracking({ order, load, note }) {
   const [state, setState] = useState(null); // null, 'loading', { status, url, events } or { error }
 
@@ -324,7 +324,9 @@ function CourierTracking({ order, load, note }) {
           ))}
         </Stack>
       )}
-      {shown && shown.events.length === 0 && <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>The courier has not scanned the parcel yet. <Link component="button" type="button" onClick={open}>Check again</Link></Typography>}
+      {shown && shown.events.length === 0 && (shown.manual
+        ? <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>Follow it on {order.courier || 'the courier'}&rsquo;s own page, with the tracking number above.</Typography>
+        : <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>The courier has not scanned the parcel yet. <Link component="button" type="button" onClick={open}>Check again</Link></Typography>)}
     </Box>
   );
 }

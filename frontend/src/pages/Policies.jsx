@@ -18,7 +18,7 @@ const SupportLink = ({ children = 'Customer support' }) => <Link component={Rout
 // What delivery costs, in the shop's own terms
 export function deliveryCharge(settings, money) {
   const free = settings.free_shipping_over > 0 ? ` Delivery is free on orders over ${money(settings.free_shipping_over)}, except for a product whose page says its delivery is always charged.` : '';
-  if (settings.delivery_mode === 'shiprocket') {
+  if ((settings.delivery_mode || 'flat') !== 'flat') {
     return `The delivery charge depends on the weight of your order and where it goes. It is shown in your cart and at checkout, before you pay.${free}`;
   }
   if (settings.shipping_fee > 0) return `Delivery costs ${money(settings.shipping_fee)} per order.${free}`;
