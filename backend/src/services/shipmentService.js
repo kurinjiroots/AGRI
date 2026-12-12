@@ -32,11 +32,13 @@ class Refused extends Error {
 // The fields a parcel's shipment keeps. `shiprocket_account` is the Shiprocket account the parcel
 // was entered in (the shop's own or 'shared': shiprocketService), so it is booked and tracked
 // with that one; a parcel entered before shops could have accounts of their own has none (shared).
-const FIELDS = ['method', 'partner_account', 'pickup_note', 'shiprocket_account', 'shiprocket_order_id', 'shiprocket_shipment_id', 'awb', 'courier', 'courier_id', 'charge', 'tracking_url', 'note', 'sent_at'];
+const FIELDS = ['method', 'partner_account', 'partner_location', 'pickup_note', 'shiprocket_account', 'shiprocket_order_id', 'shiprocket_shipment_id', 'awb', 'courier', 'courier_id', 'charge', 'tracking_url', 'note', 'sent_at'];
 const saved = (shipment = {}) => ({
   shiprocket_account: shipment.shiprocket_account || '',
   // The account a parcel booked with a delivery partner directly was booked in (partnerService)
   partner_account: shipment.partner_account || '',
+  // The partner's pickup location it was booked from (chosen on the order's page, or the shop's usual one)
+  partner_location: shipment.partner_location || '',
   // What the partner said of collecting it, for the admin (Delhivery's pickup request), when not booked for it
   pickup_note: shipment.pickup_note || '',
   shiprocket_order_id: shipment.shiprocket_order_id || '', shiprocket_shipment_id: shipment.shiprocket_shipment_id || '', awb: shipment.awb || '', courier: shipment.courier || '',
@@ -394,7 +396,12 @@ async function sendManually(order, body = {}, owner = null) {
 // `partners` the delivery partners that can be booked directly: [{ key, name }]
 async function sendingFor(store) {
   const choice = await Setting.courierChoice(store);
-  return { shiprocket: await Setting.shiprocketOn(store), courier_choice: choice.ids.length > 0 || choice.rule !== 'cheapest', partners: (await partners.readyFor(store)).map((key) => ({ key, name: partners.nameOf(key) })) };
+  const settings = await Setting.all(store);
+  // Each partner's `usual` pickup location (Delhivery's delhivery_warehouse), chosen first on the order's page
+  return {
+    shiprocket: settings.shiprocket, courier_choice: choice.ids.length > 0 || choice.rule !== 'cheapest',
+    partners: (await partners.readyFor(store)).map((key) => ({ key, name: partners.nameOf(key), usual: key === 'delhivery' ? settings.delhivery_warehouse : '' })),
+  };
 }
 
 // A partner's own errors are passed on as a 502
@@ -414,9 +421,14 @@ async function viaPartner(name, work) {
 // out). The parcel keeps what the partner charges for it (its rate card's, or its own quote) and
 // the partner's tracking page; the shop's items are marked shipped once every parcel of the shop's
 // is on its way, as with Shiprocket.
-async function bookDirect(order, { key, partner } = {}) {
+// `location`: the partner's pickup location chosen on the order's page ({ name, pincode }: the name
+// as registered with the partner, and its PIN code when known, which the charge is worked out from)
+async function bookDirect(order, { key, partner, location = null } = {}) {
   mustShip(order);
   if (!partners.isPartner(partner)) throw new Refused(422, 'Choose Delhivery');
+  const chosen = location && typeof location === 'object' ? { name: String(location.name || '').trim(), pincode: String(location.pincode || '').trim() } : null;
+  if (chosen && (!chosen.name || chosen.name.length > 100 || /[\n\r]/.test(chosen.name))) throw new Refused(422, 'Choose the pickup location, or type its name as your Delhivery account lists it');
+  if (chosen && chosen.pincode && !shipping.PINCODE.test(chosen.pincode)) throw new Refused(422, 'The pickup location\'s PIN code has 6 digits');
   const name = partners.nameOf(partner);
   const settings = await Setting.all(order.store);
   const groups = await shopShipments(order, await Order.items(order.id), settings);
@@ -442,13 +454,15 @@ async function bookDirect(order, { key, partner } = {}) {
   const grams = group.weight || settings.default_weight;
   const value = valueOf(group.items);
   await viaPartner(name, async () => {
-    const quote = await service.quote({ from: group.pincode, to: order.pincode, grams, value });
-    if (!quote.serviceable) throw new Refused(422, `${name} does not deliver from ${group.pincode} to ${order.pincode}`);
+    // Collected from the chosen location: the charge is from its PIN code, when known
+    const origin = (chosen && chosen.pincode) || group.pincode;
+    const quote = await service.quote({ from: origin, to: order.pincode, grams, value });
+    if (!quote.serviceable) throw new Refused(422, `${name} does not deliver from ${origin} to ${order.pincode}`);
     const index = groups.indexOf(group);
-    const booked = await service.book(order, group.items, { ref: index ? `-${index + 1}` : '', weightGrams: grams, from });
+    const booked = await service.book(order, group.items, { ref: index ? `-${index + 1}` : '', weightGrams: grams, from, location: chosen ? chosen.name : '', locationPincode: chosen ? chosen.pincode : '' });
     const module = partners.PARTNERS[partner];
     Object.assign(group, {
-      method: partner, partner_account: service.account, pickup_note: booked.pickup_note || '', awb: booked.awb, courier: booked.courier || name, courier_id: null, charge: quote.charge ?? null, note: '',
+      method: partner, partner_account: service.account, partner_location: booked.location || (chosen && chosen.name) || '', pickup_note: booked.pickup_note || '', awb: booked.awb, courier: booked.courier || name, courier_id: null, charge: quote.charge ?? null, note: '',
       tracking_url: module.isTestAwb(booked.awb) ? '' : module.trackingPage(booked.awb), sent_at: now(),
     });
     await saveShipment(order, groups, group.key, {});

@@ -55,7 +55,7 @@ export const assignAwb = (id, key, courierId) => post(`/admin/orders/${id}/shipm
 export const sendManually = (id, body) => post(`/admin/orders/${id}/shipment/manual`, body);
 // Booked directly with a delivery partner ('delhivery'), on the shop's own account with
 // it: key names the parcel
-export const bookDirect = (id, key, partner) => post(`/admin/orders/${id}/shipment/direct`, { key, partner });
+export const bookDirect = (id, key, partner, location = null) => post(`/admin/orders/${id}/shipment/direct`, { key, partner, ...(location ? { location } : {}) });
 // The shipping label of a parcel booked with a delivery partner: downloads the PDF to print
 export async function downloadLabel(id, awb) {
   const res = await fetch(`/api/admin/orders/${id}/shipment/label${queryOf({ awb })}`, { headers: { 'X-Requested-With': 'fetch', 'X-Store': currentStore() }, credentials: 'same-origin' });
@@ -77,6 +77,8 @@ export const orderRates = (id) => get(`/admin/orders/${id}/rates`);
 export const getShippingStatus = () => get('/admin/shipping/status');
 // { ok, test, message }: is a delivery partner ('delhivery') set up for the shop, and does its login work?
 export const getPartnerStatus = (partner) => get(`/admin/shipping/partner/${partner}/status`);
+// The pickup locations of the shop's account with a delivery partner: { locations: [{ name, pincode, city, active, saved }], listed, login }
+export const getPartnerLocations = (partner) => get(`/admin/shipping/partner/${partner}/locations`);
 // The pickup addresses saved in the Shiprocket account: [{ name, pincode, city, state, address }]
 export const getPickupLocations = () => get('/admin/shipping/pickups');
 // Pickup points: the shop's in the shop being managed, or with `seller` (an id) that seller's.

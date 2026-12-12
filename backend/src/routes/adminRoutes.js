@@ -101,6 +101,7 @@ router.get('/settings', settings.show);
 router.put('/settings', settings.update);
 router.get('/shipping/status', settings.shippingStatus);
 router.get('/shipping/partner/:partner/status', settings.partnerStatus);
+router.get('/shipping/partner/:partner/locations', settings.partnerLocations);
 router.get('/shipping/pickups', settings.pickupLocations);
 // The shop's pickup points in the shop being managed, or with ?seller=<id> a seller's
 router.get('/pickups', pickups.list);

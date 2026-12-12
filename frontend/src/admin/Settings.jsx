@@ -393,7 +393,7 @@ function PartnerStatus({ partner, name }) {
 
 // Delhivery booked directly, with the shop's own Delhivery business account: its token (on the
 // server), how parcels go (delhivery_mode: surface or express) and the name of the pickup location
-// registered in Delhivery's panel (delhivery_warehouse). Delhivery prices each parcel itself.
+// registered in Delhivery's panel chosen first on an order's page (delhivery_warehouse). Delhivery prices each parcel itself.
 function DelhiverySettings({ form, errors, update }) {
   const delhivery = form.partners?.delhivery || { modes: [] };
   const byDelhivery = form.delivery_mode === 'delhivery';
@@ -412,8 +412,8 @@ function DelhiverySettings({ form, errors, update }) {
           error={!!errors.delhivery_mode} helperText={errors.delhivery_mode || 'How parcels are booked and priced'}>
           {delhivery.modes.map((mode) => <MenuItem key={mode} value={mode}>{MODE_NAMES[mode] || mode}</MenuItem>)}
         </TextField>
-        <TextField name="delhivery_warehouse" label="Pickup location name in Delhivery" size="medium" value={form.delhivery_warehouse || ''} onChange={update}
-          error={!!errors.delhivery_warehouse} helperText={errors.delhivery_warehouse || 'Exactly as registered in Delhivery One › Settings › Pickup locations. Empty uses your pickup point’s name.'} />
+        <TextField name="delhivery_warehouse" label="Usual pickup location in Delhivery" size="medium" value={form.delhivery_warehouse || ''} onChange={update}
+          error={!!errors.delhivery_warehouse} helperText={errors.delhivery_warehouse || 'Chosen first when booking. Each order’s page lists your Delhivery pickup locations to choose another. Type it exactly as Delhivery One › Settings › Pickup locations lists it.'} />
       </Box>
     </Box>
   );

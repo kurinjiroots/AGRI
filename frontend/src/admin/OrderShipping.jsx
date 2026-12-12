@@ -5,17 +5,19 @@
 //
 // `api` does the work on the server, each call answering with the order as it is now (the page
 // shows it from there): { createShipment(key), assignAwb(key, courierId), sendManually(key, body),
-// rates(), track(awb) }, and in the admin panel bookDirect(key, partner) and partnerLabel(awb) for a
-// delivery partner booked directly (Delhivery: order.sending.partners). A shop that does not use
+// rates(), track(awb) }, and in the admin panel bookDirect(key, partner, location), partnerLocations(partner)
+// and partnerLabel(awb) for a delivery partner booked directly (Delhivery: order.sending.partners). A shop that does not use
 // Shiprocket (order.sending.shiprocket false) is offered no Shiprocket booking.
 import { useCallback, useEffect, useState } from 'react';
 import { Link as RouterLink } from 'react-router';
 import Alert from '@mui/material/Alert';
+import Autocomplete from '@mui/material/Autocomplete';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
 import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
+import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import LocalShippingOutlinedIcon from '@mui/icons-material/LocalShippingOutlined';
 import DownloadOutlinedIcon from '@mui/icons-material/DownloadOutlined';
@@ -224,6 +226,41 @@ function SellerParcels({ shipments, api }) {
 
 const SELLER_METHODS = [['direct', 'Own delivery'], ['other', 'Other courier']];
 
+// The pickup location a delivery partner collects a parcel from, among those of the shop's account
+// with it (`found`: { locations: [{ name, pincode, city, active, saved }], listed }, null while
+// loading). A name can be typed too, as the partner lists it. `value`: { name, pincode } or null.
+function PickupLocation({ partner, name, found, value, busy, parcel, onChange }) {
+  const options = found?.locations || [];
+  const match = (text) => options.find((l) => l.name === text);
+  const pick = (text) => { const option = match(text); onChange(option ? { name: option.name, pincode: option.pincode || '' } : { name: text, pincode: '' }); };
+  const text = value ? value.name : '';
+  const hint = !found ? `Loading your ${name} pickup locations…`
+    : found.listed ? `The pickup locations in your ${name} account. A new one added there shows here.`
+      : options.length ? `${name} did not give its list: these are the names you booked from before. Or type one exactly as ${name} lists it (Settings › Pickup locations there).`
+        : `Type the name of the pickup location exactly as ${name} lists it (Settings › Pickup locations there). It is listed here after the first booking.`;
+  return (
+    <Autocomplete freeSolo size="small" options={options} disabled={busy} sx={{ maxWidth: 520 }} data-pickup-location={`${partner}:${parcel}`}
+      value={match(text) || text || null} inputValue={text}
+      getOptionLabel={(option) => (typeof option === 'string' ? option : option.name)}
+      isOptionEqualToValue={(option, chosen) => option.name === (typeof chosen === 'string' ? chosen : chosen?.name)}
+      getOptionDisabled={(option) => option.active === false}
+      filterOptions={(list, { inputValue }) => (!inputValue || match(inputValue) ? list : list.filter((l) => `${l.name} ${l.city || ''} ${l.pincode || ''}`.toLowerCase().includes(inputValue.toLowerCase())))}
+      onChange={(event, chosen) => pick(typeof chosen === 'string' ? chosen : chosen?.name || '')}
+      onInputChange={(event, typed, reason) => { if (reason === 'input' || reason === 'clear') pick(typed); }}
+      renderOption={({ key, ...props }, option) => (
+        <li key={key} {...props} data-pickup-option={option.name}>
+          <Box>
+            <Typography variant="body2" sx={{ fontWeight: 600 }}>{option.name}</Typography>
+            <Typography variant="caption" color="text.secondary">
+              {[option.city, option.pincode].filter(Boolean).join(' ') || (option.saved ? 'Booked from before' : '')}{option.active === false ? ' · not active' : ''}
+            </Typography>
+          </Box>
+        </li>
+      )}
+      renderInput={(params) => <TextField {...params} label={`${name} pickup location`} placeholder={`As in your ${name} account`} helperText={hint} />} />
+  );
+}
+
 // The Shipment panel and, with Shiprocket, the Courier rates panel of an order. `canShip`: the
 // order is paid and not cancelled. `shiprocket`: the shop's parcels (booked through Shiprocket,
 // with the couriers' rates); without it, a seller's own (own delivery or another courier only).
@@ -233,6 +270,10 @@ export function OrderShipping({ order, api, canShip, shiprocket = true, calculat
   const [error, setError] = useState(null);
   const [editing, setEditing] = useState(null); // the key of the parcel whose details are being corrected
   const [ratesRequest, setRatesRequest] = useState(null);
+  // Each partner's pickup locations ({ [partner]: { locations, listed } }) and the one chosen for
+  // each parcel ({ 'partner:parcel key': { name, pincode } })
+  const [places, setPlaces] = useState({});
+  const [picked, setPicked] = useState({});
   const shipments = order.shipments || [];
   const several = shipments.length > 1;
   const booked = shipments.filter(onItsWay).length;
@@ -246,6 +287,30 @@ export function OrderShipping({ order, api, canShip, shiprocket = true, calculat
   const nameOf = (key) => (direct.find((p) => p.key === key) || {}).name || key;
   // Booking without choosing a courier follows the shop's couriers and rule, once it has set them
   const yourCouriers = !!order.sending?.courier_choice;
+  const toBook = canShip && shipments.some((x) => !onItsWay(x));
+  const partnerKeys = direct.map((p) => p.key).join(',');
+
+  // The partners' pickup locations, once there is a parcel to book
+  useEffect(() => {
+    if (!toBook || !partnerKeys || !api.partnerLocations) return;
+    let gone = false;
+    for (const key of partnerKeys.split(',')) {
+      api.partnerLocations(key).then((found) => { if (!gone) setPlaces((all) => ({ ...all, [key]: found })); }, () => { if (!gone) setPlaces((all) => ({ ...all, [key]: { locations: [], listed: false } })); });
+    }
+    return () => { gone = true; };
+  }, [toBook, partnerKeys]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The pickup location a parcel is booked from with a partner: the one chosen here, else the
+  // partner's location at the parcel's PIN code, else the shop's usual one, else the only one.
+  // null: none, and the server uses the shop's usual one.
+  function placeFor(partner, shipment) {
+    const chosen = picked[`${partner}:${shipment.key}`];
+    if (chosen !== undefined) return chosen.name.trim() ? chosen : null;
+    const list = (places[partner]?.locations || []).filter((l) => l.active !== false);
+    const usual = (direct.find((p) => p.key === partner) || {}).usual;
+    const found = list.find((l) => l.pincode && l.pincode === shipment.pincode) || (usual && list.find((l) => l.name === usual)) || (list.length === 1 ? list[0] : null);
+    return found ? { name: found.name, pincode: found.pincode || '' } : usual ? { name: usual, pincode: '' } : null;
+  }
 
   // Runs one call to the server; its error is shown on the panel. Resolves to the order, or null.
   async function run(call) {
@@ -295,17 +360,21 @@ export function OrderShipping({ order, api, canShip, shiprocket = true, calculat
   // with it. `quote`: what it charges for the parcel, when known (from the courier rates).
   async function shipDirect(key, partner, point, quote = null) {
     const name = nameOf(partner);
+    const shipment = shipments.find((x) => x.key === key) || { key };
+    const place = placeFor(partner, shipment);
+    // The courier rates priced it from the pickup point's PIN code: not shown for another one
+    if (place && place.pincode && shipment.pincode && place.pincode !== shipment.pincode) quote = null;
     const priced = quote && quote.serviceable ? `${name}: ${formatMoney(quote.charge, order.currency)} (${[quote.zone_name, quote.days ? `about ${quote.days} days` : ''].filter(Boolean).join(', ')}). ` : '';
     const agreed = await confirmAction({
       title: several ? `Book ${name} for the parcel from ${point || 'the shop'}?` : `Book ${name} for this order?`,
-      text: `${priced}The parcel is booked on your ${name} account and ${name} collects it from ${point || 'your pickup point'}. `
+      text: `${priced}The parcel is booked on your ${name} account and ${name} collects it from ${place ? `its pickup location “${place.name}”${place.pincode ? ` (${place.pincode})` : ''}` : point || 'your pickup point'}. `
         + (several ? 'The order is marked shipped once every parcel is on its way.' : 'The order is then marked shipped.'),
       confirmText: `Book ${name}`, icon: 'question', danger: false,
     });
     if (!agreed) return;
-    const updated = await run(() => api.bookDirect(key, partner));
-    const shipment = updated && (updated.shipments || []).find((x) => x.key === key);
-    if (updated) notifySuccess(`Booked with ${name}${shipment?.awb ? `. Tracking number ${shipment.awb}` : ''}`);
+    const updated = await run(() => api.bookDirect(key, partner, place));
+    const now = updated && (updated.shipments || []).find((x) => x.key === key);
+    if (updated) notifySuccess(`Booked with ${name}${now?.awb ? `. Tracking number ${now.awb}` : ''}`);
   }
 
   async function label(awb) {
@@ -363,7 +432,7 @@ export function OrderShipping({ order, api, canShip, shiprocket = true, calculat
                       {shipment.items.map((item) => `${item.qty} × ${item.name}${item.unit ? ` (${item.unit})` : ''}`).join(', ')}
                     </Typography>
                     <Typography variant="caption" color="text.secondary" data-shipment-detail>
-                      {[formatWeight(shipment.weight || 0), shiprocket && shipment.location && !byHand(shipment) && (!shipment.method || shipment.method === 'shiprocket') && `Shiprocket pickup “${shipment.location}”`,
+                      {[formatWeight(shipment.weight || 0), shipment.partner && shipment.partner_location && `${shipment.courier || nameOf(shipment.method)} pickup “${shipment.partner_location}”`, (viaShiprocket || shipment.method === 'shiprocket') && shipment.location && !byHand(shipment) && (!shipment.method || shipment.method === 'shiprocket') && `Shiprocket pickup “${shipment.location}”`,
                         shipment.awb ? (shipment.charge !== null && shipment.charge !== undefined ? `${shipment.courier || 'Courier'} chosen here for ${formatMoney(shipment.charge, order.currency)}` : null)
                           : shipment.shiprocket_shipment_id && !onItsWay(shipment) ? `In Shiprocket as ${shipment.shiprocket_shipment_id}` : null].filter(Boolean).join(' · ')}
                     </Typography>
@@ -379,9 +448,15 @@ export function OrderShipping({ order, api, canShip, shiprocket = true, calculat
                 {!onItsWay(shipment) && (
                   <SendChoice shipment={shipment} busy={busy} onSave={saveManual} methods={direct.length || !viaShiprocket ? methodsWith(direct, viaShiprocket) : shiprocket ? undefined : SELLER_METHODS}
                     partners={Object.fromEntries(direct.map(({ key, name }) => [key, (
-                      <Stack key={key} direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ alignItems: { sm: 'center' } }}>
-                        <Button variant="contained" disabled={busy} startIcon={<LocalShippingOutlinedIcon />} onClick={() => shipDirect(shipment.key, key, shipment.point)} sx={{ flexShrink: 0 }} data-book-direct={`${key}:${shipment.key}`}>Book with {name}</Button>
-                        <Typography variant="body2" color="text.secondary">On your {name} account: {name} collects it from {shipment.point || 'your pickup point'}. What {name} charges shows under Courier rates.</Typography>
+                      <Stack key={key} spacing={1.5}>
+                        {api.partnerLocations && (
+                          <PickupLocation partner={key} name={name} found={places[key]} value={placeFor(key, shipment)} busy={busy} parcel={shipment.key}
+                            onChange={(place) => setPicked((all) => ({ ...all, [`${key}:${shipment.key}`]: place }))} />
+                        )}
+                        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ alignItems: { sm: 'center' } }}>
+                          <Button variant="contained" disabled={busy} startIcon={<LocalShippingOutlinedIcon />} onClick={() => shipDirect(shipment.key, key, shipment.point)} sx={{ flexShrink: 0 }} data-book-direct={`${key}:${shipment.key}`}>Book with {name}</Button>
+                          <Typography variant="body2" color="text.secondary">On your {name} account: {name} collects it from {placeFor(key, shipment) ? `the pickup location chosen` : shipment.point || 'your pickup point'}. What {name} charges shows under Courier rates.</Typography>
+                        </Stack>
                       </Stack>
                     )]))}
                     shiprocket={viaShiprocket && (

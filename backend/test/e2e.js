@@ -2278,6 +2278,13 @@ async function run() {
     check('an order pays the Delhivery rate (Ooty to Ooty by Express)', byDelhivery.payment_status === 'paid' && byDelhivery.shipping === 5600 && (byDelhivery.parcels || [])[0].courier === 'Delhivery', JSON.stringify(byDelhivery.parcels).slice(0, 200));
     r = await call('admin', 'GET', `/api/admin/orders/${byDelhivery.id}`, undefined, HILLS);
     check("the order's page offers Delhivery, with Shiprocket", r.json.sending.partners.map((p) => `${p.key}:${p.name}`).join() === 'delhivery:Delhivery' && r.json.sending.shiprocket === true, JSON.stringify(r.json.sending));
+    await saveCouriers({ delhivery_mode: 'express', delhivery_warehouse: 'Ooty Store' });
+    r = await call('admin', 'GET', `/api/admin/orders/${byDelhivery.id}`, undefined, HILLS);
+    check("…with the shop's usual Delhivery pickup location, chosen first", r.json.sending.partners[0].usual === 'Ooty Store', JSON.stringify(r.json.sending));
+    r = await call('admin', 'GET', '/api/admin/shipping/partner/delhivery/locations', undefined, HILLS);
+    check("the order's page lists the shop's Delhivery pickup locations (without a token: the usual one alone)", r.status === 200 && r.json.listed === false && r.json.login === false
+      && r.json.locations.map((l) => `${l.name}:${l.saved}`).join() === 'Ooty Store:true', JSON.stringify(r.json));
+    check('…and no other partner has any', (await call('admin', 'GET', '/api/admin/shipping/partner/dtdc/locations', undefined, HILLS)).status === 404);
     r = await call('admin', 'GET', `/api/admin/orders/${byDelhivery.id}/rates`, undefined, HILLS);
     const delhiveryParcel = r.json.parcels[0];
     const delhiveryQuote = (delhiveryParcel.direct || {}).delhivery || {};
@@ -2285,9 +2292,13 @@ async function run() {
       && Object.keys(delhiveryParcel.direct || {}).join() === 'delhivery' && !!delhiveryParcel.card && r.json.shiprocket === true && r.json.partners.delhivery.made_up === true, JSON.stringify(r.json).slice(0, 300));
     r = await call('admin', 'POST', `/api/admin/orders/${byDelhivery.id}/shipment/direct`, { key: delhiveryParcel.key, partner: 'dtdc' }, HILLS);
     check('only Delhivery can be booked directly (DTDC was taken out)', r.status === 422 && /Choose Delhivery/.test(r.json.error || ''), JSON.stringify(r.json));
-    r = await call('admin', 'POST', `/api/admin/orders/${byDelhivery.id}/shipment/direct`, { key: delhiveryParcel.key, partner: 'delhivery' }, HILLS);
+    const badPlaces = await Promise.all([{ name: ' ' }, { name: 'x'.repeat(101) }, { name: 'Main\nPickup' }, { name: 'Main Pickup One', pincode: '6432' }]
+      .map((location) => call('admin', 'POST', `/api/admin/orders/${byDelhivery.id}/shipment/direct`, { key: delhiveryParcel.key, partner: 'delhivery', location }, HILLS)));
+    check('a pickup location chosen without a name, or with a wrong PIN code, is refused', badPlaces.every((x) => x.status === 422 && /pickup location/.test(x.json.error || '')), badPlaces.map((x) => `${x.status} ${x.json.error}`).join(' | '));
+    r = await call('admin', 'POST', `/api/admin/orders/${byDelhivery.id}/shipment/direct`, { key: delhiveryParcel.key, partner: 'delhivery', location: { name: 'Main Pickup One' } }, HILLS);
     const delhiveryShipment = (r.json.shipments || [])[0] || {};
-    check('booking Delhivery (in test) gives a TEST tracking number and its price, and ships the order', r.status === 200 && delhiveryShipment.method === 'delhivery' && delhiveryShipment.courier === 'Delhivery'
+    check('booking Delhivery (in test) from the pickup location chosen gives a TEST tracking number and its price, and ships the order', r.status === 200 && delhiveryShipment.method === 'delhivery' && delhiveryShipment.courier === 'Delhivery'
+      && delhiveryShipment.partner_location === 'Main Pickup One'
       && /^TEST/.test(delhiveryShipment.awb) && delhiveryShipment.charge === delhiveryQuote.charge && delhiveryShipment.partner === true && delhiveryShipment.tracking_url === '' && r.json.status === 'shipped', JSON.stringify(r.json).slice(0, 300));
     r = await call('admin', 'POST', `/api/admin/orders/${byDelhivery.id}/shipment/direct`, { key: delhiveryParcel.key, partner: 'delhivery' }, HILLS);
     check('…and is not booked twice', r.status === 422, JSON.stringify(r.json));
@@ -2330,8 +2341,9 @@ async function run() {
     check("Shiprocket's connection check says it is turned off", r.status === 200 && r.json.off === true, JSON.stringify(r.json));
     r = await call('admin', 'GET', '/api/admin/shipping/rate?from=643001&to=600001&weight=400', undefined, HILLS);
     check("Settings' rate tester asks Delhivery", r.status === 200 && r.json.partner === 'delhivery', JSON.stringify(r.json));
-    r = await call('admin', 'POST', `/api/admin/orders/${byDelhiveryOnly.id}/shipment/direct`, { key: onlyParcel.key, partner: 'delhivery' }, HILLS);
-    check('…and the parcel is booked with Delhivery', r.status === 200 && r.json.shipments[0].method === 'delhivery' && r.json.status === 'shipped', JSON.stringify(r.json).slice(0, 200));
+    r = await call('admin', 'POST', `/api/admin/orders/${byDelhiveryOnly.id}/shipment/direct`, { key: onlyParcel.key, partner: 'delhivery', location: { name: 'Delhi Shed', pincode: '110001' } }, HILLS);
+    check('…and the parcel is booked with Delhivery, priced from the PIN code of the pickup location chosen', r.status === 200 && r.json.shipments[0].method === 'delhivery' && r.json.status === 'shipped'
+      && r.json.shipments[0].partner_location === 'Delhi Shed' && r.json.shipments[0].charge > onlyParcel.direct.delhivery.charge, JSON.stringify(r.json.shipments).slice(0, 300));
     r = await saveCouriers({ delivery_mode: 'flat', shiprocket: false });
     r = await call('admin', 'GET', '/api/admin/shipping/rate?from=643001&to=600001&weight=400', undefined, HILLS);
     check('…which the rate tester asks even while a fixed fee is charged', r.status === 200 && r.json.partner === 'delhivery', JSON.stringify(r.json));
@@ -3032,6 +3044,10 @@ async function checkDelhiveryApi() {
         const slabs = Number(url.searchParams.get('cgm')) / 500;
         return json(200, [{ zone: 'C', charged_weight: 0, gross_amount: 40 * slabs, total_amount: 47.2 * slabs, tax_data: { CGST: 3.6 * slabs, SGST: 3.6 * slabs } }]);
       }
+      if (url.pathname === '/api/backend/clientwarehouse/json/') {
+        if (!signedIn) return json(401, { detail: 'Invalid token' });
+        return json(200, { data: [{ name: 'KR Main', pin: '643001', city: 'Ooty', active: true }, { name: 'Main Pickup One', pin: 643212, city: 'Gudalur', active: true }, { warehouse_name: 'Old Shed', pin_code: '643002', active: false }, { pin: '600001' }] });
+      }
       if (url.pathname === '/api/cmu/create.json') {
         if (!signedIn) return json(401, { detail: 'No such user' });
         const data = JSON.parse(body.data || '{}');
@@ -3069,7 +3085,7 @@ async function checkDelhiveryApi() {
     await inDb(async () => {
       const Setting = require('../src/models/settingModel');
       const delhivery = require('../src/services/delhiveryService');
-      const before = { mode: await Setting.get('shipping_mode', 'hills'), how: await Setting.get('delhivery_mode', 'hills'), at: await Setting.get('delhivery_warehouse', 'hills') };
+      const before = { mode: await Setting.get('shipping_mode', 'hills'), how: await Setting.get('delhivery_mode', 'hills'), at: await Setting.get('delhivery_warehouse', 'hills'), places: await Setting.get('delhivery_locations', 'hills') };
       await Setting.setMany({ shipping_mode: 'live', delhivery_mode: 'surface', delhivery_warehouse: 'KR Main' }, 'hills');
       try {
         const service = delhivery.of('hills');
@@ -3118,6 +3134,21 @@ async function checkDelhiveryApi() {
         const busyPickup = await service.book(order, items, { weightGrams: 500, from: { ...from, name: 'Busy Point' } });
         check("a booking Delhivery takes but whose pickup it does not is kept, with a note to ask for the pickup (no location name set: the pickup point's)", busyPickup.awb === '3132110000070'
           && /pickup request/.test(busyPickup.pickup_note) && /Wrong\/Inactive center/.test(busyPickup.pickup_note), JSON.stringify(busyPickup));
+        const listed = await service.locations();
+        check("the pickup locations in the shop's Delhivery account are listed to choose from, with the ones booked from before", listed.listed === true
+          && listed.locations.map((l) => `${l.name}|${l.pincode}|${l.city}|${l.active}|${l.saved}`).join() === 'KR Main|643001|Ooty|true|false,Main Pickup One|643212|Gudalur|true|false,Old Shed|643002||false|false,Busy Point|||true|true'
+          && seen.at(-1).path === '/api/backend/clientwarehouse/json/' && seen.at(-1).headers.authorization === 'Token dl-token', JSON.stringify(listed));
+        const chosenAt = seen.length;
+        const fromChosen = await service.book(order, items, { weightGrams: 500, from, location: 'Main Pickup One', locationPincode: '643212' });
+        const chosenSent = seen.slice(chosenAt).find((x) => x.path === '/api/cmu/create.json');
+        const chosenPickup = seen.slice(chosenAt).find((x) => x.path === '/fm/request/new/');
+        check('a parcel is booked from the pickup location chosen on the order page, and its pickup asked for there', fromChosen.location === 'Main Pickup One'
+          && JSON.parse(chosenSent.body.data).pickup_location.name === 'Main Pickup One' && chosenPickup.body.pickup_location === 'Main Pickup One', JSON.stringify(fromChosen));
+        check('…and the locations booked from are remembered, with the PIN code chosen', (await Setting.all('hills')).delhivery_locations.map((l) => `${l.name}|${l.pincode}`).join() === 'KR Main|,Busy Point|,Main Pickup One|643212',
+          JSON.stringify((await Setting.all('hills')).delhivery_locations));
+        refused = '';
+        try { await service.book(order, items, { weightGrams: 500, from, location: 'Nowhere' }); } catch (err) { refused = err.message; }
+        check('…and a chosen one Delhivery does not have says to choose another', /no pickup location named "Nowhere"/.test(refused) && /choose one from the list/.test(refused), refused);
         const label = await service.label('3132110000070');
         const fetched = seen.find((x) => x.path === '/s3/label.pdf');
         check("the label is Delhivery's 4x6 PDF, fetched from the link it gives, without the token", label.type === 'application/pdf' && label.data.toString().startsWith('%PDF') && fetched && !fetched.headers.authorization
@@ -3135,8 +3166,11 @@ async function checkDelhiveryApi() {
         let wrong = '';
         try { await service.check(); } catch (err) { wrong = err.message; }
         check('the connection check passes with the right token, and says when Delhivery does not accept it', ok && /accept the API token/.test(wrong), wrong);
+        const unlisted = await service.locations();
+        check('when Delhivery does not give its list, the names booked from before are listed', unlisted.listed === false && unlisted.locations.every((l) => l.saved)
+          && unlisted.locations.map((l) => l.name).join() === 'KR Main,Busy Point,Main Pickup One', JSON.stringify(unlisted));
       } finally {
-        await Setting.setMany({ shipping_mode: before.mode || 'test', delhivery_mode: before.how || 'surface', delhivery_warehouse: before.at || '' }, 'hills');
+        await Setting.setMany({ shipping_mode: before.mode || 'test', delhivery_mode: before.how || 'surface', delhivery_warehouse: before.at || '', delhivery_locations: before.places || '[]' }, 'hills');
       }
     });
   } finally {

@@ -65,6 +65,9 @@ const DEFAULTS = {
   // the pickup location registered in Delhivery as delhivery_warehouse (empty: the pickup point's name)
   delhivery_mode: 'surface',
   delhivery_warehouse: '',
+  // The Delhivery pickup locations the shop has booked from, remembered for the order page's list
+  // when Delhivery does not give its own (delhiveryService.locations), as JSON [{ name, pincode }]
+  delhivery_locations: '[]',
   // The store's share of what a seller sells, in percent, unless the seller has their own rate
   commission_rate: '10',
   // Google search (Settings › Google search): the home page's own title and description in search
@@ -132,6 +135,16 @@ const STORE_DEFAULTS = {
     shiprocket: '1',
   },
 };
+
+// Delhivery pickup locations as saved (delhivery_locations above): [{ name, pincode }], one per name
+function readLocations(value) {
+  let list;
+  try { list = JSON.parse(value || '[]'); } catch { return []; }
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  return list.map((l) => ({ name: String((l && l.name) || '').trim().slice(0, 100), pincode: /^\d{6}$/.test(String((l && l.pincode) || '')) ? String(l.pincode) : '' }))
+    .filter((l) => l.name && !seen.has(l.name) && seen.add(l.name)).slice(0, 30);
+}
 
 // How the courier is picked among the shop's couriers (courier_rule above)
 const COURIER_RULES = ['cheapest', 'fastest', 'preferred'];
@@ -204,6 +217,7 @@ async function all(store = SHOP || 'agro') {
   if (!out.shiprocket && out.delivery_mode === 'shiprocket') out.delivery_mode = 'flat';
   out.delhivery_mode = out.delhivery_mode === 'express' ? 'express' : 'surface';
   out.delhivery_warehouse = String(out.delhivery_warehouse || '');
+  out.delhivery_locations = readLocations(out.delhivery_locations);
   // The contact details: from .env (the shop's own there, else the shared ones), else as saved,
   // else the business's own
   for (const [key, { fallback }] of Object.entries(CONTACT)) {
@@ -246,4 +260,4 @@ async function setMany(values, store) {
   })));
 }
 
-module.exports = { PER_STORE, CONTACT, COURIER_RULES, fromEnv, ensureDefaults, get, all, set, setMany, ordersOpen, paymentMode, shippingMode, shiprocketOn, courierChoice, readCouriers, emailsIn, testCustomers, isTestCustomer };
+module.exports = { PER_STORE, CONTACT, COURIER_RULES, fromEnv, ensureDefaults, get, all, set, setMany, ordersOpen, paymentMode, shippingMode, shiprocketOn, courierChoice, readCouriers, readLocations, emailsIn, testCustomers, isTestCustomer };

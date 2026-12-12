@@ -14,7 +14,7 @@ export const assignAwb = thunk('adminOrders/assignAwb', ({ id, key, courierId })
 // Sent another way: the shop's own delivery, or a courier the shop booked itself
 export const sendManually = thunk('adminOrders/sendManually', ({ id, ...body }) => adminService.sendManually(id, body));
 // Booked directly with a delivery partner (Delhivery), on the shop's own account with it
-export const bookDirect = thunk('adminOrders/bookDirect', ({ id, key, partner }) => adminService.bookDirect(id, key, partner));
+export const bookDirect = thunk('adminOrders/bookDirect', ({ id, key, partner, location }) => adminService.bookDirect(id, key, partner, location));
 
 // The list of orders is not kept here: the page asks the server for each page of it (admin/tableTools.jsx).
 // All of these answer with the updated order

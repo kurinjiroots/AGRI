@@ -221,18 +221,54 @@ async function askPickup(ctx, location) {
   }
 }
 
+// The pickup locations registered in the shop's Delhivery account, to choose one on an order's page:
+// { locations: [{ name, pincode, city, active, saved }], listed (Delhivery gave its list) }.
+// Delhivery documents no way to list them; its panel and other integrations read
+// /api/backend/clientwarehouse/json/, so that is asked (any of the shapes seen), and the names the
+// shop has booked from before (delhivery_locations) are added. Without a token: those alone.
+async function locations(ctx) {
+  const settings = await Setting.all(ctx.store);
+  let found = [];
+  if (hasLogin(ctx)) {
+    try {
+      const answer = await call(ctx, '/api/backend/clientwarehouse/json/');
+      const body = answer.body;
+      const list = answer.status >= 300 || !body ? [] : Array.isArray(body) ? body
+        : [body.data, body.warehouses, body.results, body.client_warehouses].find(Array.isArray) || [];
+      found = list.filter((w) => w && typeof w === 'object').map((w) => ({
+        name: String(w.name || w.warehouse_name || '').trim(),
+        pincode: String(w.pin ?? w.pincode ?? w.pin_code ?? '').replace(/\D/g, '').slice(0, 6),
+        city: String(w.city || ''), active: w.active !== false && !/inactive/i.test(String(w.status || '')), saved: false,
+      })).filter((w) => w.name);
+    } catch { found = []; }
+  }
+  const names = new Set(found.map((w) => w.name));
+  const saved = [...settings.delhivery_locations, ...(settings.delhivery_warehouse ? [{ name: settings.delhivery_warehouse, pincode: '' }] : [])]
+    .filter((l) => !names.has(l.name) && names.add(l.name)).map((l) => ({ name: l.name, pincode: l.pincode, city: '', active: true, saved: true }));
+  return { locations: [...found, ...saved], listed: found.length > 0 };
+}
+
+// Remembers a pickup location the shop has booked from, for the order page's list
+async function remember(ctx, name, pincode) {
+  const settings = await Setting.all(ctx.store);
+  if (settings.delhivery_locations.some((l) => l.name === name)) return;
+  await Setting.set('delhivery_locations', JSON.stringify([...settings.delhivery_locations, { name, pincode: /^\d{6}$/.test(pincode || '') ? pincode : '' }].slice(-30)), ctx.store);
+}
+
 // Books one parcel with Delhivery (it charges the shop's account once the parcel is collected),
-// asks for its pickup and answers { awb, courier, pickup_note }. `parcel` is { ref (after the
-// order number), weightGrams, from: the pickup point { name, address, pincode, city, state, phone,
-// contact } }. The pickup location is the one registered in Delhivery under the shop's name for it
-// (delhivery_warehouse), else the pickup point's name.
+// asks for its pickup and answers { awb, courier, pickup_note, location }. `parcel` is { ref (after
+// the order number), weightGrams, from: the pickup point { name, address, pincode, city, state,
+// phone, contact }, location: the Delhivery pickup location chosen on the order's page }. Without
+// one: the shop's usual one (delhivery_warehouse), else one it has booked from at the pickup
+// point's PIN code, else the pickup point's name.
 async function book(ctx, order, items, parcel) {
   if (await isTest(ctx)) return { awb: `TEST${String(order.id).padStart(5, '0')}${String(parcel.ref || '').replace(/\D/g, '').padStart(3, '0')}`, courier: NAME };
   const settings = await Setting.all(ctx.store);
   const value = items.reduce((sum, item) => sum + item.price * item.quantity - (item.discount || 0), 0);
   // Goods worth ₹50,000 or more travel with an e-way bill, which this does not make
   if (value >= 5000000) throw failure('book the parcel', 'goods worth ₹50,000 or more need an e-way bill: book this one in Delhivery\'s panel');
-  const location = settings.delhivery_warehouse || parcel.from.name;
+  const location = parcel.location || settings.delhivery_warehouse
+    || (settings.delhivery_locations.find((l) => l.pincode && l.pincode === parcel.from.pincode) || {}).name || parcel.from.name;
   const shipment = {
     name: line(order.customer_name, 80), add: line(order.address), pin: String(order.pincode), city: line(order.city, 60), state: line(order.state, 60), country: 'India',
     phone: digits(order.phone), order: `${order.order_no}${parcel.ref || ''}`.slice(0, 50), payment_mode: 'Prepaid', cod_amount: 0, total_amount: Number((value / 100).toFixed(2)),
@@ -249,9 +285,16 @@ async function book(ctx, order, items, parcel) {
   const pack = [].concat(body.packages || [])[0] || {};
   if (answer.status >= 400 || body.success === false || !pack.waybill || String(pack.status || '').toLowerCase() !== 'success') {
     const why = [].concat(pack.remarks || []).filter(Boolean).join('; ') || body.rmk || (typeof body.error === 'string' && body.error) || body.detail || `answer ${answer.status}`;
-    throw failure('book the parcel', /ClientWarehouse matching/i.test(why) ? `no pickup location named "${location}" in your Delhivery account: add it there (Settings › Pickup locations), or type its exact name under Settings › Shipping › Delhivery` : why);
+    const named = parcel.location
+      ? `no pickup location named "${location}" in your Delhivery account: choose one from the list on this page, or type the name exactly as Delhivery lists it (Settings › Pickup locations there)`
+      : settings.delhivery_warehouse
+      ? `no pickup location named "${location}" in your Delhivery account: type the name exactly as Delhivery lists it (Settings › Pickup locations there) under Settings › Shipping › Delhivery`
+      : `no pickup location named "${location}" (your pickup point's name, as no Delhivery name is set) in your Delhivery account: type the name of your pickup location exactly as Delhivery lists it (Settings › Pickup locations there) under Settings › Shipping › Delhivery`;
+    throw failure('book the parcel', /ClientWarehouse matching/i.test(why) ? named : why);
   }
-  return { awb: String(pack.waybill), courier: NAME, pickup_note: await askPickup(ctx, location) };
+  // Booked: a failure to remember the name must not lose the tracking number
+  await remember(ctx, location, parcel.locationPincode || '').catch(() => {});
+  return { awb: String(pack.waybill), courier: NAME, pickup_note: await askPickup(ctx, location), location };
 }
 
 // The parcel's shipping label: { type, data (a PDF) }. Delhivery answers with a link to the PDF.
@@ -305,6 +348,7 @@ function of(store, account) {
     serviceability: (...args) => serviceability(ctx, ...args),
     quote: (parcel) => quote(ctx, parcel),
     book: (...args) => book(ctx, ...args),
+    locations: () => locations(ctx),
     label: (awb) => label(ctx, awb),
     track: (awb) => track(ctx, awb),
     check: () => check(ctx),

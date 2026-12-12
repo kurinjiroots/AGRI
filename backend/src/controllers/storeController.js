@@ -15,6 +15,8 @@ exports.store = async (req, res) => {
   // Whether shoppers can order: online orders on and payments live (orderingService). A test
   // customer is told separately that they can (the account's `tester`).
   settings.orders_open = await ordering.forEveryone(req.store);
+  // The Delhivery pickup locations booked from are the admin's (its order pages), not shoppers'
+  delete settings.delhivery_locations;
   res.json({ store: req.store, settings, categories: await Category.allPublic(req.store), brands: await Product.brands(req.store), banners: await Banner.listActive(req.store), paymentProvider: payments.PROVIDER, paymentTest: await payments.testMode(req.store) });
 };
 

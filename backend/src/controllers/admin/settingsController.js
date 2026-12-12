@@ -272,6 +272,14 @@ exports.partnerStatus = async (req, res) => {
   }
 };
 
+// GET /api/admin/shipping/partner/:partner/locations: the pickup locations of the shop's account with
+// a delivery partner (delhiveryService.locations), to choose one when booking from an order's page
+exports.partnerLocations = async (req, res) => {
+  if (!partners.isPartner(req.params.partner)) return res.status(404).json({ error: 'No such delivery partner' });
+  const service = partners.of(req.params.partner, req.store);
+  res.json({ ...(await service.locations()), login: service.hasLogin() });
+};
+
 // The pickup addresses saved in the shop's Shiprocket account, so the admin can pick the shop's one
 // instead of typing its name (which must match Shiprocket's exactly)
 exports.pickupLocations = async (req, res) => {

@@ -5,6 +5,7 @@
 //   serviceability(from, to, grams)  the delivery charge, as Shiprocket's serviceability answers
 //   quote({ from, to, grams })        the same for a parcel on an order's page, with what it is based on
 //   book(order, items, parcel)        books a parcel: { awb, courier }
+//   locations()                       its pickup locations in the shop's account, to choose one
 //   label(awb)                        its label to print: { type, data }
 //   track(awb)                        where it is: { status, url, events }
 //   check()                           whether its login works
