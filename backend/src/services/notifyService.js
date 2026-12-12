@@ -186,7 +186,7 @@ const placeLine = (order) => [order.city, order.state].filter(Boolean).join(', '
 const addressLines = (order) => [order.customer_name, order.address, placeLine(order), order.phone ? `Phone ${order.phone}` : ''];
 // The tracking numbers and couriers of an order's parcels. `direct`: the shop delivers some of it
 // itself (no courier, no tracking number), with its `notes` for the customer; `links`: the
-// tracking pages of couriers the shop booked itself, and of DTDC and Delhivery [{ courier, url }].
+// tracking pages of couriers the shop booked itself, and Delhivery's [{ courier, url }].
 function tracking(order) {
   const shipments = order.shipments || [];
   const own = shipments.filter((s) => s.method === 'direct');
@@ -200,7 +200,7 @@ function tracking(order) {
       : order.awb ? [{ awb: order.awb, courier: order.courier || '' }] : [],
   };
 }
-// How the order travels, in words: "with DTDC", "with our own delivery team", or both
+// How the order travels, in words: "with Delhivery", "with our own delivery team", or both
 function travelsWith({ courier, direct, sellerDirect }) {
   const byHand = [direct && 'our own delivery team', sellerDirect && 'the seller’s own delivery'].filter(Boolean).join(' and ');
   if (courier && byHand) return ` with ${courier}, and partly with ${byHand}`;

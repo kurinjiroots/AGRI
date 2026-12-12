@@ -53,7 +53,7 @@ export const createShipment = (id, key) => post(`/admin/orders/${id}/shipment`, 
 export const assignAwb = (id, key, courierId) => post(`/admin/orders/${id}/shipment/awb`, { key, ...(courierId ? { courier_id: courierId } : {}) });
 // Sent without Shiprocket: { key, method: 'direct', note } or { key, method: 'other', courier, awb, tracking_url }
 export const sendManually = (id, body) => post(`/admin/orders/${id}/shipment/manual`, body);
-// Booked directly with a delivery partner ('dtdc' | 'delhivery'), on the shop's own account with
+// Booked directly with a delivery partner ('delhivery'), on the shop's own account with
 // it: key names the parcel
 export const bookDirect = (id, key, partner) => post(`/admin/orders/${id}/shipment/direct`, { key, partner });
 // The shipping label of a parcel booked with a delivery partner: downloads the PDF to print
@@ -75,7 +75,7 @@ export const trackShipment = (id, awb) => get(`/admin/orders/${id}/shipment/trac
 export const orderRates = (id) => get(`/admin/orders/${id}/rates`);
 // { ok, message }: is Shiprocket set up and does its login work?
 export const getShippingStatus = () => get('/admin/shipping/status');
-// { ok, test, message }: is a delivery partner ('dtdc' | 'delhivery') set up for the shop, and does its login work?
+// { ok, test, message }: is a delivery partner ('delhivery') set up for the shop, and does its login work?
 export const getPartnerStatus = (partner) => get(`/admin/shipping/partner/${partner}/status`);
 // The pickup addresses saved in the Shiprocket account: [{ name, pincode, city, state, address }]
 export const getPickupLocations = () => get('/admin/shipping/pickups');

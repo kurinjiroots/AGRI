@@ -87,7 +87,7 @@ export default function Cart() {
   const money = useMoney();
   const items = useSelector((state) => state.cart.items);
   const currency = useSelector((state) => state.store.settings.currency);
-  // Live courier rates (Shiprocket's, DTDC's or Delhivery's): the charge needs the customer's PIN code
+  // Live courier rates (Shiprocket's or Delhivery's): the charge needs the customer's PIN code
   const liveRates = (useSelector((state) => state.store.settings.delivery_mode) || 'flat') !== 'flat';
   const customer = useSelector((state) => state.account.customer);
   const ordersOpen = useOrdersOpen();

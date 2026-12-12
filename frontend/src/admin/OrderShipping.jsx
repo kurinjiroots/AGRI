@@ -6,7 +6,8 @@
 // `api` does the work on the server, each call answering with the order as it is now (the page
 // shows it from there): { createShipment(key), assignAwb(key, courierId), sendManually(key, body),
 // rates(), track(awb) }, and in the admin panel bookDirect(key, partner) and partnerLabel(awb) for a
-// delivery partner booked directly (DTDC, Delhivery: order.sending.partners).
+// delivery partner booked directly (Delhivery: order.sending.partners). A shop that does not use
+// Shiprocket (order.sending.shiprocket false) is offered no Shiprocket booking.
 import { useCallback, useEffect, useState } from 'react';
 import { Link as RouterLink } from 'react-router';
 import Alert from '@mui/material/Alert';
@@ -38,7 +39,7 @@ const byHand = (x) => x.method === 'direct' || x.method === 'other';
 // (when the order can be shipped); `booking` while it does. `request` ({ key }) is a parcel's
 // "Choose courier": the rates are worked out if they are not yet and the page goes to that parcel.
 // `calculator`: each parcel links to the admin panel's rate calculator. A parcel a delivery partner
-// can be booked for directly (DTDC, Delhivery) shows what that partner charges, booked with
+// can be booked for directly (Delhivery) shows what that partner charges, booked with
 // `onShipDirect(parcel, key)`.
 export function OrderRates({ order, load: fetchRates, auto, onShipWith = null, onShipDirect = null, booking = false, request = null, calculator = false }) {
   const money = (minor) => formatMoney(minor, order.currency);
@@ -95,7 +96,7 @@ export function OrderRates({ order, load: fetchRates, auto, onShipWith = null, o
           {rates.test && <Alert severity="warning" data-test-mode>Delivery is in test and no Shiprocket login is set, so these couriers and rates are made up. The real ones show once the server has the Shiprocket API login.</Alert>}
           {Object.entries(rates.partners || {}).filter(([, partner]) => partner.made_up).map(([key, partner]) => (
             <Alert key={key} severity="warning" data-partner-made-up={key}>
-              No {partner.name} login is set, so {partner.name}&rsquo;s PIN code checks {key === 'dtdc' ? 'are made up. Its prices are your rate card’s (Settings › Shipping).' : 'and prices are made up.'}
+              No {partner.name} login is set, so {partner.name}&rsquo;s PIN code checks and prices are made up.
             </Alert>
           ))}
           {rates.testBooking && !rates.test && (
@@ -154,6 +155,7 @@ export function OrderRates({ order, load: fetchRates, auto, onShipWith = null, o
                 </Typography>
               )}
               {parcel.error ? <Alert severity="warning" sx={{ m: 2 }}>{parcel.error}</Alert>
+                : !parcel.card ? null
                 : !parcel.card.serviceable ? <Alert severity="error" sx={{ m: 2 }}>No courier delivers from {parcel.from.pincode} to {rates.to.pincode}{parcel.card.message ? `: ${parcel.card.message}` : ''}.</Alert>
                   : <CourierList card={parcel.card} busy={booking} bookedId={parcel.booked && parcel.booked.method === 'shiprocket' ? parcel.booked.courier_id ?? null : null}
                     onPick={!parcel.booked && parcel.key && onShipWith ? (courier) => onShipWith(parcel, courier) : null} />}
@@ -172,8 +174,8 @@ export function OrderRates({ order, load: fetchRates, auto, onShipWith = null, o
   );
 }
 
-// What a delivery partner booked directly charges for one parcel (DTDC: the shop's rate card;
-// Delhivery: its own price for the shop's contract), booked with it by `onShip`
+// What a delivery partner booked directly charges for one parcel (Delhivery: its own price for the
+// shop's contract), booked with it by `onShip`
 function PartnerQuote({ partner, name, quote, parcel, to, money, busy, onShip }) {
   return (
     <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} data-partner-quote={partner} data-quote-charge={quote.serviceable ? quote.charge : 'no'}
@@ -239,6 +241,8 @@ export function OrderShipping({ order, api, canShip, shiprocket = true, calculat
   // The delivery partners that can be booked directly from here (the admin panel, once each is set
   // up for the shop): [{ key, name }]
   const direct = shiprocket && api.bookDirect ? order.sending?.partners || [] : [];
+  // The shop's parcels can be booked through Shiprocket (while the shop uses it)
+  const viaShiprocket = shiprocket && order.sending?.shiprocket !== false;
   const nameOf = (key) => (direct.find((p) => p.key === key) || {}).name || key;
   // Booking without choosing a courier follows the shop's couriers and rule, once it has set them
   const yourCouriers = !!order.sending?.courier_choice;
@@ -287,11 +291,11 @@ export function OrderShipping({ order, api, canShip, shiprocket = true, calculat
     if (updated) notifySuccess(`Booked with ${shipment?.courier || courier.name}${shipment?.awb ? `. Tracking number ${shipment.awb}` : ''}`);
   }
 
-  // Booked directly with a delivery partner (`partner`: dtdc, delhivery), on the shop's own account
+  // Booked directly with a delivery partner (`partner`: delhivery), on the shop's own account
   // with it. `quote`: what it charges for the parcel, when known (from the courier rates).
   async function shipDirect(key, partner, point, quote = null) {
     const name = nameOf(partner);
-    const priced = quote && quote.serviceable ? `${partner === 'dtdc' ? 'Your DTDC rate card' : name}: ${formatMoney(quote.charge, order.currency)} (${[quote.zone_name, quote.days ? `about ${quote.days} days` : ''].filter(Boolean).join(', ')}). ` : '';
+    const priced = quote && quote.serviceable ? `${name}: ${formatMoney(quote.charge, order.currency)} (${[quote.zone_name, quote.days ? `about ${quote.days} days` : ''].filter(Boolean).join(', ')}). ` : '';
     const agreed = await confirmAction({
       title: several ? `Book ${name} for the parcel from ${point || 'the shop'}?` : `Book ${name} for this order?`,
       text: `${priced}The parcel is booked on your ${name} account and ${name} collects it from ${point || 'your pickup point'}. `
@@ -373,14 +377,14 @@ export function OrderShipping({ order, api, canShip, shiprocket = true, calculat
                   )}
                 </Stack>
                 {!onItsWay(shipment) && (
-                  <SendChoice shipment={shipment} busy={busy} onSave={saveManual} methods={direct.length ? methodsWith(direct) : shiprocket ? undefined : SELLER_METHODS}
+                  <SendChoice shipment={shipment} busy={busy} onSave={saveManual} methods={direct.length || !viaShiprocket ? methodsWith(direct, viaShiprocket) : shiprocket ? undefined : SELLER_METHODS}
                     partners={Object.fromEntries(direct.map(({ key, name }) => [key, (
                       <Stack key={key} direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ alignItems: { sm: 'center' } }}>
                         <Button variant="contained" disabled={busy} startIcon={<LocalShippingOutlinedIcon />} onClick={() => shipDirect(shipment.key, key, shipment.point)} sx={{ flexShrink: 0 }} data-book-direct={`${key}:${shipment.key}`}>Book with {name}</Button>
-                        <Typography variant="body2" color="text.secondary">On your {name} account: {name} collects it from {shipment.point || 'your pickup point'}. What {key === 'dtdc' ? 'your rate card charges' : `${name} charges`} shows under Courier rates.</Typography>
+                        <Typography variant="body2" color="text.secondary">On your {name} account: {name} collects it from {shipment.point || 'your pickup point'}. What {name} charges shows under Courier rates.</Typography>
                       </Stack>
                     )]))}
-                    shiprocket={shiprocket && (
+                    shiprocket={viaShiprocket && (
                     <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
                       <Button variant="contained" disabled={busy} startIcon={<LocalShippingOutlinedIcon />} onClick={() => setRatesRequest({ key: shipment.key })} data-choose-courier={shipment.key}>Choose courier</Button>
                       {!shipment.shiprocket_shipment_id && <Button variant="outlined" disabled={busy} onClick={() => run(() => api.createShipment(shipment.key))} data-create-shipment={shipment.key}>Create shipment only</Button>}
@@ -412,8 +416,8 @@ export function OrderShipping({ order, api, canShip, shiprocket = true, calculat
             <Typography variant="body2" color="text.secondary" data-shipment-hint sx={{ mt: 1.5 }}>
               {shiprocket ? (
                 <>
-                  With <b>Shiprocket</b>, &ldquo;Choose courier&rdquo; shows what each courier charges for {several ? 'that parcel' : 'this order'}: pick one and it is sent to your Shiprocket account and booked with that courier, which gives the tracking number.
-                  {' '}&ldquo;Create shipment only&rdquo; sends it to Shiprocket without booking{calculator ? <> (<Link component={RouterLink} to="/settings/delivery">Shipping settings</Link>)</> : ''}.
+                  {viaShiprocket && <>With <b>Shiprocket</b>, &ldquo;Choose courier&rdquo; shows what each courier charges for {several ? 'that parcel' : 'this order'}: pick one and it is sent to your Shiprocket account and booked with that courier, which gives the tracking number.
+                  {' '}&ldquo;Create shipment only&rdquo; sends it to Shiprocket without booking{calculator ? <> (<Link component={RouterLink} to="/settings/delivery">Shipping settings</Link>)</> : ''}.</>}
                   {direct.length > 0 && <>{' '}{direct.map((p, i) => <span key={p.key}>{i ? ' and ' : ''}<b>{p.name}</b></span>)} book{direct.length === 1 ? 's' : ''} it on your own account with {direct.length === 1 ? 'it' : 'them'}, with the label to print here.</>}
                   {' '}<b>Own delivery</b> is for parcels you deliver yourself; <b>Other courier</b> for one you booked yourself (India Post, ST Courier…): type its name and tracking number.
                 </>
@@ -428,8 +432,8 @@ export function OrderShipping({ order, api, canShip, shiprocket = true, calculat
         </Panel>
       )}
       {shiprocket && order.status !== 'cancelled' && (
-        <OrderRates order={order} load={api.rates} auto={canShip && order.status === 'processing'} onShipWith={canShip ? shipWith : null}
-          onShipDirect={canShip && direct.length ? (parcel, key) => shipDirect(parcel.key, key, parcel.from.point, parcel.direct?.[key]) : null} booking={busy} request={ratesRequest} calculator={calculator} />
+        <OrderRates order={order} load={api.rates} auto={canShip && order.status === 'processing'} onShipWith={canShip && viaShiprocket ? shipWith : null}
+          onShipDirect={canShip && direct.length ? (parcel, key) => shipDirect(parcel.key, key, parcel.from.point, parcel.direct?.[key]) : null} booking={busy} request={ratesRequest} calculator={calculator && viaShiprocket} />
       )}
     </>
   );

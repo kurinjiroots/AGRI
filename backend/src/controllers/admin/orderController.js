@@ -96,7 +96,7 @@ exports.assignAwb = act((order, body) => Shipments.bookCourier(order, body));
 // shop booked itself ({ method: 'other', courier, awb, tracking_url })
 exports.sendManually = act((order, body) => Shipments.sendManually(order, body, null));
 
-// Booked directly with a delivery partner ({ partner: 'dtdc' | 'delhivery', key: which parcel}), on
+// Booked directly with a delivery partner ({ partner: 'delhivery', key: which parcel }), on
 // the shop's own account with it
 exports.bookDirect = act((order, body) => Shipments.bookDirect(order, body));
 

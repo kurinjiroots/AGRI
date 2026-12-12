@@ -15,8 +15,8 @@ const ALLOWED = new Set([
   'SALES_MAIL_USER', 'SALES_MAIL_PASSWORD', 'IMAP_HOST', 'IMAP_PORT',
   'WHATSAPP_TOKEN', 'WHATSAPP_PHONE_NUMBER_ID', 'WHATSAPP_TEMPLATE_LANG',
   'SHIPROCKET_EMAIL', 'SHIPROCKET_PASSWORD', 'SHIPROCKET_MODE',
-  // Delivery partners booked directly (dtdcService, delhiveryService)
-  'DTDC_API_KEY', 'DTDC_CUSTOMER_CODE', 'DTDC_TRACKING_USERNAME', 'DTDC_TRACKING_PASSWORD', 'DELHIVERY_TOKEN',
+  // Delhivery, booked directly (delhiveryService)
+  'DELHIVERY_TOKEN',
   'RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET',
   'RAZORPAY_TEST_KEY_ID', 'RAZORPAY_TEST_KEY_SECRET', 'RAZORPAY_LIVE_KEY_ID', 'RAZORPAY_LIVE_KEY_SECRET',
   // A shop's own Razorpay keys and Shiprocket login (paymentService, shiprocketService), and its

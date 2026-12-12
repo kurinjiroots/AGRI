@@ -125,7 +125,7 @@ exports.track = async (req, res) => {
   const other = Order.manualShipment(order, awb);
   if (other) return res.json(other);
   try {
-    // With the delivery partner it was booked with directly (DTDC, Delhivery), else the Shiprocket
+    // With the delivery partner it was booked with directly (Delhivery), else the Shiprocket
     // account it was entered in
     res.json(await shipments.track(order, awb));
   } catch (err) {

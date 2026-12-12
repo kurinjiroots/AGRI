@@ -18,15 +18,18 @@ const COURIERS = ['DTDC', 'India Post (Speed Post)', 'Professional Couriers', 'S
   'Shree Maruti Courier', 'Trackon', 'Shadowfax'];
 
 const METHODS = [['shiprocket', 'Shiprocket'], ['direct', 'Own delivery'], ['other', 'Other courier']];
-// With delivery partners booked directly, on the shop's own account with each ([{ key, name }]: DTDC, Delhivery)
-export const methodsWith = (partners) => [['shiprocket', 'Shiprocket'], ...partners.map(({ key, name }) => [key, name]), ['direct', 'Own delivery'], ['other', 'Other courier']];
+// With delivery partners booked directly, on the shop's own account with each ([{ key, name }]:
+// Delhivery), and Shiprocket while the shop uses it
+export const methodsWith = (partners, shiprocket = true) => [...(shiprocket ? [['shiprocket', 'Shiprocket']] : []), ...partners.map(({ key, name }) => [key, name]), ['direct', 'Own delivery'], ['other', 'Other courier']];
 
 // The choice of how a parcel not yet on its way is sent, with what that way needs below it.
 // `methods`: the ways offered (a seller's parcels: own delivery or another courier only; with
 // methodsWith(), delivery partners booked directly too, whose buttons are `partners`: { <key>: node }).
 export function SendChoice({ shipment, busy, shiprocket, partners = {}, onSave, methods = METHODS }) {
   const offered = methods.map(([value]) => value);
-  const [method, setMethod] = useState(offered.includes(shipment.method) ? shipment.method : offered.includes('shiprocket') ? 'shiprocket' : offered[offered.length - 1]);
+  // Starts on the way already chosen, else the first courier booked from here (Shiprocket, a
+  // delivery partner), else another courier
+  const [method, setMethod] = useState(offered.includes(shipment.method) ? shipment.method : offered.find((m) => m !== 'direct' && m !== 'other') || offered[offered.length - 1]);
   return (
     <Box data-send-choice={shipment.key} sx={{ mt: 1.5, pt: 1.5, borderTop: '1px dashed', borderColor: 'divider' }}>
       <Typography variant="body2" sx={{ fontWeight: 600, mb: 1 }}>How is it sent?</Typography>

@@ -125,6 +125,7 @@ exports.removePickup = async (req, res) => {
 exports.shiprocketPickups = async (req, res) => {
   const store = req.query.store === undefined ? shopOfSeller(req.seller) : req.query.store;
   if (!isStore(store) || !Seller.storesOf(req.seller).includes(store)) return res.status(404).json({ error: 'No such shop' });
+  if (!(await Setting.shiprocketOn(store))) return res.status(422).json({ error: 'Shiprocket is turned off for this shop (Settings › Shipping)' });
   const ship = shiprocket.of(store);
   const missing = await ship.configError();
   if (missing) return res.status(422).json({ error: missing });

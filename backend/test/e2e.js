@@ -2166,7 +2166,9 @@ async function run() {
     check('a page that does not exist is sent as 404', (await call('hills', 'GET', '/no-such-page')).status === 404);
   }
 
-  // ---- Couriers: the shop's own choice of Shiprocket couriers, and DTDC booked directly ----
+  // ---- Couriers: the shop's own choice of Shiprocket couriers, Delhivery booked directly, and Shiprocket turned off ----
+  check('Shiprocket starts turned off in the Agro shop, which sends with Delhivery, and on in Kurinji Roots', (await call('agro', 'GET', '/api/store')).json.settings.shiprocket === false
+    && (await call('hills', 'GET', '/api/store')).json.settings.shiprocket === true);
   {
     const before = (await call('admin', 'GET', '/api/admin/settings', undefined, HILLS)).json;
     // The settings form as the panel sends it, keeping the way delivery is charged until it is changed
@@ -2179,7 +2181,7 @@ async function run() {
     };
     const point = (await shopPoints()).find((p) => p.pincode === '643001');
     check('the couriers start from the shop’s pickup point in Ooty', !!point, JSON.stringify(await shopPoints()));
-    // DTDC collects from the pickup point's street address
+    // Delhivery collects from the pickup point's street address
     await inDb(async () => { await require('../src/config/db').col('pickups').updateOne({ id: point.id }, { $set: { address: '12 Charing Cross' } }); });
     r = await call(HOUSE, 'POST', '/api/seller/products', { store: 'hills', name: 'Courier Test Honey', category_id: honey.id, unit: '250 g', price: '300', stock: '10', weight: '400', tax_rate: '5' });
     const courierHoney = r.json;
@@ -2243,83 +2245,21 @@ async function run() {
     check("booking without choosing books the shop's courier", r.status === 200 && r.json.shipments[0].courier_id === air.id && r.json.shipments[0].courier === air.name && !!r.json.shipments[0].awb,
       JSON.stringify(r.json.shipments || r.json).slice(0, 240));
 
-    // DTDC booked directly, priced by the shop's DTDC rate card
-    const card = {
-      local: { first: '40', extra: '30', days: '2' }, state: { first: '55', extra: '45', days: '3' }, zone: { first: '65', extra: '50', days: '4' },
-      metro: { first: '70', extra: '60', days: '4' }, national: { first: '90', extra: '70', days: '6' }, special: { first: '120', extra: '100', days: '8' },
-    };
-    r = await saveCouriers({ couriers: [], courier_rule: 'cheapest', delivery_mode: 'dtdc', dtdc_service: 'NOT A SERVICE' });
-    check("DTDC's service must be one of DTDC's", r.status === 422 && !!r.json.errors.dtdc_service, JSON.stringify(r.json));
-    r = await saveCouriers({ delivery_mode: 'dtdc', dtdc_card: { ...card, state: { first: '', extra: '45', days: '3' } } });
-    check('every zone of the DTDC rate card needs its prices', r.status === 422 && !!r.json.errors.dtdc_state, JSON.stringify(r.json));
-    r = await saveCouriers({ delivery_mode: 'dtdc', dtdc_service: 'B2C SMART EXPRESS', dtdc_card: card });
-    check('DTDC rates are switched on with the rate card', r.status === 200, JSON.stringify(r.json));
-    r = await call('admin', 'GET', '/api/admin/settings', undefined, HILLS);
-    // The settings as read, saved again (the money ones as the form types them)
-    const { shipping_fee: fee, free_shipping_over: freeOver, ...kept } = r.json; // eslint-disable-line no-unused-vars
-    await saveCouriers({ ...kept, delivery_mode: 'dtdc' });
-    r = await call('admin', 'GET', '/api/admin/settings', undefined, HILLS);
-    check('the rate card is kept in paise, with the service, saving the settings as read changes nothing, and DTDC says it has no login', r.json.dtdc_rates.state.first === 5500 && r.json.dtdc_rates.state.extra === 4500 && r.json.dtdc_rates.state.days === 3
-      && r.json.dtdc_service === 'B2C SMART EXPRESS' && r.json.partners.dtdc.zones.length === 6 && r.json.partners.dtdc.login === false && r.json.partners.dtdc.loginNames.join() === 'DTDC_API_KEY,DTDC_CUSTOMER_CODE',
-      JSON.stringify({ rates: r.json.dtdc_rates, dtdc: r.json.partners && r.json.partners.dtdc }).slice(0, 300));
-    r = await saveCouriers({ delivery_mode: 'dtdc', shipping_mode: 'live' });
-    check('live delivery with DTDC needs the DTDC login', r.status === 422 && /DTDC/.test(r.json.errors.shipping_mode || ''), JSON.stringify(r.json));
-    const sameState = await quoteTo('600001');
-    check('checkout charges the DTDC rate card: Ooty to Chennai is the same state, 400 g the first 500 g', sameState.serviceable === true && sameState.charge === 5500 && sameState.parcels[0].courier === 'DTDC' && sameState.days === 3,
-      JSON.stringify(sameState).slice(0, 240));
-    const delhi = await quoteTo('110001', 2);
-    check('…and each further 500 g at its zone’s price: 800 g to Delhi is the rest of India', delhi.charge === 9000 + 7000, JSON.stringify(delhi).slice(0, 200));
-    check('a PIN code DTDC does not serve cannot be ordered to (made up in test)', (await quoteTo('990001')).serviceable === false);
-    let zones = [];
-    await inDb(async () => {
-      const { zoneOf } = require('../src/services/dtdcService');
-      zones = [['643001', '643002'], ['643001', '600001'], ['643001', '560001'], ['110001', '400001'], ['643001', '110001'], ['643001', '781001'], ['643001', '190001']].map(([a, b]) => zoneOf(a, b));
-    });
-    check('the DTDC zone comes from the PIN codes: city, state, region, metro, the rest, and the North East and J&K', zones.join() === 'local,state,zone,metro,national,special,special', zones.join());
-
-    const byDtdc = await placeCourierOrder();
-    check('an order pays the DTDC rate', byDtdc.payment_status === 'paid' && byDtdc.shipping > 0 && (byDtdc.parcels || [])[0].courier === 'DTDC', JSON.stringify(byDtdc.parcels).slice(0, 200));
-    r = await call('admin', 'GET', `/api/admin/orders/${byDtdc.id}`, undefined, HILLS);
-    check("the order's page offers DTDC once the shop charges by it", r.json.sending && r.json.sending.partners.map((p) => `${p.key}:${p.name}`).join() === 'dtdc:DTDC', JSON.stringify(r.json.sending));
-    r = await call('admin', 'GET', `/api/admin/orders/${byDtdc.id}/rates`, undefined, HILLS);
-    const dtdcParcel = r.json.parcels[0];
-    const dtdcQuote = (dtdcParcel.direct || {}).dtdc || {};
-    check('the courier rates show what the DTDC rate card charges for the parcel, beside Shiprocket’s', r.status === 200 && dtdcQuote.serviceable === true && dtdcQuote.charge > 0
-      && dtdcQuote.service === 'B2C SMART EXPRESS' && !!dtdcQuote.zone_name && !!dtdcParcel.card && r.json.partners.dtdc.made_up === true && r.json.partners.dtdc.name === 'DTDC', JSON.stringify(r.json).slice(0, 300));
-    r = await call('admin', 'POST', `/api/admin/orders/${byDtdc.id}/shipment/direct`, { key: dtdcParcel.key, partner: 'fedex' }, HILLS);
-    check('only DTDC or Delhivery can be booked directly', r.status === 422, JSON.stringify(r.json));
-    r = await call('admin', 'POST', `/api/admin/orders/${byDtdc.id}/shipment/direct`, { key: dtdcParcel.key, partner: 'delhivery' }, HILLS);
-    check('…and only once set up for the shop (Delhivery has no token, nor charges here)', r.status === 422 && /Delhivery is not set up/.test(r.json.error || ''), JSON.stringify(r.json));
-    r = await call('admin', 'POST', `/api/admin/orders/${byDtdc.id}/shipment/direct`, { key: dtdcParcel.key, partner: 'dtdc' }, HILLS);
-    const dtdcShipment = (r.json.shipments || [])[0] || {};
-    check('booking DTDC (in test) gives a TEST tracking number and the rate card’s price, and ships the order', r.status === 200 && dtdcShipment.method === 'dtdc' && dtdcShipment.courier === 'DTDC'
-      && /^TEST/.test(dtdcShipment.awb) && dtdcShipment.charge === dtdcQuote.charge && dtdcShipment.partner === true && r.json.status === 'shipped', JSON.stringify(r.json).slice(0, 300));
-    const again = await Promise.all([
-      call('admin', 'POST', `/api/admin/orders/${byDtdc.id}/shipment/direct`, { key: dtdcParcel.key, partner: 'dtdc' }, HILLS),
-      call('admin', 'POST', `/api/admin/orders/${byDtdc.id}/shipment/awb`, { key: dtdcParcel.key, courier_id: 1 }, HILLS),
-      call('admin', 'POST', `/api/admin/orders/${byDtdc.id}/shipment`, { key: dtdcParcel.key }, HILLS),
-      call('admin', 'POST', `/api/admin/orders/${byDtdc.id}/shipment/manual`, { key: dtdcParcel.key, method: 'direct' }, HILLS),
-    ]);
-    check('a parcel booked with DTDC is not booked again, nor sent another way', again.every((x) => x.status === 422), again.map((x) => `${x.status} ${x.json.error}`).join(' | '));
-    r = await call('admin', 'GET', `/api/admin/orders/${byDtdc.id}/shipment/track?awb=${dtdcShipment.awb}`, undefined, HILLS);
-    check('its tracking is made up in test', r.status === 200 && /test/i.test(r.json.status) && r.json.events.length === 1, JSON.stringify(r.json));
-    check('a test booking has no label to print', (await call('admin', 'GET', `/api/admin/orders/${byDtdc.id}/shipment/label?awb=${dtdcShipment.awb}`, undefined, HILLS)).status === 422);
-    check('…and only the order’s own DTDC parcels have one', (await call('admin', 'GET', `/api/admin/orders/${byAir.id}/shipment/label?awb=${dtdcShipment.awb}`, undefined, HILLS)).status === 404);
-    r = await call('hills', 'GET', `/api/orders/${byDtdc.token}`);
-    check('the customer sees the parcel with DTDC and its tracking number', r.json.shipments.length === 1 && r.json.shipments[0].method === 'dtdc' && r.json.shipments[0].courier === 'DTDC' && r.json.shipments[0].awb === dtdcShipment.awb,
-      JSON.stringify(r.json.shipments));
-    r = await call('admin', 'GET', '/api/admin/shipping/partner/dtdc/status', undefined, HILLS);
-    check('DTDC’s connection check says the login is still to be added', r.status === 200 && r.json.test === true && /DTDC_API_KEY/.test(r.json.message), JSON.stringify(r.json));
-    check('there is no connection check for a partner the shop cannot book', (await call('admin', 'GET', '/api/admin/shipping/partner/fedex/status', undefined, HILLS)).status === 404);
+    check('there is no connection check for a partner the shop cannot book (DTDC was taken out)', (await call('admin', 'GET', '/api/admin/shipping/partner/fedex/status', undefined, HILLS)).status === 404
+      && (await call('admin', 'GET', '/api/admin/shipping/partner/dtdc/status', undefined, HILLS)).status === 404);
 
     // Delhivery booked directly, priced by Delhivery itself for the shop's contract (made up in
     // test without a token: the zones' prices, Express dearer and quicker)
-    r = await saveCouriers({ delivery_mode: 'delhivery', delhivery_mode: 'airmail' });
+    r = await saveCouriers({ couriers: [], courier_rule: 'cheapest', delivery_mode: 'delhivery', delhivery_mode: 'airmail' });
     check("Delhivery's service is Surface or Express", r.status === 422 && !!r.json.errors.delhivery_mode, JSON.stringify(r.json));
     r = await saveCouriers({ delivery_mode: 'delhivery', delhivery_mode: 'surface', delhivery_warehouse: '  Ooty Store  ' });
     check('Delhivery rates are switched on', r.status === 200, JSON.stringify(r.json));
     r = await call('admin', 'GET', '/api/admin/settings', undefined, HILLS);
-    check('…with its service and pickup location name, and Delhivery says it has no token', r.json.delivery_mode === 'delhivery' && r.json.delhivery_mode === 'surface' && r.json.delhivery_warehouse === 'Ooty Store'
+    // The settings as read, saved again (the money ones as the form types them), change nothing
+    const { shipping_fee: fee, free_shipping_over: freeOver, ...kept } = r.json; // eslint-disable-line no-unused-vars
+    await saveCouriers({ ...kept });
+    r = await call('admin', 'GET', '/api/admin/settings', undefined, HILLS);
+    check('…with its service and pickup location name (saving the settings as read changes nothing), and Delhivery says it has no token', r.json.delivery_mode === 'delhivery' && r.json.shiprocket === true && !('dtdc' in r.json.partners) && r.json.delhivery_mode === 'surface' && r.json.delhivery_warehouse === 'Ooty Store'
       && r.json.partners.delhivery.login === false && r.json.partners.delhivery.loginNames.join() === 'DELHIVERY_TOKEN' && r.json.partners.delhivery.ownLogin.join() === 'HILLS_DELHIVERY_TOKEN'
       && r.json.partners.delhivery.modes.join() === 'surface,express', JSON.stringify({ mode: r.json.delivery_mode, partners: r.json.partners }).slice(0, 300));
     r = await saveCouriers({ delivery_mode: 'delhivery', shipping_mode: 'live' });
@@ -2337,14 +2277,14 @@ async function run() {
     const byDelhivery = await placeCourierOrder();
     check('an order pays the Delhivery rate (Ooty to Ooty by Express)', byDelhivery.payment_status === 'paid' && byDelhivery.shipping === 5600 && (byDelhivery.parcels || [])[0].courier === 'Delhivery', JSON.stringify(byDelhivery.parcels).slice(0, 200));
     r = await call('admin', 'GET', `/api/admin/orders/${byDelhivery.id}`, undefined, HILLS);
-    check("the order's page offers Delhivery (and no longer DTDC, which has no login and no longer charges)", r.json.sending.partners.map((p) => `${p.key}:${p.name}`).join() === 'delhivery:Delhivery', JSON.stringify(r.json.sending));
+    check("the order's page offers Delhivery, with Shiprocket", r.json.sending.partners.map((p) => `${p.key}:${p.name}`).join() === 'delhivery:Delhivery' && r.json.sending.shiprocket === true, JSON.stringify(r.json.sending));
     r = await call('admin', 'GET', `/api/admin/orders/${byDelhivery.id}/rates`, undefined, HILLS);
     const delhiveryParcel = r.json.parcels[0];
     const delhiveryQuote = (delhiveryParcel.direct || {}).delhivery || {};
     check('the courier rates show Delhivery’s price for the parcel', r.status === 200 && delhiveryQuote.serviceable === true && delhiveryQuote.charge === byDelhivery.shipping && delhiveryQuote.service === 'Express'
-      && !(delhiveryParcel.direct || {}).dtdc && r.json.partners.delhivery.made_up === true, JSON.stringify(r.json).slice(0, 300));
+      && Object.keys(delhiveryParcel.direct || {}).join() === 'delhivery' && !!delhiveryParcel.card && r.json.shiprocket === true && r.json.partners.delhivery.made_up === true, JSON.stringify(r.json).slice(0, 300));
     r = await call('admin', 'POST', `/api/admin/orders/${byDelhivery.id}/shipment/direct`, { key: delhiveryParcel.key, partner: 'dtdc' }, HILLS);
-    check('DTDC cannot be booked once the shop neither charges by it nor has its login', r.status === 422 && /DTDC is not set up/.test(r.json.error || ''), JSON.stringify(r.json));
+    check('only Delhivery can be booked directly (DTDC was taken out)', r.status === 422 && /Choose Delhivery/.test(r.json.error || ''), JSON.stringify(r.json));
     r = await call('admin', 'POST', `/api/admin/orders/${byDelhivery.id}/shipment/direct`, { key: delhiveryParcel.key, partner: 'delhivery' }, HILLS);
     const delhiveryShipment = (r.json.shipments || [])[0] || {};
     check('booking Delhivery (in test) gives a TEST tracking number and its price, and ships the order', r.status === 200 && delhiveryShipment.method === 'delhivery' && delhiveryShipment.courier === 'Delhivery'
@@ -2364,11 +2304,51 @@ async function run() {
     r = await call(HOUSE, 'GET', `/api/seller/orders/${byDelhivery.id}`);
     check('the seller panel never offers booking a partner directly', r.status === 200 && Array.isArray(r.json.sending && r.json.sending.partners) && !r.json.sending.partners.length, JSON.stringify(r.json.sending || r.status));
 
-    // As it was: Shiprocket's way, every courier, DTDC's own rate card back to its defaults
-    await saveCouriers({ delivery_mode: before.delivery_mode, couriers: [], courier_rule: 'cheapest', dtdc_service: 'B2C PRIORITY', delhivery_mode: 'surface', delhivery_warehouse: '', free_shipping_over: (before.free_shipping_over / 100).toFixed(2) });
+    // Shiprocket turned off for the shop (Agro's way: "disable shiprocket"): its parcels go with
+    // Delhivery, or another way, and nothing is booked through Shiprocket
+    r = await saveCouriers({ delivery_mode: 'shiprocket', shiprocket: false });
+    check('Shiprocket cannot charge delivery once turned off', r.status === 422 && /turned off/.test(r.json.errors.delivery_mode || ''), JSON.stringify(r.json));
+    r = await saveCouriers({ delivery_mode: 'delhivery', shiprocket: false });
+    const offSettings = (await call('admin', 'GET', '/api/admin/settings', undefined, HILLS)).json;
+    check('Shiprocket is turned off for the shop', r.status === 200 && offSettings.shiprocket === false && offSettings.delivery_mode === 'delhivery', JSON.stringify(r.json));
+    const byDelhiveryOnly = await placeCourierOrder();
+    r = await call('admin', 'GET', `/api/admin/orders/${byDelhiveryOnly.id}`, undefined, HILLS);
+    check("the order's page offers Delhivery and not Shiprocket", r.json.sending.shiprocket === false && r.json.sending.partners.map((p) => p.key).join() === 'delhivery', JSON.stringify(r.json.sending));
+    r = await call('admin', 'GET', `/api/admin/orders/${byDelhiveryOnly.id}/rates`, undefined, HILLS);
+    const onlyParcel = r.json.parcels[0];
+    check("the courier rates are Delhivery's alone, without asking Shiprocket", r.status === 200 && r.json.shiprocket === false && !onlyParcel.card && !onlyParcel.error && onlyParcel.direct.delhivery.serviceable === true, JSON.stringify(r.json).slice(0, 300));
+    const refusedWays = await Promise.all([
+      call('admin', 'POST', `/api/admin/orders/${byDelhiveryOnly.id}/shipment`, { key: onlyParcel.key }, HILLS),
+      call('admin', 'POST', `/api/admin/orders/${byDelhiveryOnly.id}/shipment/awb`, { key: onlyParcel.key, courier_id: 1 }, HILLS),
+      call(HOUSE, 'POST', `/api/seller/orders/${byDelhiveryOnly.id}/shipment/awb`, { key: onlyParcel.key }),
+      call('admin', 'GET', '/api/admin/shipping/couriers', undefined, HILLS),
+      call('admin', 'GET', '/api/admin/shipping/calculator?from=643001&to=600001&weight=0.5', undefined, HILLS),
+      call('admin', 'GET', '/api/admin/shipping/pickups', undefined, HILLS),
+    ]);
+    check('nothing is booked through Shiprocket, nor its couriers, rate calculator or pickup addresses asked for', refusedWays.every((x) => x.status === 422 && /turned off/.test(x.json.error || '')), refusedWays.map((x) => `${x.status} ${x.json.error}`).join(' | '));
+    r = await call('admin', 'GET', '/api/admin/shipping/status', undefined, HILLS);
+    check("Shiprocket's connection check says it is turned off", r.status === 200 && r.json.off === true, JSON.stringify(r.json));
+    r = await call('admin', 'GET', '/api/admin/shipping/rate?from=643001&to=600001&weight=400', undefined, HILLS);
+    check("Settings' rate tester asks Delhivery", r.status === 200 && r.json.partner === 'delhivery', JSON.stringify(r.json));
+    r = await call('admin', 'POST', `/api/admin/orders/${byDelhiveryOnly.id}/shipment/direct`, { key: onlyParcel.key, partner: 'delhivery' }, HILLS);
+    check('…and the parcel is booked with Delhivery', r.status === 200 && r.json.shipments[0].method === 'delhivery' && r.json.status === 'shipped', JSON.stringify(r.json).slice(0, 200));
+    r = await saveCouriers({ delivery_mode: 'flat', shiprocket: false });
+    r = await call('admin', 'GET', '/api/admin/shipping/rate?from=643001&to=600001&weight=400', undefined, HILLS);
+    check('…which the rate tester asks even while a fixed fee is charged', r.status === 200 && r.json.partner === 'delhivery', JSON.stringify(r.json));
     await inDb(async () => {
       const { col } = require('../src/config/db');
-      await col('settings').deleteMany({ _id: { $in: ['hills:dtdc_rates', 'hills:delhivery_mode', 'hills:delhivery_warehouse'] } });
+      await col('settings').updateOne({ _id: 'hills:delivery_mode' }, { $set: { value: 'shiprocket' } });
+    });
+    r = await call('hills', 'GET', '/api/store');
+    check('a shop charging by Shiprocket when it was turned off charges its fixed fee', r.json.settings.shiprocket === false && r.json.settings.delivery_mode === 'flat', JSON.stringify({ s: r.json.settings.shiprocket, d: r.json.settings.delivery_mode }));
+    r = await saveCouriers({ shiprocket: true });
+    check('Shiprocket is turned back on', r.status === 200 && (await call('admin', 'GET', '/api/admin/settings', undefined, HILLS)).json.shiprocket === true, JSON.stringify(r.json));
+
+    // As it was: Shiprocket's way, every courier, Delhivery's settings back to their defaults
+    await saveCouriers({ delivery_mode: before.delivery_mode, shiprocket: true, couriers: [], courier_rule: 'cheapest', delhivery_mode: 'surface', delhivery_warehouse: '', free_shipping_over: (before.free_shipping_over / 100).toFixed(2) });
+    await inDb(async () => {
+      const { col } = require('../src/config/db');
+      await col('settings').deleteMany({ _id: { $in: ['hills:delhivery_mode', 'hills:delhivery_warehouse'] } });
       await col('products').updateOne({ id: courierHoney.id }, { $set: { active: 0 } });
     });
   }
@@ -2395,7 +2375,6 @@ async function run() {
   await checkPasswordReset();
   await checkMailServer();
   await checkShopChannels();
-  await checkDtdcApi();
   await checkDelhiveryApi();
   checkSetEnv();
   checkModes();
@@ -2989,120 +2968,6 @@ function checkModes() {
   check('a shop with a Shiprocket login of its own uses that account, and says when half of it is missing', got.ship.agro === 'agro' && got.ship.agroHas === false
     && JSON.stringify(got.ship.agroLogin) === '["AGRO_SHIPROCKET_EMAIL","AGRO_SHIPROCKET_PASSWORD"]' && got.ship.hills === 'shared' && got.ship.hillsHas === true, JSON.stringify(got.ship));
   check('a parcel entered in the shared account is still booked and tracked with it', got.ship.entered === 'shared', JSON.stringify(got.ship));
-}
-
-// The deploy writes settings kept as GitHub secrets into the server's .env (scripts/set-env.js)
-// DTDC's own API (dtdcService), against a stand-in that answers as DTDC's servers do: the PIN code
-// check, booking, the label and tracking, with the shop's DTDC login and live delivery
-async function checkDtdcApi() {
-  const http = require('http');
-  const seen = [];
-  const stand = http.createServer((req, res) => {
-    let raw = '';
-    req.on('data', (chunk) => { raw += chunk; });
-    req.on('end', () => {
-      let body = null;
-      try { body = raw ? JSON.parse(raw) : null; } catch { body = raw; }
-      seen.push({ method: req.method, url: req.url, headers: req.headers, body });
-      const json = (status, data) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); };
-      const plain = (status, text, type = 'text/plain') => { res.writeHead(status, { 'Content-Type': type }); res.end(text); };
-      const url = new URL(req.url, 'http://stand-in');
-      if (url.pathname === '/pincode') {
-        // DTDC says SERVFLAG Y even for a PIN code that does not exist
-        if (body.desPincode === '999999') return json(200, { ZIPCODE_RESP: [{ MESSAGE: 'DESTPIN is not valid', SERV_COD: 'N', SERVFLAG: 'Y' }] });
-        return json(200, {
-          ZIPCODE_RESP: [{ MESSAGE: 'SUCCESS', ORGPIN: body.orgPincode, DESTPIN: body.desPincode, DESTSTATE: 'CHENNAI', SERVFLAG: 'Y' }],
-          SERV_LIST: [{ b2C_SERVICEABLE: 'YES', special_Destination: body.desPincode === '737101' ? 'YES' : 'NO', remote_Delivery_Area: 'NO' }],
-          SERV_LIST_DTLS: [{ CODE: 'P7X', NAME: 'B2C PRIORITY', TAT: '1' }, { CODE: 'D71', NAME: 'B2C SMART EXPRESS', TAT: '2' }],
-          PIN_CITY: [{ PIN: body.orgPincode, CITY: 'OOTY', CITY_CODE: 'OTY', STATE_NAME: 'TAMIL NADU', STATE_CODE: 'TN' }, { PIN: body.desPincode, CITY: 'CHENNAI', CITY_CODE: 'MAA', STATE_NAME: 'TAMIL NADU', STATE_CODE: 'TN' }],
-        });
-      }
-      if (url.pathname.startsWith('/api/customer') && req.headers['api-key'] !== 'dtdc-key') return json(401, { error: { message: 'Wrong api key', statusCode: 401, reason: 'WRONG_API_KEY' } });
-      if (url.pathname === '/api/customer/integration/consignment/softdata') {
-        const consignment = body.consignments[0];
-        // A refusal comes back as 200 too
-        if (consignment.origin_details.pincode === '799001') return json(200, { status: 'OK', data: [{ success: false, reason: 'AUTO_ALLOCATED_HUB_NOT_FOUND', message: 'Hub not found' }] });
-        return json(200, { status: 'OK', data: [{ success: true, reference_number: 'D1000000001', customer_reference_number: consignment.customer_reference_number }] });
-      }
-      if (url.pathname === '/api/customer/integration/consignment/shippinglabel/stream') {
-        if (url.searchParams.get('reference_number') !== 'D1000000001') return json(404, { error: { message: 'Consignment not found' } });
-        return plain(200, '%PDF-1.4 stand-in label', 'application/pdf');
-      }
-      if (url.pathname === '/dtdc-api/api/dtdc/authenticate') {
-        if (url.searchParams.get('password') !== 'track-pass') return plain(403, 'Not Authorized');
-        return plain(200, 'GL018_trk_json:abc123');
-      }
-      if (url.pathname === '/dtdc-api/rest/JSONCnTrk/getTrackDetails') {
-        if (req.headers['x-access-token'] !== 'GL018_trk_json:abc123') return plain(401, '');
-        return json(200, {
-          statusCode: 200, statusFlag: true, status: 'SUCCESS', errorDetails: null,
-          trackHeader: { strShipmentNo: body.strcnno, strStatus: 'In Transit' },
-          trackDetails: [{ strCode: 'SPL', strAction: 'Softdata Upload', strOrigin: 'OOTY', strActionDate: '12122026', strActionTime: '0806', sTrRemarks: '' },
-            { strCode: 'BKD', strAction: 'Booked', strOrigin: 'OOTY BRANCH', strActionDate: '12122026', strActionTime: '1405', sTrRemarks: '' }],
-        });
-      }
-      return json(404, {});
-    });
-  });
-  await new Promise((resolve) => { stand.listen(0, '127.0.0.1', resolve); });
-  const base = `http://127.0.0.1:${stand.address().port}`;
-  const keys = ['DTDC_API_KEY', 'DTDC_CUSTOMER_CODE', 'DTDC_TRACKING_USERNAME', 'DTDC_TRACKING_PASSWORD', 'DTDC_API_URL', 'DTDC_TRACKING_API_URL', 'DTDC_PINCODE_URL'];
-  const saved = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
-  Object.assign(process.env, {
-    DTDC_API_KEY: 'dtdc-key', DTDC_CUSTOMER_CODE: 'GL018', DTDC_TRACKING_USERNAME: 'GL018_trk', DTDC_TRACKING_PASSWORD: 'track-pass',
-    DTDC_API_URL: base, DTDC_TRACKING_API_URL: base, DTDC_PINCODE_URL: `${base}/pincode`,
-  });
-  try {
-    await inDb(async () => {
-      const Setting = require('../src/models/settingModel');
-      const dtdc = require('../src/services/dtdcService');
-      const mode = await Setting.get('shipping_mode', 'hills');
-      await Setting.set('shipping_mode', 'live', 'hills');
-      try {
-        const service = dtdc.of('hills');
-        const rate = await service.serviceability('643001', '600001', 400);
-        check('with a DTDC login, DTDC says whether it delivers, where, and in how many days for the shop’s service', rate.serviceable === true && rate.courier === 'DTDC' && rate.city === 'CHENNAI'
-          && rate.state === 'TAMIL NADU' && rate.zone === 'state' && rate.days === 1 && rate.charge === dtdc.DEFAULT_RATES.state.first, JSON.stringify(rate));
-        check('a PIN code DTDC says does not exist is not served, whatever its SERVFLAG', (await service.serviceability('643001', '999999', 400)).serviceable === false);
-        check("DTDC's own special destinations are charged as special", (await service.serviceability('643001', '737101', 400)).zone === 'special');
-
-        const order = { id: 77, order_no: 'AR77', customer_name: 'Asha & Co', phone: '+91 98765 43210', address: '4 Lake Road;\nNear #2 Temple', city: 'Chennai', state: 'Tamil Nadu', pincode: '600001' };
-        const items = [{ name: 'Wild Hill Honey', price: 30000, quantity: 2, discount: 1000 }];
-        const from = { name: 'Ooty factory', contact: 'Kurinji Roots', phone: '86829 95445', address: '12 Charing Cross', pincode: '643001', city: 'Ooty', state: 'Tamil Nadu' };
-        const booked = await service.book(order, items, { ref: '-2', weightGrams: 800, from, service: 'B2C SMART EXPRESS' });
-        const sent = seen.find((x) => x.url.endsWith('/softdata'));
-        const c = (sent && sent.body.consignments[0]) || {};
-        check("a parcel is booked with the shop's API key and customer code, and DTDC's tracking number is kept", booked.awb === 'D1000000001' && sent.headers['api-key'] === 'dtdc-key'
-          && c.customer_code === 'GL018' && c.service_type_id === 'B2C SMART EXPRESS' && c.customer_reference_number === 'AR77-2' && c.weight === '0.80' && c.declared_value === '590.00'
-          && c.reference_number === '' && c.load_type === 'NON-DOCUMENT' && c.consignment_type === 'Forward', JSON.stringify(c).slice(0, 300));
-        check('…from the pickup point to the customer, without the characters DTDC refuses, returns going back to the pickup point', c.origin_details.pincode === '643001' && c.origin_details.phone === '8682995445'
-          && c.destination_details.phone === '9876543210' && c.destination_details.name === 'Asha Co' && !/[;#&\n]/.test(c.destination_details.address_line_1) && c.return_details.pincode === '643001',
-        JSON.stringify([c.destination_details, c.origin_details]));
-        let refused = '';
-        try { await service.book(order, items, { weightGrams: 500, from: { ...from, pincode: '799001' }, service: 'B2C PRIORITY' }); } catch (err) { refused = err.message; }
-        check("DTDC's refusal, which comes back as 200, is reported with its reason", /no DTDC branch collects from 799001/.test(refused), refused);
-        const label = await service.label('D1000000001');
-        check("the parcel's label is DTDC's PDF", label.type === 'application/pdf' && label.data.toString().startsWith('%PDF'), label.type);
-        const tracked = await service.track('D1000000001');
-        check("tracking signs in to DTDC's tracking and lists the scans, newest first, with DTDC's page", tracked.status === 'In Transit' && tracked.events.length === 2 && tracked.events[0].text === 'Booked'
-          && tracked.events[0].date === '2026-12-12 14:05' && tracked.events[0].place === 'OOTY BRANCH' && tracked.url === 'https://www.dtdc.com/track-your-shipment/?awb=D1000000001', JSON.stringify(tracked));
-        let ok = true;
-        try { await service.check(); } catch { ok = false; }
-        process.env.DTDC_API_KEY = 'wrong';
-        let wrong = '';
-        try { await service.check(); } catch (err) { wrong = err.message; }
-        check("the connection check passes with the right key, and says when DTDC does not accept it", ok && /Wrong api key/.test(wrong), wrong);
-      } finally {
-        await Setting.set('shipping_mode', mode || 'test', 'hills');
-      }
-    });
-  } finally {
-    for (const [key, value] of Object.entries(saved)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-    stand.close();
-  }
 }
 
 function checkSetEnv() {

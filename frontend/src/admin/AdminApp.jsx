@@ -127,7 +127,8 @@ const NAV = [
     { to: '/settings/orders', label: 'Online orders', icon: <ShoppingCartCheckoutOutlinedIcon /> },
     { to: '/settings/tax', label: 'Taxes', icon: <PercentOutlinedIcon /> },
     { to: '/settings/delivery', label: 'Shipping', icon: <LocalShippingOutlinedIcon /> },
-    { to: '/rate-calculator', label: 'Rate calculator', icon: <CalculateOutlinedIcon /> },
+    // Shiprocket's couriers and rates: only while the shop uses Shiprocket
+    { to: '/rate-calculator', label: 'Rate calculator', icon: <CalculateOutlinedIcon />, shiprocket: true },
     { to: '/settings/notifications', label: 'Notifications', icon: <NotificationsActiveOutlinedIcon /> },
     { to: '/settings/search', label: 'Google search', icon: <TravelExploreOutlinedIcon /> },
     { to: '/logins', label: 'Logins', icon: <ManageAccountsOutlinedIcon />, main: true },
@@ -234,6 +235,7 @@ function Login() {
 // `compact` shows icons only (with the names as tooltips)
 function Sidebar({ storeName, compact, counts, main }) {
   const { pathname } = useLocation();
+  const shiprocketOn = useSelector((state) => state.store.settings.shiprocket) !== false;
 
   return (
     <Stack sx={{ height: '100%', color: '#cbd5e1', bgcolor: look.ink }}>
@@ -247,7 +249,7 @@ function Sidebar({ storeName, compact, counts, main }) {
             {section.group && (compact
               ? <Divider sx={{ borderColor: 'rgba(148,163,184,.14)', my: 1.25, mx: 1 }} />
               : <Typography sx={{ px: 1.5, pt: 2, pb: 0.5, fontSize: '.7rem', fontWeight: 600, letterSpacing: '.08em', color: '#64748b' }}>{section.group.toUpperCase()}</Typography>)}
-            {section.items.filter((item) => main || !item.main).map((item) => {
+            {section.items.filter((item) => (main || !item.main) && (shiprocketOn || !item.shiprocket)).map((item) => {
               const active = isActive(item, pathname);
               const count = item.badge ? counts?.[item.badge] || 0 : 0;
               const link = (

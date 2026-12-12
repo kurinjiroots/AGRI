@@ -3,7 +3,7 @@
 //   flat        the fixed fee from the settings, everywhere
 //   shiprocket  Shiprocket's live rate to the customer's pincode, from the shop's couriers (pincodes
 //               none of them serves are refused)
-//   dtdc, delhivery  the same with that delivery partner, booked directly (partnerService)
+//   delhivery   the same with Delhivery, booked directly (partnerService)
 // "Free delivery over" applies either way, and so does free delivery within the PIN code a
 // parcel is sent from (sentWithin). Products the store takes out of free delivery (excludedFrom)
 // are charged for either way.
@@ -26,7 +26,7 @@ const PINCODE = /^\d{6}$/;
 const weightOf = (lines, settings) => lines.reduce((sum, line) => sum + (line.product.weight || settings.default_weight) * line.qty, 0);
 
 // Live rates: the courier's charge to the customer's PIN code, from Shiprocket or from a delivery
-// partner booked directly (partnerService: DTDC's rate card, Delhivery's own charges), whichever
+// partner booked directly (partnerService: Delhivery's own charges), whichever
 // the shop charges by (Settings › Shipping)
 const usesLiveRates = (settings) => settings.delivery_mode === 'shiprocket' || partners.isPartner(settings.delivery_mode);
 const carrierOf = (settings) => (partners.isPartner(settings.delivery_mode) ? partners.of(settings.delivery_mode, settings.store) : shiprocket.of(settings.store));

@@ -1,7 +1,7 @@
 // The delivery partners a shop books directly, on its own account with each, beside Shiprocket
-// (asked for on 12 Dec 2026: "DTDC Delivery add", then "Delivery courior also add", Delhivery).
-// Each is a service of the same shape (dtdcService, delhiveryService): of(store, account) answers
-// it for one shop, with
+// (asked for on 12 Dec 2026: "Delivery courior also add", Delhivery; DTDC was added the same day
+// and taken out again: "remove dtdc"). Each is a service of the same shape (delhiveryService):
+// of(store, account) answers it for one shop, with
 //   serviceability(from, to, grams)  the delivery charge, as Shiprocket's serviceability answers
 //   quote({ from, to, grams })        the same for a parcel on an order's page, with what it is based on
 //   book(order, items, parcel)        books a parcel: { awb, courier }
@@ -15,7 +15,6 @@
 const Setting = require('../models/settingModel');
 
 const PARTNERS = {
-  dtdc: require('./dtdcService'),
   delhivery: require('./delhiveryService'),
 };
 const KEYS = Object.keys(PARTNERS);

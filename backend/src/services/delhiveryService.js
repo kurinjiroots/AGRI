@@ -1,5 +1,5 @@
 // Delhivery, booked directly with the shop's own Delhivery business account (asked for on 12 Dec
-// 2026: "Delivery courior also add"), next to Shiprocket and DTDC (partnerService). Delhivery gives
+// 2026: "Delivery courior also add"), next to Shiprocket (partnerService). Delhivery gives
 // a business customer an API token (Delhivery One › Settings › API setup). In backend/.env:
 //   DELHIVERY_TOKEN=…
 // A shop's own account: the same name with the shop in front (AGRO_DELHIVERY_TOKEN), as with
@@ -79,11 +79,31 @@ function mustBeLetIn(answer, what) {
 
 // ---- Made-up answers (test mode without a token), priced like a contract's zones ----
 
-const dtdc = () => require('./dtdcService'); // eslint-disable-line global-require -- its PIN code zones
+// The zone of a route from the PIN codes' digits, as couriers price them: the same town (first
+// three digits), the same state (postal circle), the same part of India, metro to metro, the rest,
+// and the North East and Jammu & Kashmir
+const CIRCLES = [
+  [/^11/, 'DL'], [/^1[23]/, 'HR'], [/^1[456]/, 'PB'], [/^17/, 'HP'], [/^1[89]/, 'JK'], [/^2/, 'UP'],
+  [/^3[0-4]/, 'RJ'], [/^3[6-9]/, 'GJ'], [/^403/, 'GA'], [/^4[0-4]/, 'MH'], [/^4[5-8]/, 'MP'], [/^49/, 'CG'],
+  [/^50/, 'TG'], [/^5[1-3]/, 'AP'], [/^5[6-9]/, 'KA'], [/^6[0-4]/, 'TN'], [/^6[7-9]/, 'KL'],
+  [/^737/, 'SK'], [/^744/, 'AN'], [/^7[0-4]/, 'WB'], [/^7[5-7]/, 'OD'], [/^78/, 'AS'], [/^79/, 'NE'],
+  [/^8[1-3]/, 'JH'], [/^8/, 'BR'],
+];
+const circleOf = (pincode) => (CIRCLES.find(([pattern]) => pattern.test(pincode)) || [null, ''])[1];
+const regionOf = (pincode) => ({ 1: 'N', 2: 'N', 3: 'W', 4: 'W', 5: 'S', 6: 'S', 7: 'E', 8: 'E' })[String(pincode)[0]] || '';
+const isMetro = (pincode) => [/^11/, /^40[01]/, /^70[01]/, /^60[01]/, /^56[01]/, /^50[01]/].some((pattern) => pattern.test(pincode));
+function zoneOf(from, to) {
+  if (/^(1[89]|7[89]|737|744|6825)/.test(to)) return 'special';
+  if (from.slice(0, 3) === to.slice(0, 3)) return 'local';
+  if (circleOf(from) && circleOf(from) === circleOf(to)) return 'state';
+  if (regionOf(from) && regionOf(from) === regionOf(to)) return 'zone';
+  if (isMetro(from) && isMetro(to)) return 'metro';
+  return 'national';
+}
 const MADE_UP = { local: [3500, 3000, 2], state: [4500, 4000, 3], zone: [5500, 4500, 4], metro: [6000, 5000, 4], national: [7500, 6500, 5], special: [11000, 9000, 7] };
 function madeUpRate(from, to, grams, mode) {
   if (String(to).startsWith('99')) return { serviceable: false };
-  const zone = dtdc().zoneOf(String(from), String(to));
+  const zone = zoneOf(String(from), String(to));
   const [first, extra, days] = MADE_UP[zone];
   const slabs = Math.max(1, Math.ceil(Math.max(grams, 1) / 500));
   const air = mode === 'express';

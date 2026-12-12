@@ -280,7 +280,7 @@ export function Tracking({ order, ...rest }) {
   return <CourierTracking order={order} {...rest} />;
 }
 
-// A parcel booked through Shiprocket, or directly with DTDC or Delhivery: where it is, asked for on request
+// A parcel booked through Shiprocket, or directly with Delhivery: where it is, asked for on request
 function CourierTracking({ order, load, note }) {
   const [state, setState] = useState(null); // null, 'loading', { status, url, events } or { error }
 

@@ -35,9 +35,14 @@ const DEFAULTS = {
   tax_rates: JSON.stringify([0, 5, 12, 18, 28].map((rate) => ({ name: `GST ${rate}%`, rate }))),
   tax_inclusive: '1',
   store_state: '',
+  // Whether the shop uses Shiprocket at all ('1' or '0', Settings › Shipping): off, its parcels are
+  // not booked through Shiprocket, nor delivery charged by its rates. Off for Agro, which sends
+  // with Delhivery (asked for on 12 Dec 2026: "disable shiprocket"); on for Kurinji Roots
+  // (STORE_DEFAULTS).
+  shiprocket: '0',
   // Delivery (each shop its own): 'flat' charges shipping_fee everywhere; 'shiprocket' asks Shiprocket for the rate to
-  // the customer's pincode and refuses pincodes no courier serves; 'dtdc' or 'delhivery' the same
-  // with that delivery partner, booked directly (partnerService). The shop's parcels leave from
+  // the customer's pincode and refuses pincodes no courier serves (only while the shop uses
+  // Shiprocket); 'delhivery' the same with Delhivery, booked directly (partnerService). The shop's parcels leave from
   // pickup_pincode (in pickup_city, pickup_state, shown to shoppers as where it ships from), from
   // the pickup address Shiprocket knows as pickup_location; sellers' parcels from their own
   // pickup address. A product without a weight of its own counts as default_weight grams.
@@ -55,12 +60,6 @@ const DEFAULTS = {
   // partner need from admin".
   couriers: '[]',
   courier_rule: 'cheapest',
-  // DTDC booked directly, with the shop's own DTDC contract (dtdcService): delivery_mode 'dtdc'
-  // charges from its rate card, as JSON { <zone>: { first, extra, days } } (first 500 g and each
-  // further 500 g, in minor units, and the days it takes; dtdcService.ZONES), and parcels are
-  // booked as dtdc_service (a DTDC service type, e.g. "B2C PRIORITY")
-  dtdc_rates: '',
-  dtdc_service: '',
   // Delhivery booked directly, with the shop's own Delhivery account (delhiveryService): delivery_mode
   // 'delhivery' charges what Delhivery asks, sent as delhivery_mode ('surface' or 'express'), from
   // the pickup location registered in Delhivery as delhivery_warehouse (empty: the pickup point's name)
@@ -129,6 +128,8 @@ const STORE_DEFAULTS = {
     seo_title: '',
     seo_description: '',
     google_verification: '',
+    // Kurinji Roots charges delivery by Shiprocket's rates
+    shiprocket: '1',
   },
 };
 
@@ -198,10 +199,9 @@ async function all(store = SHOP || 'agro') {
   out.default_weight = Number(out.default_weight) || 500;
   out.couriers = readCouriers(out.couriers);
   out.courier_rule = COURIER_RULES.includes(out.courier_rule) ? out.courier_rule : 'cheapest';
-  // The DTDC rate card, every zone filled in (its defaults where the shop has not set one)
-  const dtdc = require('../services/dtdcService'); // eslint-disable-line global-require -- it reads these settings too
-  out.dtdc_rates = dtdc.readRates(out.dtdc_rates);
-  out.dtdc_service = dtdc.SERVICES.includes(out.dtdc_service) ? out.dtdc_service : dtdc.SERVICES[0];
+  // Shiprocket off: delivery is not charged by its rates (a fixed fee until another way is chosen)
+  out.shiprocket = out.shiprocket === '1';
+  if (!out.shiprocket && out.delivery_mode === 'shiprocket') out.delivery_mode = 'flat';
   out.delhivery_mode = out.delhivery_mode === 'express' ? 'express' : 'surface';
   out.delhivery_warehouse = String(out.delhivery_warehouse || '');
   // The contact details: from .env (the shop's own there, else the shared ones), else as saved,
@@ -220,6 +220,9 @@ async function all(store = SHOP || 'agro') {
 
 // Can shoppers place orders in the shop and pay for them now? (orders_open above)
 const ordersOpen = async (store) => (await get('orders_open', store)) === '1';
+
+// Does the shop use Shiprocket? (shiprocket above)
+const shiprocketOn = async (store) => (await get('shiprocket', store)) === '1';
 
 // A shop's test or live payments, and test or live delivery (payment_mode, shipping_mode above)
 const paymentMode = async (store) => ((await get('payment_mode', store)) === 'live' ? 'live' : 'test');
@@ -243,4 +246,4 @@ async function setMany(values, store) {
   })));
 }
 
-module.exports = { PER_STORE, CONTACT, COURIER_RULES, fromEnv, ensureDefaults, get, all, set, setMany, ordersOpen, paymentMode, shippingMode, courierChoice, readCouriers, emailsIn, testCustomers, isTestCustomer };
+module.exports = { PER_STORE, CONTACT, COURIER_RULES, fromEnv, ensureDefaults, get, all, set, setMany, ordersOpen, paymentMode, shippingMode, shiprocketOn, courierChoice, readCouriers, emailsIn, testCustomers, isTestCustomer };

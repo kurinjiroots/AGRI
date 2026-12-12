@@ -3,7 +3,6 @@ const Setting = require('../../models/settingModel');
 const Pickup = require('../../models/pickupModel');
 const { toMinor, text, EMAIL } = require('../../utils/helpers');
 const shiprocket = require('../../services/shiprocketService');
-const dtdc = require('../../services/dtdcService');
 const delhivery = require('../../services/delhiveryService');
 const partners = require('../../services/partnerService');
 const shipping = require('../../services/shippingService');
@@ -38,9 +37,8 @@ function readRates(list, label) {
 // is (each shop can have its own: `own`, and `login` the names of the two settings its login is in,
 // `ownLogin` those a login of the shop's own goes in), shown beside the online orders switch and the
 // test or live choices; `partners` how its account with each delivery partner it can book directly
-// is (partnerService: { dtdc, delhivery }, each the same, with `tracking`: whether its tracking works
-// too; DTDC's with its rate card's `zones` and the `services` a parcel can be booked as, Delhivery's
-// with its `modes`); `test_customers` one email per line.
+// is (partnerService: { delhivery }, with `tracking`: whether its tracking works too, and its
+// `modes`); `shiprocket` (from the settings) whether the shop uses Shiprocket at all; `test_customers` one email per line.
 exports.show = async (req, res) => {
   const settings = await Setting.all(req.store);
   const payment = await payments.status(req.store);
@@ -51,7 +49,6 @@ exports.show = async (req, res) => {
     const service = partners.of(key, req.store);
     partnerState[key] = { name: service.name, login: service.hasLogin(), tracking: service.canTrack(), own: service.own, names: Object.values(service.names), ownNames: Object.values(partners.PARTNERS[key].namesOf(req.store)), loginNames: service.login, ownLogin: partners.PARTNERS[key].loginNames(req.store) };
   }
-  Object.assign(partnerState.dtdc, { zones: dtdc.ZONES, services: dtdc.SERVICES });
   Object.assign(partnerState.delhivery, { modes: delhivery.MODES });
   const testCustomers = (await Setting.testCustomers(req.store)).join('\n');
   res.json({ ...settings, store: req.store, perStore: Setting.PER_STORE, search: await seo.home(req.store, settings), payment, shipping, partners: partnerState, test_customers: testCustomers });
@@ -104,6 +101,8 @@ exports.update = async (req, res) => {
   // How delivery is charged (flat, Shiprocket's rates or a delivery partner's), when the form sends it
   if (body.delivery_mode !== undefined) {
     values.delivery_mode = body.delivery_mode === 'shiprocket' || partners.isPartner(body.delivery_mode) ? body.delivery_mode : 'flat';
+    const usingShiprocket = body.shiprocket !== undefined ? body.shiprocket === true || body.shiprocket === '1' : await Setting.shiprocketOn(req.store);
+    if (values.delivery_mode === 'shiprocket' && !usingShiprocket) errors.delivery_mode = 'Shiprocket is turned off: choose another way to charge delivery';
     const weight = Number(String(body.default_weight ?? '').trim() || '500');
     if (!(weight >= 1 && weight <= 100000)) errors.default_weight = 'Enter a weight in grams';
     else values.default_weight = Math.round(weight);
@@ -115,25 +114,8 @@ exports.update = async (req, res) => {
     }
     if (values.delivery_mode !== 'flat' && !(await Pickup.mainOf(shop))) errors.pickup = 'Add a pickup point first: live courier rates are worked out from it';
   }
-  // DTDC booked directly: its rate card as typed (dtdc_card: { <zone>: { first, extra (rupees), days } },
-  // kept as dtdc_rates in paise, so the settings read back and saved again change nothing) and the
-  // service parcels are booked as, when the form sends them
-  if (body.dtdc_card !== undefined) {
-    const card = {};
-    for (const [zone, name] of dtdc.ZONES) {
-      const row = (body.dtdc_card && body.dtdc_card[zone]) || {};
-      const first = toMinor(row.first);
-      const extra = toMinor(row.extra ?? '0');
-      const days = Number(String(row.days ?? '').trim());
-      if (first === null || first <= 0 || extra === null || !(Number.isInteger(days) && days >= 1 && days <= 30)) errors[`dtdc_${zone}`] = `${name}: enter the price of the first 500 g, of each further 500 g, and the days (1 to 30)`;
-      else card[zone] = { first, extra, days };
-    }
-    if (!dtdc.ZONES.some(([zone]) => errors[`dtdc_${zone}`])) values.dtdc_rates = JSON.stringify(card);
-  }
-  if (body.dtdc_service !== undefined) {
-    if (!dtdc.SERVICES.includes(body.dtdc_service)) errors.dtdc_service = 'Choose a DTDC service';
-    else values.dtdc_service = body.dtdc_service;
-  }
+  // Whether the shop uses Shiprocket at all, when the form sends it
+  if (body.shiprocket !== undefined) values.shiprocket = body.shiprocket === true || body.shiprocket === '1' ? '1' : '0';
   // Delhivery: by road or by air, and the name of the pickup location registered in its panel
   if (body.delhivery_mode !== undefined) {
     if (!delhivery.MODES.includes(body.delhivery_mode)) errors.delhivery_mode = 'Choose Surface or Express';
@@ -183,7 +165,8 @@ exports.update = async (req, res) => {
     }
   }
   // Test or live delivery (this shop). Live needs the login of the delivery partner the shop
-  // charges by on the server: that partner's when it charges by DTDC or Delhivery, else Shiprocket's
+  // charges by on the server: Delhivery's when it charges by Delhivery, else Shiprocket's (while the
+  // shop uses Shiprocket)
   const shippingMode = readMode(body.shipping_mode);
   if (shippingMode) {
     values.shipping_mode = shippingMode;
@@ -191,7 +174,7 @@ exports.update = async (req, res) => {
     if (shippingMode === 'live' && partners.isPartner(chargedBy)) {
       const direct = partners.of(chargedBy, req.store);
       if (!direct.hasLogin()) errors.shipping_mode = `Live delivery with ${direct.name} needs the ${direct.name} API login: ${direct.login.join(' and ')}`;
-    } else if (shippingMode === 'live') {
+    } else if (shippingMode === 'live' && (values.shiprocket !== undefined ? values.shiprocket === '1' : await Setting.shiprocketOn(req.store))) {
       const ship = shiprocket.of(req.store);
       if (!ship.hasLogin()) errors.shipping_mode = `Live delivery needs the Shiprocket API login: ${ship.login.join(' and ')}`;
     }
@@ -242,6 +225,7 @@ exports.update = async (req, res) => {
 // button. In test mode the login in .env (if any) is still tried, so it is known to work before
 // going live.
 exports.shippingStatus = async (req, res) => {
+  if (!(await Setting.shiprocketOn(req.store))) return res.json({ ok: true, off: true, message: 'Shiprocket is turned off for this shop: parcels are booked with Delhivery, or sent another way.' });
   const ship = shiprocket.of(req.store);
   const whose = ship.own ? 'This shop has its own Shiprocket account. ' : '';
   if (await ship.isTest()) {
@@ -267,7 +251,7 @@ exports.shippingStatus = async (req, res) => {
 };
 
 // GET /api/admin/shipping/partner/:partner/status: is the shop's account with a delivery partner
-// (dtdc, delhivery) set up, and does its login work? For the partner's "Test connection" button
+// (delhivery) set up, and does its login work? For the partner's "Test connection" button
 exports.partnerStatus = async (req, res) => {
   const key = req.params.partner;
   if (!partners.isPartner(key)) return res.status(404).json({ error: 'No such delivery partner' });
@@ -291,6 +275,7 @@ exports.partnerStatus = async (req, res) => {
 // The pickup addresses saved in the shop's Shiprocket account, so the admin can pick the shop's one
 // instead of typing its name (which must match Shiprocket's exactly)
 exports.pickupLocations = async (req, res) => {
+  if (!(await Setting.shiprocketOn(req.store))) return res.status(422).json({ error: 'Shiprocket is turned off for this shop (Settings › Shipping)' });
   const ship = shiprocket.of(req.store);
   const missing = await ship.configError();
   if (missing) return res.status(422).json({ error: missing });
@@ -312,9 +297,10 @@ exports.rate = async (req, res) => {
   if (!/^\d{6}$/.test(to)) errors.to = 'Enter a 6-digit PIN code';
   if (!(weight >= 1 && weight <= 100000)) errors.weight = 'Enter a weight in grams';
   if (Object.keys(errors).length) return res.status(422).json({ error: 'Please check the route', errors });
-  // With the delivery partner the shop charges by (DTDC, Delhivery), else Shiprocket
+  // With the delivery partner the shop charges by (Delhivery), else Shiprocket while the shop uses
+  // it, else Delhivery
   const settings = await Setting.all(req.store);
-  const partner = partners.isPartner(settings.delivery_mode) ? settings.delivery_mode : 'shiprocket';
+  const partner = partners.isPartner(settings.delivery_mode) ? settings.delivery_mode : settings.shiprocket ? 'shiprocket' : partners.KEYS[0];
   const ship = partner === 'shiprocket' ? shiprocket.of(req.store) : partners.of(partner, req.store);
   const missing = await ship.configError();
   if (missing) return res.status(422).json({ error: missing });
@@ -329,6 +315,7 @@ exports.rate = async (req, res) => {
 // its main pickup point, for choosing the shop's couriers (Settings › Shipping › Couriers), with
 // any already chosen that the list no longer has. { from, test, couriers: [{ id, name, mode }] }
 exports.couriers = async (req, res) => {
+  if (!(await Setting.shiprocketOn(req.store))) return res.status(422).json({ error: 'Shiprocket is turned off for this shop (Settings › Shipping)' });
   const ship = shiprocket.of(req.store);
   const missing = await ship.configError();
   if (missing) return res.status(422).json({ error: missing });
@@ -387,6 +374,7 @@ exports.calculate = async (req, res) => {
   if (value === null || value < 0) errors.value = 'Enter the value in rupees';
   else if (cod && !value) errors.value = 'Cash on delivery needs the shipment value';
   if (Object.keys(errors).length) return res.status(422).json({ error: 'Please check the details', errors });
+  if (!(await Setting.shiprocketOn(req.store))) return res.status(422).json({ error: 'Shiprocket is turned off for this shop (Settings › Shipping)' });
   const ship = shiprocket.of(req.store);
   const missing = await ship.configError();
   if (missing) return res.status(422).json({ error: missing });
