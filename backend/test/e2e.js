@@ -2391,6 +2391,8 @@ async function run() {
   checkSetEnv();
   checkModes();
   checkInvoiceSheets();
+  // Last: it clears the orders the checks above made
+  await checkClearOrders();
 }
 
 // An order with goods from the store (in Tamil Nadu) and from a seller in Kerala, to a shopper in
@@ -2980,6 +2982,74 @@ function checkModes() {
   check('a shop with a Shiprocket login of its own uses that account, and says when half of it is missing', got.ship.agro === 'agro' && got.ship.agroHas === false
     && JSON.stringify(got.ship.agroLogin) === '["AGRO_SHIPROCKET_EMAIL","AGRO_SHIPROCKET_PASSWORD"]' && got.ship.hills === 'shared' && got.ship.hillsHas === true, JSON.stringify(got.ship));
   check('a parcel entered in the shared account is still booked and tracked with it', got.ship.entered === 'shared', JSON.stringify(got.ship));
+}
+
+// Clearing a shop's orders on the server (scripts/clear-orders.js, "Clear all orders in both
+// panels"): shown first and changed only once DELETE is typed, saved before they go, paid goods back
+// in stock and discount uses undone; real-money orders kept with --test-only; the other shop's stay.
+async function checkClearOrders() {
+  const { spawnSync } = require('child_process');
+  const script = (args, input = '', shop = 'hills') => spawnSync(process.execPath, [path.join(BACKEND, 'scripts', 'clear-orders.js'), ...args], {
+    input, encoding: 'utf8', env: { ...process.env, MONGODB_URI: mongo.getUri(), MONGODB_DB: '', SHOP: shop, DATA_DIR },
+  });
+  const state = {};
+  const look = async () => inDb(async () => {
+    const { col } = require('../src/config/db');
+    state.hills = await col('orders').find({ store: 'hills' }, { projection: { _id: 0, id: 1 } }).toArray();
+    state.agro = await col('orders').countDocuments({ store: { $ne: 'hills' } });
+    state.stock = state.product ? (await col('products').findOne({ id: state.product })).stock : null;
+    state.used = (await col('coupons').findOne({ code: 'CLEARTEST' }) || {}).used;
+    state.ticket = await col('support_tickets').findOne({ subject: 'About my order (clear test)' });
+    state.moves = state.cleared ? await col('stock_moves').countDocuments({ ref_type: 'order', ref_id: { $in: state.cleared } }) : null;
+    state.notes = state.cleared ? await col('notifications').countDocuments({ order_id: { $in: state.cleared } }) : null;
+    state.counter = await col('counters').findOne({ _id: 'orders' });
+  });
+  await inDb(async () => {
+    const { col, nextId } = require('../src/config/db');
+    const hills = await col('orders').find({ store: 'hills' }).sort({ id: 1 }).toArray();
+    const paid = hills.filter((o) => o.payment_status === 'paid' && o.status !== 'cancelled');
+    // One real customer's order, paid with real money
+    state.real = paid[0].id;
+    await col('orders').updateOne({ id: state.real }, { $set: { payment_mode: 'live' } });
+    state.cleared = hills.filter((o) => o.id !== state.real).map((o) => o.id);
+    // A product of the shop's own whose stock comes back from the paid orders cleared
+    const line = paid.slice(1).flatMap((o) => o.items).find((i) => i.product_id && !i.seller_id && (i.variant_id ?? null) === null);
+    state.product = line.product_id;
+    state.back = paid.slice(1).flatMap((o) => o.items).filter((i) => i.product_id === line.product_id && !i.seller_id && (i.variant_id ?? null) === null).reduce((sum, i) => sum + i.quantity, 0);
+    const counted = paid.find((o) => o.id !== state.real && !o.coupon_code);
+    await col('coupons').insertOne({ id: await nextId('coupons'), store: 'hills', code: 'CLEARTEST', used: 3 });
+    await col('orders').updateOne({ id: counted.id }, { $set: { coupon_code: 'CLEARTEST' } });
+    await col('support_tickets').insertOne({ id: await nextId('support_tickets'), store: 'hills', order_id: counted.id, subject: 'About my order (clear test)' });
+    // An order of the other shop, which clearing this one leaves
+    await col('orders').insertOne({ id: await nextId('orders'), store: 'agro', order_no: 'AGRO-KEPT', items: [], payment_status: 'pending', status: 'pending', total: 0, created_at: '2026-12-12 10:00:00' });
+  });
+  await look();
+  const start = { ...state };
+  let out = script([]);
+  await look();
+  check('clearing the orders first shows what would go, with the real-money ones, and changes nothing', out.status === 0 && out.stdout.includes(`${start.hills.length} orders to clear`)
+    && /real money: 1, of which paid: 1/.test(out.stdout) && /--test-only to keep them/.test(out.stdout) && /Nothing was changed/.test(out.stdout) && state.hills.length === start.hills.length, out.stdout + out.stderr);
+  out = script(['--delete'], 'delete\n');
+  await look();
+  check('…and clears nothing unless DELETE is typed', out.status === 0 && /Not cleared/.test(out.stdout) && state.hills.length === start.hills.length, out.stdout + out.stderr);
+  check('…nor with an option it does not know', script(['--everything']).status === 1);
+  out = script(['--delete', '--test-only'], 'DELETE\n');
+  await look();
+  const saved = fs.readdirSync(path.join(DATA_DIR, 'order-backups')).filter((name) => name.startsWith('orders-hills-'));
+  const backup = saved.length ? JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'order-backups', saved[0]), 'utf8')) : { orders: [] };
+  check('with --test-only, the test orders go and the real one stays, saved first', out.status === 0 && out.stdout.includes(`Cleared ${start.cleared.length} orders.`) && !/start again/.test(out.stdout)
+    && state.hills.map((o) => o.id).join() === String(start.real) && state.agro === start.agro && backup.test_only === true && backup.orders.length === start.cleared.length && !backup.orders.some((o) => o.id === start.real),
+  out.stdout + out.stderr);
+  check('…their goods go back in stock and their discount use is undone', state.stock === start.stock + start.back && state.used === 2, JSON.stringify({ before: start.stock, after: state.stock, back: start.back, used: state.used }));
+  check('…their stock moves and notifications go, and a support request about one stays without it', state.moves === 0 && state.notes === 0 && state.ticket && state.ticket.order_id === null, JSON.stringify({ moves: state.moves, notes: state.notes, ticket: state.ticket }));
+  out = script(['--delete'], 'DELETE\n');
+  await look();
+  check("…then every order of the shop goes, the other shop's stay, and numbering carries on while any order is left", out.status === 0 && /Cleared 1 order\./.test(out.stdout) && state.hills.length === 0 && state.agro === start.agro && state.agro > 0 && !!state.counter,
+    out.stdout + out.stderr);
+  out = script(['--delete'], 'DELETE\n', '');
+  await look();
+  check('once no order is left, order numbers start again from 1', out.status === 0 && /start again from 1/.test(out.stdout) && state.agro === 0 && !state.counter, out.stdout + out.stderr);
+  check('…and with none left there is nothing to clear', /No orders to clear/.test(script([]).stdout));
 }
 
 function checkSetEnv() {
