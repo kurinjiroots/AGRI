@@ -79,6 +79,7 @@ import Enquiries from './Enquiries.jsx';
 import Stock from './Stock.jsx';
 import Purchases from './Purchases.jsx';
 import OfflineSales from './OfflineSales.jsx';
+import SaleInvoice from './SaleInvoice.jsx';
 import Expenses from './Expenses.jsx';
 import Accounts from './Accounts.jsx';
 import Logins from './Logins.jsx';
@@ -441,7 +442,13 @@ export default function AdminApp() {
 
   return (
     <ThemeProvider theme={adminTheme}>
-      {!checked || otherShop ? <Loading fullPage /> : admin ? <Shell /> : <Login />}
+      {!checked || otherShop ? <Loading fullPage /> : admin ? (
+        <Routes>
+          {/* An offline sale's invoice opens on its own, so only the invoice is printed */}
+          <Route path="sales/:id/invoice" element={<SaleInvoice />} />
+          <Route path="*" element={<Shell />} />
+        </Routes>
+      ) : <Login />}
     </ThemeProvider>
   );
 }

@@ -531,6 +531,7 @@ async function run() {
   check('the waiting product is counted under Kurinji Roots', (await call('admin', 'GET', '/api/admin/dashboard', undefined, HILLS)).json.pendingProducts === 1);
   r = await call('seller', 'PUT', `/api/seller/products/${sellerProduct.id}`, { store: 'agro', name: 'Hill Tea', category_id: '', price: '200', stock: '5', ...TEA_CODES });
   check('the seller can move a product to Agro, keeping its own SKU', r.status === 200 && r.json.store === 'agro' && r.json.sku === 'SL-TEA-1', `${r.status} ${JSON.stringify(r.json.errors || '')}`);
+  await checkSellerAccount();
 
   // ---- The rest of the API, each endpoint once ----
   const order = adminHills[0];
@@ -1551,6 +1552,22 @@ async function run() {
     check('2 kg of loose tea sold wholesale at ₹700 a kg + GST, ₹500 paid', r.status === 201 && wholesale.amount === 140000 && wholesale.gst === 7000 && wholesale.total === 147000 && wholesale.paid === 50000 && wholesale.lines[0].cost === 92000, JSON.stringify(r.json).slice(0, 300));
     check('…and the buyer pays the rest later', (await call('admin', 'POST', `/api/admin/sales/${wholesale.id}/payments`, { amount: '970', method: 'bank' }, HILLS)).json.paid === 147000);
 
+    // Their invoices: the shop's, numbered as the sale
+    const shopGstin = (await call('admin', 'GET', '/api/admin/settings', undefined, HILLS)).json.gstin;
+    r = await call('admin', 'GET', `/api/admin/sales/${counter.id}/invoice`, undefined, HILLS);
+    const counterBill = r.json;
+    check('a counter sale has an invoice: the shop\'s, numbered as the sale, with the size\'s SKU', r.status === 200 && counterBill.number === counter.no && counterBill.sale_kind === 'counter'
+      && !!shopGstin && counterBill.supplier.gstin === shopGstin && counterBill.total === counter.total && counterBill.lines[0].sku === 'KR-PEP-100' && counterBill.lines[0].qty === 3
+      && counterBill.place_of_supply.code === counterBill.supplier.state_code && counterBill.split === (counter.gst ? 'cgst_sgst' : 'none') && counterBill.cgst + counterBill.sgst === counter.gst, JSON.stringify(r.json).slice(0, 300));
+    r = await call('admin', 'GET', `/api/admin/sales/${wholesale.id}/invoice`, undefined, HILLS);
+    check('…and wholesale too: to the buyer, 5% GST split into CGST and SGST in the shop\'s state, paid in full', r.status === 200 && r.json.kind === 'tax_invoice' && r.json.buyer.name === 'Ooty Tea Stall'
+      && r.json.taxable === 140000 && r.json.cgst === 3500 && r.json.sgst === 3500 && r.json.igst === 0 && r.json.total === 147000 && r.json.paid === 147000 && r.json.taxes.length === 1 && r.json.taxes[0].rate === 5, JSON.stringify(r.json).slice(0, 300));
+    let keralaBill = null;
+    await inDb(async () => { keralaBill = await require('../src/services/invoiceService').saleInvoice({ ...wholesale, buyer: { ...wholesale.buyer, gstin: '32ABCDE1234F1Z5' } }); });
+    check('…to a buyer whose GSTIN is in another state: IGST, that state the place of supply', keralaBill.split === 'igst' && keralaBill.igst === 7000 && keralaBill.cgst === 0
+      && keralaBill.place_of_supply.code === '32' && keralaBill.place_of_supply.state === 'Kerala', JSON.stringify(keralaBill.place_of_supply));
+    check("…and one shop's sale has no invoice in the other", (await call('admin', 'GET', `/api/admin/sales/${counter.id}/invoice`, undefined, AGRO)).status === 404);
+
     // Taken out without being sold, and a count
     check('more cannot be taken out than there is', (await call('admin', 'POST', '/api/admin/stock/out', { ref: LARGE, qty: '1000', reason: 'damaged' }, HILLS)).status === 422);
     r = await call('admin', 'POST', '/api/admin/stock/out', { ref: LARGE, qty: '2', reason: 'damaged', note: 'Torn pouches' }, HILLS);
@@ -1744,7 +1761,8 @@ async function run() {
   check('Offers counts the customers who asked for them', r.status === 200 && r.json.audience.customers === 1 && r.json.audience.email === 1 && r.json.audience.whatsapp === 1 && r.json.offers.length === 0,
     JSON.stringify(r.json.audience));
   check('…in that shop only', (await call('admin', 'GET', '/api/admin/offers', undefined, AGRO)).json.audience.customers === 0);
-  const offer = { title: 'Monsoon sale', message: 'Twenty percent off all spices this week.', code: 'hills10', link: '', email: true, whatsapp: true };
+  const offer = { title: 'Monsoon sale', message: '  Twenty percent off all spices this week.\r\n\r\n\r\n\r\n•  Fresh   pepper \n• Green cardamom\n', code: 'hills10', link: '', email: true, whatsapp: true };
+  const OFFER_LINES = 'Twenty percent off all spices this week.\n\n• Fresh pepper\n• Green cardamom';
   r = await call('admin', 'POST', '/api/admin/offers', { ...offer, code: 'NOSUCH' }, HILLS);
   check("an offer's code must be one of the shop's discount codes", r.status === 422 && !!r.json.errors.code, JSON.stringify(r.json));
   r = await call('admin', 'POST', '/api/admin/offers', { ...offer, email: false, whatsapp: false }, HILLS);
@@ -1764,6 +1782,20 @@ async function run() {
   check('…the email under the offer\'s title, from the offers mailbox; the WhatsApp message on the offer template', offerMails.some((m) => m.channel === 'email' && m.to === 'fan@example.test' && m.subject === 'Monsoon sale' && m.from === 'hello@example.test')
     && offerMails.some((m) => m.channel === 'whatsapp' && m.template === 'offer_message'), JSON.stringify(offerMails.map((m) => [m.channel, m.to])));
   check('the other shop cannot open it', (await call('admin', 'GET', `/api/admin/offers/${sentOffer.id}`, undefined, AGRO)).status === 404);
+  check('the offer keeps the lines of its message, tidied (no more than one empty line, no extra spaces)', sentOffer.message === OFFER_LINES, JSON.stringify(sentOffer.message));
+  {
+    const notify = require('../src/services/notifyService');
+    const shop = { store: 'hills', name: 'Kurinji Roots', contact: {}, colours: require('../src/services/emailLayout').COLOURS.hills, url: 'https://kurinjiroots.com' };
+    const person = { id: 1, store: 'hills', name: 'Ravi Kumar', email: 'ravi@example.test', phone: '9840012345' };
+    const mailed = notify.offerEmail(sentOffer, person, shop);
+    check('…in the email: a paragraph after the empty line, and the lines inside it kept', mailed.html.includes('Twenty percent off all spices this week.</p>') && mailed.html.includes('• Fresh pepper<br>• Green cardamom</p>')
+      && mailed.text.includes('• Fresh pepper\n• Green cardamom'), mailed.html.slice(0, 200));
+    const chatted = notify.offerChat(sentOffer, person, shop);
+    check('…and on WhatsApp all on one line, which a template needs', chatted.params[3] === 'Twenty percent off all spices this week. • Fresh pepper • Green cardamom Use code HILLS10 at checkout.', chatted.params[3]);
+  }
+  check('the offer says who it went to: the customer by name, by email and by WhatsApp, each with how it went', sentOffer.recipients.length === 2 && sentOffer.kept_days === 120
+    && sentOffer.recipients.every((x) => x.customer_id === fan.id && x.name === fan.name && x.status === 'logged' && x.at)
+    && sentOffer.recipients.some((x) => x.channel === 'email' && x.to === 'fan@example.test') && sentOffer.recipients.some((x) => x.channel === 'whatsapp' && x.to.endsWith('9840012345')), JSON.stringify(sentOffer.recipients));
 
   // Every offer email has an unsubscribe link, signed for that customer
   const unsubscribeToken = require('crypto').createHmac('sha256', 'test-only-secret').update(`unsubscribe:${fan.id}`).digest('hex').slice(0, 32);
@@ -2391,8 +2423,120 @@ async function run() {
   checkSetEnv();
   checkModes();
   checkInvoiceSheets();
+  await checkHouseGstin();
   // Last: it clears the orders the checks above made
   await checkClearOrders();
+}
+
+// The shop's own products are added with its house account: what the shop's settings leave out of
+// its invoices (the GSTIN here) comes from that account, also on an invoice issued without one
+async function checkHouseGstin() {
+  const HOUSE_GSTIN = '33HOUSE1234F1Z5';
+  await inDb(async () => {
+    const { col } = require('../src/config/db');
+    const Setting = require('../src/models/settingModel');
+    const { currentSuppliers, invoiceFor } = require('../src/services/invoiceService');
+    const before = { gstin: await Setting.get('gstin', 'agro'), store_state: await Setting.get('store_state', 'agro'), pickup_state: await Setting.get('pickup_state', 'agro') };
+    const houses = await col('sellers').find({ house: 1 }).toArray();
+    for (const key of Object.keys(before)) await Setting.set(key, '', 'agro');
+    await col('sellers').updateMany({ house: 1 }, { $set: { gstin: HOUSE_GSTIN, pickup_state: '' } });
+    try {
+      const [store] = await currentSuppliers({ store: 'agro' }, [{ seller_id: null }]);
+      check("the shop's invoices take its house account's GSTIN when the shop's settings have none", houses.length > 0 && store.gstin === HOUSE_GSTIN && store.seller_id === null, store.gstin);
+      check("…and with no state set anywhere, the state the GSTIN is registered in", store.state === 'Tamil Nadu', store.state);
+      const order = { id: 0, store: 'agro', status: 'shipped', payment_status: 'paid', shipped_at: '2026-12-01 10:00:00', state: 'Tamil Nadu', tax_label: 'GST', shipping: 0,
+        items: [{ seller_id: null }], invoice_suppliers: [{ seller_id: null, name: 'Agro', address: '', gstin: '', fssai: '', state: 'Tamil Nadu' }] };
+      const invoice = await invoiceFor(order, [{ seller_id: null, name: 'Seeds', price: 1000, quantity: 1, discount: 0, tax: 0 }]);
+      check('…also on an invoice issued without a GSTIN, the rest of it as issued', invoice.sheets[0].supplier.gstin === HOUSE_GSTIN && invoice.sheets[0].supplier.name === 'Agro', invoice.sheets[0].supplier.gstin);
+      await Setting.set('gstin', '33ABCDE1234F1Z5', 'agro');
+      const [own] = await currentSuppliers({ store: 'agro' }, [{ seller_id: null }]);
+      check("…but the shop's own GSTIN, when set, comes first", own.gstin === '33ABCDE1234F1Z5', own.gstin);
+    } finally {
+      for (const [key, value] of Object.entries(before)) await Setting.set(key, value || '', 'agro');
+      for (const house of houses) await col('sellers').updateOne({ id: house.id }, { $set: { gstin: house.gstin || '', pickup_state: house.pickup_state || '' } });
+    }
+  });
+}
+
+// The seller's own account in the seller panel: My profile, changing the password, and setting a
+// forgotten one with a link sent by email. Leaves the test seller as it was, and signed in.
+async function checkSellerAccount() {
+  let r;
+  const before = (await call('seller', 'GET', '/api/seller/me')).json;
+  const mine = (values) => Object.fromEntries(['name', 'contact_name', 'phone', 'address', 'gstin', 'fssai'].map((key) => [key, values[key] || '']));
+
+  // ---- My profile ----
+  r = await call('seller', 'PUT', '/api/seller/me', { name: 'Test Seller Co', contact_name: 'Anita', phone: '98765 43210', address: '4 Hill Road, Ooty', gstin: '33abcde1234f1z5', fssai: '1234 5678 9012 34',
+    email: 'someone-else@example.test', commission_rate: 0, stores: ['agro'], active: false, approval: 'pending', house: 1 });
+  check('a seller changes their own business details in My profile', r.status === 200 && r.json.name === 'Test Seller Co' && r.json.contact_name === 'Anita' && r.json.gstin === '33ABCDE1234F1Z5'
+    && r.json.fssai === '12345678901234' && r.json.address === '4 Hill Road, Ooty', JSON.stringify(r.json));
+  check('…but not their email, shops, commission or being switched on, which the store decides', r.json.email === before.email && r.json.active === 1 && r.json.approval === 'approved' && !r.json.house
+    && JSON.stringify(r.json.stores) === JSON.stringify(before.stores) && r.json.commission_rate === before.commission_rate, JSON.stringify(r.json));
+  check('…and the admin sees the new details', (await call('admin', 'GET', `/api/admin/sellers/${before.id}`)).json.contact_name === 'Anita');
+  r = await call('seller', 'PUT', '/api/seller/me', { name: 'X', gstin: '33ABC', fssai: '12', phone: '12' });
+  check('a missing business name, or a wrong GSTIN, FSSAI number or phone, is refused field by field', r.status === 422 && r.json.errors.name && r.json.errors.gstin && r.json.errors.fssai && r.json.errors.phone
+    && (await call('seller', 'GET', '/api/seller/me')).json.name === 'Test Seller Co', JSON.stringify(r.json));
+  r = await call('seller', 'PUT', '/api/seller/me', mine(before));
+  check('…and the seller can put them back', r.status === 200 && JSON.stringify(mine(r.json)) === JSON.stringify(mine(before)), JSON.stringify(r.json));
+
+  // ---- Changing the password ----
+  r = await call('seller', 'PUT', '/api/seller/password', { current: 'not-my-password', next: 'a-new-seller-password' });
+  check('changing the password needs the current one', r.status === 422 && !!r.json.errors.current, JSON.stringify(r.json));
+  r = await call('seller', 'PUT', '/api/seller/password', { current: SELLER.password, next: 'short' });
+  check('…and a new one of at least 8 characters', r.status === 422 && !!r.json.errors.next, JSON.stringify(r.json));
+  r = await call('seller', 'PUT', '/api/seller/password', { current: SELLER.password, next: 'a-new-seller-password' });
+  check('a seller changes their password: the new one signs in, the old one no longer', r.status === 200
+    && (await call('seller', 'POST', '/api/seller/login', { ...SELLER, password: 'a-new-seller-password' })).status === 200 && (await call('seller', 'POST', '/api/seller/login', SELLER)).status === 401, r.status);
+
+  // ---- A forgotten password: a link by email ----
+  await call('seller', 'POST', '/api/seller/logout');
+  r = await call('seller', 'POST', '/api/seller/forgot-password', { email: 'not an email' });
+  check('asking for a new password needs an email', r.status === 422 && !!r.json.errors.email, JSON.stringify(r.json));
+  const nobody = await call('seller', 'POST', '/api/seller/forgot-password', { email: 'nobody-sells@example.test' });
+  r = await call('seller', 'POST', '/api/seller/forgot-password', { email: ` ${SELLER.email.toUpperCase()} ` });
+  const resetMail = await waitForMessages({ event: 'seller_password_reset', to: SELLER.email, channel: 'email' });
+  check('a seller who forgot their password is emailed a link, from the orders mailbox', r.status === 200 && resetMail.length === 1 && /^Reset your seller password at /.test(resetMail[0].subject)
+    && resetMail[0].sender === 'orders' && resetMail[0].seller_id === before.id, JSON.stringify(resetMail));
+  check('…and an email with no seller account gets the same answer and no email', nobody.status === 200 && JSON.stringify(nobody.json) === JSON.stringify(r.json) && r.json.minutes === 30
+    && (await messagesWhere({ event: 'seller_password_reset', to: 'nobody-sells@example.test' })).length === 0, JSON.stringify(nobody.json));
+  r = await call('seller', 'POST', '/api/seller/forgot-password', { email: SELLER.email });
+  await new Promise((done) => setTimeout(done, 300));
+  check('…a new link waits a minute after the last', r.status === 200 && (await messagesWhere({ event: 'seller_password_reset', to: SELLER.email })).length === 1);
+
+  // A link made here (the emailed one is only in the email); `minutesOld` makes it that old
+  const linkFor = async (minutesOld = 0) => {
+    let token;
+    await inDb(async () => {
+      token = await require('../src/models/sellerModel').newResetToken(before.id);
+      if (minutesOld) await require('../src/config/db').col('sellers').updateOne({ id: before.id }, { $set: { reset_token_at: new Date(Date.now() - minutesOld * 60000).toISOString().slice(0, 19).replace('T', ' ') } });
+    });
+    return token;
+  };
+  const reset = (token, password) => call('seller', 'POST', '/api/seller/reset-password', { token, password });
+  const works = async (token) => (await call('seller', 'POST', '/api/seller/reset-password/check', { token })).status === 200;
+  const oldLink = await linkFor(31);
+  check('a link older than 30 minutes does not work', !(await works(oldLink)) && (await reset(oldLink, 'reset-seller-password')).status === 410);
+  check('nor does a made-up one', (await reset('f'.repeat(48), 'reset-seller-password')).status === 410 && (await reset('<x>', 'reset-seller-password')).status === 410 && !(await works('')));
+  const link = await linkFor(29);
+  r = await call('seller', 'POST', '/api/seller/reset-password/check', { token: link });
+  check('a link that works says whose account it is for', r.status === 200 && r.json.email === SELLER.email, JSON.stringify(r.json));
+  r = await call('admin', 'GET', `/api/admin/sellers/${before.id}`);
+  const list = (await call('admin', 'GET', `/api/admin/sellers?page=0&q=${encodeURIComponent(SELLER.email)}`)).json.sellers;
+  check('the admin never sees the link, in the seller or the list', r.status === 200 && !('reset_token' in r.json) && !('reset_token_at' in r.json) && !('password_hash' in r.json)
+    && list.rows.length === 1 && !('reset_token' in list.rows[0]), JSON.stringify(list.rows[0]).slice(0, 200));
+  r = await reset(link, 'short');
+  check('the new password needs 8 characters, and the link still works after that', r.status === 422 && !!r.json.errors.password && await works(link), JSON.stringify(r.json));
+  r = await reset(link, 'reset-seller-password');
+  check('the link sets the new password and signs the seller in', r.status === 200 && r.json.seller.email === SELLER.email && !('reset_token' in r.json.seller)
+    && (await call('seller', 'GET', '/api/seller/me')).json.id === before.id, JSON.stringify(r.json).slice(0, 200));
+  check('…once', (await reset(link, 'another-reset-password')).status === 410 && !(await works(link)));
+  check('the password before no longer works, the new one does', (await call('seller', 'POST', '/api/seller/login', { ...SELLER, password: 'a-new-seller-password' })).status === 401
+    && (await call('seller', 'POST', '/api/seller/login', { ...SELLER, password: 'reset-seller-password' })).status === 200);
+  const unused = await linkFor();
+  r = await call('seller', 'PUT', '/api/seller/password', { current: 'reset-seller-password', next: SELLER.password });
+  check('a password changed another way stops a link sent before it', r.status === 200 && !(await works(unused)));
+  r = await call('seller', 'POST', '/api/seller/login', SELLER);
+  check('the test seller signs in with its usual password again', r.status === 200, r.status);
 }
 
 // An order with goods from the store (in Tamil Nadu) and from a seller in Kerala, to a shopper in

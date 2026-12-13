@@ -234,6 +234,7 @@ export const payPurchase = (id, payment) => post(`/admin/purchases/${id}/payment
 // Sales outside the website: { q, kind: 'counter' | 'wholesale', state: 'due', page, limit }
 export const listSales = (params) => get(`/admin/sales${queryOf(params)}`);
 export const getSale = (id) => get(`/admin/sales/${id}`);
+export const getSaleInvoice = (id) => get(`/admin/sales/${id}/invoice`);
 // { kind, buyer_name, buyer_phone, buyer_gstin, buyer_address, inclusive, lines: [{ ref, qty, price, gst_rate }], paid_now, on_credit, method, day, note }
 export const createSale = (values) => post('/admin/sales', values);
 export const deleteSale = (id) => del(`/admin/sales/${id}`);

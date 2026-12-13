@@ -525,6 +525,26 @@ function sellerWelcome(seller) {
   });
 }
 
+// A seller forgot their password: a link to set a new one. Always sent (it cannot be switched off),
+// from the orders mailbox of the first shop they sell in.
+function sellerPasswordReset(seller, token, minutes) {
+  later('seller password reset', async () => {
+    const shop = await shopOf((seller.stores && seller.stores[0]) || STORES[0]);
+    const link = `${URLS.seller}/reset-password?token=${token}`;
+    const { html, text } = L.render({
+      store: shop.store, shop: shop.name, contact: shop.contact, preheader: 'A link to choose a new password.',
+      parts: [
+        L.heading('Choose a new password'),
+        L.para(`We were asked to reset the password of the seller account ${seller.email} at ${shop.name}. Choose a new one with the button below.`),
+        L.button('Choose a new password', link, shop.colours.primary),
+        L.small(`The link works once, for ${minutes} minutes. If it has run out, ask for a new one from the seller panel's sign-in page.`),
+        L.small('Did not ask for this? Just ignore this email: your password stays as it is.'),
+      ],
+    });
+    await email({ store: shop.store, event: 'seller_password_reset', seller_id: seller.id }, { to: seller.email, subject: `Reset your seller password at ${shop.name}`, html, text, ...fromShop(shop), sender: 'orders' });
+  });
+}
+
 // ---- Offers ----
 
 // Who has asked for offers is stored on the customer (customerModel.setOffers). A link in every
@@ -562,16 +582,19 @@ async function audienceCounts(store) {
 }
 
 const offerLink = (offer, shop) => offer.link || shop.url;
-const offerText = (offer) => `${offer.message}${offer.code ? ` Use code ${offer.code} at checkout.` : ''}`;
+// An offer's message on one line, for WhatsApp (a template's values cannot hold line breaks) and the preheader
+const oneLine = (message) => String(message).replace(/\s*\n\s*/g, ' ');
+const offerText = (offer) => `${oneLine(offer.message)}${offer.code ? ` Use code ${offer.code} at checkout.` : ''}`;
 
 function offerEmail(offer, person, shop) {
   const links = unsubscribeLinks(person);
   const { html, text } = L.render({
-    store: shop.store, shop: shop.name, contact: shop.contact, preheader: offer.message.slice(0, 120),
+    store: shop.store, shop: shop.name, contact: shop.contact, preheader: oneLine(offer.message).slice(0, 120),
     parts: [
       L.heading(offer.title),
       L.para(`Hi ${firstName(person.name)},`),
-      L.para(offer.message),
+      // As it was typed: a paragraph after each empty line, and the lines inside each kept
+      ...offer.message.split(/\n\s*\n/).map((paragraph) => L.para(paragraph)),
       ...(offer.code ? [L.box('Use this code at checkout', offer.code, shop.colours)] : []),
       L.button('Shop now', offerLink(offer, shop), shop.colours.primary),
     ],
@@ -678,6 +701,6 @@ async function tidy() {
 }
 
 module.exports = {
-  EVENTS, TEMPLATES, preferences, savePreferences, orderPaid, orderStatus, bulkEnquiry, customerWelcome, emailConfirmation, sellerWelcome,
-  checkUnsubscribe, unsubscribeToken, audienceCounts, offerTest, sendOffer, sendCoupon, testEmail, testWhatsApp, tidy, money,
+  EVENTS, TEMPLATES, preferences, savePreferences, orderPaid, orderStatus, bulkEnquiry, customerWelcome, emailConfirmation, sellerWelcome, sellerPasswordReset,
+  checkUnsubscribe, unsubscribeToken, audienceCounts, offerTest, offerEmail, offerChat, sendOffer, sendCoupon, testEmail, testWhatsApp, tidy, money,
 };

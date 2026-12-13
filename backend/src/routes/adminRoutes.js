@@ -165,6 +165,7 @@ router.post('/purchases/:id/payments', accounts.payPurchase);
 router.get('/sales', accounts.sales);
 router.post('/sales', accounts.createSale);
 router.get('/sales/:id', accounts.sale);
+router.get('/sales/:id/invoice', accounts.saleInvoice);
 router.delete('/sales/:id', accounts.deleteSale);
 router.post('/sales/:id/payments', accounts.paySale);
 router.get('/expenses', accounts.expenses);

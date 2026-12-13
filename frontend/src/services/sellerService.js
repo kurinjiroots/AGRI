@@ -6,6 +6,13 @@ export const getSeller = () => get('/seller/me');
 export const login = (credentials) => post('/seller/login', credentials);
 export const logout = () => post('/seller/logout');
 export const changePassword = (current, next) => put('/seller/password', { current, next });
+// My profile: { name, contact_name, phone, address, gstin, fssai } -> the seller as saved
+export const updateProfile = (values) => put('/seller/me', values);
+// A forgotten password: a link by email ({ ok, minutes }), whether the link still works ({ email }),
+// and the new password with it ({ ok, seller }: signed in, unless the account is switched off)
+export const forgotPassword = (email) => post('/seller/forgot-password', { email });
+export const checkReset = (token) => post('/seller/reset-password/check', { token });
+export const resetPassword = (token, password) => post('/seller/reset-password', { token, password });
 // Where the seller's parcels are picked up from: { pickup_pincode, pickup_city, pickup_state }
 export const setPickup = (pickup) => put('/seller/pickup', pickup);
 // Every place the seller's parcels are picked up from: { points, editable }. The house account looks

@@ -8,6 +8,8 @@ export const fetchSeller = thunk('seller/fetch', () => sellerService.getSeller()
 export const sellerLogin = thunk('seller/login', (credentials) => sellerService.login(credentials));
 export const sellerLogout = thunk('seller/logout', () => sellerService.logout());
 export const changeSellerPassword = thunk('seller/changePassword', ({ current, next }) => sellerService.changePassword(current, next));
+export const saveSellerProfile = thunk('seller/saveProfile', (values) => sellerService.updateProfile(values));
+export const sellerResetPassword = thunk('seller/resetPassword', ({ token, password }) => sellerService.resetPassword(token, password));
 
 export const fetchSellerDashboard = thunk('seller/fetchDashboard', () => sellerService.getDashboard());
 export const fetchSellerProduct = thunk('seller/fetchProduct', (id) => sellerService.getProduct(id));
@@ -38,6 +40,8 @@ const sellerSlice = createSlice({
       .addCase(fetchSeller.fulfilled, (state, { payload }) => { state.seller = payload; state.checked = true; })
       .addCase(fetchSeller.rejected, signedOut)
       .addCase(sellerLogin.fulfilled, signedIn)
+      .addCase(sellerResetPassword.fulfilled, (state, { payload }) => (payload.seller ? signedIn(state, { payload: payload.seller }) : undefined))
+      .addCase(saveSellerProfile.fulfilled, (state, { payload }) => { state.seller = payload; })
       .addCase(sellerLogout.fulfilled, signedOut)
       .addCase(sellerLogout.rejected, signedOut);
     addLoad(builder, fetchSellerDashboard, 'dashboard');

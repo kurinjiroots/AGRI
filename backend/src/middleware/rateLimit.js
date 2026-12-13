@@ -22,6 +22,21 @@ const sellerLoginLimiter = rateLimit({
   message: { error: 'Too many login attempts. Please wait 15 minutes and try again.' },
 });
 
+// A seller who forgot their password asks for a link by email: every request counts, so no one
+// sends a seller a pile of emails
+const sellerForgotLimiter = rateLimit({
+  ...WINDOW,
+  limit: 5,
+  message: { error: 'Too many requests for a new password. Please wait 15 minutes and try again.' },
+});
+
+// Setting a new password with that link: only failed attempts count
+const sellerResetLimiter = rateLimit({
+  ...WINDOW,
+  skipSuccessfulRequests: true,
+  message: { error: 'Too many attempts. Please wait 15 minutes and try again.' },
+});
+
 // Bulk enquiries can be sent without signing in: a few an hour from one address is plenty for a
 // real buyer asking about several products
 const enquiryLimiter = rateLimit({
@@ -29,4 +44,4 @@ const enquiryLimiter = rateLimit({
   message: { error: 'You have sent several enquiries already. Please wait an hour, or call us.' },
 });
 
-module.exports = { adminLoginLimiter, customerAuthLimiter, sellerLoginLimiter, enquiryLimiter };
+module.exports = { adminLoginLimiter, customerAuthLimiter, sellerLoginLimiter, sellerForgotLimiter, sellerResetLimiter, enquiryLimiter };

@@ -9,7 +9,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { Link as RouterLink, Navigate, Route, Routes, useLocation, useParams, useSearchParams } from 'react-router';
 import Alert from '@mui/material/Alert';
-import Avatar from '@mui/material/Avatar';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
@@ -43,8 +42,8 @@ import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import Inventory2OutlinedIcon from '@mui/icons-material/Inventory2Outlined';
 import LocalShippingOutlinedIcon from '@mui/icons-material/LocalShippingOutlined';
-import LogoutIcon from '@mui/icons-material/Logout';
 import PaymentsOutlinedIcon from '@mui/icons-material/PaymentsOutlined';
+import PersonOutlinedIcon from '@mui/icons-material/PersonOutlined';
 import ReceiptLongOutlinedIcon from '@mui/icons-material/ReceiptLongOutlined';
 import SavingsOutlinedIcon from '@mui/icons-material/SavingsOutlined';
 import ScheduleOutlinedIcon from '@mui/icons-material/ScheduleOutlined';
@@ -54,14 +53,14 @@ import SpaceDashboardOutlinedIcon from '@mui/icons-material/SpaceDashboardOutlin
 import { useLoad } from '../hooks.js';
 import {
   deleteSellerProduct, fetchSeller, fetchSellerDashboard, fetchSellerEarnings, fetchSellerProduct,
-  saveSellerProduct, sellerLogin, sellerLogout, setSellerOrderStatus,
+  saveSellerProduct, sellerLogin, setSellerOrderStatus,
 } from '../slices/sellerSlice.js';
 import { confirmAction, notifyError, notifySuccess } from '../utils/alerts.js';
 import { discountOf, formatDate, formatMoney, STATUS_LABELS } from '../utils/format.js';
 import { ProductImage } from '../components/ProductCard.jsx';
 import { Enter } from '../components/motion.jsx';
 import { ErrorAlert, Loading, PageHeader, Panel, StatusChip, TablePanel } from '../components/ui.jsx';
-import { admin as look, adminTheme, ease } from '../theme.js';
+import { admin as look, adminTheme } from '../theme.js';
 import { StatCard } from '../admin/Dashboard.jsx';
 import { OrderShipping } from '../admin/OrderShipping.jsx';
 import { AreaChart } from '../admin/charts.jsx';
@@ -74,6 +73,7 @@ import { makeSharePicturesSoon } from '../utils/sharePictures.js';
 import { BUSINESS_NAME, siteUrl, storeLabel, STORES } from '../site.js';
 import { brand } from '../brand.js';
 import PasswordField from '../components/PasswordField.jsx';
+import { AccountMenu, ForgotPassword, MyProfile, ResetPassword, SignInFrame } from './Account.jsx';
 
 // Links to the two shops, opened in a new tab
 function ShopLinks({ label = 'Visit the shops:' }) {
@@ -93,6 +93,7 @@ const NAV = [
   { to: '/products', label: 'My products', icon: <Inventory2OutlinedIcon /> },
   { to: '/orders', label: 'Orders', icon: <ReceiptLongOutlinedIcon />, badge: 'toShip' },
   { to: '/earnings', label: 'Earnings', icon: <PaymentsOutlinedIcon />, sellerOnly: true },
+  { to: '/profile', label: 'My profile', icon: <PersonOutlinedIcon /> },
 ];
 const navFor = (seller) => NAV.filter((item) => !(item.sellerOnly && seller.house));
 const isActive = (item, pathname) => (item.exact ? pathname === item.to : pathname.startsWith(item.to));
@@ -121,22 +122,14 @@ function Login() {
   }
 
   return (
-    <Box sx={{ minHeight: '100vh', display: 'grid', placeItems: 'center', p: 2.5, bgcolor: look.canvas,
-      background: `radial-gradient(circle at 85% 10%, rgba(${brand.rgb.primaryLight},.18), transparent 40%), radial-gradient(circle at 8% 92%, rgba(${brand.rgb.secondary},.14), transparent 38%), ${look.canvas}` }}>
-      <Panel component="form" onSubmit={submit} data-seller-login sx={{ width: '100%', maxWidth: 420, p: { xs: 3, sm: 4.5 }, borderRadius: 4, animation: `fadeUp .6s ${ease} both` }}>
-        <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', mb: 3 }}>
-          <LogoMark size={44} />
-          <Box>
-            <Typography sx={{ fontWeight: 700, lineHeight: 1.2 }}>{storeName}</Typography>
-            <Typography variant="caption" sx={{ color: 'text.secondary', letterSpacing: '.12em' }}>SELLER PANEL</Typography>
-          </Box>
-        </Stack>
+    <SignInFrame onSubmit={submit} data-seller-login>
         <Typography variant="h1" sx={{ fontSize: '1.7rem', mb: 0.5 }}>Seller sign in</Typography>
         <Typography color="text.secondary" sx={{ mb: 3 }}>Manage your products, orders and earnings.</Typography>
         <Stack spacing={2.25}>
           {error && <ErrorAlert sx={{ mb: 0 }}>{error}</ErrorAlert>}
           <TextField name="email" label="Email" type="email" autoComplete="username" required size="medium" value={email} onChange={(e) => setEmail(e.target.value)} />
           <PasswordField name="password" label="Password" autoComplete="current-password" required size="medium" value={password} onChange={(e) => setPassword(e.target.value)} />
+          <Link component={RouterLink} to="/forgot-password" state={{ email: email.trim() }} variant="body2" sx={{ alignSelf: 'flex-end', mt: '10px !important', fontWeight: 600 }} data-seller-forgot-link>Forgot password?</Link>
           <Button type="submit" variant="contained" size="large" disabled={busy} sx={{ py: 1.4 }}>Sign in</Button>
           {/* There is no signing up: the store opens seller accounts */}
           <Typography variant="body2" color="text.secondary" sx={{ textAlign: 'center' }} data-seller-accounts-note>
@@ -147,8 +140,7 @@ function Login() {
           </Typography>
           <ShopLinks />
         </Stack>
-      </Panel>
-    </Box>
+    </SignInFrame>
   );
 }
 
@@ -825,12 +817,7 @@ function Shell() {
         <Box component="header" sx={{ position: 'sticky', top: 0, zIndex: 1100, minHeight: 64, display: 'flex', alignItems: 'center', gap: 1.5, px: { xs: 2, sm: 3 }, bgcolor: 'rgba(255,255,255,.9)', backdropFilter: 'blur(12px)', borderBottom: 1, borderColor: 'divider' }}>
           <Typography noWrap sx={{ fontWeight: 600, display: { md: 'none' } }}>Seller panel</Typography>
           <Box sx={{ flex: 1 }} />
-          <Avatar sx={{ width: 38, height: 38, bgcolor: 'primary.main', fontWeight: 700 }}>{seller.name.trim().charAt(0).toUpperCase()}</Avatar>
-          <Box sx={{ minWidth: 0, display: { xs: 'none', sm: 'block' } }}>
-            <Typography noWrap sx={{ fontWeight: 600, lineHeight: 1.2 }}>{seller.name}</Typography>
-            <Typography noWrap variant="caption" color="text.secondary">{seller.email}</Typography>
-          </Box>
-          <Tooltip title="Sign out"><IconButton aria-label="Sign out" onClick={() => dispatch(sellerLogout())}><LogoutIcon /></IconButton></Tooltip>
+          <AccountMenu seller={seller} />
         </Box>
         {/* Phones and tablets: the menu as a strip that scrolls sideways */}
         <Stack direction="row" component="nav" aria-label="Seller sections" spacing={0.75} sx={{ display: { md: 'none' }, overflowX: 'auto', px: 2, py: 1, bgcolor: '#fff', borderBottom: 1, borderColor: 'divider' }}>
@@ -847,6 +834,7 @@ function Shell() {
               <Route path="orders" element={<Orders />} />
               <Route path="orders/:id" element={<OrderView />} />
               {!seller.house && <Route path="earnings" element={<Earnings />} />}
+              <Route path="profile" element={<MyProfile />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </Enter>
@@ -864,7 +852,14 @@ export default function SellerApp() {
 
   return (
     <ThemeProvider theme={adminTheme}>
-      {!checked ? <Loading fullPage /> : seller ? <Shell /> : <Login />}
+      {!checked ? <Loading fullPage /> : (
+        <Routes>
+          {/* The link from the email that sets a forgotten password works signed in or not */}
+          <Route path="reset-password" element={<ResetPassword />} />
+          {!seller && <Route path="forgot-password" element={<ForgotPassword />} />}
+          <Route path="*" element={seller ? <Shell /> : <Login />} />
+        </Routes>
+      )}
     </ThemeProvider>
   );
 }

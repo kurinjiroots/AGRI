@@ -28,6 +28,7 @@ import Typography from '@mui/material/Typography';
 import AddIcon from '@mui/icons-material/Add';
 import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
 import PointOfSaleOutlinedIcon from '@mui/icons-material/PointOfSaleOutlined';
+import ReceiptLongOutlinedIcon from '@mui/icons-material/ReceiptLongOutlined';
 import { useMoney } from '../hooks.js';
 import { createSale, deleteSale, getSale, listSales, paySale } from '../services/adminService.js';
 import { ErrorAlert, Loading, PageHeader, TablePanel } from '../components/ui.jsx';
@@ -251,7 +252,10 @@ function SaleView({ id, onClose, onChanged }) {
           </DialogContent>
           <DialogActions sx={{ px: 3, pb: 2, justifyContent: 'space-between' }}>
             <Button color="error" startIcon={<DeleteOutlinedIcon />} onClick={remove}>Delete sale</Button>
-            <Button onClick={onClose}>Close</Button>
+            <Stack direction="row" spacing={1}>
+              <Button variant="outlined" component="a" href={`/sales/${sale.id}/invoice`} target="_blank" rel="noreferrer" startIcon={<ReceiptLongOutlinedIcon />} data-sale-invoice>Invoice</Button>
+              <Button onClick={onClose}>Close</Button>
+            </Stack>
           </DialogActions>
         </>
       )}

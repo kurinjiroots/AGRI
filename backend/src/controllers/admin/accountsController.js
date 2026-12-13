@@ -4,6 +4,7 @@ const Accounts = require('../../models/accountsModel');
 const Setting = require('../../models/settingModel');
 const Stock = require('../../models/stockModel');
 const { rateFor, taxOn } = require('../../services/taxService');
+const { saleInvoice } = require('../../services/invoiceService');
 const { toMinor, text } = require('../../utils/helpers');
 const { ownStock, readQty, qtyText, readDay, who } = require('./stockController');
 
@@ -130,6 +131,13 @@ exports.sale = async (req, res) => {
   const sale = await Accounts.findSale(req.params.id);
   if (!sale || sale.store !== req.store) return res.status(404).json({ error: 'Sale not found' });
   res.json(sale);
+};
+
+// The sale's invoice, to print or save as a PDF (invoiceService.saleInvoice)
+exports.saleInvoice = async (req, res) => {
+  const sale = await Accounts.findSale(req.params.id);
+  if (!sale || sale.store !== req.store) return res.status(404).json({ error: 'Sale not found' });
+  res.json(await saleInvoice(sale));
 };
 
 exports.createSale = async (req, res) => {

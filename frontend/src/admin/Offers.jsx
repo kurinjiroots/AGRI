@@ -6,6 +6,10 @@ import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
 import Chip from '@mui/material/Chip';
+import Dialog from '@mui/material/Dialog';
+import DialogActions from '@mui/material/DialogActions';
+import DialogContent from '@mui/material/DialogContent';
+import DialogTitle from '@mui/material/DialogTitle';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import FormHelperText from '@mui/material/FormHelperText';
 import Link from '@mui/material/Link';
@@ -16,8 +20,13 @@ import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
+import ToggleButton from '@mui/material/ToggleButton';
+import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
+import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import SendOutlinedIcon from '@mui/icons-material/SendOutlined';
+import PeopleAltOutlinedIcon from '@mui/icons-material/PeopleAltOutlined';
+import { Pager, TableToolbar, useTable } from './tableTools.jsx';
 import * as adminService from '../services/adminService.js';
 import { ErrorAlert, Loading, PageHeader, Panel, TablePanel } from '../components/ui.jsx';
 import { confirmAction, notifySuccess } from '../utils/alerts.js';
@@ -30,7 +39,9 @@ const SHOP = currentStore();
 // The WhatsApp message as the customer will see it (the offer_message template, filled in)
 function whatsappText(form, shopName) {
   const extra = form.code ? ` Use code ${form.code.toUpperCase()} at checkout.` : '';
-  return `Hi Ravi! ${form.title || '(title)'} at ${shopName}. ${form.message || '(message)'}${extra} Shop now: ${form.link || siteUrl(SHOP)} Happy shopping!`;
+  // WhatsApp cannot take line breaks in a template, so the message comes on one line
+  const message = form.message.trim().replace(/\s*\n\s*/g, ' ');
+  return `Hi Ravi! ${form.title || '(title)'} at ${shopName}. ${message || '(message)'}${extra} Shop now: ${form.link || siteUrl(SHOP)} Happy shopping!`;
 }
 
 function Preview({ form, shopName }) {
@@ -62,12 +73,105 @@ function Preview({ form, shopName }) {
 const STATUS = { sending: ['Sending…', 'info'], sent: ['Sent', 'success'], stopped: ['Stopped', 'warning'] };
 const counts = (offer, channel) => (offer.channels?.[channel] ? `${offer[channel].sent} sent${offer[channel].failed ? `, ${offer[channel].failed} failed` : ''}` : '—');
 
+// How each message of an offer went: sent, failed (with why), or only written to the log (test mode)
+const RESULT = { sent: ['Sent', 'success'], failed: ['Failed', 'error'], logged: ['Test mode: not sent', 'default'] };
+const CHANNEL = { email: 'Email', whatsapp: 'WhatsApp' };
+
+// Who one offer went to: each customer, by email and by WhatsApp, and how each message went
+function Recipients({ offer, onClose }) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  const [show, setShow] = useState('all');
+  useEffect(() => {
+    let live = true;
+    adminService.getOffer(offer.id).then((answer) => live && setData(answer), (err) => live && setError(err.message));
+    return () => { live = false; };
+  }, [offer.id]);
+  const rows = data?.recipients || [];
+  const failed = rows.filter((x) => x.status === 'failed').length;
+  const table = useTable(rows, { text: (x) => [x.name, x.to, CHANNEL[x.channel]].join(' '), keep: show === 'failed' ? (x) => x.status === 'failed' : null, resetOn: show });
+  const people = new Set(rows.map((x) => x.customer_id || x.to)).size;
+
+  return (
+    <Dialog open onClose={onClose} fullWidth maxWidth="md" data-offer-recipients={offer.id}>
+      <DialogTitle sx={{ pb: 0.5 }}>Who got “{offer.title}”</DialogTitle>
+      <DialogContent>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          Sent {formatDate(offer.created_at)}.{' '}
+          {data && `${people} customer${people === 1 ? '' : 's'}, ${rows.length} message${rows.length === 1 ? '' : 's'}${failed ? `, ${failed} failed` : ''}.`}
+        </Typography>
+        {error && <ErrorAlert>{error}</ErrorAlert>}
+        {!data && !error && <Loading />}
+        {data && !rows.length && (
+          <Alert severity="info">
+            {offer.status === 'sending' ? 'It is still going out: the list fills in as each message is sent.'
+              : `No messages are listed for this offer. The list of sent messages is kept for ${data.kept_days} days, so an older offer's is cleared.`}
+          </Alert>
+        )}
+        {rows.length > 0 && (
+          <>
+            <TableToolbar {...table.search} placeholder="Search name, email or number">
+              {failed > 0 && (
+                <ToggleButtonGroup size="small" exclusive value={show} onChange={(event, next) => next && setShow(next)} aria-label="Which messages">
+                  <ToggleButton value="all" sx={{ textTransform: 'none', px: 1.5 }}>All</ToggleButton>
+                  <ToggleButton value="failed" sx={{ textTransform: 'none', px: 1.5 }}>Failed ({failed})</ToggleButton>
+                </ToggleButtonGroup>
+              )}
+            </TableToolbar>
+            {/* Phones: a card per message */}
+            <Stack spacing={1.25} sx={{ display: { sm: 'none' } }}>
+              {table.visible.map((x, index) => {
+                const [label, color] = RESULT[x.status] || [x.status, 'default'];
+                return (
+                  <Box key={`${x.channel}-${x.to}-${index}`} data-recipient-card={x.status} sx={{ border: 1, borderColor: 'divider', borderRadius: 2, p: 1.5 }}>
+                    <Stack direction="row" spacing={1} sx={{ alignItems: 'center', justifyContent: 'space-between' }}>
+                      <Typography noWrap sx={{ fontWeight: 600, minWidth: 0 }}>{x.name || 'Account removed'}</Typography>
+                      <Chip size="small" color={color} variant={x.status === 'sent' ? 'filled' : 'outlined'} label={label} sx={{ flexShrink: 0 }} />
+                    </Stack>
+                    <Typography variant="body2" sx={{ mt: 0.5, overflowWrap: 'anywhere' }}>{CHANNEL[x.channel] || x.channel} · {x.to}</Typography>
+                    <Typography variant="caption" color="text.secondary">{formatDate(x.at)}</Typography>
+                    {x.error && <Typography variant="caption" color="error" sx={{ display: 'block' }}>{x.error}</Typography>}
+                  </Box>
+                );
+              })}
+            </Stack>
+            <Box sx={{ display: { xs: 'none', sm: 'block' }, overflowX: 'auto', border: 1, borderColor: 'divider', borderRadius: 2 }}>
+              <Table size="small" sx={{ minWidth: 560 }}>
+                <TableHead><TableRow><TableCell>Customer</TableCell><TableCell>Sent to</TableCell><TableCell>By</TableCell><TableCell>Result</TableCell><TableCell>Time</TableCell></TableRow></TableHead>
+                <TableBody>
+                  {table.visible.map((x, index) => {
+                    const [label, color] = RESULT[x.status] || [x.status, 'default'];
+                    const chip = <Chip size="small" color={color} variant={x.status === 'sent' ? 'filled' : 'outlined'} label={label} />;
+                    return (
+                      <TableRow key={`${x.channel}-${x.to}-${index}`} hover data-recipient={x.status}>
+                        <TableCell sx={{ fontWeight: 600 }}>{x.name || <Typography component="span" variant="body2" color="text.secondary">Account removed</Typography>}</TableCell>
+                        <TableCell sx={{ overflowWrap: 'anywhere' }}>{x.to}</TableCell>
+                        <TableCell>{CHANNEL[x.channel] || x.channel}</TableCell>
+                        <TableCell>{x.error ? <Tooltip title={x.error}>{chip}</Tooltip> : chip}{x.error && <Typography variant="caption" color="error" sx={{ display: 'block', mt: 0.5, maxWidth: 260 }}>{x.error}</Typography>}</TableCell>
+                        <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(x.at)}</TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </Box>
+            <Pager {...table.pager} />
+          </>
+        )}
+      </DialogContent>
+      <DialogActions sx={{ px: 3, pb: 2 }}><Button onClick={onClose}>Close</Button></DialogActions>
+    </Dialog>
+  );
+}
+
 function History({ offers }) {
+  const [open, setOpen] = useState(null);
   if (!offers.length) return <Typography color="text.secondary">No offers sent from this shop yet.</Typography>;
   return (
     <TablePanel>
+      {open && <Recipients offer={open} onClose={() => setOpen(null)} />}
       <Table size="small">
-        <TableHead><TableRow><TableCell>Sent</TableCell><TableCell>Offer</TableCell><TableCell align="right">Customers</TableCell><TableCell>Email</TableCell><TableCell>WhatsApp</TableCell><TableCell>Status</TableCell></TableRow></TableHead>
+        <TableHead><TableRow><TableCell>Sent</TableCell><TableCell>Offer</TableCell><TableCell align="right">Customers</TableCell><TableCell>Email</TableCell><TableCell>WhatsApp</TableCell><TableCell>Status</TableCell><TableCell /></TableRow></TableHead>
         <TableBody>
           {offers.map((o) => {
             const [label, color] = STATUS[o.status] || [o.status, 'default'];
@@ -79,6 +183,9 @@ function History({ offers }) {
                 <TableCell sx={{ whiteSpace: 'nowrap' }}>{counts(o, 'email')}</TableCell>
                 <TableCell sx={{ whiteSpace: 'nowrap' }}>{counts(o, 'whatsapp')}</TableCell>
                 <TableCell><Chip size="small" color={color} variant={o.status === 'sent' ? 'filled' : 'outlined'} label={label} /></TableCell>
+                <TableCell align="right">
+                  <Button size="small" variant="outlined" startIcon={<PeopleAltOutlinedIcon />} onClick={() => setOpen(o)} sx={{ whiteSpace: 'nowrap' }} data-offer-who={o.id}>See who</Button>
+                </TableCell>
               </TableRow>
             );
           })}
@@ -173,7 +280,7 @@ export default function Offers() {
             <TextField name="title" label="Title" required value={form.title} onChange={update} inputProps={{ maxLength: 80 }}
               error={!!errors.title} helperText={errors.title || 'The email’s subject, e.g. “Diwali sale: 20% off all spices”'} />
             <TextField name="message" label="Message" required multiline minRows={3} value={form.message} onChange={update} inputProps={{ maxLength: 600 }}
-              error={!!errors.message} helperText={errors.message || `${form.message.length} / 600. Keep it to one paragraph: WhatsApp shows it on one line.`} />
+              error={!!errors.message} helperText={errors.message || `${form.message.length} / 600. The email keeps your lines and empty lines; WhatsApp puts it all on one line.`} />
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
               <TextField name="code" label="Discount code (optional)" fullWidth value={form.code} onChange={update} inputProps={{ maxLength: 20, style: { textTransform: 'uppercase' } }}
                 error={!!errors.code} helperText={errors.code || <>One from <Link component={RouterLink} to="/coupons">Discount codes</Link></>} />

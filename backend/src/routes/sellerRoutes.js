@@ -1,8 +1,9 @@
-// /api/seller — the seller panel. Everything except login and logout needs a signed-in seller.
+// /api/seller — the seller panel. Everything except signing in and out, and setting a forgotten
+// password, needs a signed-in seller.
 // There is no signing up: the store opens seller accounts in the admin panel.
 const express = require('express');
 const { requireSeller } = require('../middleware/auth');
-const { sellerLoginLimiter } = require('../middleware/rateLimit');
+const { sellerLoginLimiter, sellerForgotLimiter, sellerResetLimiter } = require('../middleware/rateLimit');
 const { uploadImage, uploadImages } = require('../middleware/upload');
 const seller = require('../controllers/sellerController');
 
@@ -10,10 +11,15 @@ const router = express.Router();
 
 router.post('/login', sellerLoginLimiter, seller.login);
 router.post('/logout', seller.logout);
+// A forgotten password: a link by email, then a new password with it
+router.post('/forgot-password', sellerForgotLimiter, seller.forgotPassword);
+router.post('/reset-password/check', sellerResetLimiter, seller.checkReset);
+router.post('/reset-password', sellerResetLimiter, seller.resetPassword);
 
 router.use(requireSeller);
 
 router.get('/me', seller.me);
+router.put('/me', seller.updateProfile);
 router.put('/password', seller.changePassword);
 router.put('/pickup', seller.notHouse, seller.setPickup);
 // A seller's pickup points; the house account looks after the shop's, in each shop (?store=)

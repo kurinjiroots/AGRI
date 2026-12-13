@@ -8,19 +8,22 @@
 // and the money stay in the admin panel. That main house login works on both shops; each shop can
 // also have house logins of its own (`house`: 1 with `stores`: ['agro'] or ['hills'], added by
 // the main admin under Logins), which see only that shop's own products and orders.
-const { col, nextId, now, PUBLIC } = require('../config/db');
+const crypto = require('crypto');
+const { col, nextId, now, timeIn, PUBLIC } = require('../config/db');
 const { SHOPS } = require('../config/sites');
 
 const { matchWords, numberOf, pageOf } = require('../utils/listQuery');
 
 const S = () => col('sellers');
+// Never sent anywhere: the password, and the link to set a new one
+const SECRET = { password_hash: 0, reset_token: 0, reset_token_at: 0 };
 
 const findById = (id) => S().findOne({ id }, PUBLIC);
 const findByEmail = (email) => S().findOne({ email }, PUBLIC);
 // The main house login (both shops)
 const findHouse = () => S().findOne({ house: 1, stores: { $exists: false } }, PUBLIC);
 // Every house login: the main one first, then the shops' own
-const houses = async () => (await S().find({ house: 1 }, { projection: { _id: 0, password_hash: 0 } }).sort({ id: 1 }).toArray())
+const houses = async () => (await S().find({ house: 1 }, { projection: { _id: 0, ...SECRET } }).sort({ id: 1 }).toArray())
   .map((seller) => ({ ...seller, main: !isShopHouse(seller), stores: storesOf(seller) }))
   .sort((a, b) => (b.main - a.main) || a.stores.join().localeCompare(b.stores.join()) || a.email.localeCompare(b.email));
 // A shop's own house login (not the main one) can be removed; its products are the shop's and stay
@@ -60,8 +63,8 @@ async function giveStores() {
   return given;
 }
 
-// What a seller, or the admin, may see of a seller: everything but the password
-const toPublic = ({ password_hash, ...seller }) => seller; // eslint-disable-line no-unused-vars
+// What a seller, or the admin, may see of a seller: everything but the password (and a link to set a new one)
+const toPublic = ({ password_hash, reset_token, reset_token_at, ...seller }) => seller; // eslint-disable-line no-unused-vars
 
 // An item counts as sold once its order is paid, unless the order or the item was cancelled
 const SOLD_ORDER = { payment_status: 'paid', status: { $ne: 'cancelled' } };
@@ -132,7 +135,7 @@ const withFigures = (sellers) => Promise.all(sellers.map(async (seller) => ({ ..
 // see utils/listQuery.js), in the order of RANK, newest first.
 async function search(list) {
   const where = await matchWords(list.q, ['name', 'contact_name', 'email', 'phone', 'gstin', 'address'], (word) => (numberOf(word) !== null ? [{ id: numberOf(word) }] : []));
-  return pageOf(S(), { where, rank: RANK, project: { password_hash: 0 }, list, shape: withFigures });
+  return pageOf(S(), { where, rank: RANK, project: SECRET, list, shape: withFigures });
 }
 
 async function create(v, passwordHash) {
@@ -179,11 +182,41 @@ const setPickup = (id, v) => S().updateOne({ id }, { $set: { pickup_pincode: v.p
 const setApproval = (id, approval) => S().updateOne({ id }, { $set: { approval } });
 const countPending = () => S().countDocuments({ approval: 'pending' });
 
-const setPassword = (id, passwordHash) => S().updateOne({ id }, { $set: { password_hash: passwordHash } });
+// A new password, however it is set, stops a link to set one from working
+const setPassword = (id, passwordHash) => S().updateOne({ id }, { $set: { password_hash: passwordHash }, $unset: { reset_token: '', reset_token_at: '' } });
+
+// What a seller changes of their own account (sellerController.updateProfile): not their email,
+// which they sign in with, nor what the store decides (their shops, commission, being switched on)
+const updateProfile = (id, v) => S().updateOne({ id }, { $set: { name: v.name, contact_name: v.contact_name, phone: v.phone, address: v.address, gstin: v.gstin, fssai: v.fssai } });
+
+// ---- A forgotten password ----
+// A link with a random token is emailed to the seller; only the token's hash is kept. It works once,
+// for RESET_MINUTES after it was sent, and a new link (or a new password) stops the one before.
+const RESET_MINUTES = 30;
+const hashOf = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
+const TOKEN = /^[0-9a-f]{48}$/;
+const resetWhere = (token) => ({ reset_token: hashOf(token), reset_token_at: { $gt: timeIn(-RESET_MINUTES) } });
+
+async function newResetToken(id) {
+  const token = crypto.randomBytes(24).toString('hex');
+  await S().updateOne({ id }, { $set: { reset_token: hashOf(token), reset_token_at: now() } });
+  return token;
+}
+
+// The seller a link that still works was sent to, or null
+const findByResetToken = (token) => (TOKEN.test(String(token || '')) ? S().findOne(resetWhere(token), PUBLIC) : null);
+
+// Sets the new password of the seller the link was sent to, and the link stops working. Answers the
+// seller, or null for a link that is unknown, already used or too old.
+async function resetPassword(token, passwordHash) {
+  if (!TOKEN.test(String(token || ''))) return null;
+  return (await S().findOneAndUpdate(resetWhere(token), { $set: { password_hash: passwordHash }, $unset: { reset_token: '', reset_token_at: '' } },
+    { returnDocument: 'after', projection: { _id: 0 } })) || null;
+}
 
 const payouts = (sellerId) => col('seller_payouts').find({ seller_id: sellerId }, PUBLIC).sort({ id: -1 }).toArray();
 async function addPayout(sellerId, amount, note) {
   await col('seller_payouts').insertOne({ id: await nextId('seller_payouts'), seller_id: sellerId, amount, note, created_at: now() });
 }
 
-module.exports = { STORES, storesOf, isShopHouse, ordersIn, houses, removeShopHouse, readStores, giveStores, findById, findByEmail, findHouse, ownerOf, toPublic, money, counts, list, search, create, update, readPickup, setPickup, setPassword, setApproval, countPending, payouts, addPayout };
+module.exports = { STORES, storesOf, isShopHouse, ordersIn, houses, removeShopHouse, readStores, giveStores, findById, findByEmail, findHouse, ownerOf, toPublic, money, counts, list, search, create, update, readPickup, setPickup, setPassword, updateProfile, RESET_MINUTES, newResetToken, findByResetToken, resetPassword, setApproval, countPending, payouts, addPayout };

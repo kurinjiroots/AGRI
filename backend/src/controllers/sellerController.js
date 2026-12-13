@@ -9,11 +9,14 @@ const Order = require('../models/orderModel');
 const Setting = require('../models/settingModel');
 const Pickup = require('../models/pickupModel');
 const shiprocket = require('../services/shiprocketService');
+const notify = require('../services/notifyService');
+const { isGstin, isFssai } = require('../services/invoiceService');
 const Shipments = require('../services/shipmentService');
 const { removeImage, MAX_PHOTOS } = require('../middleware/upload');
 const { readProduct, readPhotos, keepSharePicture } = require('./admin/productController');
 const { isStore } = require('../config/sites');
-const { text } = require('../utils/helpers');
+const { text, EMAIL } = require('../utils/helpers');
+const { timeIn } = require('../config/db');
 const { readList, pageOfRows } = require('../utils/listQuery');
 
 const uploaded = (req) => (req.files || []).map((file) => file.filename);
@@ -136,12 +139,77 @@ exports.shiprocketPickups = async (req, res) => {
   }
 };
 
+// ---- My profile ----
+
+// PUT /api/seller/me { name, contact_name, phone, address, gstin, fssai }: what the seller changes of
+// their own account. Their email (they sign in with it), shops and commission stay with the store.
+exports.updateProfile = async (req, res) => {
+  const body = req.body || {};
+  const values = {
+    name: text(body.name, 120),
+    contact_name: text(body.contact_name, 120),
+    phone: text(body.phone, 40),
+    address: text(body.address, 300),
+    gstin: text(body.gstin, 20).toUpperCase().replace(/\s+/g, ''),
+    fssai: String(body.fssai ?? '').replace(/\D/g, '').slice(0, 14),
+  };
+  const errors = {};
+  if (values.name.length < 2) errors.name = 'Enter the business name';
+  if (values.phone && values.phone.replace(/\D/g, '').length < 7) errors.phone = 'Enter a valid phone number';
+  if (values.gstin && !isGstin(values.gstin)) errors.gstin = 'A GSTIN has 15 characters, like 33ABCDE1234F1Z5';
+  if (values.fssai && !isFssai(values.fssai)) errors.fssai = 'An FSSAI licence number has 14 digits';
+  if (Object.keys(errors).length) return res.status(422).json({ error: 'Please check the form', errors });
+  await Seller.updateProfile(req.seller.id, values);
+  res.json(await profile(await Seller.findById(req.seller.id)));
+};
+
+// PUT /api/seller/password { current, next }
 exports.changePassword = async (req, res) => {
   const body = req.body || {};
-  if (!bcrypt.compareSync(String(body.current || ''), req.seller.password_hash)) return res.status(422).json({ error: 'Current password is incorrect' });
-  if (String(body.next || '').length < 8) return res.status(422).json({ error: 'New password must be at least 8 characters' });
-  await Seller.setPassword(req.seller.id, bcrypt.hashSync(String(body.next), 12));
+  const next = String(body.next || '');
+  if (!bcrypt.compareSync(String(body.current || ''), req.seller.password_hash)) return res.status(422).json({ error: 'Current password is incorrect', errors: { current: 'This is not your current password' } });
+  if (next.length < 8) return res.status(422).json({ error: 'New password must be at least 8 characters', errors: { next: 'At least 8 characters' } });
+  if (next.length > 200) return res.status(422).json({ error: 'Password is too long', errors: { next: 'Password is too long' } });
+  await Seller.setPassword(req.seller.id, bcrypt.hashSync(next, 12));
   res.json({ ok: true });
+};
+
+// ---- A forgotten password ----
+
+// Who may sign in: a seller the store approved and has not switched off
+const maySignIn = (seller) => !!seller && !!seller.active && seller.approval === 'approved';
+
+// POST /api/seller/forgot-password { email }: emails the seller a link to set a new password (not
+// more than once a minute). The answer is the same whether or not the email has a seller account,
+// so it tells no one who sells here.
+exports.forgotPassword = async (req, res) => {
+  const email = text((req.body || {}).email, 160).toLowerCase();
+  if (!EMAIL.test(email)) return res.status(422).json({ error: 'Enter the email you sign in with', errors: { email: 'Enter the email you sign in with' } });
+  const seller = await Seller.findByEmail(email);
+  const justSent = seller && seller.reset_token_at && seller.reset_token_at > timeIn(-1);
+  if (maySignIn(seller) && !justSent) notify.sellerPasswordReset(seller, await Seller.newResetToken(seller.id), Seller.RESET_MINUTES);
+  res.json({ ok: true, minutes: Seller.RESET_MINUTES });
+};
+
+// POST /api/seller/reset-password/check { token }: whether the link still works, and for whom
+exports.checkReset = async (req, res) => {
+  const seller = await Seller.findByResetToken((req.body || {}).token);
+  if (!seller) return res.status(410).json({ error: 'This link has expired or has already been used. Ask for a new one.' });
+  res.json({ ok: true, email: seller.email });
+};
+
+// POST /api/seller/reset-password { token, password }: the new password; the seller is signed in
+// with it (unless the store has switched the account off)
+exports.resetPassword = async (req, res) => {
+  const body = req.body || {};
+  const password = String(body.password || '');
+  if (password.length < 8) return res.status(422).json({ error: 'A password needs at least 8 characters', errors: { password: 'At least 8 characters' } });
+  if (password.length > 200) return res.status(422).json({ error: 'Password is too long', errors: { password: 'Password is too long' } });
+  const seller = await Seller.resetPassword(body.token, bcrypt.hashSync(password, 12));
+  if (!seller) return res.status(410).json({ error: 'This link has expired or has already been used. Ask for a new one.' });
+  if (!maySignIn(seller)) return res.json({ ok: true, seller: null });
+  req.session.sellerId = seller.id;
+  res.json({ ok: true, seller: await profile(seller) });
 };
 
 // The last CHART_DAYS days, oldest first, with what the seller sold on each (zeros on days without)

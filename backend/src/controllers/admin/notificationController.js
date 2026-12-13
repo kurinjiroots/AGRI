@@ -3,6 +3,7 @@
 const Campaign = require('../../models/campaignModel');
 const Coupon = require('../../models/couponModel');
 const Log = require('../../models/notificationModel');
+const Customer = require('../../models/customerModel');
 const notify = require('../../services/notifyService');
 const mail = require('../../services/mailService');
 const whatsapp = require('../../services/whatsappService');
@@ -70,18 +71,33 @@ exports.offers = async (req, res) => {
   });
 };
 
+// One offer, with who it went to (`recipients`): each email and WhatsApp message from the log, with
+// the customer's name, the address or number, and sent, failed (and why) or logged. The log keeps
+// messages for `kept_days`, so an older offer's list is empty.
 exports.offer = async (req, res) => {
   const offer = await Campaign.findById(req.params.id);
   if (!offer || offer.store !== req.store) return res.status(404).json({ error: 'Offer not found' });
-  res.json(offer);
+  const messages = await Log.ofCampaign(offer.id, offer.store);
+  const people = new Map((await Customer.briefs([...new Set(messages.map((m) => m.customer_id).filter(Boolean))])).map((c) => [c.id, c]));
+  res.json({
+    ...offer, kept_days: Log.KEEP_DAYS,
+    recipients: messages.map((m) => ({
+      customer_id: m.customer_id || null, name: people.get(m.customer_id)?.name || '', to: m.to || '', channel: m.channel, status: m.status, error: m.error || '', at: m.created_at,
+    })),
+  });
 };
+
+// The offer's message with its line breaks kept (the email shows them; WhatsApp puts it on one
+// line): spaces inside each line tidied, and at most one empty line between paragraphs
+const withLines = (value, max) => String(value ?? '').replace(/\r\n?/g, '\n').split('\n').map((line) => line.replace(/[ \t\u00a0]+/g, ' ').trim()).join('\n')
+  .replace(/\n{3,}/g, '\n\n').trim().slice(0, max);
 
 // Reads and checks the offer form. Answers { values } or { errors }.
 async function readOffer(body, store) {
   const errors = {};
   const values = {
     title: text(body.title, 80),
-    message: text(body.message, 600).replace(/\s+/g, ' '),
+    message: withLines(body.message, 600),
     code: text(body.code, 20).toUpperCase().replace(/\s+/g, ''),
     link: text(body.link, 300),
     channels: { email: body.email === true, whatsapp: body.whatsapp === true },

@@ -6,8 +6,12 @@
 // state) and its total. The delivery charge is on the first sheet. The sheets add up to the order.
 //
 // The suppliers' details are kept on the order when it is first shipped (freeze), so an invoice
-// that has been issued does not change when an address or GSTIN is edited later. Amounts are in
-// minor units (paise).
+// that has been issued does not change when an address or GSTIN is edited later; only a GSTIN (and
+// FSSAI number) it was issued without is filled in once the supplier has one. Amounts are in minor
+// units (paise).
+//
+// A sale outside the website (accountsModel, sales) has an invoice of its own too: the shop's, with
+// the sale's number (saleInvoice).
 const { col } = require('../config/db');
 const Setting = require('../models/settingModel');
 
@@ -26,26 +30,45 @@ const plain = (state) => {
   return OTHER_NAMES[name] || name;
 };
 const stateCode = (state) => STATE_CODES[plain(state)] || '';
+// GST state names by their code: "Tamil Nadu" for 33
+const STATE_NAMES = Object.fromEntries(Object.entries(STATE_CODES).map(([name, code]) => [code, name.replace(/\b(?!and\b)[a-z]/g, (c) => c.toUpperCase())]));
 // A GSTIN: 2-digit state code, the 10-character PAN, an entity number, Z and a check character
 const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 const isGstin = (value) => GSTIN.test(String(value || ''));
 // An FSSAI licence or registration number: 14 digits
 const isFssai = (value) => /^\d{14}$/.test(String(value || ''));
 
-// The store, as the supplier of its own products, from the settings of the shop the order is from
+// The house account that stands for a shop (sellerModel): the shop's own house login, else the main one
+async function houseOf(store) {
+  const houses = await col('sellers').find({ house: 1 }).sort({ id: 1 }).toArray();
+  return houses.find((seller) => Array.isArray(seller.stores) && seller.stores.includes(store))
+    || houses.find((seller) => !Array.isArray(seller.stores) || !seller.stores.length) || null;
+}
+
+// The store, as the supplier of its own products, from the settings of the shop the order is from.
+// What the settings leave empty (the GSTIN, FSSAI number, address, state, phone) comes from the
+// shop's house account, where the store's own products are added (sellerModel).
 async function storeSupplier(store) {
   const s = await Setting.all(store || 'agro');
+  const missing = !s.gstin || !s.fssai || !s.store_address || !(s.store_state || s.pickup_state) || !s.contact_phone;
+  const house = missing ? await houseOf(store || 'agro') : null;
+  const own = house ? sellerSupplier(house) : {};
+  const gstin = s.gstin || (isGstin(own.gstin) ? own.gstin : '');
   return {
-    seller_id: null, name: s.legal_name || s.store_name, trade_name: s.store_name, address: s.store_address || '',
-    gstin: s.gstin || '', fssai: s.fssai || '', state: s.store_state || s.pickup_state || '', phone: s.contact_phone || '', email: s.contact_email || '',
+    seller_id: null, name: s.legal_name || s.store_name, trade_name: s.store_name, address: s.store_address || own.address || '',
+    gstin, fssai: s.fssai || own.fssai || '', state: s.store_state || s.pickup_state || own.state || stateOfGstin(gstin),
+    phone: s.contact_phone || own.phone || '', email: s.contact_email || '',
   };
 }
+
+// The state a GSTIN is registered in (its first two digits), or ''
+const stateOfGstin = (gstin) => (isGstin(gstin) && STATE_NAMES[gstin.slice(0, 2)]) || '';
 
 function sellerSupplier(seller) {
   const place = [[seller.pickup_city, seller.pickup_state].filter(Boolean).join(', '), seller.pickup_pincode].filter(Boolean).join(' ');
   return {
     seller_id: seller.id, name: seller.name, trade_name: seller.name, address: [seller.address, place].filter(Boolean).join('\n'),
-    gstin: seller.gstin || '', fssai: seller.fssai || '', state: seller.pickup_state || '', phone: seller.phone || '', email: '',
+    gstin: seller.gstin || '', fssai: seller.fssai || '', state: seller.pickup_state || stateOfGstin(seller.gstin), phone: seller.phone || '', email: '',
   };
 }
 
@@ -81,6 +104,29 @@ function numberOf(order) {
   return { number: `${order.invoice_prefix || PREFIX}-${date.slice(0, 4)}-${String(order.id).padStart(5, '0')}`, date };
 }
 
+// The tax of invoice lines ({ hsn, tax_rate, taxable, tax }) by HSN code and rate, split as `split` says
+function taxesOf(lines, split) {
+  const byRate = new Map();
+  for (const line of lines) {
+    const id = `${line.hsn || ''}|${line.tax_rate || 0}`;
+    const row = byRate.get(id) || { hsn: line.hsn || '', rate: line.tax_rate || 0, taxable: 0, tax: 0 };
+    row.taxable += line.taxable;
+    row.tax += line.tax;
+    byRate.set(id, row);
+  }
+  return [...byRate.values()].map((row) => {
+    const half = Math.floor(row.tax / 2);
+    return { ...row, cgst: split === 'cgst_sgst' ? half : 0, sgst: split === 'cgst_sgst' ? row.tax - half : 0, igst: split === 'igst' ? row.tax : 0 };
+  });
+}
+
+// Inside the supplier's own state: CGST + SGST; to another state: IGST. Not GST (or a state not
+// known): one tax. Nothing taxed: none.
+const splitOf = ({ taxed, gst = true, from, to }) => (!taxed ? 'none' : !gst || !from || !to ? 'single' : from === to ? 'cgst_sgst' : 'igst');
+// A GSTIN-registered supplier issues a tax invoice, or a bill of supply for untaxed goods only
+const kindOf = (taxed, gstin) => (!taxed ? (isGstin(gstin) ? 'bill_of_supply' : 'invoice') : isGstin(gstin) ? 'tax_invoice' : 'invoice');
+const sumOf = (list, field) => list.reduce((total, item) => total + item[field], 0);
+
 // The sheets of an order's invoice, worked out from the order, its lines and its suppliers. Pure:
 // used by invoiceFor and by the tests.
 function build(order, items, suppliers, base) {
@@ -108,31 +154,17 @@ function build(order, items, suppliers, base) {
     });
     // Each supplier's own goods decide: one selling only untaxed goods issues a bill of supply
     const taxed = lines.some((line) => line.tax > 0);
-    // Inside the supplier's own state: CGST + SGST; to another state: IGST. Not GST (or not known): one tax.
-    const split = !taxed ? 'none' : !gst || !supplierCode || !place.code ? 'single' : supplierCode === place.code ? 'cgst_sgst' : 'igst';
-    // The tax by HSN code and rate
-    const byRate = new Map();
-    for (const line of lines) {
-      const id = `${line.hsn || ''}|${line.tax_rate || 0}`;
-      const row = byRate.get(id) || { hsn: line.hsn || '', rate: line.tax_rate || 0, taxable: 0, tax: 0 };
-      row.taxable += line.taxable;
-      row.tax += line.tax;
-      byRate.set(id, row);
-    }
-    const taxes = [...byRate.values()].map((row) => {
-      const half = Math.floor(row.tax / 2);
-      return { ...row, cgst: split === 'cgst_sgst' ? half : 0, sgst: split === 'cgst_sgst' ? row.tax - half : 0, igst: split === 'igst' ? row.tax : 0 };
-    });
-    const sum = (list, field) => list.reduce((total, item) => total + item[field], 0);
+    const split = splitOf({ taxed, gst, from: supplierCode, to: place.code });
+    const taxes = taxesOf(lines, split);
     const delivery = index === 0 ? order.shipping || 0 : 0;
     return {
       number: base ? (index === 0 ? base.number : `${base.number}-${index + 1}`) : null,
       supplier: { ...supplier, state_code: supplierCode },
-      kind: !taxed ? (isGstin(supplier.gstin) ? 'bill_of_supply' : 'invoice') : isGstin(supplier.gstin) ? 'tax_invoice' : 'invoice',
+      kind: kindOf(taxed, supplier.gstin),
       split, lines, taxes,
-      gross: sum(lines, 'gross'), discount: sum(lines, 'discount'), taxable: sum(lines, 'taxable'), tax: sum(lines, 'tax'),
-      cgst: sum(taxes, 'cgst'), sgst: sum(taxes, 'sgst'), igst: sum(taxes, 'igst'),
-      delivery, total: sum(lines, 'amount') + delivery,
+      gross: sumOf(lines, 'gross'), discount: sumOf(lines, 'discount'), taxable: sumOf(lines, 'taxable'), tax: sumOf(lines, 'tax'),
+      cgst: sumOf(taxes, 'cgst'), sgst: sumOf(taxes, 'sgst'), igst: sumOf(taxes, 'igst'),
+      delivery, total: sumOf(lines, 'amount') + delivery,
     };
   });
 }
@@ -142,8 +174,58 @@ function build(order, items, suppliers, base) {
 async function invoiceFor(order, items) {
   const base = numberOf(order);
   if (!base) return null;
-  const suppliers = order.invoice_suppliers || await currentSuppliers(order, items);
+  const suppliers = order.invoice_suppliers ? await withGstin(order) : await currentSuppliers(order, items);
   return { ...base, place_of_supply: { state: order.state || '', code: stateCode(order.state) }, reverse_charge: false, sheets: build(order, items, suppliers, base) };
 }
 
-module.exports = { invoiceFor, numberOf, build, freeze, currentSuppliers, stateCode, isGstin, isFssai };
+// The suppliers an issued invoice was frozen with, a GSTIN (and FSSAI number) any of them was
+// issued without filled in once that supplier has one, and kept so
+async function withGstin(order) {
+  const frozen = order.invoice_suppliers;
+  if (frozen.every((supplier) => isGstin(supplier.gstin))) return frozen;
+  const now = await currentSuppliers(order, order.items || []);
+  let filled = false;
+  const suppliers = frozen.map((supplier) => {
+    if (isGstin(supplier.gstin)) return supplier;
+    const current = now.find((one) => (one.seller_id || null) === (supplier.seller_id || null));
+    if (!current || !isGstin(current.gstin)) return supplier;
+    filled = true;
+    return { ...supplier, gstin: current.gstin, fssai: supplier.fssai || current.fssai || '' };
+  });
+  if (filled) await col('orders').updateOne({ id: order.id }, { $set: { invoice_suppliers: suppliers } });
+  return suppliers;
+}
+
+// The invoice of a sale outside the website: the shop's, numbered as the sale (CS-0012, WS-0003).
+// Its place of supply is the buyer's state when their GSTIN says it, else the shop's own (a counter
+// sale), which decides CGST + SGST or IGST. Each line carries its product's HSN code and SKU.
+async function saleInvoice(sale) {
+  const supplier = await storeSupplier(sale.store);
+  const from = stateCode(supplier.state) || (isGstin(supplier.gstin) ? supplier.gstin.slice(0, 2) : '');
+  const buyer = sale.buyer || {};
+  const to = (isGstin(buyer.gstin) && STATE_NAMES[buyer.gstin.slice(0, 2)] ? buyer.gstin.slice(0, 2) : '') || from;
+  const ids = [...new Set(sale.lines.filter((line) => line.ref && line.ref.kind === 'product').map((line) => Number(line.ref.id)))];
+  const products = ids.length ? await col('products').find({ id: { $in: ids } }, { projection: { _id: 0, id: 1, hsn: 1, sku: 1, variants: 1 } }).toArray() : [];
+  const byId = new Map(products.map((product) => [product.id, product]));
+  const lines = sale.lines.map((line) => {
+    const product = line.ref && line.ref.kind === 'product' ? byId.get(Number(line.ref.id)) : null;
+    const size = product && line.ref.variant_id ? (product.variants || []).find((one) => one.id === Number(line.ref.variant_id)) : null;
+    return {
+      name: line.name, label: line.label || '', unit: line.unit, qty: line.qty, price: line.price, hsn: (product && product.hsn) || '',
+      sku: (size && size.sku) || (product && product.sku) || '', tax_rate: line.gst_rate || 0, taxable: line.amount, tax: line.gst, amount: line.amount + line.gst,
+    };
+  });
+  const taxed = lines.some((line) => line.tax > 0);
+  const split = splitOf({ taxed, from, to });
+  const taxes = taxesOf(lines, split);
+  return {
+    number: sale.no, date: sale.day, sale_kind: sale.kind, kind: kindOf(taxed, supplier.gstin), reverse_charge: false,
+    supplier: { ...supplier, state_code: from }, buyer: { name: buyer.name || '', phone: buyer.phone || '', gstin: buyer.gstin || '', address: buyer.address || '' },
+    place_of_supply: { state: STATE_NAMES[to] || supplier.state || '', code: to },
+    inclusive: !!sale.inclusive, split, lines, taxes,
+    taxable: sumOf(lines, 'taxable'), tax: sumOf(lines, 'tax'), cgst: sumOf(taxes, 'cgst'), sgst: sumOf(taxes, 'sgst'), igst: sumOf(taxes, 'igst'),
+    total: sumOf(lines, 'amount'), paid: sale.paid || 0, note: sale.note || '',
+  };
+}
+
+module.exports = { invoiceFor, saleInvoice, numberOf, build, freeze, currentSuppliers, stateCode, isGstin, isFssai };
