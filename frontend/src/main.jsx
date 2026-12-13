@@ -12,6 +12,8 @@ import '@fontsource-variable/plus-jakarta-sans';
 import '@fontsource-variable/fraunces';
 import '@fontsource-variable/fraunces/wght-italic.css';
 import '@fontsource-variable/dm-sans';
+// The admin and seller panels' type (brand.js), with figures that line up in columns
+import '@fontsource-variable/inter';
 import { reduxStore } from './app/store.js';
 import { theme } from './theme.js';
 import App from './App.jsx';

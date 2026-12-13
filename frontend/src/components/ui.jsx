@@ -10,7 +10,7 @@ import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import TableContainer from '@mui/material/TableContainer';
 import Typography from '@mui/material/Typography';
-import { panel } from '../theme.js';
+import { panel, statusTones } from '../theme.js';
 import { formatMoney, STATUS_LABELS } from '../utils/format.js';
 import { brand } from '../brand.js';
 import { Ornament } from './boutique/parts.jsx';
@@ -62,7 +62,11 @@ export function SectionHead({ icon, title, text, action }) {
       sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', rowGap: 1.5, mb: 3, pb: 2.5, borderBottom: 1, borderColor: 'divider' }}>
       <Stack direction="row" spacing={1.75} sx={{ alignItems: 'center', minWidth: 0 }}>
         {icon && (
-          <Box sx={{ display: 'grid', placeItems: 'center', width: 48, height: 48, borderRadius: 3, flexShrink: 0, color: '#fff', background: `linear-gradient(135deg, ${brand.primary.main}, ${brand.primary.light})`, boxShadow: `0 8px 18px rgba(${brand.rgb.primary},.28)`, '& svg': { fontSize: 26 } }}>
+          <Box sx={{ display: 'grid', placeItems: 'center', width: 48, height: 48, borderRadius: 3, flexShrink: 0, '& svg': { fontSize: 26 },
+            // The panels: the icon in the shop's deep colour on a pale tile
+            ...(brand.panel
+              ? { color: brand.primary.dark, bgcolor: brand.panel.well, border: 1, borderColor: brand.panel.line }
+              : { color: '#fff', background: `linear-gradient(135deg, ${brand.primary.main}, ${brand.primary.light})`, boxShadow: `0 8px 18px rgba(${brand.rgb.primary},.28)` }) }}>
             {icon}
           </Box>
         )}
@@ -92,12 +96,39 @@ export function EmptyState({ icon, title, text, to, action }) {
 }
 
 const STATUS_COLORS = { awaiting_payment: 'default', processing: 'warning', shipped: 'info', delivered: 'success', cancelled: 'error' };
+// In the admin and seller panels a status is a coloured dot and its name
+const STATUS_TONES = { awaiting_payment: 'grey', processing: 'accent', shipped: 'blue', delivered: 'green', cancelled: 'red' };
+const inPanel = !!brand.panel;
 
-export const StatusChip = ({ status }) => <Chip size="small" variant="outlined" color={STATUS_COLORS[status] || 'default'} label={STATUS_LABELS[status] || status} />;
+// A coloured dot with a soft ring, and the words beside it
+export function StatusDot({ tone = 'grey', label }) {
+  const colour = statusTones[tone] || tone;
+  return (
+    <Box component="span" data-status-dot={tone} sx={{ display: 'inline-flex', alignItems: 'center', gap: 1, fontWeight: 500, fontSize: '.85rem', whiteSpace: 'nowrap', color: 'text.primary' }}>
+      <Box component="span" sx={{ width: 8, height: 8, borderRadius: '50%', flexShrink: 0, bgcolor: colour, boxShadow: `0 0 0 3px ${colour}24` }} />
+      {label}
+    </Box>
+  );
+}
 
-export const PaymentChip = ({ order }) => (order.payment_status === 'paid'
-  ? <Chip size="small" color="success" variant="outlined" label="Paid" />
-  : <Chip size="small" variant="outlined" label="Not paid" />);
+// A person's initials in a small round tile (the panels' lists of orders)
+export function Initials({ name, size = 30 }) {
+  const letters = String(name || '').trim().split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word[0].toUpperCase()).join('') || '?';
+  return (
+    <Box component="span" aria-hidden sx={{ width: size, height: size, borderRadius: '50%', flexShrink: 0, display: 'inline-grid', placeItems: 'center', fontSize: size * 0.37, fontWeight: 700,
+      color: brand.primary.dark, bgcolor: brand.panel ? brand.panel.well : brand.tint }}>{letters}</Box>
+  );
+}
+
+export const StatusChip = ({ status }) => (inPanel
+  ? <StatusDot tone={STATUS_TONES[status]} label={STATUS_LABELS[status] || status} />
+  : <Chip size="small" variant="outlined" color={STATUS_COLORS[status] || 'default'} label={STATUS_LABELS[status] || status} />);
+
+export const PaymentChip = ({ order }) => {
+  const paid = order.payment_status === 'paid';
+  if (inPanel) return <StatusDot tone={paid ? 'green' : 'grey'} label={paid ? 'Paid' : 'Not paid'} />;
+  return paid ? <Chip size="small" color="success" variant="outlined" label="Paid" /> : <Chip size="small" variant="outlined" label="Not paid" />;
+};
 
 // Label on the left, value on the right
 export function Row({ label, children, strong }) {

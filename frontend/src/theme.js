@@ -124,16 +124,29 @@ export const theme = createTheme({
   },
 });
 
-// The admin panel has its own cooler look on top of the same brand colours
+// The admin and seller panels' look ("Deep brand", brand.js PANELS): the shop's deep colour down
+// the side menu, white cards on warm paper, hairlines, and the shop's display face for titles
+// and big figures. The shops themselves never use these.
+const p = brand.panel || {
+  side: '#132019', sideTop: '#132019', accent: brand.secondary.main, accentInk: '#fff', canvas: '#f4f5f1', line: '#e3e6df', rowLine: '#eef0eb',
+  ink: '#132019', muted: '#667068', thead: '#f8f9f6', well: '#edf3ee', up: '#137a3f', upBg: '#e6f4ea', grid: '#edefe9', shadowRgb: '30,25,10',
+};
 export const admin = {
-  ink: '#0f172a', // sidebar and headings
-  ink2: '#1e293b',
-  muted: '#64748b',
-  line: '#e5e9f0',
-  canvas: '#f3f5f9',
-  soft: '#f8fafc',
-  shadow: '0 1px 2px rgba(15,23,42,.04)',
-  shadowLifted: '0 4px 10px rgba(15,23,42,.06), 0 18px 40px rgba(15,23,42,.12)',
+  ...p,
+  ink2: p.ink,
+  soft: p.canvas,
+  shadow: `0 1px 2px rgba(${p.shadowRgb},.04), 0 10px 28px -16px rgba(${p.shadowRgb},.18)`,
+  shadowLifted: `0 4px 10px rgba(${p.shadowRgb},.06), 0 18px 40px rgba(${p.shadowRgb},.14)`,
+  radius: '14px',
+  // The side menu's text: names, group titles, lines between parts
+  sideInk: 'rgba(255,255,255,.72)', sideMuted: 'rgba(255,255,255,.45)', sideLine: 'rgba(255,255,255,.09)',
+  // Big figures (the dashboard's) in the shop's display face
+  figure: { fontFamily: displayFont, fontWeight: 600, letterSpacing: '-.02em', lineHeight: 1.2, fontVariantNumeric: 'tabular-nums lining-nums' },
+};
+
+// The pale band of a status ("Shipped", "Paid") in the panels: a dot in its colour and the words
+export const statusTones = {
+  grey: '#9a948a', accent: p.accent, blue: '#3b6fd4', green: '#1f9d55', red: '#d64545',
 };
 
 export const adminTheme = createTheme(theme, {
@@ -143,11 +156,79 @@ export const adminTheme = createTheme(theme, {
     divider: admin.line,
   },
   typography: {
-    h1: { fontSize: '1.55rem', letterSpacing: '-.02em' },
-    h2: { fontSize: '1.12rem', letterSpacing: '-.01em' },
-    h3: { fontSize: '1rem' },
+    fontFamily: brand.fonts.body,
+    h1: { fontFamily: displayFont, fontSize: '1.65rem', fontWeight: 600, letterSpacing: '-.02em' },
+    h2: { fontFamily: brand.fonts.body, fontSize: '1rem', fontWeight: 600, letterSpacing: '-.01em' },
+    h3: { fontFamily: brand.fonts.body, fontSize: '.95rem', fontWeight: 600, letterSpacing: '-.005em' },
+    button: { fontFamily: brand.fonts.body, fontWeight: 600, letterSpacing: 0 },
   },
   components: {
+    MuiCssBaseline: {
+      styleOverrides: {
+        // Figures line up in columns everywhere in the panels
+        body: { fontFeatureSettings: '"tnum" 1', fontVariantNumeric: 'tabular-nums' },
+      },
+    },
+    MuiButton: {
+      styleOverrides: {
+        root: {
+          borderRadius: 9, fontWeight: 600,
+          variants: [
+            // The main action: the shop's deep colour, solid, with a soft coloured shadow
+            {
+              props: { variant: 'contained', color: 'primary' },
+              style: {
+                '--variant-containedBg': brand.primary.dark, backgroundImage: 'none',
+                boxShadow: `0 6px 16px -6px rgba(${brand.rgb.primaryDark},.6)`,
+                '&:hover': { '--variant-containedBg': brand.primary.main, boxShadow: `0 8px 20px -6px rgba(${brand.rgb.primaryDark},.55)`, transform: 'none' },
+                '&.Mui-disabled': { boxShadow: 'none' },
+              },
+            },
+            // Second actions: white with a hairline, the words in the shop's deep colour
+            {
+              props: { variant: 'outlined', color: 'primary' },
+              style: {
+                '--variant-outlinedColor': brand.primary.dark, '--variant-outlinedBorder': admin.line, backgroundColor: '#fff',
+                '&:hover': { '--variant-outlinedBorder': brand.primary.light, '--variant-outlinedBg': admin.canvas },
+              },
+            },
+            { props: { variant: 'text', color: 'primary' }, style: { '--variant-textColor': brand.primary.dark } },
+          ],
+        },
+      },
+    },
+    // Links in the shop's deep colour, underlined when pointed at
+    MuiLink: { defaultProps: { underline: 'hover', color: brand.primary.dark } },
+    // Choices side by side (a period, revenue or orders): a sunk track with the chosen one raised
+    MuiToggleButtonGroup: {
+      styleOverrides: {
+        root: { backgroundColor: admin.canvas, border: `1px solid ${admin.line}`, borderRadius: 10, padding: 3, gap: 2 },
+        grouped: { border: 0, borderRadius: '8px !important', margin: '0 !important', borderLeft: '0 !important' },
+      },
+    },
+    MuiToggleButton: {
+      styleOverrides: {
+        root: {
+          border: 0, textTransform: 'none', fontWeight: 500, color: admin.muted, lineHeight: 1.4,
+          '&:hover': { backgroundColor: 'rgba(255,255,255,.7)', color: admin.ink },
+          '&.Mui-selected, &.Mui-selected:hover': { backgroundColor: '#fff', color: admin.ink, fontWeight: 600, boxShadow: `0 1px 2px rgba(0,0,0,.08), 0 0 0 1px ${admin.line}` },
+        },
+      },
+    },
+    MuiTableCell: {
+      styleOverrides: {
+        head: { textTransform: 'none', letterSpacing: 0, fontSize: '.78rem', fontWeight: 600, color: admin.muted, backgroundColor: admin.thead },
+        root: { borderColor: admin.rowLine },
+      },
+    },
+    MuiChip: { styleOverrides: { root: { fontWeight: 600, borderRadius: 7 }, sizeSmall: { height: 24 } } },
+    MuiTooltip: { styleOverrides: { tooltip: { backgroundColor: admin.ink, fontSize: '.78rem', fontWeight: 500, borderRadius: 7, padding: '6px 10px' }, arrow: { color: admin.ink } } },
+    MuiMenu: { styleOverrides: { paper: { borderRadius: 12, border: `1px solid ${admin.line}`, boxShadow: admin.shadowLifted } } },
+    MuiPopover: { styleOverrides: { paper: { borderRadius: 12 } } },
+    MuiDialog: { styleOverrides: { paper: { borderRadius: 16 } } },
+    MuiAlert: { styleOverrides: { root: { borderRadius: 12 } } },
+    MuiTabs: { styleOverrides: { indicator: { height: 2.5, borderRadius: 2, backgroundColor: brand.primary.dark } } },
+    MuiTab: { styleOverrides: { root: { textTransform: 'none', fontWeight: 600, '&.Mui-selected': { color: brand.primary.dark } } } },
     // Delete and remove icons stay grey until pointed at, so lists aren't a column of red
     MuiIconButton: { styleOverrides: { colorError: { color: admin.muted, '&:hover': { color: '#d32f2f', backgroundColor: 'rgba(211,47,47,.06)' } } } },
   },
@@ -155,7 +236,10 @@ export const adminTheme = createTheme(theme, {
 
 // Shared look for the bordered white panels used across the site
 // (Kurinji Roots' boutique look keeps them flat: a hairline, no shadow)
-export const panel = { border: 1, borderColor: 'divider', borderRadius: 2, bgcolor: 'background.paper', boxShadow: brand.style === 'boutique' ? 'none' : shadows.soft };
+// (the admin and seller panels: rounder, with their own soft shadow)
+export const panel = brand.panel
+  ? { border: 1, borderColor: 'divider', borderRadius: admin.radius, bgcolor: 'background.paper', boxShadow: admin.shadow }
+  : { border: 1, borderColor: 'divider', borderRadius: 2, bgcolor: 'background.paper', boxShadow: brand.style === 'boutique' ? 'none' : shadows.soft };
 
 // Adds a lift on hover to anything clickable that looks like a card
 export const hoverLift = {

@@ -36,6 +36,7 @@ import WarehouseOutlinedIcon from '@mui/icons-material/WarehouseOutlined';
 import { useMoney } from '../hooks.js';
 import { countStock, createStockItem, getPackingSuggestion, listStockMoves, listStockProducts, packStock, setStockCost, takeOutStock, undoPacking, updateStockItem } from '../services/adminService.js';
 import { ErrorAlert, Loading, PageHeader, Panel, TablePanel } from '../components/ui.jsx';
+import { admin as look } from '../theme.js';
 import { confirmAction, notifyError, notifySuccess } from '../utils/alerts.js';
 import { currentStore, storeLabel } from '../site.js';
 import { AdminEmpty, NoMatches, Pager, TableToolbar, useServerTable } from './tableTools.jsx';
@@ -50,7 +51,7 @@ function Figure({ label, value, note }) {
   return (
     <Panel sx={{ p: { xs: 2, sm: 2.25 } }}>
       <Typography variant="body2" color="text.secondary">{label}</Typography>
-      <Typography sx={{ fontSize: '1.45rem', fontWeight: 700, mt: 0.25 }}>{value}</Typography>
+      <Typography sx={{ ...look.figure, fontSize: '1.45rem', mt: 0.5 }}>{value}</Typography>
       {note && <Typography variant="caption" color="text.secondary">{note}</Typography>}
     </Panel>
   );

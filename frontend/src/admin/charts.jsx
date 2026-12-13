@@ -75,13 +75,13 @@ export function AreaChart({ data, format = String, axisFormat = format, height =
         <svg width={width} height={height} role="img" aria-label="Chart" onMouseMove={move} onMouseLeave={() => setHover(null)} style={{ display: 'block' }}>
           <defs>
             <linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={color} stopOpacity="0.28" />
+              <stop offset="0%" stopColor={color} stopOpacity="0.2" />
               <stop offset="100%" stopColor={color} stopOpacity="0" />
             </linearGradient>
           </defs>
           {ticks.map((tick) => (
             <g key={tick}>
-              <line x1={pad.left} x2={width - pad.right} y1={y(tick)} y2={y(tick)} stroke={admin.line} strokeDasharray={tick === 0 ? '0' : '4 4'} />
+              <line x1={pad.left} x2={width - pad.right} y1={y(tick)} y2={y(tick)} stroke={tick === 0 ? admin.line : admin.grid} />
               <text x={pad.left - 10} y={y(tick) + 4} textAnchor="end" fontSize="11" fill={admin.muted}>{axisFormat(tick)}</text>
             </g>
           ))}
@@ -89,7 +89,7 @@ export function AreaChart({ data, format = String, axisFormat = format, height =
             <text key={d.label + i} x={x(i)} y={height - 8} textAnchor={i === data.length - 1 ? 'end' : i === 0 ? 'start' : 'middle'} fontSize="11" fill={admin.muted}>{d.label}</text>
           ))}
           <path d={area} fill={`url(#${gradient})`} />
-          <path d={line} fill="none" stroke={color} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+          <path d={line} fill="none" stroke={color} strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round" />
           {hover !== null && (
             <g>
               <line x1={x(hover)} x2={x(hover)} y1={pad.top} y2={pad.top + innerH} stroke={color} strokeOpacity=".35" />
@@ -99,7 +99,7 @@ export function AreaChart({ data, format = String, axisFormat = format, height =
         </svg>
       )}
       {active && (
-        <Box sx={{ position: 'absolute', top: 4, left: tipLeft, transform: 'translateX(-50%)', pointerEvents: 'none', bgcolor: admin.ink, color: '#fff', px: 1.25, py: 0.75, borderRadius: 1.5, fontSize: '.8rem', whiteSpace: 'nowrap', boxShadow: '0 8px 20px rgba(15,23,42,.25)' }}>
+        <Box sx={{ position: 'absolute', top: 4, left: tipLeft, transform: 'translateX(-50%)', pointerEvents: 'none', bgcolor: admin.ink, color: '#fff', px: 1.25, py: 0.75, borderRadius: 1.5, fontSize: '.8rem', whiteSpace: 'nowrap', boxShadow: `0 8px 20px rgba(${admin.shadowRgb},.25)` }}>
           <Box sx={{ opacity: 0.7 }}>{active.label}</Box>
           <Box sx={{ fontWeight: 700 }}>{format(active.value)}</Box>
         </Box>
@@ -133,7 +133,7 @@ export function Donut({ segments, size = 168, thickness = 22, centerLabel }) {
           </g>
         </svg>
         <Stack sx={{ position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center' }}>
-          <Typography sx={{ fontSize: '1.7rem', fontWeight: 700, lineHeight: 1 }}>{total}</Typography>
+          <Typography sx={{ ...admin.figure, fontSize: '1.7rem', lineHeight: 1 }}>{total}</Typography>
           <Typography variant="caption" color="text.secondary">{centerLabel}</Typography>
         </Stack>
       </Box>
@@ -148,6 +148,30 @@ export function Donut({ segments, size = 168, thickness = 22, centerLabel }) {
         ))}
       </Stack>
     </Stack>
+  );
+}
+
+// A trend line across the whole width of a figure's cell (the dashboard's strip of figures).
+// values: numbers, oldest first. The line keeps its thickness however wide the cell is.
+export function SparkArea({ values, color = brand.primary.dark, height = 34 }) {
+  const gradient = useId();
+  const w = 120;
+  const max = Math.max(...values, 0);
+  const min = Math.min(...values, 0);
+  const span = max - min || 1;
+  const points = values.map((value, i) => [(i / Math.max(values.length - 1, 1)) * w, 3 + (1 - (value - min) / span) * (height - 6)]);
+  const line = smoothPath(points);
+  return (
+    <svg viewBox={`0 0 ${w} ${height}`} preserveAspectRatio="none" aria-hidden style={{ display: 'block', width: '100%', height }} data-spark>
+      <defs>
+        <linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={color} stopOpacity="0.16" />
+          <stop offset="100%" stopColor={color} stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      <path d={`${line} L${w},${height} L0,${height} Z`} fill={`url(#${gradient})`} />
+      <path d={line} fill="none" stroke={color} strokeWidth="1.7" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+    </svg>
   );
 }
 

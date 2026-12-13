@@ -17,6 +17,7 @@ import { getAccountsReport } from '../services/adminService.js';
 import { ExportButton } from './ExportMenu.jsx';
 import { accountsReport } from './exportColumns.js';
 import { ErrorAlert, Loading, PageHeader, Panel } from '../components/ui.jsx';
+import { admin as look } from '../theme.js';
 import { currentStore, storeLabel } from '../site.js';
 import { todayIndia } from './stockTools.jsx';
 
@@ -57,7 +58,7 @@ function Figure({ label, value, note, color }) {
   return (
     <Panel sx={{ p: { xs: 2, sm: 2.25 } }}>
       <Typography variant="body2" color="text.secondary">{label}</Typography>
-      <Typography sx={{ fontSize: '1.45rem', fontWeight: 700, mt: 0.25, color }}>{value}</Typography>
+      <Typography sx={{ ...look.figure, fontSize: '1.45rem', mt: 0.5, color }}>{value}</Typography>
       {note && <Typography variant="caption" color="text.secondary">{note}</Typography>}
     </Panel>
   );

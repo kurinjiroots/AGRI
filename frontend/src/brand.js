@@ -5,7 +5,8 @@
 //   Kurinji Roots  the violet of the Kurinji flower that blooms on the hills, with honey gold,
 //                  on warm cream; a soft serif for headings, pill-shaped buttons, hills
 //
-// The seller panel uses this project's shop's colours; the admin panel those of the shop it is working on.
+// The panels (PANELS below) take a shop's colours: the seller panel this project's shop's, the
+// admin panel those of the shop it is working on.
 import { currentStore, HOME, SITE } from './site.js';
 
 const BRANDS = {
@@ -144,16 +145,47 @@ const BRANDS = {
   },
 };
 
+// The admin and seller panels' look ("Deep brand", chosen on 13 Dec 2026): the shop's own deep
+// colour down the side menu, warm paper behind white cards, Inter to read with figures that line
+// up, and the shop's display face for page titles and the big figures. `side*` are the side
+// menu's; `accent` marks the page you are on and the counts; `thead` is the top row of a table;
+// `well` the pale tile behind a small icon; `up` and `upBg` a figure that went up.
+const PANELS = {
+  agro: {
+    side: 'linear-gradient(180deg, #0b2f2c 0%, #061917 100%)', sideTop: '#0b2f2c', accent: '#a3e635', accentInk: '#1a2e05',
+    canvas: '#f3f5f4', line: '#dfe6e4', rowLine: '#edf1f0', ink: '#12292b', muted: '#566a69', thead: '#f7f9f8', well: '#e6f4f2',
+    up: '#137a3f', upBg: '#e6f4ea', grid: '#eaefee', shadowRgb: '10,40,40',
+  },
+  hills: {
+    side: 'linear-gradient(180deg, #24193c 0%, #130d21 100%)', sideTop: '#24193c', accent: '#d9a441', accentInk: '#24170a',
+    canvas: '#f6f3ee', line: '#e7e0d5', rowLine: '#f0ebe3', ink: '#1e1828', muted: '#6f6779', thead: '#faf7f2', well: '#f1ecf6',
+    up: '#6a4d12', upBg: '#f6ecd6', grid: '#efe9e0', shadowRgb: '30,25,10',
+  },
+};
+const PANEL_TYPE = {
+  display: '"Plus Jakarta Sans Variable", "Inter Variable", system-ui, sans-serif',
+  body: '"Inter Variable", Inter, system-ui, -apple-system, "Segoe UI", Arial, sans-serif',
+  button: '"Inter Variable", Inter, system-ui, -apple-system, "Segoe UI", Arial, sans-serif',
+  headingWeight: 600,
+  headingSpacing: '-.02em',
+};
+
 function pick() {
   if (SITE === 'hills') return BRANDS.hills;
+  if (SITE === 'agro') return BRANDS.agro;
   // The admin panel wears the colours of the shop it is working on, so it is plain which one
   // that is (and banner previews look as they will in the shop). The seller panel wears this
-  // project's shop's (HOME). Both keep their own type and shapes.
-  if ((SITE === 'seller' && HOME === 'hills') || (SITE === 'admin' && currentStore() === 'hills')) {
-    const { fonts, buttonRadius, markRadius, style } = BRANDS.agro;
-    return { ...BRANDS.hills, fonts, buttonRadius, markRadius, style };
-  }
-  return BRANDS.agro;
+  // project's shop's (HOME). Both take the shop's colours and its display face, in the panels'
+  // own type and shapes.
+  const shop = (SITE === 'seller' ? HOME : currentStore()) === 'hills' ? 'hills' : 'agro';
+  const colours = BRANDS[shop];
+  const display = shop === 'hills' ? BRANDS.hills.fonts.display : PANEL_TYPE.display;
+  return {
+    ...colours, fonts: { ...PANEL_TYPE, display }, buttonRadius: 9, markRadius: 2.5, style: 'modern',
+    // Inside the panels the line and the canvas are the panel's own
+    bg: PANELS[shop].canvas, line: PANELS[shop].line, ink: PANELS[shop].ink, muted: PANELS[shop].muted,
+    panel: PANELS[shop],
+  };
 }
 
 export const brand = pick();

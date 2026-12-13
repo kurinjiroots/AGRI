@@ -156,7 +156,7 @@ export function TableToolbar({ query, onQuery, shown, total, busy = false, place
   return (
     <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} data-table-toolbar
       sx={{ p: 2, alignItems: { md: 'center' }, borderBottom: 1, borderColor: 'divider' }}>
-      <Stack direction="row" data-table-search sx={{ alignItems: 'center', flex: 1, minWidth: 0, px: 1.5, height: 44, borderRadius: 2.5, bgcolor: admin.soft, border: 1, borderColor: 'divider',
+      <Stack direction="row" data-table-search sx={{ alignItems: 'center', flex: 1, minWidth: 0, px: 1.5, height: 42, borderRadius: '10px', bgcolor: admin.soft, border: 1, borderColor: 'divider',
         transition: 'border-color .2s, box-shadow .2s, background-color .2s', '&:focus-within': { borderColor: 'primary.main', bgcolor: '#fff', boxShadow: `0 0 0 4px rgba(${brand.rgb.primary},.12)` } }}>
         <SearchIcon sx={{ color: 'text.secondary', mr: 1, fontSize: 20 }} />
         <InputBase value={query} onChange={(event) => onQuery(event.target.value)} placeholder={placeholder} sx={{ flex: 1, minWidth: 0, fontSize: '.95rem' }}
@@ -185,7 +185,8 @@ export function Pager({ count, page, rowsPerPage, onPage, onRowsPerPage }) {
   return (
     <TablePagination component="div" count={count} page={page} rowsPerPage={rowsPerPage} rowsPerPageOptions={[5, 10, 25, 50]}
       onPageChange={(event, next) => onPage(next)} onRowsPerPageChange={(event) => onRowsPerPage(Number(event.target.value))}
-      sx={{ borderTop: 1, borderColor: 'divider', '& .MuiTablePagination-toolbar': { minHeight: 52 } }} />
+      sx={{ borderTop: 1, borderColor: 'divider', '& .MuiTablePagination-toolbar': { minHeight: 52, pl: { xs: 1.5, sm: 2 } },
+        '& .MuiTablePagination-selectLabel, & .MuiTablePagination-input': { display: { xs: 'none', sm: 'flex' } } }} />
   );
 }
 
@@ -196,14 +197,14 @@ export function OrderTile({ to, active, icon, label, count, note, color }) {
   return (
     <Box component={RouterLink} to={to} data-order-tile={label} aria-current={active ? 'true' : undefined}
       sx={{
-        ...panel, display: 'flex', alignItems: 'center', gap: 1.75, p: 2, textDecoration: 'none', color: 'text.primary', position: 'relative', overflow: 'hidden', minWidth: 0,
+        ...panel, display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, alignItems: { xs: 'flex-start', sm: 'center' }, gap: { xs: 1, sm: 1.75 }, p: { xs: 1.75, sm: 2 }, textDecoration: 'none', color: 'text.primary', position: 'relative', overflow: 'hidden', minWidth: 0,
         borderColor: active ? color : 'divider', boxShadow: active ? `0 0 0 3px ${color}22` : admin.shadow,
         transition: `transform .25s ${ease}, box-shadow .25s, border-color .2s`, '&:hover': { transform: 'translateY(-3px)', borderColor: color },
       }}>
-      <Box sx={{ display: 'grid', placeItems: 'center', width: 46, height: 46, borderRadius: 2.5, flexShrink: 0, color, bgcolor: `${color}1a`, '& svg': { fontSize: 24 } }}>{icon}</Box>
-      <Box sx={{ minWidth: 0 }}>
+      <Box sx={{ display: 'grid', placeItems: 'center', width: { xs: 36, sm: 46 }, height: { xs: 36, sm: 46 }, borderRadius: 2.5, flexShrink: 0, color, bgcolor: `${color}1a`, '& svg': { fontSize: { xs: 20, sm: 24 } } }}>{icon}</Box>
+      <Box sx={{ minWidth: 0, maxWidth: '100%' }}>
         <Typography variant="body2" color="text.secondary" noWrap sx={{ fontWeight: 500 }}>{label}</Typography>
-        <Typography sx={{ fontSize: '1.5rem', fontWeight: 700, lineHeight: 1.2, letterSpacing: '-.02em' }}>{count ?? '–'}</Typography>
+        <Typography sx={{ ...admin.figure, fontSize: '1.5rem' }}>{count ?? '–'}</Typography>
         <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>{note}</Typography>
       </Box>
     </Box>
@@ -217,7 +218,7 @@ export function TabLabel({ label, count, active }) {
       <span>{label}</span>
       {count !== null && count !== undefined && (
         <Box component="span" data-tab-count sx={{ minWidth: 22, height: 20, px: 0.75, borderRadius: 99, display: 'inline-grid', placeItems: 'center', fontSize: '.72rem', fontWeight: 700,
-          color: active ? '#fff' : 'text.secondary', bgcolor: active ? 'primary.main' : '#e8edf3', transition: 'background-color .2s, color .2s' }}>{count}</Box>
+          color: active ? '#fff' : 'text.secondary', bgcolor: active ? 'primary.dark' : admin.canvas, transition: 'background-color .2s, color .2s' }}>{count}</Box>
       )}
     </Stack>
   );

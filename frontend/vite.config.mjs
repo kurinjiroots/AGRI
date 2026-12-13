@@ -32,7 +32,9 @@ const SHOP_PAGE = {
   agro: { title: 'Kurinji Roots Agro', colour: '#0f766e', track: '#d3ebe7', bg: '#f3f7f6', text: '#566a69', mark: AGRO_ART.mark },
   hills: { title: 'Kurinji Roots', colour: '#5b3d8f', track: '#e6dcf2', bg: '#f8f4ec', text: '#6b6275', mark: HILLS_ART.mark },
 };
-const panelPage = (name) => ({ ...SHOP_PAGE[HOME], title: `${name} · ${SHOP_PAGE[HOME].title}`, bg: '#f3f5f9', text: '#64748b' });
+// The panels wear the shop's colour on their own warm paper (src/brand.js PANELS)
+const PANEL_PAPER = { agro: { bg: '#f3f5f4', text: '#566a69' }, hills: { bg: '#f6f3ee', text: '#6f6779' } };
+const panelPage = (name) => ({ ...SHOP_PAGE[HOME], ...PANEL_PAPER[HOME], title: `${name} · ${SHOP_PAGE[HOME].title}` });
 const PAGE = { ...SHOP_PAGE, admin: panelPage('Admin'), seller: panelPage('Seller panel') };
 // The shop whose icons and logo a site uses: each shop its own, the panels this project's shop's
 const shopOf = (site) => (site === 'agro' || site === 'hills' ? site : HOME);

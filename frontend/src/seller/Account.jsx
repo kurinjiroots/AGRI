@@ -30,8 +30,7 @@ import * as sellerService from '../services/sellerService.js';
 import { changeSellerPassword, saveSellerProfile, sellerLogout, sellerResetPassword } from '../slices/sellerSlice.js';
 import { notifySuccess } from '../utils/alerts.js';
 import { BUSINESS_NAME, storeLabel, STORES } from '../site.js';
-import { admin as look, ease } from '../theme.js';
-import { brand } from '../brand.js';
+import { admin as look, displayFont, ease } from '../theme.js';
 
 const formGrid = { display: 'grid', gap: 2.25, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, '& .wide': { gridColumn: { sm: '1 / -1' } } };
 // What a form's failure says about each field: { name: 'Enter the business name', … }
@@ -43,18 +42,21 @@ const Username = ({ email }) => <input type="text" name="username" autoComplete=
 
 export function SignInFrame({ children, ...props }) {
   return (
+    // The side menu's deep colour as a band across the top, so the sign-in looks like the panel it opens
     <Box sx={{ minHeight: '100vh', display: 'grid', placeItems: 'center', p: 2.5, bgcolor: look.canvas,
-      background: `radial-gradient(circle at 85% 10%, rgba(${brand.rgb.primaryLight},.18), transparent 40%), radial-gradient(circle at 8% 92%, rgba(${brand.rgb.secondary},.14), transparent 38%), ${look.canvas}` }}>
-      <Panel component="form" {...props} sx={{ width: '100%', maxWidth: 420, p: { xs: 3, sm: 4.5 }, borderRadius: 4, animation: `fadeUp .6s ${ease} both` }}>
-        <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', mb: 3 }}>
-          <LogoMark size={44} />
+      backgroundImage: `linear-gradient(180deg, ${look.sideTop} 0, ${look.sideTop} 220px, transparent 220px)` }}>
+      <Box sx={{ width: '100%', maxWidth: 440, animation: `fadeUp .6s ${ease} both` }}>
+        <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', justifyContent: 'center', mb: 2.5 }}>
+          <LogoMark size={40} />
           <Box>
-            <Typography sx={{ fontWeight: 700, lineHeight: 1.2 }}>{BUSINESS_NAME}</Typography>
-            <Typography variant="caption" sx={{ color: 'text.secondary', letterSpacing: '.12em' }}>SELLER PANEL</Typography>
+            <Typography sx={{ fontFamily: displayFont, fontWeight: 700, lineHeight: 1.25, color: '#fff' }}>{BUSINESS_NAME}</Typography>
+            <Typography sx={{ fontSize: '.75rem', color: look.sideMuted }}>Seller panel</Typography>
           </Box>
         </Stack>
-        {children}
-      </Panel>
+        <Panel component="form" {...props} sx={{ p: { xs: 3, sm: 4.5 }, boxShadow: look.shadowLifted }}>
+          {children}
+        </Panel>
+      </Box>
     </Box>
   );
 }
@@ -211,7 +213,7 @@ export function AccountMenu({ seller }) {
       <Button onClick={(event) => setAnchor(event.currentTarget)} id="seller-account" aria-haspopup="menu" aria-controls={anchor ? 'seller-account-menu' : undefined}
         aria-label="Your account" color="inherit" data-seller-account
         sx={{ borderRadius: 2.5, pl: 0.5, pr: { xs: 0.5, sm: 1 }, minWidth: 0, gap: 1.25, textTransform: 'none', color: 'text.primary' }}>
-        <Avatar sx={{ width: 38, height: 38, bgcolor: 'primary.main', fontWeight: 700 }}>{seller.name.trim().charAt(0).toUpperCase()}</Avatar>
+        <Avatar sx={{ width: 34, height: 34, fontSize: '.9rem', bgcolor: 'primary.dark', fontWeight: 700 }}>{seller.name.trim().charAt(0).toUpperCase()}</Avatar>
         <Box sx={{ minWidth: 0, display: { xs: 'none', sm: 'block' }, textAlign: 'left' }}>
           <Typography noWrap sx={{ fontWeight: 600, lineHeight: 1.2, maxWidth: 220 }}>{seller.name}</Typography>
           <Typography noWrap variant="caption" color="text.secondary" sx={{ display: 'block', maxWidth: 220 }}>{seller.email}</Typography>

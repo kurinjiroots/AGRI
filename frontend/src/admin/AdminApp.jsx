@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
-import { Link as RouterLink, Navigate, Route, Routes, useLocation } from 'react-router';
+import { Link as RouterLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router';
+import Autocomplete from '@mui/material/Autocomplete';
 import Avatar from '@mui/material/Avatar';
-import Badge from '@mui/material/Badge';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Divider from '@mui/material/Divider';
@@ -31,6 +31,10 @@ import ShoppingCartCheckoutOutlinedIcon from '@mui/icons-material/ShoppingCartCh
 import LogoutIcon from '@mui/icons-material/Logout';
 import MenuIcon from '@mui/icons-material/Menu';
 import MenuOpenIcon from '@mui/icons-material/MenuOpen';
+import NotificationsNoneOutlinedIcon from '@mui/icons-material/NotificationsNoneOutlined';
+import SearchIcon from '@mui/icons-material/Search';
+import ChevronRightIcon from '@mui/icons-material/ChevronRight';
+import TaskAltOutlinedIcon from '@mui/icons-material/TaskAltOutlined';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import PeopleAltOutlinedIcon from '@mui/icons-material/PeopleAltOutlined';
 import ReceiptLongOutlinedIcon from '@mui/icons-material/ReceiptLongOutlined';
@@ -58,7 +62,8 @@ import { Enter } from '../components/motion.jsx';
 import { LogoMark } from '../components/Logo.jsx';
 import { LOGO_MARKS } from '../components/logoMarks.js';
 import { ErrorAlert, Loading } from '../components/ui.jsx';
-import { admin as look, adminTheme, ease } from '../theme.js';
+import { admin as look, adminTheme, displayFont, ease } from '../theme.js';
+import { darkScroll, isActive, SideLink, TabBar, topBar, workspace, workspacePadding } from './panelFrame.jsx';
 import { currentStore, siteUrl, storeLabel, STORES, switchAdminStore } from '../site.js';
 import Dashboard from './Dashboard.jsx';
 import { ProductList, ProductView } from './Products.jsx';
@@ -83,7 +88,6 @@ import SaleInvoice from './SaleInvoice.jsx';
 import Expenses from './Expenses.jsx';
 import Accounts from './Accounts.jsx';
 import Logins from './Logins.jsx';
-import { brand } from '../brand.js';
 import PasswordField from '../components/PasswordField.jsx';
 
 const WIDE = 264;
@@ -135,7 +139,6 @@ const NAV = [
     { to: '/logins', label: 'Logins', icon: <ManageAccountsOutlinedIcon />, main: true },
   ] },
 ];
-const isActive = (item, pathname) => (item.exact ? pathname === item.to : pathname.startsWith(item.to));
 
 // The shop being managed, and its own site for "View store"
 const STORE = currentStore();
@@ -150,14 +153,12 @@ function StoreSwitcher({ admin }) {
   const target = pathname.startsWith('/settings') ? pathname : `/${pathname.split('/')[1] || ''}`;
   const shops = STORES.filter((store) => (admin.stores || []).includes(store.id));
   if (shops.length < 2) {
-    return <Typography sx={{ fontWeight: 600, fontSize: '.9rem', color: 'primary.main', px: 1.25, py: 0.5, bgcolor: look.soft, borderRadius: 2, border: 1, borderColor: 'divider' }}>{storeLabel(STORE)}</Typography>;
+    return <Typography sx={{ fontWeight: 600, fontSize: '.85rem', color: 'text.primary', px: 1.5, py: 0.6, bgcolor: look.canvas, borderRadius: 2.5, border: 1, borderColor: 'divider', whiteSpace: 'nowrap' }}>{storeLabel(STORE)}</Typography>;
   }
   return (
     <ToggleButtonGroup exclusive size="small" value={STORE} aria-label="Shop being managed" data-store-switch
       onChange={(event, id) => { if (id && id !== STORE) switchAdminStore(id, target); }}
-      sx={{ bgcolor: look.soft, borderRadius: 2, p: 0.4, border: 1, borderColor: 'divider', flexShrink: 0,
-        '& .MuiToggleButton-root': { border: 0, borderRadius: '6px !important', px: { xs: 1.25, sm: 1.75 }, py: 0.35, fontWeight: 600, fontSize: '.85rem', textTransform: 'none', color: 'text.secondary' },
-        '& .MuiToggleButton-root.Mui-selected, & .MuiToggleButton-root.Mui-selected:hover': { color: 'primary.main', bgcolor: '#fff', boxShadow: '0 1px 2px rgba(15,23,42,.12)' } }}>
+      sx={{ flexShrink: 0, '& .MuiToggleButton-root': { px: { xs: 1.1, sm: 1.5 }, py: 0.3, fontSize: '.82rem', whiteSpace: 'nowrap' } }}>
       {shops.map((store) => (
         <ToggleButton key={store.id} value={store.id} aria-label={`${store.name} shop`}>
           <Tooltip title={store.description}><span>{store.name}</span></Tooltip>
@@ -167,24 +168,15 @@ function StoreSwitcher({ admin }) {
   );
 }
 
-// A thin scrollbar that blends into the dark sidebar, shown only when the menu is taller than the window
-const darkScroll = {
-  scrollbarWidth: 'thin', scrollbarColor: 'rgba(148,163,184,.35) transparent',
-  '&::-webkit-scrollbar': { width: 6 },
-  '&::-webkit-scrollbar-track': { background: 'transparent' },
-  '&::-webkit-scrollbar-thumb': { background: 'rgba(148,163,184,.35)', borderRadius: 3 },
-  '&::-webkit-scrollbar-thumb:hover': { background: 'rgba(148,163,184,.6)' },
-};
-
-// The KR mark and name of the shop being managed. `light` is for the dark sidebar.
+// The mark and name of the shop being managed. `light` is for the dark side menu.
 function Brand({ name, compact, light = true }) {
   return (
-    <Stack direction="row" spacing={1.25} sx={{ alignItems: 'center', minWidth: 0 }}>
-      <LogoMark size={36} art={LOGO_MARKS[STORE] || LOGO_MARKS.hills} label={name} />
+    <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', minWidth: 0 }}>
+      <LogoMark size={38} art={LOGO_MARKS[STORE] || LOGO_MARKS.hills} label={name} />
       {!compact && (
         <Box sx={{ minWidth: 0 }}>
-          <Typography noWrap sx={{ fontWeight: 700, fontSize: '.95rem', lineHeight: 1.25, color: light ? '#fff' : look.ink }}>{name}</Typography>
-          <Typography sx={{ fontSize: '.75rem', lineHeight: 1.2, color: light ? '#94a3b8' : look.muted }}>Admin</Typography>
+          <Typography noWrap sx={{ fontFamily: displayFont, fontWeight: 700, fontSize: '.98rem', lineHeight: 1.25, color: light ? '#fff' : look.ink }}>{name}</Typography>
+          <Typography sx={{ fontSize: '.75rem', lineHeight: 1.3, color: light ? look.sideMuted : look.muted }}>Admin panel</Typography>
         </Box>
       )}
     </Stack>
@@ -212,11 +204,13 @@ function Login() {
   }
 
   return (
-    <Box sx={{ minHeight: '100vh', display: 'grid', placeItems: 'center', p: { xs: 2, sm: 4 }, bgcolor: look.canvas }}>
-      <Box sx={{ width: '100%', maxWidth: 400 }}>
-        <Box component="form" onSubmit={submit} sx={{ p: { xs: 3, sm: 4 }, bgcolor: '#fff', border: 1, borderColor: 'divider', borderRadius: 3, boxShadow: look.shadow }}>
-          <Box sx={{ mb: 3 }}><Brand name={storeName} light={false} /></Box>
-          <Typography variant="h1" sx={{ fontSize: '1.35rem', mb: 0.5 }}>Sign in</Typography>
+    <Box sx={{ minHeight: '100vh', display: 'grid', placeItems: 'center', p: { xs: 2, sm: 4 }, bgcolor: look.canvas,
+      // The side menu's deep colour as a band across the top, so the sign-in looks like the panel it opens
+      backgroundImage: `linear-gradient(180deg, ${look.sideTop} 0, ${look.sideTop} 220px, transparent 220px)` }}>
+      <Box sx={{ width: '100%', maxWidth: 420 }}>
+        <Box sx={{ mb: 2.5, display: 'flex', justifyContent: 'center' }}><Brand name={storeName} /></Box>
+        <Box component="form" onSubmit={submit} sx={{ p: { xs: 3, sm: 4 }, bgcolor: '#fff', border: 1, borderColor: 'divider', borderRadius: look.radius, boxShadow: look.shadowLifted }}>
+          <Typography variant="h1" sx={{ fontSize: '1.45rem', mb: 0.5 }}>Sign in</Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>Use your admin email and password.</Typography>
           <Stack spacing={2}>
             {error && <ErrorAlert sx={{ mb: 0 }}>{error}</ErrorAlert>}
@@ -233,72 +227,85 @@ function Login() {
   );
 }
 
-// `compact` shows icons only (with the names as tooltips)
-function Sidebar({ storeName, compact, counts, main }) {
-  const { pathname } = useLocation();
+// The menu items this admin has, in their groups
+function useMenu(main) {
   const shiprocketOn = useSelector((state) => state.store.settings.shiprocket) !== false;
+  return useMemo(() => NAV.map((section) => ({
+    ...section,
+    items: section.items.filter((item) => (main || !item.main) && (shiprocketOn || !item.shiprocket)),
+  })), [main, shiprocketOn]);
+}
+
+// The page being looked at: its menu item and that item's group ("Sales", "Catalogue").
+// `inside`: on something within it (one order), so the item's name links back to the list.
+function usePlace(menu) {
+  const { pathname } = useLocation();
+  for (const section of menu) {
+    const item = section.items.find((one) => isActive(one, pathname));
+    if (item) return { group: section.group || 'Overview', item, inside: pathname !== item.to };
+  }
+  if (pathname.startsWith('/settings/password')) return { group: 'Account', item: { to: pathname, label: 'Change password' } };
+  return { group: 'Overview', item: null };
+}
+
+// `compact` shows icons only (with the names as tooltips)
+function Sidebar({ storeName, compact, counts, menu, admin, onSignOut }) {
+  const { pathname } = useLocation();
 
   return (
-    <Stack sx={{ height: '100%', color: '#cbd5e1', bgcolor: look.ink }}>
-      <Box sx={{ px: compact ? 2.25 : 2.25, height: TOPBAR, display: 'flex', alignItems: 'center', flexShrink: 0, borderBottom: '1px solid rgba(148,163,184,.12)' }}>
+    <Stack sx={{ height: '100%', color: look.sideInk, background: look.side }}>
+      <Box sx={{ px: compact ? 2 : 2.25, height: TOPBAR + 8, display: 'flex', alignItems: 'center', flexShrink: 0, borderBottom: `1px solid ${look.sideLine}` }}>
         <Brand name={storeName} compact={compact} />
       </Box>
 
-      <Box component="nav" aria-label="Admin sections" sx={{ flex: 1, overflowY: 'auto', overscrollBehavior: 'contain', px: 1.25, py: 1, ...darkScroll }}>
-        {NAV.map((section, index) => (
+      <Box component="nav" aria-label="Admin sections" sx={{ flex: 1, overflowY: 'auto', overscrollBehavior: 'contain', px: 1.5, py: 1.25, ...darkScroll }}>
+        {menu.map((section, index) => (
           <Box key={section.group || index}>
             {section.group && (compact
-              ? <Divider sx={{ borderColor: 'rgba(148,163,184,.14)', my: 1.25, mx: 1 }} />
-              : <Typography sx={{ px: 1.5, pt: 2, pb: 0.5, fontSize: '.7rem', fontWeight: 600, letterSpacing: '.08em', color: '#64748b' }}>{section.group.toUpperCase()}</Typography>)}
-            {section.items.filter((item) => (main || !item.main) && (shiprocketOn || !item.shiprocket)).map((item) => {
-              const active = isActive(item, pathname);
-              const count = item.badge ? counts?.[item.badge] || 0 : 0;
-              const link = (
-                <Box component={RouterLink} to={item.to} aria-current={active ? 'page' : undefined} aria-label={item.label}
-                  sx={{
-                    display: 'flex', alignItems: 'center', gap: 1.5, height: 38, px: compact ? 0 : 1.5, mb: 0.25, borderRadius: 1.5, textDecoration: 'none', position: 'relative',
-                    justifyContent: compact ? 'center' : 'flex-start', fontWeight: active ? 600 : 500, fontSize: '.9rem',
-                    color: active ? '#fff' : '#cbd5e1', transition: 'background-color .15s, color .15s',
-                    ...(active
-                      ? { bgcolor: 'rgba(148,163,184,.16)', '&::before': { content: '""', position: 'absolute', left: 0, top: 9, bottom: 9, width: 3, borderRadius: 2, bgcolor: brand.primary.light } }
-                      : { '&:hover': { bgcolor: 'rgba(148,163,184,.08)', color: '#fff' } }),
-                    '& svg': { fontSize: 20, flexShrink: 0, color: active ? brand.primary.light : 'inherit' },
-                  }}>
-                  {compact ? <Badge badgeContent={count} color="secondary" overlap="circular">{item.icon}</Badge> : item.icon}
-                  {!compact && <Box component="span" sx={{ flex: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.label}</Box>}
-                  {!compact && count > 0 && (
-                    <Box component="span" sx={{ minWidth: 20, height: 20, px: 0.75, borderRadius: 99, display: 'grid', placeItems: 'center', fontSize: '.72rem', fontWeight: 700, bgcolor: 'secondary.main', color: 'secondary.contrastText' }}>{count}</Box>
-                  )}
-                </Box>
-              );
-              return compact ? <Tooltip key={item.to} title={item.label} placement="right" arrow>{link}</Tooltip> : <Box key={item.to}>{link}</Box>;
-            })}
+              ? <Divider sx={{ borderColor: look.sideLine, my: 1.25, mx: 1 }} />
+              : <Typography sx={{ px: 1.25, pt: 2, pb: 0.75, fontSize: '.75rem', fontWeight: 600, color: look.sideMuted }}>{section.group}</Typography>)}
+            {section.items.map((item) => (
+              <SideLink key={item.to} item={item} active={isActive(item, pathname)} count={item.badge ? counts?.[item.badge] || 0 : 0} compact={compact} />
+            ))}
           </Box>
         ))}
+      </Box>
+
+      {/* Who is signed in, and their menu */}
+      <Box sx={{ px: 1.25, py: 1.25, borderTop: `1px solid ${look.sideLine}`, flexShrink: 0 }}>
+        <AccountButton admin={admin} onSignOut={onSignOut} side compact={compact} />
       </Box>
     </Stack>
   );
 }
 
-function AccountButton({ admin, onSignOut }) {
+// The signed-in admin, opening their menu. `side`: in the dark side menu (with the email beside
+// the letter); otherwise the letter alone, in the top bar of phones.
+function AccountButton({ admin, onSignOut, side = false, compact = false }) {
   const [anchor, setAnchor] = useState(null);
   const close = () => setAnchor(null);
+  const role = admin.main === false ? `${(admin.stores || []).map(storeLabel).join(' and ')} admin` : 'Main administrator';
   return (
     <>
-      <Button onClick={(event) => setAnchor(event.currentTarget)} id="admin-account" aria-haspopup="menu" aria-label="Admin account" color="inherit"
-        sx={{ borderRadius: 2, pl: 0.5, pr: { xs: 0.5, sm: 1.25 }, minWidth: 0, gap: 1, textTransform: 'none' }}>
-        <Avatar sx={{ width: 32, height: 32, fontSize: '.9rem', fontWeight: 700, bgcolor: 'primary.main' }}>{admin.email.charAt(0).toUpperCase()}</Avatar>
-        <Box sx={{ display: { xs: 'none', sm: 'block' }, textAlign: 'left', lineHeight: 1.2 }}>
-          <Typography sx={{ fontSize: '.85rem', fontWeight: 600, maxWidth: 190 }} noWrap>{admin.email}</Typography>
-          <Typography variant="caption" color="text.secondary">{admin.main === false ? `${(admin.stores || []).map(storeLabel).join(' and ')} admin` : 'Administrator'}</Typography>
-        </Box>
+      <Button onClick={(event) => setAnchor(event.currentTarget)} aria-haspopup="menu" aria-label="Admin account" color="inherit" data-admin-account={side ? 'side' : 'top'}
+        sx={{ borderRadius: '9px', minWidth: 0, gap: 1.25, textTransform: 'none', textAlign: 'left',
+          ...(side ? { width: '100%', justifyContent: compact ? 'center' : 'flex-start', px: compact ? 0 : 1, py: 0.75, color: '#fff', '&:hover': { bgcolor: 'rgba(255,255,255,.06)' } } : { p: 0.5 }) }}>
+        <Avatar sx={{ width: 32, height: 32, fontSize: '.85rem', fontWeight: 700, bgcolor: side ? look.accent : 'primary.dark', color: side ? look.accentInk : '#fff' }}>{admin.email.charAt(0).toUpperCase()}</Avatar>
+        {side && !compact && (
+          <Box sx={{ minWidth: 0, lineHeight: 1.25 }}>
+            <Typography noWrap sx={{ fontSize: '.82rem', fontWeight: 600, color: '#fff', maxWidth: 170 }}>{admin.email}</Typography>
+            <Typography noWrap sx={{ fontSize: '.74rem', color: look.sideMuted, maxWidth: 170 }}>{role}</Typography>
+          </Box>
+        )}
       </Button>
-      <Menu id="admin-account-menu" anchorEl={anchor} open={!!anchor} onClose={close}
-        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }}
-        sx={{ '& .MuiMenu-paper': { minWidth: 220, mt: 1, border: 1, borderColor: 'divider', boxShadow: look.shadowLifted } }}>
+      <Menu anchorEl={anchor} open={!!anchor} onClose={close}
+        anchorOrigin={side ? { vertical: 'top', horizontal: 'left' } : { vertical: 'bottom', horizontal: 'right' }}
+        transformOrigin={side ? { vertical: 'bottom', horizontal: 'left' } : { vertical: 'top', horizontal: 'right' }}
+        sx={{ '& .MuiMenu-paper': { minWidth: 230, mt: side ? -1 : 1 } }}>
         <Box sx={{ px: 2, py: 1 }}>
           <Typography variant="caption" color="text.secondary">Signed in as</Typography>
-          <Typography noWrap sx={{ fontWeight: 600, maxWidth: 240 }}>{admin.email}</Typography>
+          <Typography noWrap sx={{ fontWeight: 600, maxWidth: 250 }}>{admin.email}</Typography>
+          <Typography variant="caption" color="text.secondary">{role}</Typography>
         </Box>
         <Divider sx={{ my: 0.5 }} />
         <MenuItem component={RouterLink} to="/settings/password" onClick={close}><ListItemIcon><LockOutlinedIcon fontSize="small" /></ListItemIcon>Change password</MenuItem>
@@ -310,14 +317,105 @@ function AccountButton({ admin, onSignOut }) {
   );
 }
 
-// The look of cards and tables everywhere inside the admin workspace
-const workspace = {
-  '& .MuiPaper-root': { borderRadius: '10px', borderColor: look.line, boxShadow: look.shadow },
-  '& .MuiTableHead-root .MuiTableCell-root': { bgcolor: look.soft, color: look.muted, borderBottom: `1px solid ${look.line}`, py: 1.5 },
-  '& .MuiTableBody-root .MuiTableCell-root': { borderColor: '#eef1f6' },
-  '& .MuiTableBody-root .MuiTableRow-hover:hover': { bgcolor: `${look.soft} !important` },
-  '& .MuiOutlinedInput-root': { bgcolor: '#fff' },
-};
+// "Go to a page": type a few letters of a menu item and press Enter. Ctrl K (⌘K) jumps here.
+function QuickJump({ menu }) {
+  const navigate = useNavigate();
+  const input = useRef(null);
+  const [text, setText] = useState('');
+  const options = useMemo(() => menu.flatMap((section) => section.items.map((item) => ({ ...item, group: section.group || 'Overview' }))), [menu]);
+  const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || '');
+
+  useEffect(() => {
+    const onKey = (event) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        input.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  return (
+    <Autocomplete options={options} groupBy={(option) => option.group} getOptionLabel={(option) => option.label}
+      value={null} inputValue={text} onInputChange={(event, next) => setText(next)}
+      onChange={(event, item) => { if (item) { navigate(item.to); setText(''); input.current?.blur(); } }}
+      autoHighlight openOnFocus blurOnSelect forcePopupIcon={false} disableClearable noOptionsText="No page by that name"
+      slotProps={{ paper: { sx: { mt: 0.75, borderRadius: '12px', border: 1, borderColor: 'divider', boxShadow: look.shadowLifted } }, listbox: { sx: { maxHeight: 360 } } }}
+      renderOption={({ key, ...props }, option) => (
+        <Box component="li" key={key} {...props} sx={{ gap: 1.25, fontSize: '.9rem', '& svg': { fontSize: 18, color: 'text.secondary' } }}>{option.icon}{option.label}</Box>
+      )}
+      sx={{ width: { md: 240, lg: 300 } }}
+      renderInput={(params) => (
+        <TextField {...params} inputRef={input} placeholder="Go to a page…"
+          slotProps={{
+            ...params.slotProps,
+            htmlInput: { ...params.slotProps.htmlInput, name: 'quick_jump', 'aria-label': 'Go to a page', 'data-quick-jump': true },
+            input: {
+              ...params.slotProps.input,
+              startAdornment: <SearchIcon sx={{ fontSize: 18, color: 'text.secondary', ml: 0.25 }} />,
+              endAdornment: <Box component="kbd" sx={{ fontFamily: 'inherit', fontSize: '.7rem', fontWeight: 600, px: 0.75, py: 0.25, borderRadius: '6px', border: 1, borderColor: 'divider', color: 'text.secondary', whiteSpace: 'nowrap', mr: 0.5 }}>{mac ? '⌘K' : 'Ctrl K'}</Box>,
+              sx: { height: 38, borderRadius: '10px', bgcolor: `${look.canvas} !important`, fontSize: '.88rem', pr: '6px !important' },
+            },
+          }} />
+      )} />
+  );
+}
+
+// What is waiting for the admin, as on the dashboard: the bell in the top bar has a dot while
+// anything is, and opens the list. [count, one, many, where, main login only]
+const WAITING = [
+  ['toFulfil', 'Order to ship', 'Orders to ship', '/orders?filter=processing'],
+  ['supportOpen', 'Support request to answer', 'Support requests to answer', '/support'],
+  ['enquiriesNew', 'Bulk enquiry to answer', 'Bulk enquiries to answer', '/enquiries'],
+  ['inboxUnread', 'Unread email in the sales inbox', 'Unread emails in the sales inbox', '/inbox'],
+  ['pendingProducts', 'Seller product to approve', 'Seller products to approve', '/products?show=pending'],
+  ['pendingSellers', 'Seller application to review', 'Seller applications to review', '/sellers', true],
+  ['pendingReviews', 'Customer review to approve', 'Customer reviews to approve', '/reviews'],
+];
+
+function Waiting({ counts, main }) {
+  const [anchor, setAnchor] = useState(null);
+  const close = () => setAnchor(null);
+  const items = WAITING.filter(([key, , , , mainOnly]) => (counts?.[key] || 0) > 0 && (main || !mainOnly))
+    .map(([key, one, many, to]) => ({ key, count: counts[key], label: counts[key] === 1 ? one : many, to }));
+  return (
+    <>
+      <Tooltip title="Needs your attention">
+        <IconButton aria-label={items.length ? `Needs your attention: ${items.length}` : 'Nothing needs your attention'} onClick={(event) => setAnchor(event.currentTarget)} data-waiting={items.length}
+          sx={{ width: 38, height: 38, borderRadius: '10px', border: 1, borderColor: 'divider', bgcolor: '#fff', color: 'text.primary', flexShrink: 0 }}>
+          <NotificationsNoneOutlinedIcon sx={{ fontSize: 20 }} />
+          {items.length > 0 && <Box component="span" sx={{ position: 'absolute', top: 8, right: 9, width: 7, height: 7, borderRadius: '50%', bgcolor: look.accent, boxShadow: '0 0 0 2px #fff' }} />}
+        </IconButton>
+      </Tooltip>
+      <Menu anchorEl={anchor} open={!!anchor} onClose={close} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+        sx={{ '& .MuiMenu-paper': { width: 320, maxWidth: 'calc(100vw - 24px)', mt: 1 } }}>
+        <Typography sx={{ px: 2, pt: 1, pb: 1, fontWeight: 600 }}>Needs your attention</Typography>
+        <Divider sx={{ mb: 0.5 }} />
+        {items.length === 0 && (
+          <Stack direction="row" spacing={1.25} sx={{ px: 2, py: 1.5, alignItems: 'center', color: 'text.secondary' }}>
+            <TaskAltOutlinedIcon sx={{ color: 'success.main' }} /><Typography variant="body2">All caught up.</Typography>
+          </Stack>
+        )}
+        {items.map((item) => (
+          <MenuItem key={item.key} component={RouterLink} to={item.to} onClick={close} sx={{ gap: 1.5, py: 1 }}>
+            <Box component="span" sx={{ minWidth: 28, height: 24, px: 0.75, borderRadius: '7px', display: 'grid', placeItems: 'center', fontSize: '.8rem', fontWeight: 700, bgcolor: look.canvas, border: 1, borderColor: 'divider' }}>{item.count}</Box>
+            <Box component="span" sx={{ flex: 1, fontSize: '.9rem', whiteSpace: 'normal' }}>{item.label}</Box>
+            <ChevronRightIcon sx={{ fontSize: 18, color: 'text.secondary' }} />
+          </MenuItem>
+        ))}
+      </Menu>
+    </>
+  );
+}
+
+// Phones and tablets: the most used sections along the bottom, and "More" for the whole menu
+const TABS = [
+  { to: '/', label: 'Home', icon: <SpaceDashboardOutlinedIcon />, exact: true },
+  { to: '/orders', label: 'Orders', icon: <ReceiptLongOutlinedIcon />, badge: 'toFulfil' },
+  { to: '/products', label: 'Products', icon: <Inventory2OutlinedIcon /> },
+  { to: '/stock', label: 'Stock', icon: <WarehouseOutlinedIcon /> },
+];
 
 function Shell() {
   const dispatch = useDispatch();
@@ -327,10 +425,14 @@ function Shell() {
   const summary = useSelector((state) => state.adminDashboard.summary.data);
   const [inboxUnread, setInboxUnread] = useState(0);
   const counts = { ...summary, inboxUnread };
+  const main = admin.main !== false;
+  const menu = useMenu(main);
+  const place = usePlace(menu);
   const [menuOpen, setMenuOpen] = useState(false);
   const [compact, setCompact] = useState(() => {
     try { return localStorage.getItem(SIDEBAR_KEY) === 'compact'; } catch { return false; }
   });
+  const signOut = () => dispatch(adminLogout());
 
   // Copies of the products' main photos for link previews that are still to make (utils/sharePictures.js)
   useEffect(() => makeSharePicturesSoon(sharePicturesNeeded, saveSharePicture), []);
@@ -359,33 +461,39 @@ function Shell() {
     <Box sx={{ display: 'flex', minHeight: '100vh', bgcolor: 'background.default', color: 'text.primary' }}>
       {/* Phones and tablets: the menu slides in */}
       <Drawer open={menuOpen} onClose={() => setMenuOpen(false)} sx={{ display: { md: 'none' }, '& .MuiDrawer-paper': { width: WIDE, border: 0 } }}>
-        <Sidebar storeName={storeName} counts={counts} main={admin.main !== false} />
+        <Sidebar storeName={storeName} counts={counts} menu={menu} admin={admin} onSignOut={signOut} />
       </Drawer>
       {/* Computers: always there, wide or icons only */}
       <Box sx={{ display: { xs: 'none', md: 'block' }, width, flexShrink: 0, transition: `width .25s ${ease}` }}>
         <Box data-admin-sidebar={compact ? 'compact' : 'wide'} sx={{ position: 'fixed', top: 0, bottom: 0, left: 0, width, transition: `width .25s ${ease}`, overflow: 'hidden' }}>
-          <Sidebar storeName={storeName} compact={compact} counts={counts} main={admin.main !== false} />
+          <Sidebar storeName={storeName} compact={compact} counts={counts} menu={menu} admin={admin} onSignOut={signOut} />
         </Box>
       </Box>
 
       <Box sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-        <Box component="header" sx={{ position: 'sticky', top: 0, zIndex: 1100, height: TOPBAR, display: 'flex', alignItems: 'center', gap: 1, px: { xs: 1.5, sm: 3 },
-          bgcolor: '#fff', borderBottom: 1, borderColor: 'divider' }}>
-          <IconButton aria-label="Open menu" onClick={() => setMenuOpen(true)} sx={{ display: { md: 'none' } }}><MenuIcon /></IconButton>
+        <Box component="header" sx={topBar}>
+          <IconButton aria-label="Open menu" onClick={() => setMenuOpen(true)} sx={{ display: { md: 'none' }, ml: -0.5 }}><MenuIcon /></IconButton>
           <Tooltip title={compact ? 'Show menu names' : 'Icons only'}>
-            <IconButton aria-label={compact ? 'Expand menu' : 'Collapse menu'} onClick={toggleCompact} sx={{ display: { xs: 'none', md: 'inline-flex' } }}>
+            <IconButton aria-label={compact ? 'Expand menu' : 'Collapse menu'} onClick={toggleCompact} sx={{ display: { xs: 'none', md: 'inline-flex' }, ml: -1 }}>
               <MenuOpenIcon sx={{ transform: compact ? 'rotate(180deg)' : 'none', transition: `transform .25s ${ease}` }} />
             </IconButton>
           </Tooltip>
-          <Typography variant="body2" color="text.secondary" sx={{ display: { xs: 'none', sm: 'block' }, ml: 1 }}>Shop</Typography>
+          {/* Where you are: the group and the page */}
+          <Typography component="div" data-breadcrumb noWrap sx={{ display: { xs: 'none', sm: 'block' }, fontSize: '.88rem', color: 'text.secondary', minWidth: 0 }}>
+            {place.group}
+            {place.item && <><Box component="span" sx={{ mx: 0.75, opacity: 0.6 }}>/</Box>
+              {place.inside
+                ? <Link component={RouterLink} to={place.item.to} underline="hover" sx={{ fontWeight: 600, color: 'text.primary' }}>{place.item.label}</Link>
+                : <Box component="span" sx={{ fontWeight: 600, color: 'text.primary' }}>{place.item.label}</Box>}</>}
+          </Typography>
           <StoreSwitcher admin={admin} />
           <Box sx={{ flex: 1 }} />
-          <Button component="a" href={STORE_URL} target="_blank" rel="noreferrer" color="inherit" size="small" endIcon={<OpenInNewIcon sx={{ fontSize: '16px !important' }} />}
-            sx={{ display: { xs: 'none', md: 'inline-flex' }, mr: 1, color: 'text.secondary', fontWeight: 500, textTransform: 'none' }}>View shop</Button>
-          <AccountButton admin={admin} onSignOut={() => dispatch(adminLogout())} />
+          <Box sx={{ display: { xs: 'none', md: 'block' }, minWidth: 0 }}><QuickJump menu={menu} /></Box>
+          <Waiting counts={counts} main={main} />
+          <Box sx={{ display: { md: 'none' } }}><AccountButton admin={admin} onSignOut={signOut} /></Box>
         </Box>
 
-        <Box component="main" sx={{ flex: 1, minWidth: 0, p: { xs: 2, sm: 3, lg: 4 }, ...workspace }}>
+        <Box component="main" sx={{ flex: 1, minWidth: 0, ...workspacePadding, ...workspace }}>
           <Enter id={location.pathname} sx={{ maxWidth: 1280, mx: 'auto' }}>
             <Routes>
               <Route index element={<Dashboard />} />
@@ -396,9 +504,9 @@ function Shell() {
               <Route path="categories" element={<Categories />} />
               <Route path="customers" element={<CustomerList />} />
               <Route path="customers/:id" element={<CustomerDetail />} />
-              {admin.main !== false && <Route path="sellers" element={<SellerList />} />}
-              {admin.main !== false && <Route path="sellers/:id" element={<SellerDetail />} />}
-              {admin.main !== false && <Route path="logins" element={<Logins />} />}
+              {main && <Route path="sellers" element={<SellerList />} />}
+              {main && <Route path="sellers/:id" element={<SellerDetail />} />}
+              {main && <Route path="logins" element={<Logins />} />}
               <Route path="support" element={<SupportList />} />
               <Route path="support/:id" element={<SupportDetail />} />
               <Route path="banner" element={<Banner />} />
@@ -427,6 +535,8 @@ function Shell() {
           </Enter>
         </Box>
       </Box>
+
+      <TabBar tabs={TABS} counts={counts} onMore={() => setMenuOpen(true)} label="Main sections" />
     </Box>
   );
 }

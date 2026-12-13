@@ -23,6 +23,7 @@ import TableRow from '@mui/material/TableRow';
 import Tabs from '@mui/material/Tabs';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
+import useMediaQuery from '@mui/material/useMediaQuery';
 import PersonOutlinedIcon from '@mui/icons-material/PersonOutlined';
 import HourglassEmptyOutlinedIcon from '@mui/icons-material/HourglassEmptyOutlined';
 import Inventory2OutlinedIcon from '@mui/icons-material/Inventory2Outlined';
@@ -37,7 +38,8 @@ import { OrderShipping } from './OrderShipping.jsx';
 import { formatDate, formatMoney, STATUS_LABELS } from '../utils/format.js';
 import { AddressLines, billingOf, deliveryOf } from '../components/Address.jsx';
 import * as adminService from '../services/adminService.js';
-import { ErrorAlert, Loading, OrderItems, PageHeader, Panel, PaymentChip, Row, StatusChip, TablePanel } from '../components/ui.jsx';
+import { ErrorAlert, Initials, Loading, OrderItems, PageHeader, Panel, PaymentChip, Row, StatusChip, TablePanel } from '../components/ui.jsx';
+import { admin as look, statusTones } from '../theme.js';
 
 // An order paid (or to be paid) with the gateway's test keys: no real money
 const TestChip = () => (
@@ -151,11 +153,69 @@ function OrderActions({ order, onChanged }) {
   );
 }
 
+// Who an order is for, with their initials, and their town under the name
+function Customer({ order }) {
+  return (
+    <Stack direction="row" spacing={1.25} sx={{ alignItems: 'center', minWidth: 0 }}>
+      <Initials name={order.customer_name} />
+      <Box sx={{ minWidth: 0 }}>
+        <Typography sx={{ fontSize: 'inherit', fontWeight: 500 }} noWrap>{order.customer_name}</Typography>
+        {order.city && <Typography variant="body2" color="text.secondary" noWrap sx={{ fontSize: '.8rem' }}>{order.city}</Typography>}
+      </Box>
+    </Stack>
+  );
+}
+
+// An order from the other shop says so (a customer from before each shop had its own customers may have one)
+const OtherShop = ({ order }) => (order.store && order.store !== currentStore()
+  ? <Typography variant="caption" color="secondary.dark" sx={{ display: 'block', fontWeight: 600 }}>{storeLabel(order.store)} shop</Typography>
+  : null);
+
+// Phones: an order as a card, so nothing runs off the side of the screen
+function OrderCard({ order: o, onChanged }) {
+  return (
+    <Box data-order-card={o.order_no} sx={{ px: 2, py: 1.75, '& + &': { borderTop: `1px solid ${look.rowLine}` } }}>
+      <Stack direction="row" spacing={1} sx={{ justifyContent: 'space-between', alignItems: 'baseline' }}>
+        <Box sx={{ minWidth: 0 }}>
+          <Link component={RouterLink} to={`/orders/${o.id}`} sx={{ fontWeight: 700 }}>{o.order_no}</Link>
+          {o.payment_mode === 'test' && <TestChip />}
+          <OtherShop order={o} />
+        </Box>
+        <Typography sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{formatMoney(o.total, o.currency)}</Typography>
+      </Stack>
+      <Stack direction="row" spacing={1.25} sx={{ alignItems: 'center', mt: 1 }}>
+        <Initials name={o.customer_name} />
+        <Box sx={{ minWidth: 0, flex: 1 }}>
+          <Typography noWrap sx={{ fontSize: '.9rem', fontWeight: 500 }}>{o.customer_name}</Typography>
+          <Typography noWrap variant="caption" color="text.secondary" sx={{ display: 'block' }}>{[o.city, formatDate(o.created_at)].filter(Boolean).join(' · ')}</Typography>
+        </Box>
+      </Stack>
+      <Stack direction="row" spacing={2} sx={{ alignItems: 'center', mt: 1.25, flexWrap: 'wrap', rowGap: 1 }}>
+        <StatusChip status={o.status} />
+        <PaymentChip order={o} />
+        {onChanged && <Box sx={{ ml: 'auto !important' }}><OrderActions order={o} onChanged={onChanged} /></Box>}
+      </Stack>
+    </Box>
+  );
+}
+
 // `toolbar`, `footer` and `empty` let the full orders list add its search box, page controls
 // and "nothing matches" note; the dashboard and customer pages show the plain table.
 // With `onChanged`, each row gets its processing buttons; it is called after a change.
 // `compact` is for narrow places: the date goes under the order number and the payment date is left out.
+// On phones the orders are cards instead of a table.
 export function OrderTable({ orders, toolbar, footer, empty, onChanged, compact = false }) {
+  const phone = useMediaQuery((theme) => theme.breakpoints.down('sm'));
+  if (phone) {
+    return (
+      <TablePanel>
+        {toolbar}
+        {empty}
+        {!empty && <Box data-order-cards sx={{ borderTop: toolbar ? `1px solid ${look.rowLine}` : 0 }}>{orders.map((o) => <OrderCard key={o.id} order={o} onChanged={onChanged} />)}</Box>}
+        {footer}
+      </TablePanel>
+    );
+  }
   return (
     <TablePanel>
       {toolbar}
@@ -173,19 +233,15 @@ export function OrderTable({ orders, toolbar, footer, empty, onChanged, compact 
             <TableRow key={o.id} hover>
               <TableCell><Link component={RouterLink} to={`/orders/${o.id}`} sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{o.order_no}</Link>
                 {o.payment_mode === 'test' && <TestChip />}
-                {/* An order from the other shop says so (a customer from before each shop had its own customers may have one) */}
-                {o.store && o.store !== currentStore() && <Typography variant="caption" color="secondary.dark" sx={{ display: 'block', fontWeight: 600 }}>{storeLabel(o.store)} shop</Typography>}
+                <OtherShop order={o} />
                 {compact && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', whiteSpace: 'nowrap' }}>{formatDate(o.created_at)}</Typography>}
               </TableCell>
               {!compact && <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(o.created_at)}</TableCell>}
-              <TableCell>
-                {o.customer_name}
-                <Typography variant="body2" color="text.secondary">{o.city}</Typography>
-              </TableCell>
+              <TableCell sx={{ maxWidth: 260 }}><Customer order={o} /></TableCell>
               <TableCell><StatusChip status={o.status} /></TableCell>
               <TableCell>
                 <PaymentChip order={o} />
-                {o.paid_at && !compact && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', whiteSpace: 'nowrap', mt: 0.25 }}>{formatDate(o.paid_at)}</Typography>}
+                {o.paid_at && !compact && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', whiteSpace: 'nowrap', mt: 0.25, pl: 2 }}>{formatDate(o.paid_at)}</Typography>}
               </TableCell>
               <TableCell align="right" sx={{ whiteSpace: 'nowrap', fontWeight: 600 }}>{formatMoney(o.total, o.currency)}</TableCell>
               {onChanged && <TableCell align="right"><OrderActions order={o} onChanged={onChanged} /></TableCell>}
@@ -232,13 +288,13 @@ export function OrderList() {
       <PageHeader title="Orders" subtitle="Follow every order from payment to the customer's door." />
 
       <Box data-order-tiles sx={{ display: 'grid', gap: 2, mb: 3, gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(4, minmax(0, 1fr))' } }}>
-        <OrderTile to="/orders?filter=processing" active={filter === 'processing'} icon={<Inventory2OutlinedIcon />} label="Waiting to ship" color="#d97706"
+        <OrderTile to="/orders?filter=processing" active={filter === 'processing'} icon={<Inventory2OutlinedIcon />} label="Waiting to ship" color={statusTones.accent}
           count={countOf('processing')} note={counts ? (counts.processing ? `${money(counts.processingValue)} to send out` : 'Nothing to pack') : ' '} />
-        <OrderTile to="/orders?filter=shipped" active={filter === 'shipped'} icon={<LocalShippingOutlinedIcon />} label="On the way" color="#2563eb"
+        <OrderTile to="/orders?filter=shipped" active={filter === 'shipped'} icon={<LocalShippingOutlinedIcon />} label="On the way" color={statusTones.blue}
           count={countOf('shipped')} note="Shipped, not yet delivered" />
-        <OrderTile to="/orders?filter=delivered" active={filter === 'delivered'} icon={<TaskAltOutlinedIcon />} label="Delivered" color="#16a34a"
+        <OrderTile to="/orders?filter=delivered" active={filter === 'delivered'} icon={<TaskAltOutlinedIcon />} label="Delivered" color={statusTones.green}
           count={countOf('delivered')} note={counts ? `of ${counts.paid} paid order${counts.paid === 1 ? '' : 's'}` : ' '} />
-        <OrderTile to="/orders?filter=unpaid" active={filter === 'unpaid'} icon={<HourglassEmptyOutlinedIcon />} label="Unpaid" color="#64748b"
+        <OrderTile to="/orders?filter=unpaid" active={filter === 'unpaid'} icon={<HourglassEmptyOutlinedIcon />} label="Unpaid" color={statusTones.grey}
           count={countOf('unpaid')} note={counts ? (counts.unpaid ? `${money(counts.unpaidValue)} not paid yet` : 'No payment is pending') : ' '} />
       </Box>
 

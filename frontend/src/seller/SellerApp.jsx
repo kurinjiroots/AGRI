@@ -32,11 +32,13 @@ import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
+import useMediaQuery from '@mui/material/useMediaQuery';
 import { ThemeProvider } from '@mui/material/styles';
 import AddIcon from '@mui/icons-material/Add';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import CancelOutlinedIcon from '@mui/icons-material/CancelOutlined';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
+import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import TaskAltOutlinedIcon from '@mui/icons-material/TaskAltOutlined';
 import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
@@ -59,9 +61,10 @@ import { confirmAction, notifyError, notifySuccess } from '../utils/alerts.js';
 import { discountOf, formatDate, formatMoney, STATUS_LABELS } from '../utils/format.js';
 import { ProductImage } from '../components/ProductCard.jsx';
 import { Enter } from '../components/motion.jsx';
-import { ErrorAlert, Loading, PageHeader, Panel, StatusChip, TablePanel } from '../components/ui.jsx';
-import { admin as look, adminTheme } from '../theme.js';
-import { StatCard } from '../admin/Dashboard.jsx';
+import { ErrorAlert, Initials, Loading, PageHeader, Panel, StatusChip, TablePanel } from '../components/ui.jsx';
+import { admin as look, adminTheme, displayFont, statusTones } from '../theme.js';
+import { greeting, StatCard, StatStrip } from '../admin/Dashboard.jsx';
+import { darkScroll, isActive, SideLink, TabBar, topBar, workspace, workspacePadding } from '../admin/panelFrame.jsx';
 import { OrderShipping } from '../admin/OrderShipping.jsx';
 import { AreaChart } from '../admin/charts.jsx';
 import { AdminEmpty, NoMatches, OrderTile, Pager, TabLabel, TableToolbar, useServerTable, useTable } from '../admin/tableTools.jsx';
@@ -96,7 +99,6 @@ const NAV = [
   { to: '/profile', label: 'My profile', icon: <PersonOutlinedIcon /> },
 ];
 const navFor = (seller) => NAV.filter((item) => !(item.sellerOnly && seller.house));
-const isActive = (item, pathname) => (item.exact ? pathname === item.to : pathname.startsWith(item.to));
 const useCurrency = () => useSelector((state) => state.store.settings.currency);
 
 function Login() {
@@ -204,20 +206,23 @@ function SalesChart({ chart, currency, house }) {
   const sales = chart.reduce((sum, d) => sum + d.revenue, 0);
   const points = chart.map((d) => ({ label: shortDay(d.day), value: d[metric] }));
   return (
-    <Panel sx={{ mb: 3 }} data-seller-chart={orders}>
+    <Panel sx={{ mb: 3, p: { xs: 2, sm: 2.5 } }} data-seller-chart={orders}>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ alignItems: { sm: 'flex-start' }, justifyContent: 'space-between', mb: 2 }}>
         <Box>
           <Typography variant="h2">{house ? 'The shop’s orders' : 'Your orders'}, last 30 days</Typography>
-          <Typography variant="body2" color="text.secondary">
-            {orders} paid order{orders === 1 ? '' : 's'} with {house ? 'the shop’s own products' : 'your products'}, {formatMoney(sales, currency)} of them. A point per day.
-          </Typography>
+          <Box sx={{ mt: 0.5, color: 'text.secondary', fontSize: '.875rem' }}>
+            <Box component="span" sx={{ ...look.figure, fontSize: '1.45rem', color: 'text.primary', mr: 1, display: { xs: 'block', sm: 'inline' } }}>{metric === 'revenue' ? formatMoney(sales, currency) : orders}</Box>
+            {metric === 'revenue'
+              ? `from ${orders} paid order${orders === 1 ? '' : 's'} with ${house ? 'the shop’s own products' : 'your products'}`
+              : `paid order${orders === 1 ? '' : 's'} with ${house ? 'the shop’s own products' : 'your products'}, ${formatMoney(sales, currency)} of them`}
+          </Box>
         </Box>
-        <ToggleButtonGroup size="small" exclusive value={metric} onChange={(event, next) => next && setMetric(next)} aria-label="What the chart shows" sx={{ flexShrink: 0 }}>
-          <ToggleButton value="orders" sx={{ px: 1.5, textTransform: 'none' }}>Orders</ToggleButton>
-          <ToggleButton value="revenue" sx={{ px: 1.5, textTransform: 'none' }}>Sales</ToggleButton>
+        <ToggleButtonGroup size="small" exclusive value={metric} onChange={(event, next) => next && setMetric(next)} aria-label="What the chart shows" sx={{ flexShrink: 0, alignSelf: { xs: 'flex-start', sm: 'auto' } }}>
+          <ToggleButton value="orders" sx={{ px: 1.5 }}>Orders</ToggleButton>
+          <ToggleButton value="revenue" sx={{ px: 1.5 }}>Sales</ToggleButton>
         </ToggleButtonGroup>
       </Stack>
-      <AreaChart data={points} height={240} color={metric === 'revenue' ? brand.primary.main : '#2563eb'}
+      <AreaChart data={points} height={240} color={metric === 'revenue' ? brand.primary.dark : statusTones.blue}
         format={metric === 'revenue' ? (n) => formatMoney(n, currency) : (n) => `${n} order${n === 1 ? '' : 's'}`}
         axisFormat={metric === 'revenue' ? (n) => compactMoney(n, currency) : (n) => (Number.isInteger(n) ? String(n) : '')} />
     </Panel>
@@ -226,16 +231,22 @@ function SalesChart({ chart, currency, house }) {
 
 // The latest orders on the dashboard
 function LatestOrders({ orders, onChanged, house }) {
+  if (orders.length === 0) {
+    return (
+      <Panel sx={{ p: { xs: 2, sm: 2.5 } }}>
+        <Typography variant="h2" sx={{ mb: 1 }}>Latest orders</Typography>
+        <Typography color="text.secondary">No orders yet. They appear here as soon as a customer pays for {house ? 'one of the shop’s own products' : 'one of your products'}.</Typography>
+      </Panel>
+    );
+  }
   return (
-    <>
-      <Stack direction="row" sx={{ alignItems: 'baseline', justifyContent: 'space-between', mb: 1.5 }}>
-        <Typography variant="h2">Latest orders</Typography>
-        {orders.length > 0 && <Link component={RouterLink} to="/orders" sx={{ fontWeight: 600 }}>All orders</Link>}
-      </Stack>
-      {orders.length === 0
-        ? <Panel><Typography color="text.secondary">No orders yet. They appear here as soon as a customer pays for {house ? 'one of the shop’s own products' : 'one of your products'}.</Typography></Panel>
-        : <OrderTable orders={orders} onChanged={onChanged} compact />}
-    </>
+    <OrderTable orders={orders} onChanged={onChanged} compact
+      toolbar={(
+        <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', px: { xs: 2, sm: 2.5 }, py: 1.75 }}>
+          <Typography variant="h2">Latest orders</Typography>
+          <Link component={RouterLink} to="/orders" underline="hover" sx={{ fontWeight: 600, fontSize: '.875rem', color: 'primary.dark' }}>View all orders</Link>
+        </Stack>
+      )} />
   );
 }
 
@@ -246,7 +257,7 @@ function HouseDashboard({ seller, data, reload }) {
   const where = shops.length === 1 ? `in the ${storeLabel(shops[0])} shop` : 'in both shops';
   return (
     <>
-      <PageHeader title={`Hello, ${seller.name}`} subtitle={`The shop’s own products and their orders, ${where}.`} action={(
+      <PageHeader title={`${greeting()}, ${seller.name}`} subtitle={`The shop’s own products and their orders, ${where}.`} action={(
         <Button component={RouterLink} to="/products/new" variant="contained" startIcon={<AddIcon />}>Add product</Button>
       )} />
       <Alert severity="info" sx={{ mb: 2.5 }} data-house-note>
@@ -254,11 +265,11 @@ function HouseDashboard({ seller, data, reload }) {
         The admin panel approves the products and has the money.
       </Alert>
       <HousePickups stores={shops} />
-      <Box sx={{ display: 'grid', gap: 2.5, mb: 3, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(3, minmax(0, 1fr))' } }}>
-        <StatCard icon={<LocalShippingOutlinedIcon />} label="Orders to ship" value={data.toShip} to="/orders" />
-        <StatCard icon={<Inventory2OutlinedIcon />} label="Products" value={data.products} to="/products" />
-        <StatCard icon={<ScheduleOutlinedIcon />} label="Waiting for approval" value={data.pendingProducts} to="/products" />
-      </Box>
+      <StatStrip columns={{ xs: 1, sm: 3 }} sx={{ mb: 3 }}>
+        <StatCard flat icon={<LocalShippingOutlinedIcon />} label="Orders to ship" value={data.toShip} to="/orders" />
+        <StatCard flat icon={<Inventory2OutlinedIcon />} label="Products" value={data.products} to="/products" />
+        <StatCard flat icon={<ScheduleOutlinedIcon />} label="Waiting for approval" value={data.pendingProducts} to="/products" />
+      </StatStrip>
       <SalesChart chart={data.chart || []} currency={data.currency} house />
       <LatestOrders orders={data.recentOrders || []} onChanged={reload} house />
     </>
@@ -275,21 +286,21 @@ function Dashboard() {
 
   return (
     <>
-      <PageHeader title={`Hello, ${seller.name}`} subtitle="Here is how your shop is doing." action={(
+      <PageHeader title={`${greeting()}, ${seller.name}`} subtitle="Here is how your shop is doing." action={(
         <Button component={RouterLink} to="/products/new" variant="contained" startIcon={<AddIcon />}>Add product</Button>
       )} />
       <SellerPickups />
       {data.products === 0 && <Alert severity="info" sx={{ mb: 2.5 }}>Add your first product to start selling. The store checks each product before it shows to shoppers.</Alert>}
-      <Box sx={{ display: 'grid', gap: 2.5, mb: 3, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(4, minmax(0, 1fr))' } }}>
-        <StatCard icon={<LocalShippingOutlinedIcon />} label="Orders to ship" value={data.toShip} to="/orders" />
-        <StatCard icon={<Inventory2OutlinedIcon />} label="Products" value={data.products} to="/products">
-          {data.pendingProducts > 0 && <Typography variant="body2" color="text.secondary">{data.pendingProducts} waiting for approval</Typography>}
+      <StatStrip sx={{ mb: 3 }}>
+        <StatCard flat icon={<LocalShippingOutlinedIcon />} label="Orders to ship" value={data.toShip} to="/orders" />
+        <StatCard flat icon={<Inventory2OutlinedIcon />} label="Products" value={data.products} to="/products">
+          {data.pendingProducts > 0 && `${data.pendingProducts} waiting for approval`}
         </StatCard>
-        <StatCard icon={<SavingsOutlinedIcon />} label="Owed to you now" value={money(data.money.due)} to="/earnings" />
-        <StatCard icon={<ScheduleOutlinedIcon />} label="On the way to you" value={money(data.money.pending)} to="/earnings">
-          <Typography variant="body2" color="text.secondary">Becomes yours on delivery</Typography>
+        <StatCard flat icon={<SavingsOutlinedIcon />} label="Owed to you now" value={money(data.money.due)} to="/earnings" />
+        <StatCard flat icon={<ScheduleOutlinedIcon />} label="On the way to you" value={money(data.money.pending)} to="/earnings">
+          Becomes yours on delivery
         </StatCard>
-      </Box>
+      </StatStrip>
       <SalesChart chart={data.chart || []} currency={data.currency} />
       <LatestOrders orders={data.recentOrders} onChanged={reload} />
     </>
@@ -479,10 +490,55 @@ function OrderActions({ order, onChanged }) {
 // "2 × Wild Hill Honey, 1 × Kumily Cardamom"
 const itemsLine = (order) => order.items.map((item) => `${item.quantity} × ${item.name}`).join(', ');
 
-// The orders as a table, like the admin panel's. With `onChanged`, each row has its processing
-// buttons; `compact` (the dashboard) leaves the date and the items out.
+// Phones: an order as a card, so nothing runs off the side of the screen
+function SellerOrderCard({ order: o, onChanged, house }) {
+  return (
+    <Box data-seller-order={o.id} data-status={o.status} sx={{ px: 2, py: 1.75, '& + &': { borderTop: `1px solid ${look.rowLine}` } }}>
+      <Stack direction="row" spacing={1} sx={{ justifyContent: 'space-between', alignItems: 'baseline' }}>
+        <Box sx={{ minWidth: 0 }}>
+          <Link component={RouterLink} to={`/orders/${o.id}`} sx={{ fontWeight: 700 }}>{o.order_no}</Link>
+          <Typography variant="caption" color="secondary.dark" sx={{ display: 'block', fontWeight: 600 }}>{storeLabel(o.store || 'agro')} shop</Typography>
+        </Box>
+        <Box sx={{ textAlign: 'right' }}>
+          <Typography sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{formatMoney(house ? o.total : o.earning, o.currency)}</Typography>
+          {!house && <Typography variant="caption" color="text.secondary">of {formatMoney(o.total, o.currency)}</Typography>}
+        </Box>
+      </Stack>
+      <Stack direction="row" spacing={1.25} sx={{ alignItems: 'center', mt: 1 }}>
+        <Initials name={o.customer_name} />
+        <Box sx={{ minWidth: 0, flex: 1 }}>
+          <Typography noWrap sx={{ fontSize: '.9rem', fontWeight: 500 }}>{o.customer_name}</Typography>
+          <Typography noWrap variant="caption" color="text.secondary" sx={{ display: 'block' }}>{[o.city, formatDate(o.paid_at || o.created_at)].filter(Boolean).join(' · ')}</Typography>
+        </Box>
+      </Stack>
+      <Typography variant="body2" color="text.secondary" sx={{ mt: 1, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', fontSize: '.84rem' }}>{itemsLine(o)}</Typography>
+      <Stack direction="row" spacing={2} sx={{ alignItems: 'center', mt: 1.25, flexWrap: 'wrap', rowGap: 1 }}>
+        <StatusChip status={o.status} />
+        {onChanged && o.status !== 'cancelled' && <Box sx={{ ml: 'auto !important' }}><OrderActions order={o} onChanged={onChanged} /></Box>}
+      </Stack>
+    </Box>
+  );
+}
+
+// The orders as a table, like the admin panel's (cards on phones). With `onChanged`, each row has
+// its processing buttons; `compact` (the dashboard) leaves the date and the items out.
 function OrderTable({ orders, onChanged, toolbar, footer, empty, compact = false }) {
   const house = useSelector((state) => state.seller.seller?.house);
+  const phone = useMediaQuery((theme) => theme.breakpoints.down('sm'));
+  if (phone) {
+    return (
+      <TablePanel>
+        {toolbar}
+        {empty}
+        {!empty && (
+          <Box data-seller-orders={orders.length} sx={{ borderTop: toolbar ? `1px solid ${look.rowLine}` : 0 }}>
+            {orders.map((o) => <SellerOrderCard key={o.id} order={o} onChanged={onChanged} house={house} />)}
+          </Box>
+        )}
+        {footer}
+      </TablePanel>
+    );
+  }
   return (
     <TablePanel>
       {toolbar}
@@ -504,9 +560,14 @@ function OrderTable({ orders, onChanged, toolbar, footer, empty, compact = false
                 {compact && <Typography variant="caption" color="text.secondary" sx={{ display: 'block', whiteSpace: 'nowrap' }}>{formatDate(o.paid_at || o.created_at)}</Typography>}
               </TableCell>
               {!compact && <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(o.paid_at || o.created_at)}</TableCell>}
-              <TableCell>
-                {o.customer_name}
-                <Typography variant="body2" color="text.secondary">{o.city}</Typography>
+              <TableCell sx={{ maxWidth: 240 }}>
+                <Stack direction="row" spacing={1.25} sx={{ alignItems: 'center', minWidth: 0 }}>
+                  <Initials name={o.customer_name} />
+                  <Box sx={{ minWidth: 0 }}>
+                    <Typography noWrap sx={{ fontSize: 'inherit', fontWeight: 500 }}>{o.customer_name}</Typography>
+                    {o.city && <Typography variant="body2" color="text.secondary" noWrap sx={{ fontSize: '.8rem' }}>{o.city}</Typography>}
+                  </Box>
+                </Stack>
               </TableCell>
               {!compact && (
                 <TableCell sx={{ maxWidth: 280 }}>
@@ -728,16 +789,16 @@ function Earnings() {
     <>
       <PageHeader title="Earnings" subtitle={`The store keeps ${data.commission}% of what you sell as commission. The rest is yours once the items are delivered.`}
         action={<ExportButton report={async () => earningsReport(data, seller?.name)} />} />
-      <Box sx={{ display: 'grid', gap: 2.5, mb: 3, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(4, minmax(0, 1fr))' } }}>
-        <StatCard icon={<ReceiptLongOutlinedIcon />} label="Sales" value={money(data.money.sales)}>
-          <Typography variant="body2" color="text.secondary">Commission {money(data.money.commission)}</Typography>
+      <StatStrip sx={{ mb: 3 }}>
+        <StatCard flat icon={<ReceiptLongOutlinedIcon />} label="Sales" value={money(data.money.sales)}>
+          Commission {money(data.money.commission)}
         </StatCard>
-        <StatCard icon={<SavingsOutlinedIcon />} label="Owed to you now" value={money(data.money.due)} />
-        <StatCard icon={<ScheduleOutlinedIcon />} label="On the way to you" value={money(data.money.pending)}>
-          <Typography variant="body2" color="text.secondary">Becomes yours on delivery</Typography>
+        <StatCard flat icon={<SavingsOutlinedIcon />} label="Owed to you now" value={money(data.money.due)} />
+        <StatCard flat icon={<ScheduleOutlinedIcon />} label="On the way to you" value={money(data.money.pending)}>
+          Becomes yours on delivery
         </StatCard>
-        <StatCard icon={<PaymentsOutlinedIcon />} label="Paid to you so far" value={money(data.money.paid)} />
-      </Box>
+        <StatCard flat icon={<PaymentsOutlinedIcon />} label="Paid to you so far" value={money(data.money.paid)} />
+      </StatStrip>
       <Typography variant="h2" sx={{ mb: 1.5 }}>Payouts</Typography>
       {data.payouts.length === 0 ? <Panel><Typography color="text.secondary">No payouts yet. The store records each payment to you here.</Typography></Panel> : (
         <TablePanel>
@@ -762,69 +823,63 @@ function Earnings() {
 
 // ---- The frame round every page ----
 
+// Phones and tablets: the sections as tabs along the bottom (short names)
+const TAB_NAMES = { '/': 'Home', '/products': 'Products', '/orders': 'Orders', '/earnings': 'Earnings', '/profile': 'Profile' };
+
 function Shell() {
   const dispatch = useDispatch();
   const location = useLocation();
   const storeName = BUSINESS_NAME;
   const seller = useSelector((state) => state.seller.seller);
   const counts = useSelector((state) => state.seller.dashboard.data);
+  const nav = navFor(seller);
+  const here = nav.find((item) => isActive(item, location.pathname));
   // Copies of the main photos for link previews that are still to make (utils/sharePictures.js)
   useEffect(() => makeSharePicturesSoon(sellerService.sharePicturesNeeded, sellerService.saveSharePicture), []);
 
   // Keeps the "to ship" count fresh as the seller moves around
   useEffect(() => { dispatch(fetchSellerDashboard()); }, [dispatch, location.pathname]);
 
-  const link = (item, compact) => {
-    const active = isActive(item, location.pathname);
-    const count = item.badge ? counts?.[item.badge] || 0 : 0;
-    return (
-      <Box key={item.to} component={RouterLink} to={item.to} aria-current={active ? 'page' : undefined} aria-label={item.label}
-        sx={{
-          display: 'flex', alignItems: 'center', gap: 1.25, height: 44, px: 1.5, borderRadius: 2.5, textDecoration: 'none', whiteSpace: 'nowrap', flexShrink: 0,
-          fontWeight: active ? 600 : 500, fontSize: '.95rem', color: active ? '#fff' : compact ? look.ink : '#cbd5e1', transition: 'background-color .2s, color .2s',
-          ...(active ? { background: `linear-gradient(135deg, ${brand.primary.main}, ${brand.primary.mid})`, boxShadow: `0 8px 20px rgba(${brand.rgb.primary},.35)` } : { '&:hover': { bgcolor: compact ? 'rgba(15,23,42,.06)' : 'rgba(148,163,184,.12)', color: compact ? look.ink : '#fff' } }),
-          '& svg': { fontSize: 22 },
-        }}>
-        {item.icon}
-        <Box component="span" sx={{ flex: 1 }}>{item.label}</Box>
-        {count > 0 && <Box component="span" sx={{ minWidth: 22, height: 22, px: 0.75, borderRadius: 99, display: 'grid', placeItems: 'center', fontSize: '.75rem', fontWeight: 700, bgcolor: active ? 'rgba(255,255,255,.22)' : 'secondary.main', color: active ? '#fff' : '#1a2e05' }}>{count}</Box>}
-      </Box>
-    );
-  };
-
   return (
     <Box sx={{ display: 'flex', minHeight: '100vh', bgcolor: 'background.default', color: 'text.primary' }}>
       {/* Computers: the menu at the side */}
-      <Box sx={{ display: { xs: 'none', md: 'block' }, width: 250, flexShrink: 0 }}>
-        <Stack data-seller-sidebar sx={{ position: 'fixed', top: 0, bottom: 0, left: 0, width: 250, p: 1.5, color: '#cbd5e1', background: `linear-gradient(180deg, ${look.ink} 0%, #111c30 100%)` }}>
-          <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', px: 1, height: 56, mb: 1.5 }}>
-            <LogoMark size={40} />
+      <Box sx={{ display: { xs: 'none', md: 'block' }, width: 256, flexShrink: 0 }}>
+        <Stack data-seller-sidebar sx={{ position: 'fixed', top: 0, bottom: 0, left: 0, width: 256, color: look.sideInk, background: look.side }}>
+          <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', px: 2.25, height: 72, flexShrink: 0, borderBottom: `1px solid ${look.sideLine}` }}>
+            <LogoMark size={38} />
             <Box sx={{ minWidth: 0 }}>
-              <Typography noWrap sx={{ fontWeight: 700, lineHeight: 1.2, color: '#fff' }}>{storeName}</Typography>
-              <Typography variant="caption" sx={{ color: '#94a3b8', letterSpacing: '.12em' }}>SELLER PANEL</Typography>
+              <Typography noWrap sx={{ fontFamily: displayFont, fontWeight: 700, fontSize: '.98rem', lineHeight: 1.25, color: '#fff' }}>{storeName}</Typography>
+              <Typography sx={{ fontSize: '.75rem', lineHeight: 1.3, color: look.sideMuted }}>Seller panel</Typography>
             </Box>
           </Stack>
-          <Stack component="nav" aria-label="Seller sections" spacing={0.5} sx={{ flex: 1 }}>{navFor(seller).map((item) => link(item, false))}</Stack>
-          <Stack spacing={1}>
+          <Box component="nav" aria-label="Seller sections" sx={{ flex: 1, overflowY: 'auto', px: 1.5, py: 1.75, ...darkScroll }}>
+            {nav.map((item) => <SideLink key={item.to} item={item} active={isActive(item, location.pathname)} count={item.badge ? counts?.[item.badge] || 0 : 0} />)}
+          </Box>
+          <Stack spacing={0.25} sx={{ px: 1.5, py: 1.25, borderTop: `1px solid ${look.sideLine}` }}>
+            <Typography sx={{ px: 1.25, pb: 0.5, fontSize: '.75rem', fontWeight: 600, color: look.sideMuted }}>The shops</Typography>
             {STORES.filter((store) => !seller.stores || seller.stores.includes(store.id)).map((store) => (
-              <Button key={store.id} component="a" href={siteUrl(store.id)} target="_blank" rel="noreferrer" size="small" variant="outlined" sx={{ color: '#cbd5e1', borderColor: 'rgba(148,163,184,.3)' }}>View {store.name} shop</Button>
+              <Box key={store.id} component="a" href={siteUrl(store.id)} target="_blank" rel="noreferrer"
+                sx={{ display: 'flex', alignItems: 'center', gap: 1.25, height: 34, px: 1.25, borderRadius: '9px', fontSize: '.84rem', fontWeight: 500, color: look.sideInk, textDecoration: 'none', '&:hover': { bgcolor: 'rgba(255,255,255,.05)', color: '#fff' } }}>
+                <OpenInNewIcon sx={{ fontSize: 16 }} />View {store.name} shop
+              </Box>
             ))}
           </Stack>
         </Stack>
       </Box>
 
       <Box sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-        <Box component="header" sx={{ position: 'sticky', top: 0, zIndex: 1100, minHeight: 64, display: 'flex', alignItems: 'center', gap: 1.5, px: { xs: 2, sm: 3 }, bgcolor: 'rgba(255,255,255,.9)', backdropFilter: 'blur(12px)', borderBottom: 1, borderColor: 'divider' }}>
-          <Typography noWrap sx={{ fontWeight: 600, display: { md: 'none' } }}>Seller panel</Typography>
+        <Box component="header" sx={topBar}>
+          {/* Phones: the shop's mark, as the side menu is not there */}
+          <Box sx={{ display: { md: 'none' } }}><LogoMark size={34} /></Box>
+          <Typography component="div" data-breadcrumb noWrap sx={{ fontSize: '.88rem', color: 'text.secondary', minWidth: 0 }}>
+            Seller panel
+            {here && <><Box component="span" sx={{ mx: 0.75, opacity: 0.6 }}>/</Box><Box component="span" sx={{ fontWeight: 600, color: 'text.primary' }}>{here.label}</Box></>}
+          </Typography>
           <Box sx={{ flex: 1 }} />
           <AccountMenu seller={seller} />
         </Box>
-        {/* Phones and tablets: the menu as a strip that scrolls sideways */}
-        <Stack direction="row" component="nav" aria-label="Seller sections" spacing={0.75} sx={{ display: { md: 'none' }, overflowX: 'auto', px: 2, py: 1, bgcolor: '#fff', borderBottom: 1, borderColor: 'divider' }}>
-          {navFor(seller).map((item) => link(item, true))}
-        </Stack>
 
-        <Box component="main" sx={{ flex: 1, minWidth: 0, p: { xs: 2, sm: 3, lg: 4 }, '& .MuiOutlinedInput-root': { bgcolor: '#fff' } }}>
+        <Box component="main" sx={{ flex: 1, minWidth: 0, ...workspacePadding, ...workspace }}>
           <Enter id={location.pathname} sx={{ maxWidth: 1180, mx: 'auto' }}>
             <Routes>
               <Route index element={<Dashboard />} />
@@ -840,6 +895,8 @@ function Shell() {
           </Enter>
         </Box>
       </Box>
+
+      <TabBar tabs={nav.map((item) => ({ ...item, label: TAB_NAMES[item.to] || item.label }))} counts={counts} label="Seller sections" />
     </Box>
   );
 }

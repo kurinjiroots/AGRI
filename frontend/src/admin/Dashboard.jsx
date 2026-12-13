@@ -4,7 +4,6 @@ import { Link as RouterLink } from 'react-router';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import Chip from '@mui/material/Chip';
 import Link from '@mui/material/Link';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
@@ -14,28 +13,34 @@ import Typography from '@mui/material/Typography';
 import AddIcon from '@mui/icons-material/Add';
 import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
 import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
-import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import DateRangeOutlinedIcon from '@mui/icons-material/DateRangeOutlined';
+import Inventory2OutlinedIcon from '@mui/icons-material/Inventory2Outlined';
+import LocalShippingOutlinedIcon from '@mui/icons-material/LocalShippingOutlined';
+import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import PaymentsOutlinedIcon from '@mui/icons-material/PaymentsOutlined';
 import PeopleAltOutlinedIcon from '@mui/icons-material/PeopleAltOutlined';
+import RateReviewOutlinedIcon from '@mui/icons-material/RateReviewOutlined';
 import ReceiptLongOutlinedIcon from '@mui/icons-material/ReceiptLongOutlined';
+import RequestQuoteOutlinedIcon from '@mui/icons-material/RequestQuoteOutlined';
 import ShoppingBagOutlinedIcon from '@mui/icons-material/ShoppingBagOutlined';
+import StoreMallDirectoryOutlinedIcon from '@mui/icons-material/StoreMallDirectoryOutlined';
+import SupportAgentOutlinedIcon from '@mui/icons-material/SupportAgentOutlined';
 import TaskAltOutlinedIcon from '@mui/icons-material/TaskAltOutlined';
 import { useLoad } from '../hooks.js';
 import { fetchDashboard } from '../slices/adminDashboardSlice.js';
 import * as adminService from '../services/adminService.js';
-import { ErrorAlert, Loading } from '../components/ui.jsx';
-import { admin as look, panel } from '../theme.js';
+import { ErrorAlert, Loading, StatusDot } from '../components/ui.jsx';
+import { admin as look, panel, statusTones } from '../theme.js';
 import { formatMoney, STATUS_LABELS } from '../utils/format.js';
-import { AreaChart, Donut, Sparkline } from './charts.jsx';
+import { AreaChart, Donut, SparkArea } from './charts.jsx';
 import { OrderTable } from './Orders.jsx';
 import { Pager, useTable } from './tableTools.jsx';
 import { ExportButton } from './ExportMenu.jsx';
 import { salesReport } from './exportColumns.js';
 import { brand } from '../brand.js';
-import { currentStore, storeLabel } from '../site.js';
+import { currentStore, siteUrl, storeLabel } from '../site.js';
 
-const STATUS_COLORS = { awaiting_payment: '#94a3b8', processing: '#f59e0b', shipped: '#3b82f6', delivered: '#16a34a', cancelled: '#ef4444' };
+const STATUS_COLORS = { awaiting_payment: statusTones.grey, processing: statusTones.accent, shipped: statusTones.blue, delivered: statusTones.green, cancelled: statusTones.red };
 
 // "9 Oct" from "2026-10-09"
 const shortDay = (day) => new Date(`${day}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
@@ -52,46 +57,55 @@ const compactMoney = (minor, currency) => {
 function change(now, before) {
   if (!before) return now > 0 ? { text: 'New', up: true } : null;
   const percent = Math.round(((now - before) / before) * 100);
-  return { text: `${Math.abs(percent)}%`, up: percent >= 0, flat: percent === 0 };
+  return { text: `${percent > 0 ? '+' : percent < 0 ? '−' : ''}${Math.abs(percent)}%`, up: percent >= 0, flat: percent === 0 };
 }
 
-function Trend({ now, before, than = 'the week before' }) {
+// The small band with a figure's change: green going up, red going down
+export function TrendChip({ now, before }) {
   const trend = change(now, before);
-  if (!trend) return <Typography variant="caption" color="text.secondary">No sales in this period or the one before</Typography>;
-  const color = trend.flat ? look.muted : trend.up ? '#15803d' : '#dc2626';
+  if (!trend) return null;
+  const [color, bgcolor] = trend.flat ? [look.muted, look.canvas] : trend.up ? [look.up, look.upBg] : ['#b42318', '#fdecea'];
   return (
-    <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
-      <Stack direction="row" sx={{ alignItems: 'center', px: 0.75, py: 0.25, borderRadius: 99, fontSize: '.78rem', fontWeight: 700, color, bgcolor: trend.flat ? '#f1f5f9' : trend.up ? '#dcfce7' : '#fee2e2' }}>
-        {!trend.flat && (trend.up ? <ArrowUpwardIcon sx={{ fontSize: 14 }} /> : <ArrowDownwardIcon sx={{ fontSize: 14 }} />)}
-        {trend.text}
-      </Stack>
-      <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.25 }}>vs {than}</Typography>
-    </Stack>
+    <Box component="span" data-trend={trend.flat ? 'flat' : trend.up ? 'up' : 'down'}
+      sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.25, px: 0.85, py: 0.2, borderRadius: '6px', fontSize: '.75rem', fontWeight: 600, color, bgcolor, whiteSpace: 'nowrap', flexShrink: 0 }}>
+      {!trend.flat && trend.text !== 'New' && (trend.up ? <ArrowUpwardIcon sx={{ fontSize: 12 }} /> : <ArrowDownwardIcon sx={{ fontSize: 12 }} />)}
+      {trend.text}
+    </Box>
   );
 }
 
 // A figure with its label, in the same calm style everywhere (the dashboard, a customer, a
-// seller). `spark` draws a small trend line; `to` makes the whole tile a link.
-export function StatCard({ icon, label, value, to, spark, children }) {
+// seller). `trend` is a TrendChip beside the label; `spark` draws a trend line under the
+// figure; `to` makes the whole tile a link. `flat`: one cell of a StatStrip, no box of its own.
+export function StatCard({ icon, label, value, to, spark, trend, children, flat = false }) {
   const link = to ? { component: RouterLink, to } : {};
   return (
-    <Paper {...link} data-stat={label}
+    <Box {...link} data-stat={label}
       sx={{
-        ...panel, p: 2.25, display: 'block', textDecoration: 'none', color: 'text.primary',
-        ...(to && { transition: 'border-color .15s', '&:hover': { borderColor: 'primary.light' } }),
+        ...(flat ? { bgcolor: '#fff' } : panel), px: { xs: 2, sm: 2.5 }, py: { xs: 1.75, sm: 2.25 }, display: 'flex', flexDirection: 'column', minWidth: 0, textDecoration: 'none', color: 'text.primary',
+        ...(to && { transition: 'background-color .15s, border-color .15s', '&:hover': flat ? { bgcolor: look.thead } : { borderColor: 'primary.light' } }),
       }}>
-      <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', color: 'text.secondary', '& svg': { fontSize: 18 } }}>
-        {icon}
-        <Typography variant="body2" sx={{ fontWeight: 500 }} noWrap>{label}</Typography>
-      </Stack>
-      <Typography sx={{ fontSize: '1.6rem', fontWeight: 700, lineHeight: 1.3, mt: 0.75, letterSpacing: '-.02em', overflowWrap: 'anywhere' }}>{value}</Typography>
-      {/* Only tiles with a note or a trend line get the second row, so plain ones stay compact */}
-      {(children || spark) && (
-        <Stack direction="row" sx={{ alignItems: 'flex-end', justifyContent: 'space-between', gap: 1, mt: 1, minHeight: 32 }}>
-          <Box sx={{ minWidth: 0 }}>{children}</Box>
-          {spark && <Sparkline values={spark} color={brand.primary.main} />}
+      <Stack direction="row" spacing={1} sx={{ alignItems: 'center', justifyContent: 'space-between', minWidth: 0 }}>
+        <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', color: 'text.secondary', minWidth: 0, '& svg': { fontSize: 17 } }}>
+          {icon}
+          <Typography variant="body2" sx={{ fontWeight: 500, fontSize: '.84rem' }} noWrap>{label}</Typography>
         </Stack>
-      )}
+        {trend}
+      </Stack>
+      <Typography sx={{ ...look.figure, fontSize: { xs: '1.4rem', sm: '1.7rem' }, mt: 1, overflowWrap: 'anywhere' }}>{value}</Typography>
+      {children && <Box sx={{ mt: 0.5, minWidth: 0, color: 'text.secondary', fontSize: '.78rem' }}>{children}</Box>}
+      {spark && <Box sx={{ mt: 'auto', pt: 1.25 }}><SparkArea values={spark} /></Box>}
+    </Box>
+  );
+}
+
+// Figures side by side in one box, divided by hairlines (the dashboards' top row). `columns`:
+// how many across at each size; the number of figures should fill the rows.
+export function StatStrip({ children, columns = { xs: 2, lg: 4 }, sx, ...props }) {
+  const across = Object.fromEntries(Object.entries(columns).map(([size, n]) => [size, `repeat(${n}, minmax(0, 1fr))`]));
+  return (
+    <Paper {...props} sx={{ ...panel, overflow: 'hidden', display: 'grid', gap: '1px', bgcolor: `${look.line} !important`, gridTemplateColumns: across, ...sx }}>
+      {children}
     </Paper>
   );
 }
@@ -106,13 +120,19 @@ function Card({ title, subtitle, action, children, sx, ...props }) {
         {/* The title takes the room there is, so a short action stays beside it */}
         <Box sx={{ flex: '1 1 140px', minWidth: 0 }}>
           <Typography variant="h2">{title}</Typography>
-          {subtitle && <Typography variant="body2" color="text.secondary">{subtitle}</Typography>}
+          {subtitle && <Box sx={{ mt: 0.5, color: 'text.secondary', fontSize: '.875rem' }}>{subtitle}</Box>}
         </Box>
         {action && <Box sx={{ flexShrink: 0 }}>{action}</Box>}
       </Stack>
       {children}
     </Paper>
   );
+}
+
+// "Good morning" by the time of day here
+export function greeting(now = new Date()) {
+  const hour = now.getHours();
+  return hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
 }
 
 // The periods the dashboard can be looked at over: [value, on the button, in a sentence, "vs …"]
@@ -164,31 +184,36 @@ export default function Dashboard() {
   const plural = (n, one, many) => (n === 1 ? one : many);
   // What is waiting for the admin, most pressing first. Only the lines with something in them show.
   const todo = [
-    { count: data.toFulfil, label: plural(data.toFulfil, 'order to ship', 'orders to ship'), to: '/orders?filter=processing' },
-    { count: data.supportOpen, label: plural(data.supportOpen, 'support request to answer', 'support requests to answer'), to: '/support' },
-    { count: data.enquiriesNew, label: plural(data.enquiriesNew, 'bulk enquiry to answer', 'bulk enquiries to answer'), to: '/enquiries' },
-    { count: data.pendingProducts, label: plural(data.pendingProducts, 'seller product to approve', 'seller products to approve'), to: '/products?show=pending' },
-    { count: data.pendingSellers, label: plural(data.pendingSellers, 'seller application to review', 'seller applications to review'), to: '/sellers' },
-    { count: data.pendingReviews, label: plural(data.pendingReviews, 'customer review to approve', 'customer reviews to approve'), to: '/reviews' },
+    { count: data.toFulfil, label: plural(data.toFulfil, 'Order to ship', 'Orders to ship'), to: '/orders?filter=processing', icon: <LocalShippingOutlinedIcon /> },
+    { count: data.supportOpen, label: plural(data.supportOpen, 'Support request to answer', 'Support requests to answer'), to: '/support', icon: <SupportAgentOutlinedIcon /> },
+    { count: data.enquiriesNew, label: plural(data.enquiriesNew, 'Bulk enquiry to answer', 'Bulk enquiries to answer'), to: '/enquiries', icon: <RequestQuoteOutlinedIcon /> },
+    { count: data.pendingProducts, label: plural(data.pendingProducts, 'Seller product to approve', 'Seller products to approve'), to: '/products?show=pending', icon: <Inventory2OutlinedIcon /> },
+    { count: data.pendingSellers, label: plural(data.pendingSellers, 'Seller application to review', 'Seller applications to review'), to: '/sellers', icon: <StoreMallDirectoryOutlinedIcon /> },
+    { count: data.pendingReviews, label: plural(data.pendingReviews, 'Customer review to approve', 'Customer reviews to approve'), to: '/reviews', icon: <RateReviewOutlinedIcon /> },
   ].filter((item) => item.count > 0);
   // Jobs to do, plus products to restock
   const waiting = todo.length + data.lowStock.length;
-  const trend = (now, before) => (sales.before ? <Trend now={now} before={before} than={than} /> : <Typography variant="caption" color="text.secondary">Since the store opened</Typography>);
+  const trend = (now, before) => (sales.before ? <TrendChip now={now} before={before} /> : null);
+  const versus = sales.before ? `vs ${than}` : 'Since the store opened';
   // Everything that follows the period fades while another period is being fetched
   const live = { transition: 'opacity .2s', opacity: switching ? 0.5 : 1 };
   const twoToOne = { display: 'grid', gap: 2.5, gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'minmax(0, 2fr) minmax(0, 1fr)' } };
+  const chartTotal = sales.series.reduce((sum, d) => sum + d.revenue, 0);
+  const chartOrders = sales.series.reduce((sum, d) => sum + d.orders, 0);
+  // A day's average order, for its trend line (0 on a day without orders)
+  const averages = spark.map((d) => (d.orders ? d.revenue / d.orders : 0));
 
   return (
     <Stack spacing={2.5}>
-      <Stack direction={{ xs: 'column', lg: 'row' }} spacing={2} sx={{ justifyContent: 'space-between', alignItems: { lg: 'center' } }}>
+      <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} sx={{ justifyContent: 'space-between', alignItems: { md: 'flex-end' } }}>
         <Box sx={{ minWidth: 0 }}>
-          <Typography variant="h1">Dashboard</Typography>
-          <Typography color="text.secondary" sx={{ mt: 0.5 }}>
-            {storeName} · {new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
+          <Typography variant="h1" data-greeting sx={{ fontSize: { xs: '1.6rem', md: '1.85rem' } }}>{greeting()}</Typography>
+          <Typography color="text.secondary" sx={{ mt: 0.5, fontSize: '.92rem' }}>
+            {new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} · {storeName || storeLabel(currentStore())}
           </Typography>
         </Box>
-        <Stack direction="row" spacing={1.5} sx={{ flexShrink: 0 }}>
-          <Button component={RouterLink} to="/orders" variant="outlined" sx={{ bgcolor: '#fff' }}>View orders</Button>
+        <Stack direction="row" spacing={1.25} sx={{ flexShrink: 0 }}>
+          <Button component="a" href={siteUrl(currentStore())} target="_blank" rel="noreferrer" variant="outlined" endIcon={<OpenInNewIcon sx={{ fontSize: '16px !important' }} />}>View shop</Button>
           <Button component={RouterLink} to="/products/new" variant="contained" startIcon={<AddIcon />}>Add product</Button>
         </Stack>
       </Stack>
@@ -217,14 +242,14 @@ export default function Dashboard() {
       {data.paymentConfigError && <ErrorAlert sx={{ mb: 0 }}><strong>Card payments are not working:</strong> {data.paymentConfigError}</ErrorAlert>}
 
       {/* The period every sales figure below is for */}
-      <Paper data-period-filter={period} sx={{ ...panel, px: { xs: 1.5, sm: 2 }, py: 1.25, display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap', position: 'sticky', top: 76, zIndex: 5,
+      <Paper data-period-filter={period} sx={{ ...panel, px: { xs: 1.5, sm: 2 }, py: 1.25, display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap', position: 'sticky', top: 84, zIndex: 5,
         '&::before': { content: '""', position: 'absolute', left: -12, right: -12, top: -14, height: 14, bgcolor: 'background.default' } }}>
         <Stack direction="row" spacing={1} sx={{ alignItems: 'center', color: 'text.secondary' }}>
           <DateRangeOutlinedIcon fontSize="small" />
-          <Typography sx={{ fontWeight: 600, color: 'text.primary' }}>Sales period</Typography>
+          <Typography sx={{ fontWeight: 600, color: 'text.primary', fontSize: '.92rem' }}>Sales period</Typography>
         </Stack>
         <ToggleButtonGroup size="small" exclusive value={period} onChange={(event, next) => next && setPeriod(next)} aria-label="Sales period"
-          sx={{ flexWrap: 'wrap', '& .MuiToggleButton-root': { px: 1.75, textTransform: 'none', fontWeight: 600, '&.Mui-selected, &.Mui-selected:hover': { bgcolor: 'primary.main', color: '#fff' } } }}>
+          sx={{ flexWrap: 'wrap', '& .MuiToggleButton-root': { px: 1.5, py: 0.4, fontSize: '.84rem' } }}>
           {PERIODS.map(([value, label]) => <ToggleButton key={value} value={value}>{label}</ToggleButton>)}
         </ToggleButtonGroup>
         <Typography variant="body2" color="text.secondary" sx={{ ml: { md: 'auto' } }}>
@@ -234,31 +259,37 @@ export default function Dashboard() {
       </Paper>
 
       {/* The period's four figures. "Waiting to ship" is under Needs your attention and today's sales are the Today period, so neither repeats here. */}
-      <Box sx={{ ...statGrid, ...live }} data-dashboard-row="period">
-        <StatCard icon={<PaymentsOutlinedIcon />} label="Revenue" value={money(sales.revenue)} spark={spark.map((d) => d.revenue)}>
-          {trend(sales.revenue, sales.before?.revenue)}
+      <StatStrip sx={live} data-dashboard-row="period">
+        <StatCard flat icon={<PaymentsOutlinedIcon />} label="Revenue" value={money(sales.revenue)} trend={trend(sales.revenue, sales.before?.revenue)} spark={spark.map((d) => d.revenue)}>
+          {versus}
         </StatCard>
-        <StatCard icon={<ReceiptLongOutlinedIcon />} label="Paid orders" value={sales.orders} spark={spark.map((d) => d.orders)}>
-          {trend(sales.orders, sales.before?.orders)}
+        <StatCard flat icon={<ReceiptLongOutlinedIcon />} label="Paid orders" value={sales.orders} trend={trend(sales.orders, sales.before?.orders)} spark={spark.map((d) => d.orders)}>
+          {versus}
         </StatCard>
-        <StatCard icon={<ShoppingBagOutlinedIcon />} label="Average order" value={money(sales.averageOrder)}>
-          <Typography variant="caption" color="text.secondary">Tax in these sales: {money(sales.tax)}</Typography>
+        <StatCard flat icon={<ShoppingBagOutlinedIcon />} label="Average order" value={money(sales.averageOrder)} spark={averages}>
+          Tax in these sales: {money(sales.tax)}
         </StatCard>
-        <StatCard icon={<PeopleAltOutlinedIcon />} label={period === 'all' ? 'Customers' : 'New customers'} value={sales.newCustomers} to="/customers">
-          <Typography variant="caption" color="text.secondary">{data.customers} registered in all</Typography>
+        <StatCard flat icon={<PeopleAltOutlinedIcon />} label={period === 'all' ? 'Customers' : 'New customers'} value={sales.newCustomers} to="/customers">
+          {data.customers} registered in all
         </StatCard>
-      </Box>
+      </StatStrip>
 
       {/* The period's sales by day, and its orders by where they are now */}
       <Box sx={{ ...twoToOne, alignItems: 'stretch' }} data-dashboard-row="charts">
-        <Card title={`Sales, last ${sales.chartDays} days`} subtitle={`${money(sales.series.reduce((sum, d) => sum + d.revenue, 0))} from ${sales.series.reduce((sum, d) => sum + d.orders, 0)} orders, a point per day`} sx={live} data-card="sales-chart"
+        <Card title="Sales" sx={live} data-card="sales-chart"
+          subtitle={(
+            <>
+              <Box component="span" sx={{ ...look.figure, fontSize: '1.45rem', color: 'text.primary', mr: 1, display: { xs: 'block', sm: 'inline' } }}>{metric === 'revenue' ? money(chartTotal) : chartOrders}</Box>
+              {metric === 'revenue' ? `from ${chartOrders} order${chartOrders === 1 ? '' : 's'}` : `order${chartOrders === 1 ? '' : 's'}, ${money(chartTotal)}`} in the last {sales.chartDays} days, a point per day
+            </>
+          )}
           action={(
             <ToggleButtonGroup size="small" exclusive value={metric} onChange={(event, next) => next && setMetric(next)} aria-label="What the chart shows">
-              <ToggleButton value="revenue" sx={{ px: 1.5, textTransform: 'none' }}>Revenue</ToggleButton>
-              <ToggleButton value="orders" sx={{ px: 1.5, textTransform: 'none' }}>Orders</ToggleButton>
+              <ToggleButton value="revenue" sx={{ px: 1.5 }}>Revenue</ToggleButton>
+              <ToggleButton value="orders" sx={{ px: 1.5 }}>Orders</ToggleButton>
             </ToggleButtonGroup>
           )}>
-          <AreaChart data={chart} color={metric === 'revenue' ? brand.primary.main : '#2563eb'}
+          <AreaChart data={chart} color={metric === 'revenue' ? brand.primary.dark : statusTones.blue}
             format={metric === 'revenue' ? money : (n) => `${n} order${n === 1 ? '' : 's'}`}
             axisFormat={metric === 'revenue' ? (n) => compactMoney(n, data.currency) : (n) => (Number.isInteger(n) ? String(n) : '')} />
         </Card>
@@ -271,11 +302,17 @@ export default function Dashboard() {
       {/* The latest orders, and beside them everything waiting for the admin */}
       <Box sx={{ ...twoToOne, alignItems: 'start' }} data-dashboard-row="today">
         <Box sx={{ minWidth: 0 }} data-dashboard-row="recent">
-          <Stack direction="row" sx={{ alignItems: 'baseline', justifyContent: 'space-between', mb: 1.5 }}>
-            <Typography variant="h2">Recent orders</Typography>
-            <Link component={RouterLink} to="/orders" sx={{ fontWeight: 600 }}>All orders</Link>
-          </Stack>
-          {data.recentOrders.length ? <OrderTable compact orders={recent.visible} footer={<Pager {...recent.pager} />} /> : <Paper sx={{ ...panel, p: 3 }}><Typography color="text.secondary">No paid orders yet.</Typography></Paper>}
+          {data.recentOrders.length
+            ? (
+              <OrderTable compact orders={recent.visible} footer={<Pager {...recent.pager} />}
+                toolbar={(
+                  <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', px: { xs: 2, sm: 2.5 }, py: 1.75 }}>
+                    <Typography variant="h2">Latest orders</Typography>
+                    <Link component={RouterLink} to="/orders" underline="hover" sx={{ fontWeight: 600, fontSize: '.875rem', color: 'primary.dark' }}>View all orders</Link>
+                  </Stack>
+                )} />
+            )
+            : <Card title="Latest orders"><Typography color="text.secondary">No paid orders yet.</Typography></Card>}
         </Box>
 
         {/* The jobs to do, then the products to restock. On a phone, where the two stack, this comes first. */}
@@ -287,31 +324,31 @@ export default function Dashboard() {
             </Stack>
           )}
           {todo.length > 0 && (
-            <Stack spacing={1} data-todo>
-              {todo.map((item) => (
+            <Box data-todo sx={{ mx: -1 }}>
+              {todo.map((item, index) => (
                 <Stack key={item.label} component={RouterLink} to={item.to} direction="row" spacing={1.5}
-                  sx={{ alignItems: 'center', p: 1, borderRadius: 1.5, textDecoration: 'none', color: 'text.primary', border: 1, borderColor: 'divider', transition: 'border-color .15s, background-color .15s', '&:hover': { borderColor: 'primary.light', bgcolor: look.soft } }}>
-                  <Box sx={{ minWidth: 30, height: 30, px: 0.75, borderRadius: 1.5, display: 'grid', placeItems: 'center', fontWeight: 700, fontSize: '.9rem', color: 'primary.main', bgcolor: `rgba(${brand.rgb.primary},.1)` }}>{item.count}</Box>
-                  <Typography sx={{ flex: 1, minWidth: 0, fontWeight: 500 }}>{item.label}</Typography>
-                  <ChevronRightIcon sx={{ color: 'text.secondary' }} />
+                  sx={{ alignItems: 'center', px: 1, py: 1.1, borderRadius: '10px', textDecoration: 'none', color: 'text.primary', borderTop: index ? `1px solid ${look.rowLine}` : 0, transition: 'background-color .15s', '&:hover': { bgcolor: look.thead } }}>
+                  <Box sx={{ width: 32, height: 32, borderRadius: '9px', display: 'grid', placeItems: 'center', flexShrink: 0, color: 'primary.dark', bgcolor: look.well, '& svg': { fontSize: 17 } }}>{item.icon}</Box>
+                  <Typography sx={{ flex: 1, minWidth: 0, fontWeight: 500, fontSize: '.9rem' }}>{item.label}</Typography>
+                  <Box sx={{ minWidth: 28, height: 24, px: 1, borderRadius: '7px', display: 'grid', placeItems: 'center', fontWeight: 600, fontSize: '.8rem', bgcolor: look.canvas, border: 1, borderColor: 'divider' }}>{item.count}</Box>
                 </Stack>
               ))}
-            </Stack>
+            </Box>
           )}
           {data.lowStock.length > 0 && (
             <Box data-low-stock sx={{ mt: todo.length ? 2 : 0, pt: todo.length ? 2 : 0, borderTop: todo.length ? 1 : 0, borderColor: 'divider' }}>
               <Stack direction="row" sx={{ alignItems: 'baseline', justifyContent: 'space-between', mb: 1.25 }}>
-                <Typography sx={{ fontWeight: 700, fontSize: '.78rem', letterSpacing: '.08em', textTransform: 'uppercase', color: 'text.secondary' }}>Low stock · 5 or fewer left</Typography>
-                <Link component={RouterLink} to="/products" sx={{ fontWeight: 600 }}>Products</Link>
+                <Typography sx={{ fontWeight: 600, fontSize: '.8rem', color: 'text.secondary' }}>Low stock · 5 or fewer left</Typography>
+                <Link component={RouterLink} to="/products" underline="hover" sx={{ fontWeight: 600, fontSize: '.85rem', color: 'primary.dark' }}>Products</Link>
               </Stack>
-              <Stack divider={<Box sx={{ borderTop: 1, borderColor: 'divider' }} />} spacing={1.25}>
+              <Stack divider={<Box sx={{ borderTop: `1px solid ${look.rowLine}` }} />} spacing={1.1}>
                 {data.lowStock.map((p) => (
                   <Stack key={p.id} direction="row" spacing={1} sx={{ justifyContent: 'space-between', alignItems: 'center' }}>
                     <Box sx={{ minWidth: 0 }}>
-                      <Link component={RouterLink} to={`/products/${p.id}`} underline="hover" sx={{ fontWeight: 500 }}>{p.name}</Link>
+                      <Link component={RouterLink} to={`/products/${p.id}`} underline="hover" sx={{ fontWeight: 500, fontSize: '.9rem', color: 'text.primary' }}>{p.name}</Link>
                       {p.unit && <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>{p.unit}</Typography>}
                     </Box>
-                    {p.stock === 0 ? <Chip size="small" color="error" label="Sold out" /> : <Chip size="small" color="warning" variant="outlined" label={`${p.stock} left`} />}
+                    <StatusDot tone={p.stock === 0 ? 'red' : 'accent'} label={p.stock === 0 ? 'Sold out' : `${p.stock} left`} />
                   </Stack>
                 ))}
               </Stack>
