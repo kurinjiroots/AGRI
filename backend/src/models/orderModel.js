@@ -371,6 +371,59 @@ const sellerDailySales = async (sellerId, days, shops = {}) => (await O().aggreg
   { $sort: { _id: 1 } },
 ]).toArray()).map((row) => ({ day: row._id, orders: row.ids.length, revenue: row.revenue }));
 
+// The seller dashboard's figures for a period, for one seller's items (sellerId null: the shop's own,
+// for the house account). `shops` narrows to a shop's orders (sellerModel.ordersIn); `skip` moves the
+// period back, as within(). Cancelled lines and orders are left out. Gives the paid orders with any
+// of the items, what the items sold for, how many were sold and to how many customers, and the same
+// for each shop (orders from before orders said their shop are Agro's).
+async function sellerSales(sellerId, days, skip = 0, shops = {}) {
+  const [row] = await O().aggregate([
+    { $match: { ...SOLD, ...shops, ...within(days, 'paid_at', skip), 'items.seller_id': sellerId } },
+    { $unwind: '$items' },
+    { $match: { 'items.seller_id': sellerId, 'items.status': { $ne: 'cancelled' } } },
+    { $group: {
+      _id: '$id', revenue: { $sum: { $multiply: ['$items.price', '$items.quantity'] } }, items: { $sum: '$items.quantity' },
+      buyer: { $first: { $ifNull: ['$customer_id', '$email'] } }, store: { $first: { $ifNull: ['$store', 'agro'] } },
+    } },
+    { $facet: {
+      all: [{ $group: { _id: null, orders: { $sum: 1 }, revenue: { $sum: '$revenue' }, items: { $sum: '$items' }, buyers: { $addToSet: '$buyer' } } }],
+      byShop: [{ $group: { _id: '$store', orders: { $sum: 1 }, revenue: { $sum: '$revenue' } } }, { $sort: { revenue: -1 } }],
+    } },
+  ]).toArray();
+  const all = row?.all[0];
+  return {
+    orders: all?.orders || 0, revenue: all?.revenue || 0, items: all?.items || 0, customers: all ? all.buyers.length : 0,
+    byShop: (row?.byShop || []).map((shop) => ({ store: shop._id, orders: shop.orders, revenue: shop.revenue })),
+  };
+}
+
+// Where a seller's part of each order paid for in the period is now: waiting to ship while any of
+// their items is, then shipped, then delivered; cancelled when all their items (or the order) were
+const sellerStatusCounts = async (sellerId, days, shops = {}) => {
+  const counts = { processing: 0, shipped: 0, delivered: 0, cancelled: 0 };
+  const orders = await O().aggregate([
+    { $match: { payment_status: 'paid', ...shops, ...within(days), 'items.seller_id': sellerId } },
+    { $unwind: '$items' },
+    { $match: { 'items.seller_id': sellerId } },
+    { $group: { _id: '$id', order: { $first: '$status' }, lines: { $addToSet: '$items.status' } } },
+  ]).toArray();
+  for (const { order, lines } of orders) {
+    const status = order === 'cancelled' ? 'cancelled' : ['processing', 'shipped', 'delivered'].find((one) => lines.includes(one)) || 'cancelled';
+    counts[status] += 1;
+  }
+  return counts;
+};
+
+// A seller's best sellers in the period, by number of items sold (as topProducts)
+const sellerTopProducts = async (sellerId, limit, days, shops = {}) => (await O().aggregate([
+  { $match: { ...SOLD, ...shops, ...within(days), 'items.seller_id': sellerId } },
+  { $unwind: '$items' },
+  { $match: { 'items.seller_id': sellerId, 'items.status': { $ne: 'cancelled' } } },
+  { $group: { _id: { $ifNull: ['$items.product_id', '$items.name'] }, product_id: { $first: '$items.product_id' }, name: { $last: '$items.name' }, quantity: { $sum: '$items.quantity' }, revenue: { $sum: { $multiply: ['$items.price', '$items.quantity'] } } } },
+  { $sort: { quantity: -1, revenue: -1 } },
+  { $limit: limit },
+]).toArray()).map((row) => ({ product_id: row.product_id ?? null, name: row.name, quantity: row.quantity, revenue: row.revenue }));
+
 // How many orders are in each status, of those placed in the period
 const statusCounts = async (days, store) => (await O().aggregate([
   { $match: { ...within(days, 'created_at'), ...inStore(store) } },
@@ -459,5 +512,5 @@ const countToFulfil = (store) => O().countDocuments({ status: 'processing', ...i
 module.exports = {
   findById, findByToken, items, invoiceFor, adjustStock, setSellerItemsStatus, listForSeller, findForSeller, setShipment, setShipments, awbsOf, manualShipment, create, markPaid, setStatus, setPaymentRef, setMockPaid, listByCustomer,
   lapsedUnpaid, cancelUnpaid,
-  list, search, filterCounts, listAllByCustomer, recentPaid, paidTotals, countToFulfil, todayTotals, moneySplit, salesByCategory, topCustomers, dailySales, sellerDailySales, statusCounts, topProducts,
+  list, search, filterCounts, listAllByCustomer, recentPaid, paidTotals, countToFulfil, todayTotals, moneySplit, salesByCategory, topCustomers, dailySales, sellerDailySales, sellerSales, sellerStatusCounts, sellerTopProducts, statusCounts, topProducts,
 };

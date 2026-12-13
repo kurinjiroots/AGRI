@@ -484,10 +484,24 @@ async function stockCounts(store) {
   return { low, out };
 }
 
+// A seller's own products (owner null: the shop's own) in the shops they sell in: how many are in
+// the store (approved and switched on), and of those how many are running low (1 to 5 left) or have
+// none, with the ten lowest
+async function stockOf(owner, stores) {
+  const base = { seller_id: owner, store: { $in: stores }, active: 1, approval: 'approved' };
+  const [live, low, out, lowest] = await Promise.all([
+    P().countDocuments(base),
+    P().countDocuments({ ...base, stock: { $gte: 1, $lte: 5 } }),
+    P().countDocuments({ ...base, stock: { $lt: 1 } }),
+    P().find({ ...base, stock: { $lte: 5 } }, { projection: { _id: 0, id: 1, name: 1, unit: 1, stock: 1, store: 1 } }).sort({ stock: 1, name: 1 }).limit(10).toArray(),
+  ]);
+  return { live, low, out, lowStock: lowest };
+}
+
 const lowStock = (store) => P().find({ active: 1, stock: { $lte: 5 }, store }, { projection: { _id: 0, id: 1, name: 1, unit: 1, stock: 1 } })
   .sort({ stock: 1, name: 1 }).limit(10).toArray();
 
 module.exports = {
-  listPublic, brandsShown, findPublicBySlug, findActiveById, forSitemap, forFeed, anyWithPhoto, listAll, search, brands, setApproval, countPending, stockCounts, findById, findShown, create, update, remove, isOrdered, setActive, setFeatured, setFreeDelivery, usingCodes, fillMissingCodes, isGtin, gtinCheckDigit, adjustStock, countActive, lowStock,
+  listPublic, brandsShown, findPublicBySlug, findActiveById, forSitemap, forFeed, anyWithPhoto, listAll, search, brands, setApproval, countPending, stockCounts, findById, findShown, create, update, remove, isOrdered, setActive, setFeatured, setFreeDelivery, usingCodes, fillMissingCodes, isGtin, gtinCheckDigit, adjustStock, countActive, lowStock, stockOf,
   inSize, withSizeTotals, setRating, onSale, sharePicture, needingSharePicture, setSharePicture,
 };

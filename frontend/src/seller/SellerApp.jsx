@@ -16,6 +16,7 @@ import IconButton from '@mui/material/IconButton';
 import Link from '@mui/material/Link';
 import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
+import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import Step from '@mui/material/Step';
 import StepLabel from '@mui/material/StepLabel';
@@ -37,6 +38,7 @@ import { ThemeProvider } from '@mui/material/styles';
 import AddIcon from '@mui/icons-material/Add';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import CancelOutlinedIcon from '@mui/icons-material/CancelOutlined';
+import DateRangeOutlinedIcon from '@mui/icons-material/DateRangeOutlined';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import TaskAltOutlinedIcon from '@mui/icons-material/TaskAltOutlined';
@@ -45,10 +47,14 @@ import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import Inventory2OutlinedIcon from '@mui/icons-material/Inventory2Outlined';
 import LocalShippingOutlinedIcon from '@mui/icons-material/LocalShippingOutlined';
 import PaymentsOutlinedIcon from '@mui/icons-material/PaymentsOutlined';
+import PeopleAltOutlinedIcon from '@mui/icons-material/PeopleAltOutlined';
 import PersonOutlinedIcon from '@mui/icons-material/PersonOutlined';
 import ReceiptLongOutlinedIcon from '@mui/icons-material/ReceiptLongOutlined';
 import SavingsOutlinedIcon from '@mui/icons-material/SavingsOutlined';
 import ScheduleOutlinedIcon from '@mui/icons-material/ScheduleOutlined';
+import ShoppingBagOutlinedIcon from '@mui/icons-material/ShoppingBagOutlined';
+import StorefrontOutlinedIcon from '@mui/icons-material/StorefrontOutlined';
+import WarehouseOutlinedIcon from '@mui/icons-material/WarehouseOutlined';
 import { LogoMark } from '../components/Logo.jsx';
 import PickupPoints from '../components/PickupPoints.jsx';
 import SpaceDashboardOutlinedIcon from '@mui/icons-material/SpaceDashboardOutlined';
@@ -61,12 +67,12 @@ import { confirmAction, notifyError, notifySuccess } from '../utils/alerts.js';
 import { discountOf, formatDate, formatMoney, STATUS_LABELS } from '../utils/format.js';
 import { ProductImage } from '../components/ProductCard.jsx';
 import { Enter } from '../components/motion.jsx';
-import { ErrorAlert, Initials, Loading, PageHeader, Panel, StatusChip, TablePanel } from '../components/ui.jsx';
-import { admin as look, adminTheme, displayFont, statusTones } from '../theme.js';
-import { greeting, StatCard, StatStrip } from '../admin/Dashboard.jsx';
+import { ErrorAlert, Initials, Loading, PageHeader, Panel, StatusChip, StatusDot, TablePanel } from '../components/ui.jsx';
+import { admin as look, adminTheme, displayFont, panel, statusTones } from '../theme.js';
+import { Card, greeting, PERIODS, StatCard, STATUS_COLORS, StatStrip, TrendChip } from '../admin/Dashboard.jsx';
 import { darkScroll, isActive, SideLink, TabBar, topBar, workspace, workspacePadding } from '../admin/panelFrame.jsx';
 import { OrderShipping } from '../admin/OrderShipping.jsx';
-import { AreaChart } from '../admin/charts.jsx';
+import { AreaChart, Donut } from '../admin/charts.jsx';
 import { AdminEmpty, NoMatches, OrderTile, Pager, TabLabel, TableToolbar, useServerTable, useTable } from '../admin/tableTools.jsx';
 import { ExportButton } from '../admin/ExportMenu.jsx';
 import { earningsReport, PRODUCT_COLUMNS, productSizes, sellerOrderColumns } from '../admin/exportColumns.js';
@@ -198,45 +204,13 @@ const compactMoney = (minor, currency) => {
   }
 };
 
-// The last 30 days of orders (or sales) of the seller's products, a point per day. For the house
-// account, the shop's own products in both shops.
-function SalesChart({ chart, currency, house }) {
-  const [metric, setMetric] = useState('orders');
-  const orders = chart.reduce((sum, d) => sum + d.orders, 0);
-  const sales = chart.reduce((sum, d) => sum + d.revenue, 0);
-  const points = chart.map((d) => ({ label: shortDay(d.day), value: d[metric] }));
-  return (
-    <Panel sx={{ mb: 3, p: { xs: 2, sm: 2.5 } }} data-seller-chart={orders}>
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ alignItems: { sm: 'flex-start' }, justifyContent: 'space-between', mb: 2 }}>
-        <Box>
-          <Typography variant="h2">{house ? 'The shop’s orders' : 'Your orders'}, last 30 days</Typography>
-          <Box sx={{ mt: 0.5, color: 'text.secondary', fontSize: '.875rem' }}>
-            <Box component="span" sx={{ ...look.figure, fontSize: '1.45rem', color: 'text.primary', mr: 1, display: { xs: 'block', sm: 'inline' } }}>{metric === 'revenue' ? formatMoney(sales, currency) : orders}</Box>
-            {metric === 'revenue'
-              ? `from ${orders} paid order${orders === 1 ? '' : 's'} with ${house ? 'the shop’s own products' : 'your products'}`
-              : `paid order${orders === 1 ? '' : 's'} with ${house ? 'the shop’s own products' : 'your products'}, ${formatMoney(sales, currency)} of them`}
-          </Box>
-        </Box>
-        <ToggleButtonGroup size="small" exclusive value={metric} onChange={(event, next) => next && setMetric(next)} aria-label="What the chart shows" sx={{ flexShrink: 0, alignSelf: { xs: 'flex-start', sm: 'auto' } }}>
-          <ToggleButton value="orders" sx={{ px: 1.5 }}>Orders</ToggleButton>
-          <ToggleButton value="revenue" sx={{ px: 1.5 }}>Sales</ToggleButton>
-        </ToggleButtonGroup>
-      </Stack>
-      <AreaChart data={points} height={240} color={metric === 'revenue' ? brand.primary.dark : statusTones.blue}
-        format={metric === 'revenue' ? (n) => formatMoney(n, currency) : (n) => `${n} order${n === 1 ? '' : 's'}`}
-        axisFormat={metric === 'revenue' ? (n) => compactMoney(n, currency) : (n) => (Number.isInteger(n) ? String(n) : '')} />
-    </Panel>
-  );
-}
-
 // The latest orders on the dashboard
 function LatestOrders({ orders, onChanged, house }) {
   if (orders.length === 0) {
     return (
-      <Panel sx={{ p: { xs: 2, sm: 2.5 } }}>
-        <Typography variant="h2" sx={{ mb: 1 }}>Latest orders</Typography>
+      <Card title="Latest orders">
         <Typography color="text.secondary">No orders yet. They appear here as soon as a customer pays for {house ? 'one of the shop’s own products' : 'one of your products'}.</Typography>
-      </Panel>
+      </Card>
     );
   }
   return (
@@ -250,60 +224,235 @@ function LatestOrders({ orders, onChanged, house }) {
   );
 }
 
-// The house account: the shop's own products and their orders, in both shops (or in one, for a
-// shop's own house login)
-function HouseDashboard({ seller, data, reload }) {
-  const shops = seller.stores?.length ? seller.stores : STORES.map((store) => store.id);
-  const where = shops.length === 1 ? `in the ${storeLabel(shops[0])} shop` : 'in both shops';
-  return (
-    <>
-      <PageHeader title={`${greeting()}, ${seller.name}`} subtitle={`The shop’s own products and their orders, ${where}.`} action={(
-        <Button component={RouterLink} to="/products/new" variant="contained" startIcon={<AddIcon />}>Add product</Button>
-      )} />
-      <Alert severity="info" sx={{ mb: 2.5 }} data-house-note>
-        This is the shop&rsquo;s own account. Add and edit the shop&rsquo;s products and its pickup points here, and send their orders under Orders: book a courier with Shiprocket, deliver it yourselves or enter another courier&rsquo;s tracking number.
-        The admin panel approves the products and has the money.
-      </Alert>
-      <HousePickups stores={shops} />
-      <StatStrip columns={{ xs: 1, sm: 3 }} sx={{ mb: 3 }}>
-        <StatCard flat icon={<LocalShippingOutlinedIcon />} label="Orders to ship" value={data.toShip} to="/orders" />
-        <StatCard flat icon={<Inventory2OutlinedIcon />} label="Products" value={data.products} to="/products" />
-        <StatCard flat icon={<ScheduleOutlinedIcon />} label="Waiting for approval" value={data.pendingProducts} to="/products" />
-      </StatStrip>
-      <SalesChart chart={data.chart || []} currency={data.currency} house />
-      <LatestOrders orders={data.recentOrders || []} onChanged={reload} house />
-    </>
-  );
+// Where the seller's part of each order is now, in the words of the Orders page
+const ORDER_STAGES = [['processing', 'Waiting to ship'], ['shipped', 'Shipped'], ['delivered', 'Delivered'], ['cancelled', 'Cancelled']];
+const PERIOD_KEY = 'sellerDashboardPeriod';
+
+// The period chosen at the top of the dashboard (remembered) and its figures, fetched again on a
+// change while the old ones stay on show: { period, setPeriod, sales, error, switching }
+function usePeriodSales() {
+  const [period, setPeriod] = useState(() => {
+    try { const saved = localStorage.getItem(PERIOD_KEY); return PERIODS.some(([value]) => value === saved) ? saved : '30'; } catch { return '30'; }
+  });
+  const [sales, setSales] = useState(null);
+  const [error, setError] = useState(null);
+  const [switching, setSwitching] = useState(false);
+  useEffect(() => {
+    let current = true;
+    setSwitching(true);
+    sellerService.getDashboardPeriod(period)
+      .then((result) => { if (current) { setSales(result); setError(null); setSwitching(false); } })
+      .catch((err) => { if (current) { setError(err.message); setSwitching(false); } });
+    try { localStorage.setItem(PERIOD_KEY, period); } catch { /* remembered for this visit only */ }
+    return () => { current = false; };
+  }, [period]);
+  return { period, setPeriod, sales, error, switching };
 }
 
+// One line of a list on the dashboard (best sellers, low stock): hairlines between them
+const listRow = (index) => ({ alignItems: 'center', py: 1.1, borderTop: index ? `1px solid ${look.rowLine}` : 0 });
+
+// The seller's home page, like the admin's but for their own products (the house account's: the
+// shop's own, in the shops it works on). At the top what is true now; then the period's figures,
+// its sales by day and orders by where they are now; the latest orders beside the best sellers and
+// what is running out; and at the bottom the pickup points.
 function Dashboard() {
   const { data, error, reload } = useLoad(fetchSellerDashboard, (state) => state.seller.dashboard);
   const seller = useSelector((state) => state.seller.seller);
-  if (error) return <ErrorAlert>{error.message}</ErrorAlert>;
-  if (!data) return <Loading />;
-  if (seller.house) return <HouseDashboard seller={seller} data={data} reload={reload} />;
+  const { period, setPeriod, sales, error: salesError, switching } = usePeriodSales();
+  const [metric, setMetric] = useState('revenue');
+  // Side by side with the orders by status, the chart grows to its height when that shows the shops too
+  const wide = useMediaQuery((theme) => theme.breakpoints.up('lg'));
+  if (error || salesError) return <ErrorAlert>{error?.message || salesError}</ErrorAlert>;
+  if (!data || !sales) return <Loading />;
+
+  const house = !!seller.house;
+  const shops = seller.stores?.length ? seller.stores : STORES.map((store) => store.id);
   const money = (minor) => formatMoney(minor, data.currency);
+  const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+  const [, , inWords, than] = PERIODS.find(([value]) => value === period);
+  const theirs = house ? 'the shop’s own products' : 'your products';
+  const stock = data.stock;
+  const trend = (now, before) => (sales.before ? <TrendChip now={now} before={before} /> : null);
+  const versus = sales.before ? `vs ${than}` : 'All time';
+  const spark = sales.series.slice(-14);
+  // Everything that follows the period fades while another period is being fetched
+  const live = { transition: 'opacity .2s', opacity: switching ? 0.5 : 1 };
+  const twoToOne = { display: 'grid', gap: 2.5, gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'minmax(0, 2fr) minmax(0, 1fr)' } };
+  const chart = sales.series.map((d) => ({ label: shortDay(d.day), value: d[metric] }));
+  const chartTotal = sales.series.reduce((sum, d) => sum + d.revenue, 0);
+  const chartOrders = sales.series.reduce((sum, d) => sum + d.orders, 0);
+  const stages = ORDER_STAGES.map(([key, label]) => ({ label, value: sales.statusCounts[key] || 0, color: STATUS_COLORS[key] }));
+  const placed = stages.reduce((sum, stage) => sum + stage.value, 0);
+  const biggestShop = Math.max(1, ...sales.byShop.map((shop) => shop.revenue));
+  const where = shops.length === 1 ? `in the ${storeLabel(shops[0])} shop` : 'in both shops';
 
   return (
-    <>
-      <PageHeader title={`${greeting()}, ${seller.name}`} subtitle="Here is how your shop is doing." action={(
-        <Button component={RouterLink} to="/products/new" variant="contained" startIcon={<AddIcon />}>Add product</Button>
-      )} />
-      <SellerPickups />
-      {data.products === 0 && <Alert severity="info" sx={{ mb: 2.5 }}>Add your first product to start selling. The store checks each product before it shows to shoppers.</Alert>}
-      <StatStrip sx={{ mb: 3 }}>
-        <StatCard flat icon={<LocalShippingOutlinedIcon />} label="Orders to ship" value={data.toShip} to="/orders" />
-        <StatCard flat icon={<Inventory2OutlinedIcon />} label="Products" value={data.products} to="/products">
-          {data.pendingProducts > 0 && `${data.pendingProducts} waiting for approval`}
+    <Stack spacing={2.5}>
+      <PageHeader title={`${greeting()}, ${seller.name}`}
+        subtitle={`${new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} · ${house ? `The shop’s own products ${where}` : 'How your products are selling'}`}
+        action={<Button component={RouterLink} to="/products/new" variant="contained" startIcon={<AddIcon />}>Add product</Button>} />
+      {!house && data.products === 0 && <Alert severity="info" sx={{ mb: 0 }}>Add your first product to start selling. The store checks each product before it shows to shoppers.</Alert>}
+
+      {/* What is true now, whatever the period */}
+      <StatStrip data-dashboard-row="now">
+        <StatCard flat icon={<LocalShippingOutlinedIcon />} label="Orders to ship" value={data.toShip} to="/orders">
+          {data.toShip ? 'Waiting to be packed and sent' : 'Nothing waiting'}
         </StatCard>
-        <StatCard flat icon={<SavingsOutlinedIcon />} label="Owed to you now" value={money(data.money.due)} to="/earnings" />
-        <StatCard flat icon={<ScheduleOutlinedIcon />} label="On the way to you" value={money(data.money.pending)} to="/earnings">
-          Becomes yours on delivery
+        <StatCard flat icon={<StorefrontOutlinedIcon />} label="In the store" value={stock.live} to="/products">
+          {!house && data.pendingProducts > 0 ? `${data.pendingProducts} waiting for approval` : `${plural(data.products, 'product')} in all`}
+        </StatCard>
+        {house ? (
+          <>
+            <StatCard flat icon={<ScheduleOutlinedIcon />} label="Waiting for approval" value={data.pendingProducts} to="/products">
+              The admin panel approves them
+            </StatCard>
+            <StatCard flat icon={<WarehouseOutlinedIcon />} label="Low on stock" value={stock.low + stock.out} to="/products">
+              {stock.out ? `${stock.out} sold out` : '5 or fewer left'}
+            </StatCard>
+          </>
+        ) : (
+          <>
+            <StatCard flat icon={<SavingsOutlinedIcon />} label="Owed to you now" value={money(data.money.due)} to="/earnings">
+              For delivered items, less commission
+            </StatCard>
+            <StatCard flat icon={<ScheduleOutlinedIcon />} label="On the way to you" value={money(data.money.pending)} to="/earnings">
+              Becomes yours on delivery
+            </StatCard>
+          </>
+        )}
+      </StatStrip>
+
+      {/* The period every figure below is for */}
+      <Paper data-period-filter={period} sx={{ ...panel, px: { xs: 1.5, sm: 2 }, py: 1.25, display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap', position: 'sticky', top: 84, zIndex: 5,
+        '&::before': { content: '""', position: 'absolute', left: -12, right: -12, top: -14, height: 14, bgcolor: 'background.default' } }}>
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center', color: 'text.secondary' }}>
+          <DateRangeOutlinedIcon fontSize="small" />
+          <Typography sx={{ fontWeight: 600, color: 'text.primary', fontSize: '.92rem' }}>Sales period</Typography>
+        </Stack>
+        <ToggleButtonGroup size="small" exclusive value={period} onChange={(event, next) => next && setPeriod(next)} aria-label="Sales period"
+          sx={{ flexWrap: 'wrap', '& .MuiToggleButton-root': { px: 1.5, py: 0.4, fontSize: '.84rem' } }}>
+          {PERIODS.map(([value, label]) => <ToggleButton key={value} value={value}>{label}</ToggleButton>)}
+        </ToggleButtonGroup>
+        <Typography variant="body2" color="text.secondary" sx={{ ml: { md: 'auto' } }}>
+          {plural(sales.orders, 'paid order')} with {theirs} {inWords}
+        </Typography>
+      </Paper>
+
+      {/* The period's four figures */}
+      <StatStrip sx={live} data-dashboard-row="period">
+        <StatCard flat icon={<PaymentsOutlinedIcon />} label="Sales" value={money(sales.revenue)} trend={trend(sales.revenue, sales.before?.revenue)} spark={spark.map((d) => d.revenue)}>
+          {versus}
+        </StatCard>
+        <StatCard flat icon={<ReceiptLongOutlinedIcon />} label="Paid orders" value={sales.orders} trend={trend(sales.orders, sales.before?.orders)} spark={spark.map((d) => d.orders)}>
+          {versus}
+        </StatCard>
+        <StatCard flat icon={<ShoppingBagOutlinedIcon />} label="Items sold" value={sales.items} trend={trend(sales.items, sales.before?.items)}>
+          Average order {money(sales.averageOrder)}
+        </StatCard>
+        <StatCard flat icon={<PeopleAltOutlinedIcon />} label="Customers" value={sales.customers} trend={trend(sales.customers, sales.before?.customers)}>
+          Who bought {theirs}
         </StatCard>
       </StatStrip>
-      <SalesChart chart={data.chart || []} currency={data.currency} />
-      <LatestOrders orders={data.recentOrders} onChanged={reload} />
-    </>
+
+      {/* The period's sales by day, and its orders by where they are now */}
+      <Box sx={{ ...twoToOne, alignItems: 'stretch' }} data-dashboard-row="charts">
+        <Card title="Sales" sx={live} data-seller-chart={chartOrders}
+          subtitle={(
+            <>
+              <Box component="span" sx={{ ...look.figure, fontSize: '1.45rem', color: 'text.primary', mr: 1, display: { xs: 'block', sm: 'inline' } }}>{metric === 'revenue' ? money(chartTotal) : chartOrders}</Box>
+              {metric === 'revenue' ? `from ${plural(chartOrders, 'order')}` : `${chartOrders === 1 ? 'order' : 'orders'}, ${money(chartTotal)}`} in the last {sales.chartDays} days, a point per day
+            </>
+          )}
+          action={(
+            <ToggleButtonGroup size="small" exclusive value={metric} onChange={(event, next) => next && setMetric(next)} aria-label="What the chart shows">
+              <ToggleButton value="revenue" sx={{ px: 1.5 }}>Sales</ToggleButton>
+              <ToggleButton value="orders" sx={{ px: 1.5 }}>Orders</ToggleButton>
+            </ToggleButtonGroup>
+          )}>
+          <AreaChart data={chart} height={wide && sales.byShop.length > 0 ? 400 : 280} color={metric === 'revenue' ? brand.primary.dark : statusTones.blue}
+            format={metric === 'revenue' ? money : (n) => plural(n, 'order')}
+            axisFormat={metric === 'revenue' ? (n) => compactMoney(n, data.currency) : (n) => (Number.isInteger(n) ? String(n) : '')} />
+        </Card>
+
+        <Card title="Orders by status" subtitle={`${plural(placed, 'order')} paid for ${inWords}${stages[3].value ? ', the cancelled ones too' : ''}`} sx={live} data-card="status-chart">
+          {placed ? <Donut segments={stages} centerLabel="orders" /> : <Typography color="text.secondary" sx={{ py: 1 }}>No orders with {theirs} {inWords}.</Typography>}
+          {/* Sales in each shop, for those who sell in both */}
+          {sales.byShop.length > 0 && (
+            <Box data-by-shop sx={{ mt: 2.5, pt: 2, borderTop: 1, borderColor: 'divider' }}>
+              <Typography sx={{ fontWeight: 600, fontSize: '.8rem', color: 'text.secondary', mb: 1.25 }}>Sales by shop</Typography>
+              <Stack spacing={1.25}>
+                {sales.byShop.map((shop) => (
+                  <Box key={shop.store}>
+                    <Stack direction="row" sx={{ justifyContent: 'space-between', gap: 1, fontSize: '.86rem', mb: 0.5 }}>
+                      <span>{storeLabel(shop.store)}</span>
+                      <Box component="span" sx={{ fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{money(shop.revenue)}</Box>
+                    </Stack>
+                    <Box sx={{ height: 6, borderRadius: 3, bgcolor: look.canvas, overflow: 'hidden' }}>
+                      <Box sx={{ height: '100%', width: `${Math.max(2, (shop.revenue / biggestShop) * 100)}%`, borderRadius: 3, bgcolor: 'primary.dark' }} />
+                    </Box>
+                  </Box>
+                ))}
+              </Stack>
+            </Box>
+          )}
+        </Card>
+      </Box>
+
+      {/* The latest orders, and beside them the best sellers and what is running out */}
+      <Box sx={{ ...twoToOne, alignItems: 'start' }} data-dashboard-row="lists">
+        <Box sx={{ minWidth: 0 }}>
+          <LatestOrders orders={data.recentOrders} onChanged={reload} house={house} />
+        </Box>
+        <Stack spacing={2.5} sx={{ minWidth: 0 }}>
+          <Card title="Best sellers" subtitle={`By items sold ${inWords}`} sx={live} data-card="best-sellers">
+            {sales.topProducts.length === 0
+              ? <Typography color="text.secondary">Nothing sold {inWords}.</Typography>
+              : sales.topProducts.map((p, index) => (
+                <Stack key={`${p.product_id}-${p.name}`} direction="row" spacing={1.5} sx={listRow(index)}>
+                  <Box sx={{ width: 24, height: 24, borderRadius: '7px', display: 'grid', placeItems: 'center', flexShrink: 0, fontSize: '.75rem', fontWeight: 700, color: 'primary.dark', bgcolor: look.well }}>{index + 1}</Box>
+                  <Box sx={{ flex: 1, minWidth: 0 }}>
+                    {p.product_id
+                      ? <Link component={RouterLink} to={`/products/${p.product_id}`} underline="hover" sx={{ fontWeight: 500, fontSize: '.9rem', color: 'text.primary', display: 'block' }} noWrap>{p.name}</Link>
+                      : <Typography sx={{ fontWeight: 500, fontSize: '.9rem' }} noWrap>{p.name}</Typography>}
+                    <Typography variant="caption" color="text.secondary">{p.quantity} sold</Typography>
+                  </Box>
+                  <Typography sx={{ fontWeight: 600, fontSize: '.88rem', fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>{money(p.revenue)}</Typography>
+                </Stack>
+              ))}
+          </Card>
+          <Card title="Low on stock" subtitle="In the store with 5 or fewer left" data-card="low-stock"
+            action={<Link component={RouterLink} to="/products" underline="hover" sx={{ fontWeight: 600, fontSize: '.85rem', color: 'primary.dark' }}>Products</Link>}>
+            {stock.lowStock.length === 0
+              ? (
+                <Stack direction="row" spacing={1.25} sx={{ alignItems: 'center' }}>
+                  <TaskAltOutlinedIcon sx={{ color: 'success.main' }} /> <Typography color="text.secondary">Every product in the store has more than 5 left.</Typography>
+                </Stack>
+              )
+              : stock.lowStock.map((p, index) => (
+                <Stack key={p.id} direction="row" spacing={1} sx={{ ...listRow(index), justifyContent: 'space-between' }}>
+                  <Box sx={{ minWidth: 0 }}>
+                    <Link component={RouterLink} to={`/products/${p.id}`} underline="hover" sx={{ fontWeight: 500, fontSize: '.9rem', color: 'text.primary' }}>{p.name}</Link>
+                    <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>{[p.unit, shops.length > 1 && storeLabel(p.store)].filter(Boolean).join(' · ')}</Typography>
+                  </Box>
+                  <StatusDot tone={p.stock < 1 ? 'red' : 'accent'} label={p.stock < 1 ? 'Sold out' : `${p.stock} left`} />
+                </Stack>
+              ))}
+          </Card>
+        </Stack>
+      </Box>
+
+      {/* Where the parcels are collected from */}
+      {house ? (
+        <Box>
+          <Alert severity="info" sx={{ mb: 2.5 }} data-house-note>
+            This is the shop&rsquo;s own account. Add and edit the shop&rsquo;s products and its pickup points here, and send their orders under Orders: book a courier with Shiprocket, deliver it yourselves or enter another courier&rsquo;s tracking number.
+            The admin panel approves the products and has the money.
+          </Alert>
+          <HousePickups stores={shops} />
+        </Box>
+      ) : <SellerPickups />}
+    </Stack>
   );
 }
 

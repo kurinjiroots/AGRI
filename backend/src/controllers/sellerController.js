@@ -212,14 +212,14 @@ exports.resetPassword = async (req, res) => {
   res.json({ ok: true, seller: await profile(seller) });
 };
 
-// The last CHART_DAYS days, oldest first, with what the seller sold on each (zeros on days without)
+// The last `length` days (CHART_DAYS unless said), oldest first, with what the seller sold on each (zeros on days without)
 const CHART_DAYS = 30;
 const dayKey = (date) => date.toISOString().slice(0, 10);
-async function salesChart(sellerId, shops) {
-  const byDay = new Map((await Order.sellerDailySales(sellerId, CHART_DAYS, shops)).map((row) => [row.day, row]));
+async function salesChart(sellerId, shops, length = CHART_DAYS) {
+  const byDay = new Map((await Order.sellerDailySales(sellerId, length, shops)).map((row) => [row.day, row]));
   const today = new Date();
   const days = [];
-  for (let back = CHART_DAYS - 1; back >= 0; back--) {
+  for (let back = length - 1; back >= 0; back--) {
     const day = dayKey(new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - back)));
     const row = byDay.get(day);
     days.push({ day, orders: row ? row.orders : 0, revenue: row ? row.revenue : 0 });
@@ -232,11 +232,42 @@ async function salesChart(sellerId, shops) {
 exports.dashboard = async (req, res) => {
   const owner = Seller.ownerOf(req.seller);
   const shops = Seller.ordersIn(req.seller);
-  const counts = await Seller.counts(req.seller);
-  const { currency } = await Setting.all(shopOfSeller(req.seller));
-  const common = { ...counts, currency, chart: await salesChart(owner, shops), recentOrders: (await Order.listForSeller(owner, '', shops)).slice(0, 5) };
+  const [counts, { currency }, chart, orders, stock] = await Promise.all([
+    Seller.counts(req.seller), Setting.all(shopOfSeller(req.seller)), salesChart(owner, shops),
+    Order.listForSeller(owner, '', shops), Product.stockOf(owner, Seller.storesOf(req.seller)),
+  ]);
+  // `stock`: products in the store, how many are running low or sold out, and the lowest
+  const common = { ...counts, currency, chart, recentOrders: orders.slice(0, 5), stock };
   if (req.seller.house) return res.json({ ...common, house: true });
   res.json({ ...common, money: await Seller.money(req.seller.id), commission: await rateOf(req.seller) });
+};
+
+// The figures that depend on the period chosen at the top of the dashboard, for the seller's own
+// items (the house account's: the shop's own). ?days=1 (today), 7, 30, 90 or 365; anything else is
+// all time. `before` is the same length of time just before, to say whether things went up or down;
+// `byShop` only for those who sell in both shops.
+const PERIODS = [1, 7, 30, 90, 365];
+exports.dashboardPeriod = async (req, res) => {
+  const owner = Seller.ownerOf(req.seller);
+  const shops = Seller.ordersIn(req.seller);
+  const days = PERIODS.includes(Number(req.query.days)) ? Number(req.query.days) : null;
+  // The chart shows a day per point: a week at least, three months at most
+  const chartDays = days ? Math.min(Math.max(days, 7), 90) : 90;
+  const [sales, before, series, statusCounts, topProducts] = await Promise.all([
+    Order.sellerSales(owner, days, 0, shops),
+    days ? Order.sellerSales(owner, days, days, shops) : null,
+    salesChart(owner, shops, chartDays),
+    Order.sellerStatusCounts(owner, days, shops),
+    Order.sellerTopProducts(owner, 5, days, shops),
+  ]);
+  res.json({
+    days, chartDays,
+    orders: sales.orders, revenue: sales.revenue, items: sales.items, customers: sales.customers,
+    averageOrder: sales.orders ? Math.round(sales.revenue / sales.orders) : 0,
+    before: before && { orders: before.orders, revenue: before.revenue, items: before.items, customers: before.customers },
+    byShop: Seller.storesOf(req.seller).length > 1 ? sales.byShop : [],
+    series, statusCounts, topProducts,
+  });
 };
 
 // For the parts of the panel that are a seller's business only: earnings and the old single pickup

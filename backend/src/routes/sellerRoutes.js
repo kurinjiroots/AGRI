@@ -29,6 +29,7 @@ router.put('/pickups/:id', seller.savePickup);
 router.delete('/pickups/:id', seller.removePickup);
 router.get('/shipping/pickups', seller.houseOnly, seller.shiprocketPickups);
 router.get('/dashboard', seller.dashboard);
+router.get('/dashboard/period', seller.dashboardPeriod);
 
 router.get('/products', seller.products);
 // JPEG copies of the main photos, for link previews (made by the panel in the browser)

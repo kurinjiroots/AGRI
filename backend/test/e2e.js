@@ -763,6 +763,17 @@ async function run() {
   r = await call('seller', 'GET', '/api/seller/dashboard');
   check("a seller's dashboard charts their sales of the last 30 days", Array.isArray(r.json.chart) && r.json.chart.length === 30
     && r.json.chart.every((d) => /^\d{4}-\d{2}-\d{2}$/.test(d.day) && Number.isInteger(d.orders) && Number.isInteger(d.revenue)), JSON.stringify(r.json.chart || r.json).slice(0, 160));
+  const sellerDash = r.json;
+  check("a seller's dashboard counts their products in the store and those running low", typeof sellerDash.stock?.live === 'number' && typeof sellerDash.stock.low === 'number' && Array.isArray(sellerDash.stock.lowStock), JSON.stringify(sellerDash.stock));
+  r = await call('seller', 'GET', '/api/seller/dashboard/period?days=7');
+  check("a seller's dashboard gives a period's figures, compared with the period before", r.status === 200 && r.json.days === 7 && r.json.chartDays === 7 && r.json.series.length === 7
+    && [r.json.revenue, r.json.orders, r.json.items, r.json.customers].every(Number.isInteger) && !!r.json.before && typeof r.json.statusCounts.processing === 'number' && Array.isArray(r.json.topProducts), JSON.stringify(r.json).slice(0, 200));
+  r = await call('seller', 'GET', '/api/seller/dashboard/period?days=all');
+  check("a seller's all-time sales on the dashboard are what their earnings count", r.status === 200 && r.json.days === null && r.json.before === null && r.json.series.length === 90
+    && r.json.revenue === sellerDash.money.sales && r.json.items === sellerDash.money.items, `${r.json.revenue}/${sellerDash.money.sales} ${r.json.items}/${sellerDash.money.items}`);
+  r = await call(HOUSE, 'GET', '/api/seller/dashboard/period?days=365');
+  check("the house dashboard's best sellers are the shop's own products", r.status === 200 && Array.isArray(r.json.byShop)
+    && r.json.topProducts.every((p) => shopOwn.some((own) => own.id === p.product_id) || p.product_id === null), JSON.stringify(r.json.topProducts).slice(0, 200));
   const houseRow = sellers.sellers.find((s) => s.house === 1);
   check('the admin lists the house account with the shop\'s products', !!houseRow && houseRow.products === shopOwn.length, houseRow && houseRow.products);
   check('the dashboard does not count the house account as a seller', (await call('admin', 'GET', '/api/admin/dashboard', undefined, HILLS)).json.sellers === 1);
@@ -1049,6 +1060,12 @@ async function run() {
     && sharedChat[0].params[4] === `${houseAwb}, PC55512345`, JSON.stringify(sharedChat.map((m) => m.params)));
   check('the seller tracks their own parcel, not the shop\'s', (await call('seller', 'GET', `/api/seller/orders/${shared.id}/shipment/track?awb=PC55512345`)).status === 200
     && (await call('seller', 'GET', `/api/seller/orders/${shared.id}/shipment/track?awb=${houseAwb}`)).status === 404);
+  // With a sale of theirs shipped, the seller's dashboard figures for all time are what their earnings count
+  const dashNow = (await call('seller', 'GET', '/api/seller/dashboard')).json;
+  r = await call('seller', 'GET', '/api/seller/dashboard/period?days=all');
+  check("with a sale, a seller's dashboard figures match their earnings, and their best sellers are their own", r.status === 200 && r.json.revenue > 0 && r.json.revenue === dashNow.money.sales
+    && r.json.items === dashNow.money.items && r.json.orders >= 1 && r.json.customers >= 1 && r.json.topProducts.some((p) => p.name === 'Seller Cardamom')
+    && r.json.statusCounts.shipped + r.json.statusCounts.delivered >= 1, JSON.stringify({ ...r.json, series: undefined }).slice(0, 300));
   r = await sellerShip({ key: sellerKey, method: 'other', courier: 'Professional Couriers', awb: 'PC55512346', tracking_url: '' });
   check('the seller corrects a typing mistake, keeping the shop\'s parcel as it was', r.status === 200 && r.json.shipments[0].awb === 'PC55512346'
     && (await call('admin', 'GET', `/api/admin/orders/${shared.id}`, undefined, HILLS)).json.shipments[0].awb === houseAwb, JSON.stringify(r.json.shipments));

@@ -40,7 +40,7 @@ import { salesReport } from './exportColumns.js';
 import { brand } from '../brand.js';
 import { currentStore, siteUrl, storeLabel } from '../site.js';
 
-const STATUS_COLORS = { awaiting_payment: statusTones.grey, processing: statusTones.accent, shipped: statusTones.blue, delivered: statusTones.green, cancelled: statusTones.red };
+export const STATUS_COLORS = { awaiting_payment: statusTones.grey, processing: statusTones.accent, shipped: statusTones.blue, delivered: statusTones.green, cancelled: statusTones.red };
 
 // "9 Oct" from "2026-10-09"
 const shortDay = (day) => new Date(`${day}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
@@ -85,10 +85,11 @@ export function StatCard({ icon, label, value, to, spark, trend, children, flat 
         ...(flat ? { bgcolor: '#fff' } : panel), px: { xs: 2, sm: 2.5 }, py: { xs: 1.75, sm: 2.25 }, display: 'flex', flexDirection: 'column', minWidth: 0, textDecoration: 'none', color: 'text.primary',
         ...(to && { transition: 'background-color .15s, border-color .15s', '&:hover': flat ? { bgcolor: look.thead } : { borderColor: 'primary.light' } }),
       }}>
-      <Stack direction="row" spacing={1} sx={{ alignItems: 'center', justifyContent: 'space-between', minWidth: 0 }}>
-        <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', color: 'text.secondary', minWidth: 0, '& svg': { fontSize: 17 } }}>
+      {/* The trend drops under the label when both do not fit; on phones a long label takes two lines */}
+      <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', minWidth: 0, flexWrap: 'wrap', gap: 0.75 }}>
+        <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', color: 'text.secondary', minWidth: 0, '& svg': { fontSize: 17, flexShrink: 0 } }}>
           {icon}
-          <Typography variant="body2" sx={{ fontWeight: 500, fontSize: '.84rem' }} noWrap>{label}</Typography>
+          <Typography variant="body2" sx={{ fontWeight: 500, fontSize: '.84rem', lineHeight: 1.3, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: { xs: 'normal', sm: 'nowrap' } }}>{label}</Typography>
         </Stack>
         {trend}
       </Stack>
@@ -113,7 +114,7 @@ export function StatStrip({ children, columns = { xs: 2, lg: 4 }, sx, ...props }
 export const statGrid = { display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(4, minmax(0, 1fr))' } };
 
 // A titled white box on the dashboard
-function Card({ title, subtitle, action, children, sx, ...props }) {
+export function Card({ title, subtitle, action, children, sx, ...props }) {
   return (
     <Paper {...props} sx={{ ...panel, p: { xs: 2, sm: 2.5 }, minWidth: 0, ...sx }}>
       <Stack direction="row" sx={{ alignItems: 'flex-start', justifyContent: 'space-between', gap: 2, mb: 2, flexWrap: 'wrap', rowGap: 1 }}>
@@ -136,7 +137,7 @@ export function greeting(now = new Date()) {
 }
 
 // The periods the dashboard can be looked at over: [value, on the button, in a sentence, "vs …"]
-const PERIODS = [
+export const PERIODS = [
   ['1', 'Today', 'today', 'yesterday'],
   ['7', '7 days', 'in the last 7 days', 'prior 7 days'],
   ['30', '30 days', 'in the last 30 days', 'prior 30 days'],

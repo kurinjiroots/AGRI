@@ -63,7 +63,7 @@ import { LogoMark } from '../components/Logo.jsx';
 import { LOGO_MARKS } from '../components/logoMarks.js';
 import { ErrorAlert, Loading } from '../components/ui.jsx';
 import { admin as look, adminTheme, displayFont, ease } from '../theme.js';
-import { darkScroll, isActive, SideLink, TabBar, topBar, workspace, workspacePadding } from './panelFrame.jsx';
+import { darkScroll, isActive, SideLink, SignInShell, TabBar, topBar, workspace, workspacePadding } from './panelFrame.jsx';
 import { currentStore, siteUrl, storeLabel, STORES, switchAdminStore } from '../site.js';
 import Dashboard from './Dashboard.jsx';
 import { ProductList, ProductView } from './Products.jsx';
@@ -204,26 +204,20 @@ function Login() {
   }
 
   return (
-    <Box sx={{ minHeight: '100vh', display: 'grid', placeItems: 'center', p: { xs: 2, sm: 4 }, bgcolor: look.canvas,
-      // The side menu's deep colour as a band across the top, so the sign-in looks like the panel it opens
-      backgroundImage: `linear-gradient(180deg, ${look.sideTop} 0, ${look.sideTop} 220px, transparent 220px)` }}>
-      <Box sx={{ width: '100%', maxWidth: 420 }}>
-        <Box sx={{ mb: 2.5, display: 'flex', justifyContent: 'center' }}><Brand name={storeName} /></Box>
-        <Box component="form" onSubmit={submit} sx={{ p: { xs: 3, sm: 4 }, bgcolor: '#fff', border: 1, borderColor: 'divider', borderRadius: look.radius, boxShadow: look.shadowLifted }}>
-          <Typography variant="h1" sx={{ fontSize: '1.45rem', mb: 0.5 }}>Sign in</Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>Use your admin email and password.</Typography>
-          <Stack spacing={2}>
-            {error && <ErrorAlert sx={{ mb: 0 }}>{error}</ErrorAlert>}
-            <TextField name="email" label="Email" type="email" autoComplete="username" required size="medium" value={email} onChange={(e) => setEmail(e.target.value)} />
-            <PasswordField name="password" label="Password" autoComplete="current-password" required size="medium" value={password} onChange={(e) => setPassword(e.target.value)} />
-            <Button type="submit" variant="contained" size="large" disabled={busy} sx={{ py: 1.2 }}>Sign in</Button>
-          </Stack>
-        </Box>
-        <Typography variant="body2" sx={{ textAlign: 'center', mt: 2.5 }}>
-          <Link href={STORE_URL} color="text.secondary" underline="hover">Go to the {storeLabel(STORE)} shop</Link>
-        </Typography>
-      </Box>
-    </Box>
+    <SignInShell art={LOGO_MARKS[STORE] || LOGO_MARKS.hills} name={storeName} role="Admin panel" onSubmit={submit}
+      headline="Run the whole shop from one place."
+      points={['Orders, shipping and invoices', 'Products, stock and offers', 'Sales, customers and accounts']}
+      footnote={`For the ${storeName || storeLabel(STORE)} team only.`}
+      footer={<Link href={STORE_URL} color="inherit" underline="hover">Go to the {storeLabel(STORE)} shop</Link>}>
+      <Typography variant="h1" sx={{ fontSize: '1.6rem', mb: 0.5 }}>Sign in</Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>Use your admin email and password.</Typography>
+      <Stack spacing={2}>
+        {error && <ErrorAlert sx={{ mb: 0 }}>{error}</ErrorAlert>}
+        <TextField name="email" label="Email" type="email" autoComplete="username" required size="medium" value={email} onChange={(e) => setEmail(e.target.value)} />
+        <PasswordField name="password" label="Password" autoComplete="current-password" required size="medium" value={password} onChange={(e) => setPassword(e.target.value)} />
+        <Button type="submit" variant="contained" size="large" disabled={busy} sx={{ py: 1.25 }}>Sign in</Button>
+      </Stack>
+    </SignInShell>
   );
 }
 

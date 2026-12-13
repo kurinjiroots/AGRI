@@ -23,14 +23,14 @@ import LogoutIcon from '@mui/icons-material/Logout';
 import PersonOutlinedIcon from '@mui/icons-material/PersonOutlined';
 import StorefrontOutlinedIcon from '@mui/icons-material/StorefrontOutlined';
 import VerifiedUserOutlinedIcon from '@mui/icons-material/VerifiedUserOutlined';
-import { LogoMark } from '../components/Logo.jsx';
+import { SignInShell } from '../admin/panelFrame.jsx';
 import PasswordField from '../components/PasswordField.jsx';
 import { ErrorAlert, Loading, PageHeader, Panel, SectionHead } from '../components/ui.jsx';
 import * as sellerService from '../services/sellerService.js';
 import { changeSellerPassword, saveSellerProfile, sellerLogout, sellerResetPassword } from '../slices/sellerSlice.js';
 import { notifySuccess } from '../utils/alerts.js';
 import { BUSINESS_NAME, storeLabel, STORES } from '../site.js';
-import { admin as look, displayFont, ease } from '../theme.js';
+import { admin as look } from '../theme.js';
 
 const formGrid = { display: 'grid', gap: 2.25, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, '& .wide': { gridColumn: { sm: '1 / -1' } } };
 // What a form's failure says about each field: { name: 'Enter the business name', … }
@@ -42,22 +42,12 @@ const Username = ({ email }) => <input type="text" name="username" autoComplete=
 
 export function SignInFrame({ children, ...props }) {
   return (
-    // The side menu's deep colour as a band across the top, so the sign-in looks like the panel it opens
-    <Box sx={{ minHeight: '100vh', display: 'grid', placeItems: 'center', p: 2.5, bgcolor: look.canvas,
-      backgroundImage: `linear-gradient(180deg, ${look.sideTop} 0, ${look.sideTop} 220px, transparent 220px)` }}>
-      <Box sx={{ width: '100%', maxWidth: 440, animation: `fadeUp .6s ${ease} both` }}>
-        <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', justifyContent: 'center', mb: 2.5 }}>
-          <LogoMark size={40} />
-          <Box>
-            <Typography sx={{ fontFamily: displayFont, fontWeight: 700, lineHeight: 1.25, color: '#fff' }}>{BUSINESS_NAME}</Typography>
-            <Typography sx={{ fontSize: '.75rem', color: look.sideMuted }}>Seller panel</Typography>
-          </Box>
-        </Stack>
-        <Panel component="form" {...props} sx={{ p: { xs: 3, sm: 4.5 }, boxShadow: look.shadowLifted }}>
-          {children}
-        </Panel>
-      </Box>
-    </Box>
+    <SignInShell name={BUSINESS_NAME} role="Seller panel" {...props}
+      headline={`Sell with ${BUSINESS_NAME}.`}
+      points={['Your products and their stock', 'The orders you send', 'What you have earned']}
+      footnote={`For sellers on ${STORES.map((store) => store.name).join(' and ')}.`}>
+      {children}
+    </SignInShell>
   );
 }
 

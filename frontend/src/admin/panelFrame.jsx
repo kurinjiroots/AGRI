@@ -1,12 +1,17 @@
 // The parts of the frame the admin and seller panels share ("Deep brand", theme.js): the links of
-// the dark side menu, the bar of tabs along the bottom of phones, and the look of the cards and
-// tables inside the workspace
+// the dark side menu, the bar of tabs along the bottom of phones, the look of the cards and
+// tables inside the workspace, and the sign-in page
 import { Link as RouterLink, useLocation } from 'react-router';
 import Badge from '@mui/material/Badge';
 import Box from '@mui/material/Box';
+import Stack from '@mui/material/Stack';
 import Tooltip from '@mui/material/Tooltip';
+import Typography from '@mui/material/Typography';
+import { alpha } from '@mui/material/styles';
+import CheckIcon from '@mui/icons-material/Check';
 import MoreHorizIcon from '@mui/icons-material/MoreHoriz';
-import { admin as look } from '../theme.js';
+import { LogoMark } from '../components/Logo.jsx';
+import { admin as look, displayFont, ease } from '../theme.js';
 
 export const isActive = (item, pathname) => (item.exact ? pathname === item.to : pathname.startsWith(item.to));
 
@@ -101,3 +106,71 @@ export const topBar = {
   position: 'sticky', top: 0, zIndex: 1100, minHeight: 72, display: 'flex', alignItems: 'center', gap: { xs: 1, sm: 1.5 }, px: { xs: 1.5, sm: 3, lg: 4 },
   bgcolor: 'rgba(255,255,255,.94)', backdropFilter: 'blur(12px)', borderBottom: 1, borderColor: 'divider',
 };
+
+// ---- The sign-in pages of both panels ----
+
+// The shop's deep colour, lit by a soft glow of its accent colour
+const deep = `radial-gradient(640px 420px at 88% 0%, ${alpha(look.accent, 0.2)}, transparent 62%), radial-gradient(520px 520px at 0% 100%, rgba(255,255,255,.06), transparent 60%), ${look.side}`;
+// A faint grid of dots over the deep colour, fading out downwards
+const dots = {
+  position: 'absolute', inset: 0, pointerEvents: 'none',
+  backgroundImage: 'radial-gradient(rgba(255,255,255,.09) 1px, transparent 1px)', backgroundSize: '22px 22px',
+  maskImage: 'linear-gradient(180deg, #000 0%, transparent 75%)', WebkitMaskImage: 'linear-gradient(180deg, #000 0%, transparent 75%)',
+};
+
+// The shop's mark and name, in white on the deep colour
+function SignInBrand({ art, name, role, size = 40 }) {
+  return (
+    <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', minWidth: 0, position: 'relative' }}>
+      <LogoMark size={size} art={art} label={name} />
+      <Box sx={{ minWidth: 0 }}>
+        <Typography noWrap sx={{ fontFamily: displayFont, fontWeight: 700, fontSize: size > 40 ? '1.12rem' : '1rem', lineHeight: 1.25, color: '#fff' }}>{name}</Typography>
+        <Typography sx={{ fontSize: '.76rem', lineHeight: 1.35, color: look.sideMuted }}>{role}</Typography>
+      </Box>
+    </Stack>
+  );
+}
+
+// The frame of a panel's sign-in page (and of asking for and setting a new password), split in two:
+// the shop's deep colour on the left with its mark and name, `headline` and `points` saying what
+// the panel is for and `footnote` at the bottom; the form on white on the right, with `footer`
+// under it (a link back to the shop). Phones and tablets get a deep strip across the top with the
+// mark and name, and the form under it. The rest of the props go to the <form>.
+export function SignInShell({ art, name, role, headline, points = [], footnote, footer, children, ...form }) {
+  const brandProps = { art, name, role };
+  return (
+    <Box sx={{ minHeight: '100vh', display: 'grid', gridTemplateColumns: { md: 'minmax(0, 1.05fr) minmax(0, 1fr)' }, bgcolor: '#fff' }}>
+      <Box sx={{ display: { xs: 'none', md: 'flex' }, flexDirection: 'column', justifyContent: 'space-between', gap: 6, p: { md: 6, lg: 8 }, position: 'relative', overflow: 'hidden', background: deep }}>
+        <Box sx={dots} />
+        <SignInBrand {...brandProps} size={44} />
+        <Box sx={{ position: 'relative', maxWidth: 470 }}>
+          <Typography component="p" sx={{ fontFamily: displayFont, fontWeight: 600, fontSize: { md: '2.1rem', lg: '2.55rem' }, lineHeight: 1.15, letterSpacing: '-.02em', color: '#fff', mb: 3.5 }}>{headline}</Typography>
+          <Stack spacing={1.75}>
+            {points.map((point) => (
+              <Stack key={point} direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
+                <Box sx={{ width: 28, height: 28, flexShrink: 0, borderRadius: '50%', display: 'grid', placeItems: 'center', bgcolor: alpha(look.accent, 0.16), color: look.accent }}>
+                  <CheckIcon sx={{ fontSize: 17 }} />
+                </Box>
+                <Typography sx={{ color: look.sideInk, fontSize: '1rem' }}>{point}</Typography>
+              </Stack>
+            ))}
+          </Stack>
+        </Box>
+        <Typography sx={{ position: 'relative', fontSize: '.8rem', color: look.sideMuted }}>{footnote}</Typography>
+      </Box>
+      <Box sx={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+        <Box sx={{ display: { md: 'none' }, position: 'relative', overflow: 'hidden', background: deep, px: { xs: 2.5, sm: 4 }, py: 2.25 }}>
+          <Box sx={dots} />
+          <SignInBrand {...brandProps} size={38} />
+        </Box>
+        {/* Centred beside the deep half; on phones and tablets near the top, under the strip */}
+        <Box sx={{ flex: 1, display: 'grid', placeItems: { xs: 'start center', md: 'center' }, px: { xs: 2.5, sm: 5 }, pt: { xs: 4.5, sm: 8, md: 6 }, pb: { xs: 5, md: 6 } }}>
+          <Box sx={{ width: '100%', maxWidth: 400 }}>
+            <Box component="form" {...form} sx={{ animation: `fadeUp .6s ${ease} both` }}>{children}</Box>
+            {footer && <Box sx={{ mt: 3, textAlign: 'center', color: look.muted, fontSize: '.875rem' }}>{footer}</Box>}
+          </Box>
+        </Box>
+      </Box>
+    </Box>
+  );
+}

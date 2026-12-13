@@ -27,6 +27,8 @@ export const removePickup = (id, store) => del(`/seller/pickups/${id}${queryOf({
 export const getPickupLocations = (store) => get(`/seller/shipping/pickups${queryOf({ store })}`);
 
 export const getDashboard = () => get('/seller/dashboard');
+// The dashboard's figures for a period: days 1, 7, 30, 90, 365 or 'all'
+export const getDashboardPeriod = (days) => get(`/seller/dashboard/period?days=${encodeURIComponent(days)}`);
 
 // `form` is a FormData so it can carry the photos
 // { q, page, limit } -> { rows, total, all, on_sale, page, limit }
