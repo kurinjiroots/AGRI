@@ -10,12 +10,10 @@
 //   seller  seller.kurinjiroots.com   its seller panel
 //   api     api.kurinjiroots.com      its API on its own (payment webhooks)
 //
-// The Agro shop's old address, agro.kurinjiroots.com (MOVED below), then sends its visitors on
-// to kurinjiagro.com, the same page.
+// The Agro shop's old address, agro.kurinjiroots.com, is no longer used (taken out on 13 Dec 2026).
 //
 // The code still knows both shops: without SHOP (a computer the store is developed on, the
-// tests, and the live server until the Agro project runs) one app runs both, the Agro shop also
-// at its old address.
+// tests) one app runs both, the Agro shop at kurinjiagro.localhost.
 // The addresses can be changed in .env (AGRO_URL, HILLS_URL, ...).
 //
 // On your own computer each site has the same address with .localhost in place of .com, which
@@ -46,9 +44,6 @@ const DEFAULT_URLS = {
   api: `https://api.${DOMAINS[HOME]}`,
 };
 
-// Old addresses of a site, which send their visitors on to its address now, the same page
-const MOVED = { 'agro.kurinjiroots.com': 'agro' };
-
 const trim = (url) => String(url || '').trim().replace(/\/+$/, '');
 const configured = (site) => trim(process.env[`${site.toUpperCase()}_URL`]);
 
@@ -75,7 +70,6 @@ const known = (host, site) => {
   BY_HOST.set(localHost(host), site);
 };
 for (const site of SITES) known(hostOf(URLS[site]), site);
-for (const [host, site] of Object.entries(MOVED)) known(host, site);
 
 // Each site's address on your own computer, for the start-up message
 const localUrls = (port) => Object.fromEntries(SITES.map((site) => [site, `http://${localHost(hostOf(URLS[site]))}:${port}`]));
@@ -89,21 +83,6 @@ function siteForHost(hostname) {
   return local && SITES.includes(local[1]) ? local[1] : null;
 }
 
-// Where a visit to an old address goes now (with its path), or null: agro.kurinjiroots.com/x ->
-// https://kurinjiagro.com/x, once this app no longer runs that site's shop (SHOP is another). On
-// this computer, from agro.kurinjiroots.localhost to kurinjiagro.localhost. `host`: the Host
-// header (with its port).
-function movedTo(host, path = '', protocol = 'http') {
-  const [name, port] = String(host || '').toLowerCase().replace(/^www\./, '').split(':');
-  const old = Object.keys(MOVED).find((one) => one === name || localHost(one) === name);
-  if (!old || SHOPS.includes(MOVED[old])) return null;
-  const to = URLS[MOVED[old]];
-  // Never to itself (when .env gives the site its old address back)
-  if (!to || hostOf(to) === old) return null;
-  if (name === old) return `${to}${path}`;
-  return `${protocol}://${localHost(hostOf(to))}${port ? `:${port}` : ''}${path}`;
-}
-
 const isStore = (value) => STORES.includes(value);
 
 // The address customers are sent back to after paying for an order of this shop. Set in .env
@@ -114,4 +93,4 @@ function storeUrl(store, req) {
   return trim(req.get('origin')) || `${req.protocol}://${req.get('host')}`;
 }
 
-module.exports = { STORES, HOME, SHOP, SHOPS, SITES, URLS, localUrls, siteForHost, movedTo, isStore, storeUrl };
+module.exports = { STORES, HOME, SHOP, SHOPS, SITES, URLS, localUrls, siteForHost, isStore, storeUrl };

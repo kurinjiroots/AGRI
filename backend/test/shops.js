@@ -23,13 +23,13 @@ for (const name of ['SMTP_USER', 'SMTP_PASSWORD', 'SMTP_OFFERS_USER', 'SMTP_OFFE
   'RAZORPAY_TEST_KEY_ID', 'RAZORPAY_TEST_KEY_SECRET', 'RAZORPAY_LIVE_KEY_ID', 'RAZORPAY_LIVE_KEY_SECRET', 'SHIPROCKET_EMAIL', 'SHIPROCKET_PASSWORD']) {
   for (const shop of ['', 'AGRO_', 'HILLS_']) process.env[shop + name] = '';
 }
-const { URLS } = require('../src/config/sites');
+const { URLS, siteForHost } = require('../src/config/sites');
 
 const BACKEND = path.join(__dirname, '..');
 const PORT = 39900 + Math.floor(Math.random() * 90);
 const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'kurinji-shops-'));
 const HOSTS = Object.fromEntries(Object.entries(URLS).map(([site, url]) => [site, new URL(url).hostname]));
-// The Agro shop's address before it was a project of its own
+// The Agro shop's address before it was a project of its own, no longer used (13 Dec 2026)
 const OLD_AGRO = 'agro.kurinjiroots.com';
 const MAIN_PASSWORD = 'main-admin-password';
 const SALES_PASSWORD = 'sales-login-password';
@@ -201,10 +201,11 @@ async function run() {
   const { orders } = await fillShared(shared);
   startServer({});
   await waitFor(shopUp('hills'), 'one app, filled');
-  let r = await call(OLD_AGRO, 'GET', '/api/store');
-  const atNew = await call('agro', 'GET', '/api/store');
-  check('one app for both shops: the Agro shop answers at its old address and at kurinjiagro.com', r.status === 200 && r.json.settings.store_name === 'Kurinji Roots Agro'
-    && atNew.json.settings.store_name === 'Kurinji Roots Agro' && HOSTS.agro === 'kurinjiagro.com', `${r.status} ${HOSTS.agro}`);
+  let r = await call('agro', 'GET', '/api/store');
+  check('one app for both shops: the Agro shop answers at kurinjiagro.com', r.status === 200 && r.json.settings.store_name === 'Kurinji Roots Agro'
+    && HOSTS.agro === 'kurinjiagro.com', `${r.status} ${HOSTS.agro}`);
+  check('…and agro.kurinjiroots.com is none of the sites any more', siteForHost(OLD_AGRO) === null && siteForHost(`www.${OLD_AGRO}`) === null
+    && siteForHost('agro.kurinjiroots.localhost') === null, String(siteForHost(OLD_AGRO)));
   await stopServer();
   const before = await snapshot(shared);
   const productsOf = async (db, store) => db.collection('products').countDocuments(store === 'agro' ? { store: { $in: ['agro', null] } } : { store });
@@ -260,13 +261,9 @@ async function run() {
   r = await call('hills', 'GET', '/api/store', undefined, { 'X-Store': 'agro' });
   check('…whatever shop a request names', r.json.settings.store_name === 'Kurinji Roots');
   r = await call(OLD_AGRO, 'GET', '/category/seeds?sort=new');
-  check('the Agro shop’s old address sends visitors on to kurinjiagro.com, the same page', r.status === 301 && r.headers.location === 'https://kurinjiagro.com/category/seeds?sort=new', `${r.status} ${r.headers.location}`);
-  r = await call(`www.${OLD_AGRO}`, 'GET', '/');
-  const posted = await call(OLD_AGRO, 'POST', '/webhooks/payment', { payload: {} });
-  check('…from www. too, and a payment notification sent there keeps its method', r.status === 301 && r.headers.location === 'https://kurinjiagro.com/'
-    && posted.status === 308 && posted.headers.location === 'https://kurinjiagro.com/webhooks/payment', `${r.headers.location} ${posted.status}`);
-  r = await call(`agro.kurinjiroots.localhost:${PORT}`, 'GET', '/cart');
-  check('…and on this computer, to kurinjiagro.localhost', r.status === 301 && r.headers.location === `http://kurinjiagro.localhost:${PORT}/cart`, r.headers.location);
+  const local = await call(`agro.kurinjiroots.localhost:${PORT}`, 'GET', '/cart');
+  check('the Agro shop’s old address, agro.kurinjiroots.com, sends no one anywhere any more', ![301, 308].includes(r.status) && !r.headers.location
+    && ![301, 308].includes(local.status) && !local.headers.location, `${r.status} ${r.headers.location} / ${local.status} ${local.headers.location}`);
 
   r = await call('admin', 'POST', '/api/admin/login', { email: 'admin@kurinjiroots.com', password: MAIN_PASSWORD });
   check('admin@kurinjiroots.com signs in to Kurinji Roots alone', r.status === 200 && JSON.stringify(r.json.stores) === '["hills"]' && r.json.main === true, JSON.stringify(r.json));

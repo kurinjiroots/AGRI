@@ -5,8 +5,7 @@
 # The Agro shop is a project of its own since 10 Dec 2026 (kurinjiagro.com, its own repository and
 # deploy). Until it is up, this app runs both shops on the shared database, as before; the first
 # deploy after kurinjiagro.com answers moves it onto Kurinji Roots' own database ("Kurinji Roots
-# on a database of its own" below), and agro.kurinjiroots.com then sends visitors on to
-# kurinjiagro.com.
+# on a database of its own" below). Its old address, agro.kurinjiroots.com, is no longer used.
 #
 # One-time setup of the server and of the repository secrets: DEPLOY.md, "Going live".
 name: Test and deploy
@@ -350,11 +349,11 @@ jobs:
             ssh vps "journalctl -u '$SERVICE' -n 60 --no-pager" 2>/dev/null || true
             exit 1
           fi
-          for host in kurinjiroots.com agro.kurinjiroots.com admin.kurinjiroots.com seller.kurinjiroots.com api.kurinjiroots.com; do
+          for host in kurinjiroots.com admin.kurinjiroots.com seller.kurinjiroots.com api.kurinjiroots.com; do
             ssh vps "curl -sS -o /dev/null -w '$host %{http_code} %{redirect_url}\n' -H 'Host: $host' http://127.0.0.1:$APP_PORT/"
           done
           if ssh vps "grep -q '^SHOP=' '$APP_DIR/backend/.env'"; then
-            echo "Kurinji Roots runs on its own database; agro.kurinjiroots.com sends visitors on to kurinjiagro.com."
+            echo "Kurinji Roots runs on its own database."
           else
             echo "::notice::This app still runs both shops on the shared database. It moves onto Kurinji Roots' own once kurinjiagro.com is up: run this deploy again then (Actions › Test and deploy › Run workflow)."
           fi

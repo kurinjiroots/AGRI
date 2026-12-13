@@ -4,7 +4,7 @@ const helmet = require('helmet');
 const compression = require('compression');
 const cookieSession = require('cookie-session');
 const { UPLOAD_DIR } = require('./config/db');
-const { isStore, siteForHost, movedTo, SHOP } = require('./config/sites');
+const { isStore, siteForHost, SHOP } = require('./config/sites');
 const orders = require('./controllers/orderController');
 const seo = require('./seo');
 const { site } = require('./middleware/site');
@@ -25,15 +25,6 @@ const app = express();
 
 // Behind a reverse proxy in production, so secure cookies, req.protocol and req.hostname work
 if (isProd) app.set('trust proxy', 1);
-
-// A site's old address sends its visitors on to the site's address now, the same page:
-// agro.kurinjiroots.com/... goes to kurinjiagro.com/... (the Agro shop is a project of its own since
-// 10 Dec 2026). Forms and payment notifications sent there keep their method (308).
-app.use((req, res, next) => {
-  const to = movedTo(req.get('host'), req.originalUrl, isProd ? 'https' : req.protocol);
-  if (!to) return next();
-  res.redirect(['GET', 'HEAD'].includes(req.method) ? 301 : 308, to);
-});
 
 // One address per page for search engines: www.kurinjiroots.com/... goes to kurinjiroots.com/...
 app.use((req, res, next) => {

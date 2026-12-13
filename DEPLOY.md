@@ -14,9 +14,9 @@ Every site calls the API at its own address (`/api/...`), so each site has its o
 **The Agro shop is a project of its own** since 10 Dec 2026: kurinjiagro.com, with its own
 admin and seller panels (admin.kurinjiagro.com, seller.kurinjiagro.com), its own repository,
 deploy, app and database (the `agrokurinji` project folder and its DEPLOY.md). Its old address,
-agro.kurinjiroots.com, sends visitors on to kurinjiagro.com, the same page (see "Agro as a
-project of its own" below). This project's code still knows both shops: on your own computer one
-app runs both (the Agro shop at kurinjiagro.localhost), and the tests check both.
+agro.kurinjiroots.com, is no longer used (taken out on 13 Dec 2026). This project's code
+still knows both shops: on your own computer one app runs both (the Agro shop at
+kurinjiagro.localhost), and the tests check both.
 
 ## What belongs to which shop
 
@@ -180,13 +180,12 @@ Add these A records, all pointing at the VPS:
 |------|----------|----------------|
 | A    | `@`      | 64.247.186.38  |
 | A    | `www`    | 64.247.186.38  |
-| A    | `agro`   | 64.247.186.38  |
 | A    | `admin`  | 64.247.186.38  |
 | A    | `seller` | 64.247.186.38  |
 | A    | `api`    | 64.247.186.38  |
 
 Changes can take from a few minutes to a few hours to reach everyone. Check with
-`nslookup agro.kurinjiroots.com`: it should answer 64.247.186.38.
+`nslookup admin.kurinjiroots.com`: it should answer 64.247.186.38.
 
 ### 2. Prepare the server
 
@@ -325,12 +324,12 @@ ssh root@64.247.186.38 "chown -R deploy:deploy /var/lib/kurinjiroots"
 
 ### 4. HTTPS certificate and nginx
 
-Once DNS answers with the VPS address, get one certificate for all six names (as root, before
+Once DNS answers with the VPS address, get one certificate for all five names (as root, before
 nginx uses port 80):
 
 ```sh
 certbot certonly --standalone --cert-name kurinjiroots \
-  -d kurinjiroots.com -d www.kurinjiroots.com -d agro.kurinjiroots.com \
+  -d kurinjiroots.com -d www.kurinjiroots.com \
   -d admin.kurinjiroots.com -d seller.kurinjiroots.com -d api.kurinjiroots.com \
   --pre-hook "systemctl stop nginx" --post-hook "systemctl start nginx"
 ```
@@ -528,8 +527,6 @@ and as the app starts, every Kurinji Roots record is copied from `kurinjiroots` 
 
 - the app runs Kurinji Roots only: kurinjiroots.com, admin.kurinjiroots.com and
   seller.kurinjiroots.com show and change only Kurinji Roots;
-- agro.kurinjiroots.com sends every visit on to kurinjiagro.com, the same page (a payment
-  notification keeps its method);
 - `kurinjiroots` is no longer used by either shop, and stays as it was, as a backup of that day.
 
 Until then (or when its database user may not use the new database yet, which the deploy says)
