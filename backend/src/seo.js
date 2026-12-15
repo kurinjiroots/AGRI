@@ -74,9 +74,13 @@ const hasFile = (store, file) => fs.existsSync(path.join(DIST_DIR, store, file))
 
 // ---- What each page is ----
 
+// A product's other names, as a list ("மிளகு, Milagu" is ["மிளகு", "Milagu"])
+const otherNamesOf = (p) => String(p.other_names || '').split(',').map(clean).filter(Boolean);
+
 // `url` is the page's path with its query ("/shop?category=spices"). Returns the page's title,
-// tags for the <head> and the HTTP status (404 for a page or product that does not exist).
-async function describe(req, store, url) {
+// tags for the <head> and the HTTP status (404 for a page or product that does not exist); with
+// `content`, also the page's words, pictures and links as plain HTML (`html`, see pageHtml).
+async function describe(req, store, url, { content = false } = {}) {
   const base = baseUrl(req, store);
   const { pathname, searchParams } = new URL(url, 'http://shop.local');
   const pathOnly = pathname.replace(/\/+$/, '') || '/';
@@ -88,7 +92,12 @@ async function describe(req, store, url) {
   const page = {
     status: 200, index: true, type: 'website', name, title: name, canonical: `${base}${pathOnly === '/' ? '/' : pathOnly}`,
     description: '', image: '', imageAlt: '', extra: [], jsonld: [],
+    // What the page shows, for pageHtml (only worked out when asked for)
+    body: null,
   };
+  const currency = settings.currency || 'INR';
+  const tops = categories.filter((c) => !c.parent_id);
+  const categoryHref = (c) => `/shop?category=${encodeURIComponent(c.slug)}`;
   const titled = (title) => `${title} – ${name}`;
   const notFound = () => Object.assign(page, { status: 404, index: false, title: titled('Page not found'), description: `This page is not at ${name}.` });
   const crumbs = (items) => ({
@@ -115,6 +124,16 @@ async function describe(req, store, url) {
         ...(hasFile(store, 'icon-512.png') ? { logo: `${base}/icon-512.png` } : {}), ...contact,
       },
     );
+    if (content) {
+      const products = await Product.listPublic({ store, limit: 60 });
+      page.body = {
+        h1: name, lead: clean(settings.tagline),
+        sections: [
+          tops.length && { title: 'Shop by category', links: tops.map((c) => [c.name, categoryHref(c)]) },
+          products.length && { title: 'Our products', products },
+        ],
+      };
+    }
   } else if (pathOnly === '/shop') {
     const q = clean(searchParams.get('q'));
     const slug = searchParams.get('category');
@@ -141,13 +160,24 @@ async function describe(req, store, url) {
         ...(parent ? [[parent.name, `${base}/shop?category=${encodeURIComponent(parent.slug)}`]] : []),
         [category.name, page.canonical],
       ]));
+      const inside = categories.filter((c) => c.parent_id === category.id);
+      page.body = {
+        crumbs: [[name, '/'], ...(parent ? [[parent.name, categoryHref(parent)]] : []), [category.name]],
+        h1: category.name, lead: clean(category.seo_description) || page.description,
+        sections: [
+          inside.length && { title: `Inside ${category.name}`, links: inside.map((c) => [c.name, categoryHref(c)]) },
+          { title: products.length ? `${category.name} products` : `No ${category.name} products for now`, products },
+        ],
+      };
     } else if (brandName) {
       page.title = titled(brandName);
       page.description = `${brandName} products at ${name}.`;
       page.canonical = `${base}/shop?brand=${encodeURIComponent(brandName)}`;
+      if (content) page.body = { crumbs: [[name, '/'], ['All products', '/shop'], [brandName]], h1: brandName, lead: page.description, sections: [{ products: await Product.listPublic({ store, brand: brandName }) }] };
     } else {
       page.title = titled('All products');
       page.description = clip(`Shop all products at ${name}${topNames.length ? `: ${and(topNames)}` : ''}.`);
+      if (content) page.body = { crumbs: [[name, '/'], ['All products']], h1: 'All products', lead: page.description, sections: [{ products: await Product.listPublic({ store }) }] };
     }
   } else if (/^\/product\/[^/]+$/.test(pathOnly)) {
     let slug;
@@ -159,12 +189,16 @@ async function describe(req, store, url) {
     const chosen = sizes.find((size) => String(size.id) === searchParams.get('size'));
     const bought = chosen ? Product.inSize(p, chosen.id) : p;
     const price = (bought.price / 100).toFixed(2);
-    const currency = settings.currency || 'INR';
     const images = (p.images && p.images.length ? p.images : [p.image]).filter(Boolean).map((image) => photo(base, image));
+    // Its first other name goes in its title, when the name does not have it and the title stays
+    // short enough for Google to show it whole ("Nilgiris Black Pepper (மிளகு) – Kurinji Roots")
+    const others = otherNamesOf(p);
+    const named = others[0] && !p.name.toLowerCase().includes(others[0].toLowerCase()) && titled(`${p.name} (${others[0]})`).length <= 70
+      ? titled(`${p.name} (${others[0]})`) : titled(p.name);
     // Its own title and description for Google (the product form), else its name and description
     Object.assign(page, {
       // Link previews show the JPEG copy of the main photo, once a panel has made it (apps do not all show WebP)
-      type: 'product', title: clean(p.seo_title) || titled(p.name), image: (Product.sharePicture(p) ? photo(base, Product.sharePicture(p)) : images[0]) || '', imageAlt: p.name,
+      type: 'product', title: clean(p.seo_title) || named, image: (Product.sharePicture(p) ? photo(base, Product.sharePicture(p)) : images[0]) || '', imageAlt: p.name,
       description: clean(p.seo_description) || clip(p.description) || `Buy ${p.name} online from ${name}.`,
       canonical: `${base}/product/${encodeURIComponent(p.slug)}`,
     });
@@ -178,7 +212,8 @@ async function describe(req, store, url) {
       }
       : { '@type': 'Offer', url: page.canonical, priceCurrency: currency, price, availability, itemCondition: 'https://schema.org/NewCondition', seller: { '@type': 'Organization', name } };
     page.jsonld.push({
-      '@context': 'https://schema.org', '@type': 'Product', name: p.name, description: clean(p.description) || page.description,
+      '@context': 'https://schema.org', '@type': 'Product', name: p.name, ...(others.length ? { alternateName: others } : {}),
+      description: clean(p.description) || page.description,
       ...(images.length ? { image: images } : {}), sku: p.sku || String(p.id), ...(Product.isGtin(p.barcode) ? { gtin: p.barcode } : {}), brand: { '@type': 'Brand', name: p.brand || name },
       ...(p.category_name ? { category: p.category_name } : {}),
       // Stars from verified buyers' reviews
@@ -190,11 +225,26 @@ async function describe(req, store, url) {
       ...(p.category_slug ? [[p.category_name, `${base}/shop?category=${encodeURIComponent(p.category_slug)}`]] : []),
       [p.name, page.canonical],
     ]));
+    if (content) {
+      // Others from its category, so search engines also find their way from one product to the next
+      const more = p.category_slug ? (await Product.listPublic({ store, category: p.category_slug, limit: 13 })).filter((other) => other.id !== p.id).slice(0, 12) : [];
+      page.body = {
+        crumbs: [[name, '/'], ...(p.category_slug ? [[p.category_name, `/shop?category=${encodeURIComponent(p.category_slug)}`]] : []), [p.name]],
+        h1: p.name, product: { ...p, others }, sections: [more.length && { title: `More ${p.category_name || 'products'}`, products: more }],
+      };
+    }
   } else if (PAGES[pathOnly]) {
     page.title = titled(PAGES[pathOnly]);
     page.description = clip(pathOnly === '/about'
       ? `About ${name}. ${clean(settings.tagline)}`
       : ABOUT_PAGE[pathOnly] ? ABOUT_PAGE[pathOnly](name) : `Every category at ${name}: ${and(topNames)}.`);
+    page.body = {
+      crumbs: [[name, '/'], [PAGES[pathOnly]]], h1: PAGES[pathOnly], lead: page.description,
+      // Every category, with those inside each
+      sections: pathOnly === '/categories' ? tops.map((top) => ({
+        title: top.name, href: categoryHref(top), links: categories.filter((c) => c.parent_id === top.id).map((c) => [c.name, categoryHref(c)]),
+      })) : [],
+    };
   } else {
     const own = PRIVATE[pathOnly] || (PRIVATE_PREFIX.find(([pattern]) => pattern.test(pathOnly)) || [])[1];
     if (!own) return finish(notFound());
@@ -213,8 +263,82 @@ async function describe(req, store, url) {
       else if (product) Object.assign(done, { image: photo(base, product.image), imageAlt: product.name });
     }
     if (!done.description) done.description = clip(settings.tagline) || name;
-    return { status: done.status, title: done.title, tags: tagsFor(done) };
+    const described = { status: done.status, title: done.title, tags: tagsFor(done) };
+    // Pages kept out of search (not found, search results, a shopper's own) have no words to read
+    if (content && done.index && done.body) described.html = pageHtml(done.body, { name, tops, currency, settings, categoryHref });
+    return described;
   }
+}
+
+// ---- The page's words in the page as sent ----
+// The app draws each page in the browser. Search engines read the page as it is sent first (and
+// some read only that), so it also carries a plain copy of what the page shows: its heading, words,
+// prices, pictures and links. It sits in the app's box under the loading screen, and the app
+// replaces it as it starts (React empties #root), so visitors see the app as before; a search
+// engine, or a browser without scripts, finds the same words and links.
+
+const esc = attr;
+function money(minor, currency) {
+  try {
+    return new Intl.NumberFormat('en-IN', { style: 'currency', currency }).format(minor / 100);
+  } catch {
+    return `${currency} ${(minor / 100).toFixed(2)}`;
+  }
+}
+// Text with its paragraphs kept
+const paragraphs = (text) => String(text || '').split(/\n+/).map(clean).filter(Boolean).map((line) => `<p>${esc(line)}</p>`).join('');
+const linkList = (links) => `<ul>${links.map(([label, href]) => `<li><a href="${esc(href)}">${esc(label)}</a></li>`).join('')}</ul>`;
+const picture = (image, alt, size, eager) => (image
+  ? `<img src="/uploads/${esc(encodeURIComponent(image))}" alt="${esc(alt)}" width="${size}" height="${size}"${eager ? '' : ' loading="lazy"'}>`
+  : '');
+
+const STYLE = '.seo-page{max-width:1100px;margin:0 auto;padding:24px 16px 48px;font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#2b2630}'
+  + '.seo-page img{max-width:100%;height:auto;border-radius:8px}.seo-page ul.products{list-style:none;padding:0;display:grid;gap:20px;grid-template-columns:repeat(auto-fill,minmax(170px,1fr))}'
+  + '.seo-page ul.products a{display:block;font-weight:600}.seo-page nav ul{list-style:none;padding:0;display:flex;flex-wrap:wrap;gap:6px 18px}.seo-page ol{list-style:none;padding:0;display:flex;flex-wrap:wrap;gap:8px}'
+  + '.seo-page ol li+li::before{content:"›";margin-right:8px}.seo-page .photos{display:flex;flex-wrap:wrap;gap:12px}';
+
+function pageHtml(body, { name, tops, currency, settings, categoryHref }) {
+  const priceOf = (p) => `${(p.variants || []).length > 1 ? 'From ' : ''}${money(p.price, currency)}`;
+  const productList = (products) => `<ul class="products">${products.map((p) => `<li><a href="/product/${esc(encodeURIComponent(p.slug))}">${picture(p.image, p.name, 200)}<span>${esc(p.name)}</span></a>`
+    + `${otherNamesOf(p).length ? `<small>${esc(otherNamesOf(p).join(', '))}</small><br>` : ''}<span>${esc(priceOf(p))}</span></li>`).join('')}</ul>`;
+  const parts = [];
+  if (body.crumbs) {
+    parts.push(`<nav aria-label="Breadcrumb"><ol>${body.crumbs.map(([label, href]) => `<li>${href ? `<a href="${esc(href)}">${esc(label)}</a>` : esc(label)}</li>`).join('')}</ol></nav>`);
+  }
+  parts.push(`<h1>${esc(body.h1)}</h1>`);
+  const p = body.product;
+  if (p) {
+    const photos = (p.images && p.images.length ? p.images : [p.image]).filter(Boolean).slice(0, 4);
+    const sizes = p.variants || [];
+    parts.push(
+      p.others.length ? `<p>Also called: ${esc(p.others.join(', '))}</p>` : '',
+      p.brand ? `<p>Brand: ${esc(p.brand)}</p>` : '',
+      p.rating_count > 0 && p.rating ? `<p>Rated ${esc(String(p.rating))} out of 5 by ${p.rating_count} ${p.rating_count === 1 ? 'buyer' : 'buyers'}</p>` : '',
+      photos.length ? `<div class="photos">${photos.map((image, i) => picture(image, i ? `${p.name}, photo ${i + 1}` : p.name, i ? 160 : 480, !i)).join('')}</div>` : '',
+      sizes.length
+        ? `<h2>Pack sizes and prices</h2><ul>${sizes.map((size) => `<li>${esc(size.label)}: ${esc(money(size.price, currency))}${size.stock > 0 ? '' : ' (out of stock)'}</li>`).join('')}</ul>`
+        : `<p>Price: ${esc(money(p.price, currency))}${p.unit ? ` for ${esc(p.unit)}` : ''}${p.stock > 0 ? ', in stock' : ', out of stock'}</p>`,
+      p.description ? `<h2>About ${esc(p.name)}</h2>${paragraphs(p.description)}` : '',
+    );
+  }
+  if (body.lead) parts.push(`<p>${esc(body.lead)}</p>`);
+  for (const section of (body.sections || []).filter(Boolean)) {
+    if (section.title) parts.push(`<h2>${section.href ? `<a href="${esc(section.href)}">${esc(section.title)}</a>` : esc(section.title)}</h2>`);
+    if (section.links && section.links.length) parts.push(linkList(section.links));
+    if (section.products && section.products.length) parts.push(productList(section.products));
+  }
+  const phone = clean(settings.contact_phone);
+  const email = clean(settings.contact_email);
+  return [
+    '<div class="seo-page" data-seo-page>',
+    `<style>${STYLE}</style>`,
+    `<header><p><a href="/"><strong>${esc(name)}</strong></a></p><nav aria-label="Categories">${linkList([['All products', '/shop'], ...tops.map((c) => [c.name, categoryHref(c)]), ['About us', '/about']])}</nav></header>`,
+    `<main>${parts.filter(Boolean).join('')}</main>`,
+    `<footer><nav aria-label="Policies">${linkList(Object.entries(PAGES).map(([href, label]) => [label, href]))}</nav>`,
+    phone || email ? `<p>${[phone && `Phone: ${esc(phone)}`, email && `Email: <a href="mailto:${esc(email)}">${esc(email)}</a>`].filter(Boolean).join(' · ')}</p>` : '',
+    `<p>© ${new Date().getFullYear()} ${esc(name)}</p></footer>`,
+    '</div>',
+  ].join('');
 }
 
 // The <head> tags for a page, as [tag, attributes, text]. Each carries data-seo, so the app can
@@ -249,10 +373,14 @@ const tagHtml = ([tag, attrs, text]) => {
   return tag === 'script' ? `<script data-seo${list}>${text.replace(/</g, '\\u003c')}</script>` : `<${tag} data-seo${list}>`;
 };
 
-// The built page (frontend/dist/<shop>/index.html) with this page's title and tags in its <head>
+// The built page (frontend/dist/<shop>/index.html) with this page's title and tags in its <head>,
+// and its words (`html`) at the end of the app's box, after the loading screen
 function inject(shell, described) {
   const head = [`<title>${attr(described.title)}</title>`, ...described.tags.map(tagHtml)].join('\n    ');
-  return shell.replace(/<title>[\s\S]*?<\/title>/, () => head);
+  const page = shell.replace(/<title>[\s\S]*?<\/title>/, () => head);
+  if (!described.html) return page;
+  // The app's box is the last element before </body>: its closing tag is the last </div> there
+  return page.replace(/<\/div>(\s*)<\/body>/, (all, space) => `${described.html}</div>${space}</body>`);
 }
 
 // The built page, read again only when a new build replaces it
@@ -378,7 +506,8 @@ async function productFeed(req, store) {
         '    <item>',
         field('id', one.sku || (size ? `${p.id}-${size.id}` : String(p.id))),
         field('title', clip(size ? `${p.name} – ${size.label}` : p.name, 150)),
-        field('description', clean(p.description).slice(0, 5000) || `${p.name} from ${name}.`),
+        // Its other names at the end, so a search in Tamil or by a local name finds it too
+        field('description', `${clean(p.description) || `${p.name} from ${name}.`}${otherNamesOf(p).length ? ` Also called: ${otherNamesOf(p).join(', ')}.` : ''}`.slice(0, 5000)),
         field('link', size ? `${link}?size=${size.id}` : link),
         // The JPEG copy of the main photo where a panel has made one: not every app takes WebP
         field('image_link', photo(base, Product.sharePicture(p) || images[0])),

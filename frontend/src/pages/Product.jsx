@@ -202,6 +202,10 @@ export default function Product() {
               sx={{ display: 'inline-block', mb: 0.75, fontWeight: 700, fontSize: '.78rem', letterSpacing: '.14em', textTransform: 'uppercase', color: 'secondary.dark' }}>{product.brand}</Link>
           )}
           <Typography variant="h1" sx={{ mb: 1, fontSize: { xs: '1.9rem', md: '2.5rem' }, fontWeight: hills ? 600 : 800, lineHeight: 1.12 }}>{product.name}</Typography>
+          {/* Its Tamil and local names (the product form's "Other names"), which search also finds it by */}
+          {product.other_names && (
+            <Typography color="text.secondary" sx={{ mt: -0.25, mb: 1.25, fontSize: '.98rem' }} data-other-names>Also called: {product.other_names}</Typography>
+          )}
           {product.rating_count > 0 && (
             <Link href="#reviews" underline="none" sx={{ display: 'inline-block', mb: 1.5 }}><Stars rating={product.rating} count={product.rating_count} size="medium" /></Link>
           )}

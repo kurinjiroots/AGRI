@@ -77,13 +77,13 @@ const SORTS = {
 
 // What the shop's lists are narrowed to: the shop, on sale, a category (with everything inside it),
 // a brand, the brands ticked (`brands`) and the words searched for (each found in the name,
-// description or brand). Brand names ignore capitals.
+// other names, description or brand). Brand names ignore capitals.
 async function shownWhere({ store, category, q, brand, brands }) {
   const and = [{ store }, await onSale()];
   if (category) and.push({ category_id: { $in: await withInside(category) } });
   if (brand) and.push({ brand: exactly(brand) });
   if (brands && brands.length) and.push({ $or: brands.map((name) => ({ brand: exactly(name) })) });
-  const words = await matchWords(q, ['name', 'description', 'brand']);
+  const words = await matchWords(q, ['name', 'other_names', 'description', 'brand']);
   if (words.$and) and.push(words);
   return and;
 }
@@ -156,7 +156,7 @@ const SHOWN = {
 
 // What a product can be found by in the panels: its name, codes and details, the codes and
 // names of its sizes, its seller, and its category or any category above that
-const SEARCHED = ['name', 'unit', 'brand', 'sku', 'barcode', 'hsn', 'slug', 'variants.label', 'variants.sku', 'variants.barcode'];
+const SEARCHED = ['name', 'other_names', 'unit', 'brand', 'sku', 'barcode', 'hsn', 'slug', 'variants.label', 'variants.sku', 'variants.barcode'];
 const searchMore = (found) => (word) => {
   const more = [];
   const n = numberOf(word);
@@ -260,9 +260,10 @@ async function setSharePicture(id, of, filename) {
 
 const FIELDS = ['category_id', 'name', 'description', 'unit', 'price', 'stock', 'featured', 'active', 'tax_rate', 'hsn', 'brand', 'mrp', 'sku', 'barcode'];
 const TEXT_FIELDS = ['description', 'unit', 'hsn', 'brand', 'sku', 'barcode'];
-// Its own title and description in Google (empty: made from its name and description, seo.js).
-// Saved only when the form sent them, so a form without them keeps what is there.
-const SEO_FIELDS = ['seo_title', 'seo_description'];
+// Its own title and description in Google (empty: made from its name and description, seo.js), and
+// its other names (Tamil and local names shoppers search for, "மிளகு, Milagu"). Saved only when the
+// form sent them, so a form without them keeps what is there.
+const SEO_FIELDS = ['seo_title', 'seo_description', 'other_names'];
 
 // ---- Pack sizes ----
 // A product can come in sizes (`variants`: [{ id, label, price, mrp, stock, weight, sku, barcode }], e.g.

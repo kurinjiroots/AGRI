@@ -83,6 +83,20 @@ async function takenCode(typedSkus, typedBarcodes, selfId) {
 
 // Reads and validates the product form, for a product sold in `store` (its category must be one
 // of that shop's). `selfId` is the product being edited, so its own SKUs do not count as taken.
+// The other names typed (commas, semicolons or new lines between them), each once and at most 200 characters
+function otherNames(typed) {
+  const seen = new Set();
+  const names = text(typed, 400).split(/[,;\n\u060C\u3001]+/).map((n) => n.replace(/\s+/g, ' ').trim()).filter((n) => {
+    const key = n.toLowerCase();
+    if (!n || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  let joined = '';
+  for (const n of names) if ((joined ? joined.length + 2 : 0) + n.length <= 200) joined = joined ? `${joined}, ${n}` : n;
+  return joined;
+}
+
 async function readProduct(body, store, selfId = null) {
   const errors = {};
   const values = {
@@ -109,6 +123,8 @@ async function readProduct(body, store, selfId = null) {
   // Its title and description in Google, when the form sends them (empty: made automatically)
   if (body.seo_title !== undefined) values.seo_title = text(body.seo_title, 120).replace(/\s+/g, ' ');
   if (body.seo_description !== undefined) values.seo_description = text(body.seo_description, 320).replace(/\s+/g, ' ');
+  // Its other names, when the form sends them: "மிளகு, Milagu", each once, in the order typed
+  if (body.other_names !== undefined) values.other_names = otherNames(body.other_names);
   // With pack sizes, the price, MRP, stock and unit come from the sizes (productModel)
   const { sizes, error: sizeError } = readSizes(body.variants);
   values.variants = sizes;

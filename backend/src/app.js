@@ -125,7 +125,7 @@ const serve = Object.fromEntries(APPS.map((name) => {
         const shell = seo.shell(name);
         // Not built yet: falls through to "not found"
         if (!shell) return next();
-        const described = await seo.describe(req, name, req.originalUrl);
+        const described = await seo.describe(req, name, req.originalUrl, { content: true });
         return res.status(described.status).set('Cache-Control', 'no-cache').type('html').send(seo.inject(shell, described));
       } catch (err) {
         return next(err);

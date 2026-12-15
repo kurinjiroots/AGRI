@@ -32,7 +32,7 @@ import { brand } from '../brand.js';
 import GoogleFields from '../components/GoogleFields.jsx';
 
 // `store` is the shop it is sold in, chosen by the seller
-export const EMPTY = { store: 'agro', name: '', category_id: '', unit: '', price: '', stock: '0', description: '', images: [], tax_rate: '', hsn: '', brand: '', mrp: '', weight: '', sku: '', barcode: '', variants: [], pickup_id: '', seo_title: '', seo_description: '' };
+export const EMPTY = { store: 'agro', name: '', category_id: '', unit: '', price: '', stock: '0', description: '', images: [], tax_rate: '', hsn: '', brand: '', mrp: '', weight: '', sku: '', barcode: '', variants: [], pickup_id: '', seo_title: '', seo_description: '', other_names: '' };
 const MAX_PHOTOS = 8;
 const MAX_SIZES = 10;
 const money2 = (minor) => (minor === null || minor === undefined ? '' : (minor / 100).toFixed(2));
@@ -113,6 +113,7 @@ export const formValues = (product) => ({
   pickup_id: product.pickup_id ? String(product.pickup_id) : '',
   seo_title: product.seo_title || '',
   seo_description: product.seo_description || '',
+  other_names: product.other_names || '',
   mrp: product.mrp ? (product.mrp / 100).toFixed(2) : '',
   variants: (product.variants || []).map((size) => ({
     key: size.id, id: size.id, label: size.label, price: money2(size.price), mrp: money2(size.mrp), stock: String(size.stock), weight: size.weight ? String(size.weight) : '',
@@ -188,7 +189,7 @@ export function ProductForm({ id, initial, save, listPath = '/products' }) {
     setErrors({});
 
     const body = new FormData();
-    for (const key of ['name', 'category_id', 'unit', 'price', 'stock', 'description', 'tax_rate', 'hsn', 'brand', 'mrp', 'weight', 'sku', 'barcode', 'seo_title', 'seo_description']) body.append(key, form[key] ?? '');
+    for (const key of ['name', 'category_id', 'unit', 'price', 'stock', 'description', 'tax_rate', 'hsn', 'brand', 'mrp', 'weight', 'sku', 'barcode', 'seo_title', 'seo_description', 'other_names']) body.append(key, form[key] ?? '');
     body.append('store', shopStore);
     body.append('pickup_id', pickupValue);
     // Pack sizes, when the product is sold in them (an empty list sells it as one)
@@ -252,6 +253,11 @@ export function ProductForm({ id, initial, save, listPath = '/products' }) {
             children: shops.map((store) => <MenuItem key={store.id} value={store.id}>{store.name} — {store.description}</MenuItem>),
           })}
           {field('name', 'Name', { required: true, className: 'wide' })}
+          {/* The names shoppers search for it by, in Tamil and other languages: shown under its name, found by search */}
+          {field('other_names', 'Other names', {
+            className: 'wide', placeholder: 'e.g. மிளகு, Milagu, Kurumilagu, Kali mirch', slotProps: { htmlInput: { maxLength: 200 } },
+            helperText: errors.other_names || 'Optional. Tamil and local names people search for, separated by commas. Shown under the name, and Google and the shop’s search find the product by them.',
+          })}
           {field('category_id', 'Category', {
             select: true, helperText: errors.category_id || 'The most exact one that fits. The product also shows under everything above it.',
             children: [

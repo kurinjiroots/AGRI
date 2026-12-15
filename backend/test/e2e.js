@@ -2255,6 +2255,53 @@ async function run() {
     check('a page that does not exist is sent as 404', (await call('hills', 'GET', '/no-such-page')).status === 404);
   }
 
+  // ---- Other names: the Tamil and local names a product is searched for by ----
+  r = await call(HOUSE, 'PUT', `/api/seller/products/${honeyProduct.id}`, { ...formOf(honeyNow), other_names: ' தேன் ;  Then, Madhu,  then , ' });
+  check('a product is given its other names in the product form, each once; like its other words, they go to the store for approval', r.status === 200
+    && r.json.other_names === 'தேன், Then, Madhu' && r.json.approval === 'pending', JSON.stringify(r.json.errors || [r.json.other_names, r.json.approval]));
+  await approveHoney();
+  r = await call('hills', 'GET', `/api/products?q=${encodeURIComponent('தேன்')}`);
+  check('…the shop’s search finds it by one in Tamil', r.json.some((p) => p.id === honeyProduct.id), JSON.stringify(r.json.map((p) => p.name)));
+  r = await call('hills', 'GET', '/api/products?q=madhu');
+  check('…and by a local name written in English letters', r.json.some((p) => p.id === honeyProduct.id), JSON.stringify(r.json.map((p) => p.name)));
+  r = await honeyMeta();
+  const namedData = (r.json.tags || []).filter(([name]) => name === 'script').map(([, , text]) => JSON.parse(text)).find((d) => d['@type'] === 'Product');
+  check('…its title in Google carries the first of them, and its Google product data all of them', r.json.title === `${honeyNow.name} (தேன்) – Kurinji Roots Test`
+    && JSON.stringify(namedData && namedData.alternateName) === JSON.stringify(['தேன்', 'Then', 'Madhu']), JSON.stringify([r.json.title, namedData && namedData.alternateName]));
+  check('…and the app is told no page words: only the page as sent carries them', r.json.html === undefined);
+  {
+    // Only products with a photo are in the feed: the honey has one for this check
+    const products = () => require('../src/config/db').col('products');
+    let photos;
+    await inDb(async () => {
+      photos = await products().findOne({ id: honeyProduct.id }, { projection: { _id: 0, image: 1, images: 1 } });
+      await products().updateOne({ id: honeyProduct.id }, { $set: { image: 'e2e-honey.webp', images: ['e2e-honey.webp'] } });
+    });
+    r = await call('hills', 'GET', '/product-feed.xml');
+    await inDb(() => products().updateOne({ id: honeyProduct.id }, { $set: { image: photos.image ?? null, images: photos.images ?? [] } }));
+    const honeyItems = r.text.split('<item>').filter((item) => item.includes(`/product/${honeyProduct.slug}`));
+    check('…the product feed ends its description with them', honeyItems.length > 0 && honeyItems.every((item) => item.includes('Also called: தேன், Then, Madhu.')), honeyItems.length);
+  }
+  if (fs.existsSync(path.join(DIST, 'hills', 'index.html'))) {
+    const wordsIn = (html) => (html.includes('data-seo-page') ? html.slice(html.indexOf('data-seo-page')) : '');
+    r = await call('hills', 'GET', `/product/${honeyProduct.slug}`);
+    const words = wordsIn(r.text);
+    check('the product page as sent carries what it shows, after the loading screen in the app’s box: its name as the heading, its other names, price, description and links',
+      r.text.indexOf('data-seo-page') > r.text.indexOf('class="boot"') && r.text.indexOf('data-seo-page') < r.text.lastIndexOf('</div>')
+      && words.includes(`<h1>${honeyNow.name}</h1>`) && words.includes('Also called: தேன், Then, Madhu') && words.includes('₹')
+      && (!honeyNow.description || words.includes(`<h2>About ${honeyNow.name}</h2>`)) && words.includes(`href="/shop?category=`) && words.includes('href="/about"'), JSON.stringify({ name: honeyNow.name, boot: r.text.indexOf('class="boot"'), at: r.text.indexOf('data-seo-page'), main: words.slice(words.indexOf('<main>'), words.indexOf('<main>') + 700) }));
+    r = await call('hills', 'GET', '/');
+    check('…the home page as sent links to the categories and products', wordsIn(r.text).includes(`href="/product/${honeyProduct.slug}"`) && wordsIn(r.text).includes(`href="/shop?category=${honeyCat.slug}"`));
+    r = await call('hills', 'GET', `/shop?category=${honeyCat.slug}`);
+    check('…a category page as sent, its name and products', wordsIn(r.text).includes(`<h1>${honeyCat.name.replace(/&/g, '&amp;')}</h1>`) && wordsIn(r.text).includes(`href="/product/${honeyProduct.slug}"`), JSON.stringify({ cat: honeyCat.name, main: wordsIn(r.text).slice(wordsIn(r.text).indexOf('<main>'), wordsIn(r.text).indexOf('<main>') + 600) }));
+    check('…search results and pages that do not exist carry none', !(await call('hills', 'GET', '/shop?q=honey')).text.includes('data-seo-page')
+      && !(await call('hills', 'GET', '/no-such-page')).text.includes('data-seo-page'));
+  }
+  await call(HOUSE, 'PUT', `/api/seller/products/${honeyProduct.id}`, { ...formOf(honeyNow), other_names: '' });
+  await approveHoney();
+  r = await honeyMeta();
+  check('…and emptied, they are gone again', r.json.title === `${honeyNow.name} – Kurinji Roots Test`, r.json.title);
+
   // ---- Couriers: the shop's own choice of Shiprocket couriers, Delhivery booked directly, and Shiprocket turned off ----
   check('Shiprocket starts turned off in the Agro shop, which sends with Delhivery, and on in Kurinji Roots', (await call('agro', 'GET', '/api/store')).json.settings.shiprocket === false
     && (await call('hills', 'GET', '/api/store')).json.settings.shiprocket === true);
