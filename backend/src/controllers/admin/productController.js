@@ -180,6 +180,7 @@ function readPhotos(body, saved, added) {
 
 // The seller panel reads its product form the same way
 exports.readProduct = readProduct;
+exports.otherNames = otherNames;
 exports.readPhotos = readPhotos;
 
 // The products of the shop being managed (req.store), or with ?seller=<id> one seller's (in

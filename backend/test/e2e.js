@@ -2586,6 +2586,7 @@ async function run() {
   await checkHillsCleared();
   await checkFreshStart();
   await checkPasswordReset();
+  await checkProductTexts();
   await checkMailServer();
   await checkShopChannels();
   await checkDelhiveryApi();
@@ -3014,6 +3015,59 @@ async function checkPasswordReset() {
   const other = reset('Reset-Pass-2\n');
   now = await hashes();
   check('a different password resets again', other.ok && bcrypt.compareSync('Reset-Pass-2', now.admin) && bcrypt.compareSync('Reset-Pass-2', now.seller));
+}
+
+// Changing many products' words at once on the server (scripts/product-texts.js): it shows the
+// changes first, saves them only with --apply, and keeps the words as they were to put them back
+async function checkProductTexts() {
+  const { execFileSync } = require('child_process');
+  const { connect, close, col } = require('../src/config/db');
+  const { otherNames } = require('../src/controllers/admin/productController');
+  const uri = mongo.getUri('product-texts');
+  const env = { ...process.env, MONGODB_URI: uri, MONGODB_DB: '' };
+  const run = (...args) => {
+    try {
+      return { ok: true, out: execFileSync(process.execPath, ['scripts/product-texts.js', ...args], { cwd: path.join(__dirname, '..'), env, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }) };
+    } catch (err) {
+      return { ok: false, out: `${err.stdout || ''}${err.stderr || ''}` };
+    }
+  };
+  const before = { id: 1, store: 'hills', slug: 'test-pepper', name: 'Pepper', description: 'Old words', other_names: '', seo_title: '', seo_description: '', approval: 'approved', active: 1, updated_at: '2026-01-01 00:00:00' };
+  const product = async () => {
+    await connect(uri);
+    try { return await col('products').findOne({ id: 1 }, { projection: { _id: 0 } }); } finally { await close(); }
+  };
+  await connect(uri);
+  await col('products').insertOne({ ...before });
+  await close();
+  const file = path.join(DATA_DIR, 'product-texts-test.json');
+  fs.writeFileSync(file, JSON.stringify([
+    { store: 'hills', slug: 'test-pepper', name: 'Nilgiris Black Pepper (Milagu)', description: 'New words', other_names: ' மிளகு ;  Milagu, milagu ', seo_title: 'Nilgiris Black Pepper  Online' },
+    { store: 'hills', slug: 'no-such-product', name: 'Nothing' },
+  ]));
+
+  let r = run(file);
+  check('the product words script first shows what would change, saving nothing', r.ok && /would change/.test(r.out) && r.out.includes('Nilgiris Black Pepper (Milagu)')
+    && /Not found, left out: hills\/no-such-product/.test(r.out) && JSON.stringify(await product()) === JSON.stringify(before), r.out.trim().split('\n').slice(-3).join(' / '));
+  r = run(file, '--apply');
+  const after = await product();
+  const undo = (r.out.match(/To undo: node scripts\/product-texts\.js (.+) --apply/) || [])[1];
+  check('…with --apply it saves them, cleaned as the product form does, and leaves approval as it was', r.ok && after.name === 'Nilgiris Black Pepper (Milagu)' && after.description === 'New words'
+    && after.other_names === 'மிளகு, Milagu' && after.seo_title === 'Nilgiris Black Pepper Online' && after.seo_description === '' && after.approval === 'approved' && after.updated_at !== before.updated_at,
+    JSON.stringify(after));
+  const restored = undo && fs.existsSync(undo) && run(undo, '--apply').ok ? await product() : {};
+  check('…keeping the words as they were in a file, which puts them back', restored.name === 'Pepper' && restored.description === 'Old words' && restored.other_names === '' && restored.seo_title === '', undo || r.out);
+  const again = undo ? run(undo, '--apply') : { out: '' };
+  check('…and run again with nothing new, it changes nothing', /Nothing to change/.test(again.out), again.out.trim().split('\n').join(' / '));
+  check('a file that is not a list of products is refused', !run(path.join(__dirname, '..', 'package.json')).ok);
+
+  // The words written for the live Kurinji Roots products (scripts/texts): as the form takes them
+  const dir = path.join(__dirname, '..', 'scripts', 'texts');
+  const rows = fs.existsSync(dir) ? fs.readdirSync(dir).filter((name) => name.endsWith('.json')).flatMap((name) => JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'))) : [];
+  const wrong = rows.filter((row) => !['hills', 'agro'].includes(row.store) || !row.slug || (row.name !== undefined && (row.name.length < 2 || row.name.length > 150))
+    || (row.seo_title || '').length > 60 || (row.seo_description || '').length > 160 || (row.other_names !== undefined && otherNames(row.other_names) !== row.other_names)
+    || (row.description || '').length > 5000 || /^#|\n#/.test(row.description || ''));
+  check('the product words kept for the shops fit what Google shows and the product form allows', wrong.length === 0, wrong.map((row) => row.slug).join(', '));
 }
 
 // A first start on the live server (NODE_ENV=production), on a second empty database: both shops
