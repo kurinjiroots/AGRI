@@ -1499,6 +1499,63 @@ async function run() {
     && !feedItems.some((item) => /<g:gtin>2\d{12}<\/g:gtin>/.test(item)));
   check('the product feed is only the shop\'s own products', !agroList.some((p) => r.text.includes(`/product/${p.slug}<`) || r.text.includes(`/product/${p.slug}?`)));
   check('only the shops have a product feed', (await call('admin', 'GET', '/product-feed.xml')).status === 404);
+  {
+    // Delivery for Google: free from the free-delivery amount the admin sets (Settings › Shipping),
+    // the fixed fee below it when delivery is charged that way; with live courier rates below it,
+    // left out (it depends on the PIN code)
+    const shippingBefore = (await call('admin', 'GET', '/api/admin/settings', undefined, HILLS)).json;
+    let excludedBefore;
+    await inDb(async () => { excludedBefore = (await require('../src/config/db').col('products').findOne({ id: sized.id })).no_free_delivery; });
+    const deliveryIs = (values, neverFree) => inDb(async () => {
+      for (const [key, value] of Object.entries(values)) await require('../src/models/settingModel').set(key, value, 'hills');
+      if (neverFree !== undefined) await require('../src/config/db').col('products').updateOne({ id: sized.id }, { $set: { no_free_delivery: neverFree ? 1 : 0 } });
+    });
+    const feedNow = async () => {
+      const items = (await call('hills', 'GET', '/product-feed.xml')).text.split('<item>').slice(1);
+      return (size) => items.find((item) => item.includes(`?size=${size.id}</g:link>`)) || '';
+    };
+    const shippingIn = (item) => (item.match(/<g:shipping>\s*<g:country>IN<\/g:country>\s*<g:price>([^<]+)<\/g:price>/) || [])[1] || null;
+    const freeFromIn = (item) => (item.match(/<g:free_shipping_threshold>\s*<g:country>IN<\/g:country>\s*<g:price_threshold>([^<]+)<\/g:price_threshold>/) || [])[1] || null;
+    // The product page's delivery for Google, for one pack size or (none named) for all of them
+    const pageShipping = async (size) => {
+      const res = await call('hills', 'GET', `/api/meta?path=${encodeURIComponent(`/product/${sized.slug}${size ? `?size=${size.id}` : ''}`)}`);
+      const data = (res.json.tags || []).filter(([name]) => name === 'script').map(([, , t]) => JSON.parse(t)).find((d) => d['@type'] === 'Product');
+      const details = data && data.offers.shippingDetails;
+      return details ? `${details.shippingRate.value} ${details.shippingRate.currency} ${details.shippingDestination.addressCountry}` : null;
+    };
+    await deliveryIs({ delivery_mode: 'flat', shipping_fee: 6000, free_shipping_over: 10000 }, false);
+    let item = await feedNow();
+    check('the product feed gives the delivery charge: the fixed fee below the free-delivery amount set in the admin, nothing from it, and that amount',
+      shippingIn(item(small)) === '60.00 INR' && shippingIn(item(large)) === '0.00 INR' && freeFromIn(item(small)) === '100.00 INR' && freeFromIn(item(large)) === '100.00 INR', item(small));
+    let seen = [await pageShipping(small), await pageShipping(large), await pageShipping(null)];
+    check('…and so does Google product data on the product page, for one pack size; for all of them only when it is the same for each',
+      seen.join() === '60 INR IN,0 INR IN,', JSON.stringify(seen));
+    await deliveryIs({ free_shipping_over: 5000 });
+    item = await feedNow();
+    seen = await pageShipping(null);
+    check('…changed in the admin, the amount changes with it', freeFromIn(item(small)) === '50.00 INR' && shippingIn(item(small)) === '0.00 INR' && seen === '0 INR IN', `${item(small)} ${seen}`);
+    // The 50 g sells at 60 below its MRP of 70: Google weighs the amount against the MRP
+    await deliveryIs({ free_shipping_over: 6500 });
+    item = await feedNow();
+    check('…left out for a size whose MRP reaches it while the price it sells at does not (Google would call its delivery free)',
+      freeFromIn(item(small)) === null && shippingIn(item(small)) === '60.00 INR' && freeFromIn(item(large)) === '65.00 INR' && shippingIn(item(large)) === '0.00 INR', item(small));
+    await deliveryIs({ delivery_mode: 'delhivery', free_shipping_over: 10000 });
+    item = await feedNow();
+    seen = [await pageShipping(small), await pageShipping(large)];
+    check('with live courier rates, a charge below the free-delivery amount depends on the PIN code and is left out, the amount still given; from it, delivery is free',
+      shippingIn(item(small)) === null && freeFromIn(item(small)) === '100.00 INR' && shippingIn(item(large)) === '0.00 INR' && seen.join() === ',0 INR IN', `${item(small)} ${JSON.stringify(seen)}`);
+    await deliveryIs({}, true);
+    item = await feedNow();
+    seen = await pageShipping(large);
+    check('…a product never delivered free is not said to be', shippingIn(item(large)) === null && freeFromIn(item(large)) === null && seen === null, `${item(large)} ${seen}`);
+    await deliveryIs({ delivery_mode: 'flat', free_shipping_over: 0 }, false);
+    item = await feedNow();
+    seen = await pageShipping(null);
+    check('free delivery turned off (0): no free-delivery amount, and the fixed fee for each size', freeFromIn(item(small)) === null && freeFromIn(item(large)) === null
+      && shippingIn(item(large)) === '60.00 INR' && seen === '60 INR IN', `${item(large)} ${seen}`);
+    await deliveryIs({ delivery_mode: shippingBefore.delivery_mode, shipping_fee: shippingBefore.shipping_fee, free_shipping_over: shippingBefore.free_shipping_over });
+    await inDb(() => require('../src/config/db').col('products').updateOne({ id: sized.id }, excludedBefore === undefined ? { $unset: { no_free_delivery: '' } } : { $set: { no_free_delivery: excludedBefore } }));
+  }
   await inDb(async () => { await require('../src/config/db').col('products').updateOne({ id: sized.id }, { $set: { image: null, images: [] } }); });
   r = await call('hills', 'GET', '/api/reviews');
   check('the shop\'s latest reviews come with their product, for the home page', r.json.length === 1 && r.json[0].product.slug === sized.slug && r.json[0].customer_id === undefined, JSON.stringify(r.json).slice(0, 120));
@@ -2296,6 +2353,11 @@ async function run() {
   check('a product page has its own title, description and canonical address', r.status === 200 && r.json.title === `${honeyProduct.name} – Kurinji Roots Test`
     && !!tag('description') && tag('canonical')[1].href === `${URLS.hills}/product/${honeyProduct.slug}` && tag('robots')[1].content.startsWith('index'), JSON.stringify(r.json.title));
   check('a product page has Google product data with its price', !!productData && productData.offers.price === (honeyProduct.price / 100).toFixed(2) && productData.offers.priceCurrency === 'INR');
+  const returns = productData && productData.offers.hasMerchantReturnPolicy;
+  check('…and the returns policy, as the Returns page puts it: 7 days from delivery, back by courier, free when the mistake is the shop’s', !!returns
+    && returns.applicableCountry === 'IN' && returns.merchantReturnDays === 7 && /FiniteReturnWindow$/.test(returns.returnPolicyCategory) && /FreeReturn$/.test(returns.itemDefectReturnFees)
+    && returns.merchantReturnLink === `${URLS.hills}/returns`
+    && fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'src', 'pages', 'Policies.jsx'), 'utf8').includes('within 7 days of delivery'), JSON.stringify(returns));
   check('Google product data carries the SKU and barcode', !!productData && productData.sku === 'KR-HON-500' && productData.gtin === '8901234500002', JSON.stringify(productData && [productData.sku, productData.gtin]));
   r = await call('hills', 'GET', '/api/meta?path=%2Fproduct%2Fno-such-product');
   check('a missing product is "not found" for search engines', r.json.status === 404 && tag('robots')[1].content.startsWith('noindex'));

@@ -78,6 +78,30 @@ const hasFile = (store, file) => fs.existsSync(path.join(DIST_DIR, store, file))
 const sizedPhoto = (image, width) => `/uploads/w/${width}/${encodeURIComponent(image)}`;
 const srcsetOf = (image) => PHOTO.widths.map((w) => `${sizedPhoto(image, w)} ${w}w`).join(', ');
 const firstPicture = (image, kind) => ({ href: sizedPhoto(image, 640), imagesrcset: srcsetOf(image), imagesizes: PHOTO.sizes[kind] });
+// The returns policy as the Returns page puts it (frontend/src/pages/Policies.jsx), for Google's
+// product results: a problem is reported within 7 days of delivery and the item goes back by
+// courier once approved, free for the customer when the mistake is the shop's
+const RETURN_DAYS = 7;
+const returnPolicy = (base) => ({
+  '@type': 'MerchantReturnPolicy', applicableCountry: 'IN', returnPolicyCategory: 'https://schema.org/MerchantReturnFiniteReturnWindow',
+  merchantReturnDays: RETURN_DAYS, returnMethod: 'https://schema.org/ReturnByMail',
+  itemDefectReturnFees: 'https://schema.org/FreeReturn', customerRemorseReturnFees: 'https://schema.org/ReturnFeesCustomerResponsibility',
+  merchantReturnLink: `${base}/returns`,
+});
+
+// What delivering one of `product` costs (paise) when that is known without a PIN code, as the
+// cart charges it (shippingService.quote): nothing from the free-delivery amount the admin sets
+// (Settings › Shipping), unless the product is never delivered free; below it, the shop's fixed
+// fee when delivery is charged that way. Null with live courier rates, which depend on the weight
+// and the PIN code.
+function knownDelivery(settings, product) {
+  if (!product.no_free_delivery && settings.free_shipping_over > 0 && product.price >= settings.free_shipping_over) return 0;
+  return settings.delivery_mode === 'flat' ? settings.shipping_fee : null;
+}
+const shippingTo = (paise, currency) => ({
+  '@type': 'OfferShippingDetails', shippingDestination: { '@type': 'DefinedRegion', addressCountry: 'IN' },
+  shippingRate: { '@type': 'MonetaryAmount', value: paise / 100, currency },
+});
 
 // ---- What each page is ----
 
@@ -218,13 +242,17 @@ async function describe(req, store, url, { content = false } = {}) {
     const firstPhoto = (p.images && p.images.length ? p.images : [p.image]).find(Boolean);
     if (content && firstPhoto) page.preload = firstPicture(firstPhoto, 'gallery');
     const availability = bought.stock > 0 ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock';
+    // Delivery, when its charge is known (knownDelivery) and the same for each size the offer is for
+    const charges = [...new Set((sizes.length > 1 && !chosen ? sizes.map((size) => Product.inSize(p, size.id)) : [bought]).map((one) => knownDelivery(settings, one)))];
+    const shipping = charges.length === 1 && charges[0] !== null ? { shippingDetails: shippingTo(charges[0], currency) } : {};
     // Several pack sizes: the range of their prices; otherwise (or for the size linked to) the one price
     const offers = sizes.length > 1 && !chosen
       ? {
         '@type': 'AggregateOffer', url: page.canonical, priceCurrency: currency, offerCount: sizes.length, availability,
         lowPrice: (Math.min(...sizes.map((s) => s.price)) / 100).toFixed(2), highPrice: (Math.max(...sizes.map((s) => s.price)) / 100).toFixed(2),
+        ...shipping, hasMerchantReturnPolicy: returnPolicy(base),
       }
-      : { '@type': 'Offer', url: page.canonical, priceCurrency: currency, price, availability, itemCondition: 'https://schema.org/NewCondition', seller: { '@type': 'Organization', name } };
+      : { '@type': 'Offer', url: page.canonical, priceCurrency: currency, price, availability, itemCondition: 'https://schema.org/NewCondition', seller: { '@type': 'Organization', name }, ...shipping, hasMerchantReturnPolicy: returnPolicy(base) };
     page.jsonld.push({
       '@context': 'https://schema.org', '@type': 'Product', name: p.name, ...(others.length ? { alternateName: others } : {}),
       description: clean(p.description) || page.description,
@@ -503,11 +531,11 @@ async function productFeed(req, store) {
   const name = settings.store_name;
   const currency = settings.currency || 'INR';
   const amount = (minor) => `${(minor / 100).toFixed(2)} ${currency}`;
-  // Delivery at the shop's fixed fee, free from the free-delivery amount (shippingService.js), for
-  // one of the item. With live courier rates it depends on the PIN code: set on each platform instead.
-  const delivery = (product) => (settings.delivery_mode === 'flat'
-    ? amount(!product.no_free_delivery && settings.free_shipping_over > 0 && product.price >= settings.free_shipping_over ? 0 : settings.shipping_fee)
-    : null);
+  // Delivery for one of the item, when known (knownDelivery). Below the free-delivery amount with
+  // live courier rates it depends on the PIN code: set on each platform instead.
+  const delivery = (product) => { const paise = knownDelivery(settings, product); return paise === null ? null : amount(paise); };
+  // The free-delivery amount the admin sets, for the products that can be delivered free
+  const freeFrom = settings.free_shipping_over > 0 ? amount(settings.free_shipping_over) : null;
   const field = (key, value) => (value === null || value === undefined || value === '' ? null : `      <g:${key}>${xml(value)}</g:${key}>`);
   const items = [];
   for (const p of await Product.forFeed(store)) {
@@ -520,6 +548,9 @@ async function productFeed(req, store) {
       const one = size ? Product.inSize(p, size.id) : p;
       const reduced = one.mrp > one.price;
       const shipping = delivery(one);
+      // Google weighs the free-delivery amount against <g:price>, the MRP when it sells below it:
+      // left out where the MRP reaches the amount and the price it sells at does not
+      const freeFromShown = !p.no_free_delivery && !(reduced && one.mrp >= settings.free_shipping_over && one.price < settings.free_shipping_over) ? freeFrom : null;
       items.push([
         '    <item>',
         field('id', one.sku || (size ? `${p.id}-${size.id}` : String(p.id))),
@@ -542,6 +573,7 @@ async function productFeed(req, store) {
         size ? field('item_group_id', `P${p.id}`) : null,
         size ? field('size', size.label) : null,
         shipping && `      <g:shipping>\n        <g:country>IN</g:country>\n        <g:price>${xml(shipping)}</g:price>\n      </g:shipping>`,
+        freeFromShown && `      <g:free_shipping_threshold>\n        <g:country>IN</g:country>\n        <g:price_threshold>${xml(freeFromShown)}</g:price_threshold>\n      </g:free_shipping_threshold>`,
         '    </item>',
       ].filter(Boolean).join('\n'));
     }
