@@ -120,6 +120,7 @@ export function CustomerDetail() {
               <EmailOutlinedIcon /> <Link href={`mailto:${customer.email}`} underline="hover" sx={{ overflowWrap: 'anywhere' }}>{customer.email}</Link>
               <Chip size="small" variant="outlined" data-email-status={customer.email_confirmed ? 'confirmed' : 'unconfirmed'}
                 color={customer.email_confirmed ? 'success' : 'warning'} label={customer.email_confirmed ? 'Confirmed' : 'Not confirmed'} />
+              {customer.google && <Chip size="small" variant="outlined" label="Signs in with Google" data-google-customer />}
             </Stack>
             <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
               <PhoneOutlinedIcon /> {customer.phone ? <Link href={`tel:${customer.phone}`} underline="hover">{customer.phone}</Link> : <Typography color="text.secondary">No phone number</Typography>}

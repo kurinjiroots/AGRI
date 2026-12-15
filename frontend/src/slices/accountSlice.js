@@ -11,6 +11,27 @@ export const updateProfile = thunk('account/updateProfile', (profile) => account
 export const changePassword = thunk('account/changePassword', ({ current, next }) => accountService.changePassword(current, next));
 export const fetchMyOrders = thunk('account/fetchOrders', () => accountService.getMyOrders());
 
+// "Continue with Google" leaves the shop for Google's page and comes back signed in, so the shop
+// opens afresh. It is noted for this tab (for a quarter of an hour) so that coming back counts as
+// signing in, not as opening the shop: the cart put together before joins the one kept with the
+// account (app/accountSync.js) instead of being replaced by it.
+const GOOGLE_KEY = 'google_sign_in';
+export function markGoogleSignIn() {
+  try {
+    sessionStorage.setItem(GOOGLE_KEY, String(Date.now()));
+  } catch { /* storage unavailable: the kept cart is loaded as on opening the shop */ }
+}
+// Whether this tab is coming back from signing in with Google (taken: it counts once)
+export function takeGoogleSignIn() {
+  try {
+    const at = Number(sessionStorage.getItem(GOOGLE_KEY));
+    sessionStorage.removeItem(GOOGLE_KEY);
+    return at > 0 && Date.now() - at < 15 * 60 * 1000;
+  } catch {
+    return false;
+  }
+}
+
 // Address book. Every change answers with the saved address and reloads the list,
 // because saving one address can move the "default" mark off another.
 export const fetchAddresses = thunk('account/fetchAddresses', () => accountService.getAddresses());

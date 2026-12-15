@@ -107,12 +107,45 @@ function catchMail() {
   });
 }
 
+// ---- Google's token address, stood in for ("Continue with Google", googleService) ----
+// The Agro shop has its own Google client in the test server, Kurinji Roots none. A code is good
+// once, for the callback address and PKCE challenge it was given for, and answers an ID token
+// (unsigned: the shop takes it straight from Google, so it does not check the signature).
+const GOOGLE_CLIENT = { id: 'agro-shop.apps.googleusercontent.com', secret: 'agro-google-secret' };
+let googleStand = null;
+function standInForGoogle() {
+  const crypto = require('crypto');
+  const codes = new Map(); // code -> { claims, challenge, redirectUri }
+  const asked = [];
+  const stand = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (chunk) => { body += chunk; });
+    req.on('end', () => {
+      const form = new URLSearchParams(body);
+      const answer = (status, json) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(json)); };
+      if (req.method !== 'POST' || req.url !== '/token') return answer(404, { error: 'not_found' });
+      asked.push(Object.fromEntries(form));
+      const given = codes.get(form.get('code'));
+      codes.delete(form.get('code'));
+      if (form.get('client_id') !== GOOGLE_CLIENT.id || form.get('client_secret') !== GOOGLE_CLIENT.secret) return answer(401, { error: 'invalid_client' });
+      if (!given || form.get('grant_type') !== 'authorization_code' || form.get('redirect_uri') !== given.redirectUri) return answer(400, { error: 'invalid_grant' });
+      if (crypto.createHash('sha256').update(form.get('code_verifier') || '').digest('base64url') !== given.challenge) return answer(400, { error: 'invalid_grant', error_description: 'Invalid code verifier.' });
+      const part = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+      const now = Math.floor(Date.now() / 1000);
+      const claims = { iss: 'https://accounts.google.com', aud: GOOGLE_CLIENT.id, azp: GOOGLE_CLIENT.id, iat: now, exp: now + 3600, ...given.claims };
+      answer(200, { access_token: 'ya29.stand-in', expires_in: 3599, token_type: 'Bearer', scope: 'openid email profile', id_token: `${part({ alg: 'RS256', typ: 'JWT' })}.${part(claims)}.c2lnbmVk` });
+    });
+  });
+  return new Promise((resolve) => stand.listen(0, '127.0.0.1', () => resolve({ port: stand.address().port, codes, asked, close: () => stand.close() })));
+}
+
 // A throwaway MongoDB, then the server on it
 async function startServer() {
   mongo = await MongoMemoryServer.create();
   process.env.MONGODB_URI = mongo.getUri();
   salesImap = await startImap({ ...SALES, folders: SALES_MAILBOX, flags: { INBOX: [['\\Seen'], [], []] } });
   salesSmtp = await catchMail();
+  googleStand = await standInForGoogle();
   server = spawn(process.execPath, ['server.js'], {
     cwd: BACKEND,
     env: {
@@ -130,6 +163,9 @@ async function startServer() {
       // The sales inbox reads the stand-in mailbox and sends through the stand-in mail server
       SALES_MAIL_USER: SALES.user, SALES_MAIL_PASSWORD: SALES.password, IMAP_HOST: '127.0.0.1', IMAP_PORT: String(salesImap.port),
       SMTP_HOST: '127.0.0.1', SMTP_PORT: String(salesSmtp.port),
+      // "Continue with Google": the Agro shop's own client, against the stand-in; none shared
+      AGRO_GOOGLE_CLIENT_ID: GOOGLE_CLIENT.id, AGRO_GOOGLE_CLIENT_SECRET: GOOGLE_CLIENT.secret, GOOGLE_TOKEN_URL: `http://127.0.0.1:${googleStand.port}/token`,
+      GOOGLE_CLIENT_ID: '', GOOGLE_CLIENT_SECRET: '', HILLS_GOOGLE_CLIENT_ID: '', HILLS_GOOGLE_CLIENT_SECRET: '', GOOGLE_AUTH_URL: '',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -140,6 +176,9 @@ async function startServer() {
 // ---- Talking to the server as a given domain, with a cookie jar per site ----
 
 const jars = {};
+// The address a browser calls from, where it is not this computer's usual one: the shop counts
+// failed sign-ins for each address (middleware/rateLimit.js), and the checks before use most of them
+const FROM = { 'agro.localhost': '::1' };
 function call(site, method, url, body, headers = {}) {
   return new Promise((resolve, reject) => {
     const host = HOSTS[site] || site;
@@ -147,7 +186,7 @@ function call(site, method, url, body, headers = {}) {
     if (jars[host]) sent.Cookie = jars[host];
     let data;
     if (body !== undefined) { data = JSON.stringify(body); sent['Content-Type'] = 'application/json'; }
-    const req = http.request({ host: '127.0.0.1', port: PORT, method, path: url, headers: sent }, (res) => {
+    const req = http.request({ host: FROM[host] || '127.0.0.1', port: PORT, method, path: url, headers: sent }, (res) => {
       const set = res.headers['set-cookie'];
       if (set) jars[host] = set.map((c) => c.split(';')[0]).join('; ');
       let text = '';
@@ -2443,6 +2482,114 @@ async function run() {
   await checkHouseGstin();
   // Last: it clears the orders the checks above made
   await checkClearOrders();
+  await checkGoogleSignIn();
+}
+
+// "Continue with Google" (services/googleService.js, accountController): the browser goes to Google
+// and comes back to the shop's callback with a code, which the server swaps for the Google account
+async function checkGoogleSignIn() {
+  const G = 'agro.localhost'; // a browser of its own, on the Agro shop
+  const me = async () => (await call(G, 'GET', '/api/account')).json.customer;
+  const signOut = () => call(G, 'POST', '/api/account/logout');
+  let r = await call('agro', 'GET', '/api/store');
+  check('the Agro shop offers "Continue with Google", and Kurinji Roots (no Google client of its own, none shared) does not',
+    r.json.googleSignIn === true && (await call('hills', 'GET', '/api/store')).json.googleSignIn === false, JSON.stringify(r.json.googleSignIn));
+  r = await call('hills', 'GET', '/api/account/google?page=register&next=%2Fcheckout');
+  check('…where the Google address goes back to the register page, saying it is not available', r.status === 302 && r.headers.location === '/register?google=off&next=%2Fcheckout', r.headers.location);
+
+  // The button's address: where it sends the browser at Google
+  const start = async (query) => {
+    const res = await call(G, 'GET', `/api/account/google?${query}`);
+    const to = new URL(res.headers.location || 'http://none/');
+    return { res, to, params: to.searchParams };
+  };
+  // Google sends the browser back with a code for this person (`claims`: their ID token's)
+  const back = (params, claims) => {
+    const code = `code-${Math.random().toString(36).slice(2)}`;
+    googleStand.codes.set(code, { claims, challenge: params.get('code_challenge'), redirectUri: params.get('redirect_uri') });
+    return call(G, 'GET', `/api/account/google/callback?code=${code}&state=${encodeURIComponent(params.get('state'))}`);
+  };
+
+  let go = await start('page=login&next=%2Fcheckout');
+  check('the button sends the browser to Google with the shop\'s own client, its callback address, a state and a PKCE challenge',
+    go.res.status === 302 && go.to.origin + go.to.pathname === 'https://accounts.google.com/o/oauth2/v2/auth' && go.params.get('client_id') === GOOGLE_CLIENT.id
+    && go.params.get('redirect_uri') === `http://${G}/api/account/google/callback` && go.params.get('response_type') === 'code' && go.params.get('scope') === 'openid email profile'
+    && go.params.get('state').length >= 32 && go.params.get('code_challenge_method') === 'S256' && /^[\w-]{43}$/.test(go.params.get('code_challenge')), go.res.headers.location);
+  r = await call(G, 'GET', '/api/account/google/callback?code=forged&state=not-the-one-given');
+  check('a callback with a state other than the one given (a forged sign-in) signs no one in, and goes back to sign in', r.status === 302
+    && r.headers.location === '/login?google=failed&next=%2Fcheckout' && (await me()) === null, r.headers.location);
+
+  go = await start('page=login&next=%2Fcheckout');
+  const state = go.params.get('state');
+  r = await back(go.params, { sub: 'g-1001', email: 'Gardener@Example.test', email_verified: true, name: 'Green Gardener' });
+  const gardener = await me();
+  check('coming back with a new Google account makes an account with its name and email, confirmed and without a password, and goes on to the page asked for',
+    r.status === 302 && r.headers.location === '/checkout' && gardener && gardener.email === 'gardener@example.test' && gardener.name === 'Green Gardener' && gardener.store === 'agro'
+    && gardener.email_confirmed === true && gardener.google === true && gardener.has_password === false, JSON.stringify({ to: r.headers.location, gardener }));
+  const swapped = googleStand.asked.at(-1);
+  check('…the code was swapped with the client secret, the same callback address and the PKCE verifier', swapped.client_secret === GOOGLE_CLIENT.secret
+    && swapped.redirect_uri === go.params.get('redirect_uri') && swapped.code_verifier.length >= 43, JSON.stringify(swapped));
+  const welcome = await waitForMessages({ event: 'customer_welcome', store: 'agro', to: 'gardener@example.test', channel: 'email' });
+  check('…they are welcomed by email, and not asked to confirm an address Google has', welcome.length === 1
+    && (await messagesWhere({ event: { $regex: 'confirm' }, to: 'gardener@example.test' })).length === 0, JSON.stringify(welcome.map((m) => m.event)));
+  r = await call(G, 'GET', `/api/account/google/callback?code=again&state=${encodeURIComponent(state)}`);
+  check('…and the same callback address cannot be used again', r.headers.location === '/login?google=failed', r.headers.location);
+
+  await signOut();
+  r = await call(G, 'POST', '/api/account/login', { email: 'gardener@example.test', password: 'any-password-at-all' });
+  check('an account made with Google has no password to sign in with, and says to use Google', r.status === 401 && /Continue with Google/.test(r.json.error), JSON.stringify(r.json));
+  go = await start('page=login');
+  r = await back(go.params, { sub: 'g-1001', email: 'gardener@example.test', email_verified: true, name: 'Green Gardener' });
+  check('the same Google account signs in to that account again, and to the account page when no page was asked for', r.headers.location === '/account' && (await me()).id === gardener.id, r.headers.location);
+  r = await call(G, 'PUT', '/api/account/password', { next: 'garden-password' });
+  check('…where they can set a password without giving a current one', r.status === 200 && (await me()).has_password === true, JSON.stringify(r.json));
+  await signOut();
+  r = await call(G, 'POST', '/api/account/login', { email: 'gardener@example.test', password: 'garden-password' });
+  check('…and then sign in with their email too', r.status === 200 && r.json.customer.id === gardener.id && r.json.customer.google === true, JSON.stringify(r.json));
+  r = await call(G, 'PUT', '/api/account/password', { next: 'another-password' });
+  check('…after which changing it asks for the current one', r.status === 422 && !!r.json.errors.current, JSON.stringify(r.json));
+
+  await signOut();
+  r = await call(G, 'POST', '/api/account/register', { name: 'Paddy Grower', email: 'paddy@example.test', password: 'paddy-password' });
+  const paddy = r.json.customer;
+  await signOut();
+  go = await start('page=login');
+  await back(go.params, { sub: 'g-2002', email: 'paddy@example.test', email_verified: true, name: 'P. Grower' });
+  let now = await me();
+  check('a Google account with the email of an account made with a password signs in to it, keeping its name and password and confirming its email',
+    now && now.id === paddy.id && now.name === 'Paddy Grower' && now.google === true && now.has_password === true && now.email_confirmed === true && paddy.email_confirmed === false, JSON.stringify(now));
+  await signOut();
+  go = await start('page=login');
+  await back(go.params, { sub: 'g-2002', email: 'paddy.grower@example.test', email_verified: true, name: 'P. Grower' });
+  now = await me();
+  check('…and keeps signing in to it after the Google account\'s email changes', now && now.id === paddy.id && now.email === 'paddy@example.test', JSON.stringify(now));
+  await signOut();
+  go = await start('page=login');
+  r = await back(go.params, { sub: 'g-3003', email: 'paddy@example.test', email_verified: true, name: 'Someone Else' });
+  check('another Google account with that email cannot take the account over', r.headers.location === '/login?google=other-google' && (await me()) === null, r.headers.location);
+
+  go = await start('page=register');
+  r = await back(go.params, { sub: 'g-4004', email: 'unsure@example.test', email_verified: false, name: 'Not Sure' });
+  check('an email address Google has not verified is not used', r.headers.location === '/register?google=unverified' && (await me()) === null, r.headers.location);
+  go = await start('page=login&next=%2Fwishlist');
+  r = await call(G, 'GET', `/api/account/google/callback?error=access_denied&state=${encodeURIComponent(go.params.get('state'))}`);
+  check('cancelling on Google\'s page goes back to sign in, still on the way to the page asked for', r.headers.location === '/login?google=cancelled&next=%2Fwishlist', r.headers.location);
+  go = await start('page=login');
+  r = await call(G, 'GET', `/api/account/google/callback?code=unknown&state=${encodeURIComponent(go.params.get('state'))}`);
+  check('a code Google does not accept signs no one in', r.headers.location === '/login?google=failed' && (await me()) === null, r.headers.location);
+  go = await start('page=login');
+  r = await back(go.params, { sub: 'g-5005', email: 'elsewhere@example.test', email_verified: true, name: 'Else Where', aud: 'another-app.apps.googleusercontent.com' });
+  check('…nor an ID token made for another app', r.headers.location === '/login?google=failed' && (await me()) === null, r.headers.location);
+  for (const away of ['//evil.example/', '/\\evil.example', 'https://evil.example/']) {
+    go = await start(`page=login&next=${encodeURIComponent(away)}`);
+    r = await back(go.params, { sub: 'g-1001', email: 'gardener@example.test', email_verified: true, name: 'Green Gardener' });
+    check(`after signing in it only ever goes to a page of the shop (asked for: ${away})`, r.headers.location === '/account', r.headers.location);
+    await signOut();
+  }
+
+  r = await call('admin', 'GET', '/api/admin/customers?page=0&q=gardener%40example.test', undefined, { 'X-Store': 'agro' });
+  const listed = (r.json.rows || []).find((c) => c.email === 'gardener@example.test');
+  check('the admin sees which customers sign in with Google', !!listed && listed.google === true, JSON.stringify(r.json).slice(0, 300));
 }
 
 // The shop's own products are added with its house account: what the shop's settings leave out of
@@ -3239,6 +3386,7 @@ run()
     if (mongo) await mongo.stop();
     if (salesImap) await salesImap.close();
     if (salesSmtp) salesSmtp.close();
+    if (googleStand) googleStand.close();
     fs.rmSync(DATA_DIR, { recursive: true, force: true });
     console.log(failures ? `\n${failures} check(s) failed` : '\nAll checks passed');
     process.exit(failures ? 1 : 0);

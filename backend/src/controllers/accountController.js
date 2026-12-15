@@ -1,13 +1,16 @@
 // Customer accounts: register, sign in, and the signed-in customer's own orders. Each shop has its
 // own accounts (req.store): signing up in one makes no account in the other.
+const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const Address = require('../models/addressModel');
 const Customer = require('../models/customerModel');
 const Order = require('../models/orderModel');
 const Setting = require('../models/settingModel');
 const notify = require('../services/notifyService');
+const google = require('../services/googleService');
 const { text, EMAIL } = require('../utils/helpers');
 const { timeIn } = require('../config/db');
+const { isStore } = require('../config/sites');
 
 const SIGN_IN = { error: 'Please sign in' };
 
@@ -74,11 +77,83 @@ exports.confirmEmail = async (req, res) => {
 exports.login = async (req, res) => {
   const body = req.body || {};
   const customer = await Customer.findByEmail(text(body.email, 160).toLowerCase(), req.store);
+  // Made with "Continue with Google" and no password set yet
+  if (customer && !customer.password_hash) {
+    return res.status(401).json({ error: 'This account signs in with Google. Use "Continue with Google", or set a password in your account once you are signed in.' });
+  }
   if (!customer || !(await bcrypt.compare(String(body.password || ''), customer.password_hash))) {
     return res.status(401).json({ error: 'Incorrect email or password' });
   }
   req.session.customerId = customer.id;
   res.json({ customer: await publicCustomer(customer) });
+};
+
+// ---- Continue with Google (services/googleService.js) ----
+// The button on the sign-in and register pages opens /api/account/google?page=login|register&next=…
+// in the browser; Google sends it back to /api/account/google/callback. A Google account signs in
+// to the shop's account it was used with before, else to the account with its email (Google has
+// confirmed the address is theirs), else a new account is made with its name and email. Anything
+// that goes wrong goes back to the page they came from, with ?google=<why> for it to explain.
+
+const GOOGLE_STATE_MINUTES = 15;
+
+// Only ever a page on this site: "/…", not "//…" nor "/\…" (which browsers read as another site)
+const pageHere = (value) => {
+  const path = String(value || '');
+  return /^\/(?![/\\])[^\\\s]*$/.test(path) && path.length <= 500 ? path : '/account';
+};
+const googleBack = (res, { page, next }, why) => {
+  const query = new URLSearchParams({ google: why, ...(next !== '/account' ? { next } : {}) });
+  res.redirect(`/${page}?${query}`);
+};
+// The callback address as Google must have it registered: this shop's own address
+const googleCallback = (req) => `${req.protocol}://${req.get('host')}/api/account/google/callback`;
+
+exports.googleStart = (req, res) => {
+  if (!isStore(req.site)) return res.status(404).json({ error: 'Not found' });
+  const back = { page: req.query.page === 'register' ? 'register' : 'login', next: pageHere(req.query.next) };
+  if (!google.enabled(req.store)) return googleBack(res, back, 'off');
+  const redirectUri = googleCallback(req);
+  const { url, state, verifier } = google.start(req.store, redirectUri);
+  req.session.google = { ...back, state, verifier, redirectUri, at: Date.now() };
+  res.redirect(url);
+};
+
+const sameText = (a, b) => typeof a === 'string' && typeof b === 'string' && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+
+exports.googleCallback = async (req, res) => {
+  if (!isStore(req.site)) return res.status(404).json({ error: 'Not found' });
+  // Used once: a second visit to the same address finds nothing kept
+  const kept = req.session.google || null;
+  delete req.session.google;
+  const back = { page: kept && kept.page === 'register' ? 'register' : 'login', next: pageHere(kept && kept.next) };
+  if (!kept || !sameText(req.query.state, kept.state) || Date.now() - Number(kept.at) > GOOGLE_STATE_MINUTES * 60000) return googleBack(res, back, 'failed');
+  if (req.query.error) return googleBack(res, back, req.query.error === 'access_denied' ? 'cancelled' : 'failed');
+  if (typeof req.query.code !== 'string' || !req.query.code) return googleBack(res, back, 'failed');
+
+  let person;
+  try {
+    person = await google.finish(req.store, { code: req.query.code, verifier: kept.verifier, redirectUri: kept.redirectUri });
+  } catch (err) {
+    console.error(`Google sign-in (${req.store}): ${err.message}`);
+    return googleBack(res, back, 'failed');
+  }
+  if (!person.emailVerified || !EMAIL.test(person.email) || person.email.length > 160) return googleBack(res, back, 'unverified');
+
+  let customer = await Customer.findByGoogle(person.sub, req.store);
+  if (!customer) {
+    const sameEmail = await Customer.findByEmail(person.email, req.store);
+    if (sameEmail && sameEmail.google_sub) return googleBack(res, back, 'other-google'); // linked to another Google account
+    if (sameEmail) {
+      customer = await Customer.linkGoogle(sameEmail.id, person.sub);
+    } else {
+      const name = person.name.length >= 2 ? person.name : person.email.split('@')[0];
+      customer = await Customer.create({ name, email: person.email, passwordHash: null, store: req.store, google: person.sub });
+      notify.customerWelcome(customer);
+    }
+  }
+  req.session.customerId = customer.id;
+  res.redirect(back.next);
 };
 
 exports.logout = async (req, res) => {
@@ -212,7 +287,8 @@ exports.changePassword = async (req, res) => {
   const next = String(body.next || '');
 
   const errors = {};
-  if (!(await bcrypt.compare(String(body.current || ''), req.customer.password_hash))) errors.current = 'Current password is incorrect';
+  // An account made with Google has no password until they set one here
+  if (req.customer.password_hash && !(await bcrypt.compare(String(body.current || ''), req.customer.password_hash))) errors.current = 'Current password is incorrect';
   if (next.length < 8) errors.next = 'New password must be at least 8 characters';
   else if (next.length > 200) errors.next = 'Password is too long';
   if (Object.keys(errors).length) return res.status(422).json({ error: 'Please check the form', errors });

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { Link as RouterLink, Navigate, useSearchParams } from 'react-router';
 import Alert from '@mui/material/Alert';
@@ -6,18 +6,20 @@ import Avatar from '@mui/material/Avatar';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
+import Divider from '@mui/material/Divider';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import PersonOutlinedIcon from '@mui/icons-material/PersonOutlined';
-import { login, register as registerAccount } from '../slices/accountSlice.js';
+import { login, register as registerAccount, takeGoogleSignIn } from '../slices/accountSlice.js';
 import { ErrorAlert, Loading, Panel } from '../components/ui.jsx';
 import { ArchArt, eyebrowSx } from '../components/boutique/parts.jsx';
 import { displayFont } from '../theme.js';
 import { brand } from '../brand.js';
 import PasswordField from '../components/PasswordField.jsx';
+import GoogleButton, { GOOGLE_PROBLEMS } from '../components/GoogleButton.jsx';
 
 // Kurinji Roots' boutique look (brand.js) sets the form beside a picture instead of in a box
 const boutique = brand.style === 'boutique';
@@ -26,6 +28,8 @@ const boutique = brand.style === 'boutique';
 export default function Login({ register = false }) {
   const dispatch = useDispatch();
   const { customer, checked } = useSelector((state) => state.account);
+  // "Continue with Google" is offered once the shop has its Google sign-in set up (googleService)
+  const googleOn = useSelector((state) => !!state.store.googleSignIn);
   const [params] = useSearchParams();
   const [form, setForm] = useState({ name: '', email: '', password: '', phone: '', offers: false });
   const [errors, setErrors] = useState({});
@@ -38,6 +42,13 @@ export default function Login({ register = false }) {
   // ?for=wishlist: they came from a wishlist heart (the product is added once they are signed in)
   const forWishlist = params.get('for') === 'wishlist';
   const query = requested ? `?next=${encodeURIComponent(requested)}${forWishlist ? '&for=wishlist' : ''}` : '';
+
+  // Back from Google without signing in (?google=cancelled, failed, …): say why
+  const googleWhy = params.get('google');
+  const googleProblem = GOOGLE_PROBLEMS[googleWhy] || null;
+  useEffect(() => {
+    if (googleWhy) takeGoogleSignIn(); // the sign-in noted for this tab did not happen
+  }, [googleWhy]);
 
   const update = (event) => setForm({ ...form, [event.target.name]: event.target.value });
 
@@ -64,6 +75,13 @@ export default function Login({ register = false }) {
         {next === '/checkout' && <Alert severity="info">You need an account to pay for your order. Your cart is kept.</Alert>}
         {forWishlist && <Alert severity="info" data-sign-in-for="wishlist">{register ? 'Create an account' : 'Sign in'} to save products to your wishlist. It is kept with your account, so it is there on any device.</Alert>}
         {error && <ErrorAlert sx={{ mb: 0 }}>{error}</ErrorAlert>}
+        {googleProblem && !error && <Alert severity={googleWhy === 'cancelled' ? 'info' : 'error'} data-google-problem={googleWhy}>{googleProblem}</Alert>}
+        {googleOn && (
+          <>
+            <GoogleButton page={register ? 'register' : 'login'} next={next === '/account' ? '' : next} />
+            <Divider sx={{ color: 'text.secondary', typography: 'body2', '&::before, &::after': { borderColor: 'divider' } }}>or use your email</Divider>
+          </>
+        )}
         {register && (
           <TextField name="name" label="Full name" autoComplete="name" required size="medium"
             value={form.name} onChange={update} error={!!errors.name} helperText={errors.name} />

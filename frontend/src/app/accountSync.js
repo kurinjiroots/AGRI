@@ -8,7 +8,7 @@
 // send back an older cart or wishlist than the account has.
 import { createListenerMiddleware, isAnyOf } from '@reduxjs/toolkit';
 import * as accountService from '../services/accountService.js';
-import { fetchAccount, login, logout, register, sessionExpired } from '../slices/accountSlice.js';
+import { fetchAccount, login, logout, register, sessionExpired, takeGoogleSignIn } from '../slices/accountSlice.js';
 import { CART_KEY, setCartItems } from '../slices/cartSlice.js';
 import { WISHLIST_KEY, setWishlist, takeWishAfterSignIn } from '../slices/wishlistSlice.js';
 
@@ -75,9 +75,9 @@ accountSync.startListening({
     }
     const { cart, wishlist } = api.getState();
     // Opening the shop while signed in: the account has the latest (every change here was sent to
-    // it). Signing in: what was put in the cart before joins what was kept. Nothing kept yet: what
-    // is here is kept from now on.
-    const opening = fetchAccount.fulfilled.match(action);
+    // it). Signing in (also coming back from Google's page, which opens the shop afresh): what was
+    // put in the cart before joins what was kept. Nothing kept yet: what is here is kept from now on.
+    const opening = fetchAccount.fulfilled.match(action) && !takeGoogleSignIn();
     const items = kept.cart === null ? cart.items : opening ? kept.cart : joinCarts(cart.items, kept.cart);
     let ids = kept.wishlist === null ? wishlist.ids : opening ? kept.wishlist : [...new Set([...wishlist.ids, ...kept.wishlist])];
     // The heart they tapped before signing in

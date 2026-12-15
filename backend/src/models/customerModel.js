@@ -10,14 +10,28 @@ const C = () => col('customers');
 
 const findById = (id) => C().findOne({ id }, PUBLIC);
 const findByEmail = (email, store) => C().findOne({ email, store }, PUBLIC);
+// The account a Google account signs in to (`google_sub`: Google's id for the person, which stays
+// the same when they change their Gmail address)
+const findByGoogle = (sub, store) => C().findOne({ google_sub: sub, store }, PUBLIC);
 
-// `offers`: they agreed to hear about offers and sales, by email and WhatsApp (admin › Offers)
-async function create({ name, email, passwordHash, store, phone = '', offers = false }) {
+// `offers`: they agreed to hear about offers and sales, by email and WhatsApp (admin › Offers).
+// Made with "Continue with Google": `google` is their Google id, there is no password
+// (`passwordHash` null) and the email is confirmed, as Google has.
+async function create({ name, email, passwordHash, store, phone = '', offers = false, google = null }) {
   const id = await nextId('customers');
   await C().insertOne({
     id, store, name, email, password_hash: passwordHash, phone, created_at: now(),
     marketing_opt_in: !!offers, marketing_opt_in_at: offers ? now() : null,
+    ...(google ? { google_sub: google, google_linked_at: now(), email_confirmed_at: now() } : {}),
   });
+  return findById(id);
+}
+
+// An account made with email and password, first signed in to with Google (the same email, which
+// Google has confirmed): Google signs in to it from now on, and its email counts as confirmed
+async function linkGoogle(id, sub) {
+  await C().updateOne({ id }, { $set: { google_sub: sub, google_linked_at: now() } });
+  await C().updateOne({ id, email_confirmed_at: null }, { $set: { email_confirmed_at: now() }, $unset: { email_token: '', email_token_at: '' } });
   return findById(id);
 }
 
@@ -103,8 +117,8 @@ async function withFigures(customers) {
     } },
   ]).toArray();
   const byCustomer = new Map(figures.map((f) => [f._id, f]));
-  return customers.map(({ id, store, name, email, phone, created_at: createdAt, marketing_opt_in: offers, email_confirmed_at: confirmedAt }) => ({
-    id, store, name, email, phone, created_at: createdAt, offers: !!offers, email_confirmed: !!confirmedAt, city: city.get(id) ?? null,
+  return customers.map(({ id, store, name, email, phone, created_at: createdAt, marketing_opt_in: offers, email_confirmed_at: confirmedAt, google_sub: google }) => ({
+    id, store, name, email, phone, created_at: createdAt, offers: !!offers, email_confirmed: !!confirmedAt, google: !!google, city: city.get(id) ?? null,
     order_count: byCustomer.get(id)?.order_count || 0, total_spent: byCustomer.get(id)?.total_spent || 0,
   }));
 }
@@ -130,8 +144,11 @@ async function findForAdmin(id) {
   return customer ? (await withFigures([customer]))[0] : null;
 }
 
-// The fields that are safe to send to the browser
-const toPublic = ({ id, store, name, email, phone, marketing_opt_in: offers, email_confirmed_at: confirmedAt }) => ({ id, store, name, email, phone, offers: !!offers, email_confirmed: !!confirmedAt });
+// The fields that are safe to send to the browser. `google`: signs in with Google; `has_password`:
+// can also sign in with a password (one made with Google has none until they set one).
+const toPublic = ({ id, store, name, email, phone, marketing_opt_in: offers, email_confirmed_at: confirmedAt, google_sub: google, password_hash: passwordHash }) => ({
+  id, store, name, email, phone, offers: !!offers, email_confirmed: !!confirmedAt, google: !!google, has_password: !!passwordHash,
+});
 
 // Accounts from before each shop had its own customers belong to the shop they ordered in last,
 // else to Agro, the first shop. Runs at every start; finds nothing once all have a shop.
@@ -147,4 +164,4 @@ async function giveEachAShop() {
 // A few customers by id, as the admin picks them (e.g. for a discount code): { id, store, name, email, phone, offers }
 const briefs = async (ids) => (ids.length ? (await C().find({ id: { $in: ids } }, PUBLIC).sort({ name: 1 }).toArray()).map(toPublic) : []);
 
-module.exports = { briefs, findById, findByEmail, create, updateProfile, setOffers, setPassword, newEmailToken, confirmEmail, CONFIRM_MINUTES, saved, keepSaved, count, countNew, listForAdmin, search, findForAdmin, toPublic, giveEachAShop };
+module.exports = { briefs, findById, findByEmail, findByGoogle, linkGoogle, create, updateProfile, setOffers, setPassword, newEmailToken, confirmEmail, CONFIRM_MINUTES, saved, keepSaved, count, countNew, listForAdmin, search, findForAdmin, toPublic, giveEachAShop };

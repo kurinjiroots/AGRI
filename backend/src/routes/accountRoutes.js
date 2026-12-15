@@ -13,6 +13,9 @@ router.put('/password', customerAuthLimiter, account.changePassword);
 router.post('/register', customerAuthLimiter, account.register);
 router.post('/login', customerAuthLimiter, account.login);
 router.post('/logout', account.logout);
+// "Continue with Google": opened in the browser, and Google sends it back to the callback
+router.get('/google', account.googleStart);
+router.get('/google/callback', account.googleCallback);
 router.post('/confirm-email', customerAuthLimiter, account.confirmEmail);
 router.post('/confirm-email/send', account.sendEmailConfirmation);
 router.get('/saved', account.saved);

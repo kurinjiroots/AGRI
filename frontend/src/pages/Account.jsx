@@ -37,7 +37,7 @@ import SupportAgentOutlinedIcon from '@mui/icons-material/SupportAgentOutlined';
 import AccountSupport from './AccountSupport.jsx';
 import AccountReviews from './AccountReviews.jsx';
 import { useLoad } from '../hooks.js';
-import { changePassword, deleteAddress, fetchAddresses, fetchMyOrders, logout, saveAddress, updateProfile } from '../slices/accountSlice.js';
+import { changePassword, deleteAddress, fetchAccount, fetchAddresses, fetchMyOrders, logout, saveAddress, updateProfile } from '../slices/accountSlice.js';
 import { confirmAction, notifyError, notifySuccess } from '../utils/alerts.js';
 import * as accountService from '../services/accountService.js';
 import { formatDate, formatMoney, signInPath } from '../utils/format.js';
@@ -357,8 +357,11 @@ function AddressBook({ customer }) {
   );
 }
 
+// An account made with "Continue with Google" has no password: they can set one (no current
+// password to give), to sign in with their email too
 function PasswordForm() {
   const dispatch = useDispatch();
+  const hasPassword = useSelector((state) => state.account.customer?.has_password !== false);
   const [form, setForm] = useState({ current: '', next: '', confirm: '' });
   const [errors, setErrors] = useState({});
   const [message, setMessage] = useState(null);
@@ -375,7 +378,8 @@ function PasswordForm() {
     try {
       await dispatch(changePassword({ current: form.current, next: form.next })).unwrap();
       setForm({ current: '', next: '', confirm: '' });
-      setMessage({ type: 'success', text: 'Your password was changed.' });
+      setMessage({ type: 'success', text: hasPassword ? 'Your password was changed.' : 'Your password is set. You can now sign in with your email too, or keep using Google.' });
+      if (!hasPassword) dispatch(fetchAccount());
     } catch (err) {
       setErrors(err.data?.errors || {});
       setMessage({ type: 'error', text: err.message });
@@ -390,14 +394,15 @@ function PasswordForm() {
 
   return (
     <Panel component="form" onSubmit={submit} noValidate sx={card}>
-      <SectionHead icon={<LockOutlinedIcon />} title="Change password" text="Use at least 8 characters that you do not use anywhere else." />
+      <SectionHead icon={<LockOutlinedIcon />} title={hasPassword ? 'Change password' : 'Set a password'}
+        text={hasPassword ? 'Use at least 8 characters that you do not use anywhere else.' : 'You sign in with Google. Set a password to sign in with your email as well. Use at least 8 characters that you do not use anywhere else.'} />
       {message && <Alert severity={message.type} sx={{ mb: 2 }}>{message.text}</Alert>}
       <Stack spacing={2.5} sx={{ maxWidth: 480 }}>
-        {field('current', 'Current password', 'current-password')}
+        {hasPassword && field('current', 'Current password', 'current-password')}
         {field('next', 'New password', 'new-password', 'At least 8 characters')}
         {field('confirm', 'Repeat new password', 'new-password')}
       </Stack>
-      <Button type="submit" variant="contained" size="large" disabled={busy} sx={{ mt: 3 }}>Change password</Button>
+      <Button type="submit" variant="contained" size="large" disabled={busy} sx={{ mt: 3 }}>{hasPassword ? 'Change password' : 'Set password'}</Button>
     </Panel>
   );
 }

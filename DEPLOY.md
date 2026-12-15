@@ -450,6 +450,24 @@ Settings › Shipping: Delhivery's service, the exact name of the pickup locatio
 Delhivery, whether delivery is charged by Delhivery's prices, and whether the shop uses Shiprocket
 at all.
 
+**Continue with Google** (customers sign in or register with their Google account) the same way:
+the secrets `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Until both are set the button is not
+shown. To make them, signed in to Google with the shop's own Google account:
+
+1. At **console.cloud.google.com** make a project for the shop (e.g. "Kurinji Roots").
+2. **Google Auth Platform › Branding** (older screens: **APIs & Services › OAuth consent
+   screen**): app name "Kurinji Roots", the support email, the logo if you like, and
+   `kurinjiroots.com` under authorized domains. **Audience**: External, then **Publish app**
+   (it asks only for the name and email address, so Google does not need to review it).
+3. **Clients › Create client** (older: **Credentials › Create credentials › OAuth client ID**):
+   type **Web application**, and under **Authorized redirect URIs** exactly
+   `https://kurinjiroots.com/api/account/google/callback`.
+4. Copy the **Client ID** (ends `.apps.googleusercontent.com`) into the secret
+   `GOOGLE_CLIENT_ID` and the **Client secret** into `GOOGLE_CLIENT_SECRET`, then deploy again.
+
+Kurinji Agro does the same in its own repository, with its own project and
+`https://kurinjiagro.com/api/account/google/callback`, so Google shows each shop's own name.
+
 **Razorpay** too, with both kinds of keys from the Razorpay dashboard (**Account & Settings ›
 API keys**): the secrets `RAZORPAY_TEST_KEY_ID` (starts `rzp_test_`) and
 `RAZORPAY_TEST_KEY_SECRET`, made with the dashboard in Test Mode, and `RAZORPAY_LIVE_KEY_ID`

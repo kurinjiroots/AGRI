@@ -1,6 +1,6 @@
 // Writes settings into backend/.env. The deploy (.github/workflows/deploy.yml) uses it to put
 // settings kept as GitHub secrets on the server: the mailbox for emails, the WhatsApp Cloud API,
-// Shiprocket and the Razorpay keys. Reads lines "KEY BASE64-VALUE" from its input; each KEY's line in .env is
+// Shiprocket, the Razorpay keys and the Google sign-in client. Reads lines "KEY BASE64-VALUE" from its input; each KEY's line in .env is
 // replaced (or added at the end), everything else in the file is kept. A line "-KEY" takes one of
 // a few settings out (REMOVABLE). It prints the names of the
 // settings it wrote, never their values. (ENV_FILE names another file, for the tests.)
@@ -17,6 +17,8 @@ const ALLOWED = new Set([
   'SHIPROCKET_EMAIL', 'SHIPROCKET_PASSWORD', 'SHIPROCKET_MODE',
   // Delhivery, booked directly (delhiveryService)
   'DELHIVERY_TOKEN',
+  // "Continue with Google" for customers (googleService), the shared client and each shop's own
+  'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'AGRO_GOOGLE_CLIENT_ID', 'AGRO_GOOGLE_CLIENT_SECRET', 'HILLS_GOOGLE_CLIENT_ID', 'HILLS_GOOGLE_CLIENT_SECRET',
   'RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET',
   'RAZORPAY_TEST_KEY_ID', 'RAZORPAY_TEST_KEY_SECRET', 'RAZORPAY_LIVE_KEY_ID', 'RAZORPAY_LIVE_KEY_SECRET',
   // A shop's own Razorpay keys and Shiprocket login (paymentService, shiprocketService), and its

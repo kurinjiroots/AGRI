@@ -8,6 +8,7 @@ const orderService = require('../services/orderService');
 const coupons = require('../services/couponService');
 const ordering = require('../services/orderingService');
 const shipping = require('../services/shippingService');
+const google = require('../services/googleService');
 const { text } = require('../utils/helpers');
 
 exports.store = async (req, res) => {
@@ -17,7 +18,7 @@ exports.store = async (req, res) => {
   settings.orders_open = await ordering.forEveryone(req.store);
   // The Delhivery pickup locations booked from are the admin's (its order pages), not shoppers'
   delete settings.delhivery_locations;
-  res.json({ store: req.store, settings, categories: await Category.allPublic(req.store), brands: await Product.brands(req.store), banners: await Banner.listActive(req.store), paymentProvider: payments.PROVIDER, paymentTest: await payments.testMode(req.store) });
+  res.json({ store: req.store, settings, categories: await Category.allPublic(req.store), brands: await Product.brands(req.store), banners: await Banner.listActive(req.store), paymentProvider: payments.PROVIDER, paymentTest: await payments.testMode(req.store), googleSignIn: google.enabled(req.store) });
 };
 
 // ?ids=3,7,12 -> [3, 7, 12]; undefined when the parameter is not sent
