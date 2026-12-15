@@ -38,7 +38,7 @@ export default function LovedBy() {
               {r.title && <Typography sx={{ fontWeight: 700 }}>{r.title}</Typography>}
               <Typography color="text.secondary" sx={{ lineHeight: 1.7, flex: 1, display: '-webkit-box', WebkitLineClamp: 5, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{r.body}</Typography>
               <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', pt: 1.5, borderTop: 1, borderColor: 'divider' }}>
-                <Box component={RouterLink} to={`/product/${r.product.slug}`} sx={{ width: 44, height: 44, borderRadius: 2, overflow: 'hidden', flexShrink: 0 }}><ProductImage product={r.product} /></Box>
+                <Box component={RouterLink} to={`/product/${r.product.slug}`} sx={{ width: 44, height: 44, borderRadius: 2, overflow: 'hidden', flexShrink: 0 }}><ProductImage sizes="thumb" product={r.product} /></Box>
                 <Box sx={{ minWidth: 0 }}>
                   <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
                     <Typography variant="body2" sx={{ fontWeight: 700 }}>{r.name}</Typography>

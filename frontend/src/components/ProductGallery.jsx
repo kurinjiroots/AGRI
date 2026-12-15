@@ -8,6 +8,7 @@ import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import { ease } from '../theme.js';
 import { ProductImage } from './ProductCard.jsx';
 import { brand } from '../brand.js';
+import { photoProps } from '../utils/photos.js';
 
 const arrow = {
   position: 'absolute', top: '50%', transform: 'translateY(-50%)', zIndex: 1, bgcolor: 'rgba(255,255,255,.92)', color: 'text.primary',
@@ -53,7 +54,7 @@ export default function ProductGallery({ product }) {
         <Box sx={{ display: 'flex', height: '100%', transform: `translateX(-${current * 100}%)`, transition: `transform .5s ${ease}` }}>
           {photos.map((name, i) => (
             <Box key={name || i} data-slide={i} aria-hidden={i !== current} sx={{ flex: '0 0 100%', height: '100%' }}>
-              <ProductImage product={{ ...product, image: name }} />
+              <ProductImage product={{ ...product, image: name }} sizes="gallery" priority={i === 0} />
             </Box>
           ))}
         </Box>
@@ -79,7 +80,7 @@ export default function ProductGallery({ product }) {
                 opacity: i === current ? 1 : 0.7, transition: `opacity .2s, border-color .2s, transform .2s ${ease}`,
                 '&:hover': { opacity: 1, transform: 'translateY(-2px)' },
               }}>
-              <Box component="img" src={`/uploads/${name}`} alt="" loading="lazy" sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+              <Box component="img" {...photoProps(name, 'thumb')} alt="" sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
             </Box>
           ))}
         </Box>

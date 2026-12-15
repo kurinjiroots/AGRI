@@ -36,8 +36,11 @@ const uploadImages = (req, res, next) => upload.array('images', MAX_PHOTOS)(req,
   next();
 });
 
+// Deletes a photo, and the smaller copies made of it for pages
 const removeImage = (name) => {
-  if (name) fs.unlink(path.join(UPLOAD_DIR, path.basename(name)), () => {});
+  if (!name) return;
+  fs.unlink(path.join(UPLOAD_DIR, path.basename(name)), () => {});
+  require('../services/photoSizes').removeCopies(name);
 };
 
 module.exports = { uploadImage, uploadImages, MAX_PHOTOS, removeImage };

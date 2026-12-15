@@ -1,0 +1,16 @@
+{
+  "_": "The widths of the smaller copies of product and banner photos (services/photoSizes.js) and how wide each kind of picture is drawn, as the <img> sizes attribute. Read by the server (seo.js, to start the first picture early) and the shop app (frontend/src/utils/photos.js): both must give the same, or the browser loads the picture twice.",
+  "widths": [160, 320, 480, 640, 960, 1280, 1920],
+  "sizes": {
+    "hero": "(max-width: 1440px) 100vw, 1440px",
+    "gallery": "(max-width: 899px) 100vw, 720px",
+    "card": "(max-width: 599px) 50vw, (max-width: 1199px) 34vw, 320px",
+    "tile": "(max-width: 599px) 50vw, 360px",
+    "thumb": "120px"
+  },
+  "home": {
+    "_": "Which kind the first banner photo of each shop's home page is drawn as: it fills the width (pages/Home.jsx)",
+    "agro": "hero",
+    "hills": "hero"
+  }
+}

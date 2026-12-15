@@ -509,7 +509,7 @@ function Products() {
                   <TableRow key={p.id} hover data-seller-product={p.id} data-approval={p.approval}>
                     <TableCell>
                       <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', minWidth: 200 }}>
-                        <Box sx={{ width: 52, aspectRatio: '4 / 3', borderRadius: 1.5, overflow: 'hidden', flexShrink: 0 }}><ProductImage product={p} /></Box>
+                        <Box sx={{ width: 52, aspectRatio: '4 / 3', borderRadius: 1.5, overflow: 'hidden', flexShrink: 0 }}><ProductImage product={p} sizes="thumb" /></Box>
                         <Box>
                           <Link component={RouterLink} to={`/products/${p.id}`} underline="hover" sx={{ fontWeight: 600 }}>{p.name}</Link>
                           {p.unit && <Typography variant="body2" color="text.secondary">{p.unit}</Typography>}

@@ -1877,6 +1877,66 @@ async function run() {
   r = pictured ? await call('agro', 'GET', `/uploads/${pictured.image}`) : { status: 0, headers: {} };
   check('…and the product photos in the list of what was ordered', r.status === 200 && r.headers['cross-origin-resource-policy'] === 'cross-origin', `${pictured && pictured.image} ${r.status} ${r.headers['cross-origin-resource-policy']}`);
 
+  // ---- Smaller photos: WebP copies as wide as the page draws them (services/photoSizes.js) ----
+  {
+    const { UPLOAD_DIR } = require('../src/config/db');
+    const PHOTO = require('../src/config/photo-sizes.json');
+    const sharp = require('sharp');
+    const photo = pictured.image;
+    const original = await call('agro', 'GET', `/uploads/${photo}`);
+    r = await call('agro', 'GET', `/uploads/w/320/${photo}`);
+    const copy = path.join(UPLOAD_DIR, '.sized', '320', `${photo}.webp`);
+    check('a photo is sent 320 pixels wide as a WebP copy, a fraction of its size, kept by browsers for a year (a new photo gets a new name)',
+      r.status === 200 && r.headers['content-type'] === 'image/webp' && Number(r.headers['content-length']) * 4 < Number(original.headers['content-length'])
+        && /max-age=31536000/.test(r.headers['cache-control']) && /immutable/.test(r.headers['cache-control']) && r.headers['cross-origin-resource-policy'] === 'cross-origin',
+      `${r.status} ${r.headers['content-type']} ${r.headers['content-length']} of ${original.headers['content-length']} bytes, ${r.headers['cache-control']}`);
+    const made = fs.existsSync(copy) ? await sharp(copy).metadata() : {};
+    check('…the copy is made once and kept, 320 pixels wide', made.format === 'webp' && made.width === 320, JSON.stringify([made.format, made.width]));
+    const madeAt = fs.statSync(copy).mtimeMs;
+    r = await call('agro', 'GET', `/uploads/w/320/${photo}`);
+    check('…and sent again as kept', r.status === 200 && fs.statSync(copy).mtimeMs === madeAt);
+    r = await call('agro', 'GET', `/uploads/w/1920/${photo}`);
+    const wide = await sharp(path.join(UPLOAD_DIR, '.sized', '1920', `${photo}.webp`)).metadata();
+    const own = await sharp(path.join(UPLOAD_DIR, photo)).metadata();
+    check('a copy is never wider than the photo', r.status === 200 && wide.width <= own.width, `${wide.width} of ${own.width}`);
+    check('only the set widths are made, so the copies cannot fill the disk', (await call('agro', 'GET', `/uploads/w/333/${photo}`)).status === 404
+      && !fs.existsSync(path.join(UPLOAD_DIR, '.sized', '333')));
+    check('…only of photos in the uploads', (await call('agro', 'GET', '/uploads/w/320/no-such-photo.jpg')).status === 404
+      && (await call('agro', 'GET', `/uploads/w/320/${encodeURIComponent('../package.json')}`)).status === 404
+      && (await call('agro', 'GET', '/uploads/w/320/..%5Cpackage.json')).status === 404);
+    check('the copies themselves are not open as uploads', (await call('agro', 'GET', `/uploads/.sized/320/${photo}.webp`)).status === 404);
+    fs.writeFileSync(path.join(UPLOAD_DIR, 'e2e-not-a-photo.jpg'), 'not really a photo');
+    r = await call('agro', 'GET', '/uploads/w/320/e2e-not-a-photo.jpg');
+    check('a photo no copy can be made of is sent as it is, and not kept by browsers', r.status === 200 && r.text === 'not really a photo' && r.headers['cache-control'] === 'no-cache'
+      && !fs.existsSync(path.join(UPLOAD_DIR, '.sized', '320', 'e2e-not-a-photo.jpg.webp')), `${r.status} ${r.headers['cache-control']}`);
+    fs.rmSync(path.join(UPLOAD_DIR, 'e2e-not-a-photo.jpg'), { force: true });
+
+    // The first picture is asked for with the page, before the app starts
+    const preloadOf = (html) => (html.match(/<link [^>]*rel="preload" as="image"[^>]*>/) || [''])[0];
+    const srcsetOf = (image) => PHOTO.widths.map((width) => `/uploads/w/${width}/${image} ${width}w`).join(', ');
+    if (fs.existsSync(path.join(DIST, 'agro', 'index.html'))) {
+      const [agroSlide] = (await call('agro', 'GET', '/api/store')).json.banners;
+      let link = preloadOf((await call('agro', 'GET', '/')).text);
+      check('the Agro home page as sent asks for its first banner photo at once, in the size its box needs', link.includes(`imagesrcset="${srcsetOf(agroSlide.image)}"`)
+        && link.includes(`imagesizes="${PHOTO.sizes[PHOTO.home.agro]}"`) && link.includes('fetchpriority="high"'), link || 'no link');
+      r = await call('agro', 'GET', `/product/${pictured.slug}`);
+      link = preloadOf(r.text);
+      check('…and a product page its first photo', link.includes(`imagesrcset="${srcsetOf(pictured.images[0])}"`) && link.includes(`imagesizes="${PHOTO.sizes.gallery}"`), link || 'no link');
+      const words = r.text.slice(r.text.indexOf('data-seo-page'));
+      check('…the page words show the smaller copies too', words.includes(`/uploads/w/640/${pictured.images[0]}`) && !/src="\/uploads\/(?!w\/)/.test(words), words.slice(0, 300));
+      check('…pages without a photo of their own ask for none', !preloadOf((await call('agro', 'GET', '/cart')).text));
+      r = await call('agro', 'GET', `/api/meta?path=${encodeURIComponent(`/product/${pictured.slug}`)}`);
+      check('…and moving between pages in the app, the link is not added again', !(r.json.tags || []).some(([, attrs]) => attrs.rel === 'preload'));
+    }
+    if (fs.existsSync(path.join(DIST, 'hills', 'index.html'))) {
+      const [hillsSlide] = (await call('hills', 'GET', '/api/store')).json.banners;
+      const link = preloadOf((await call('hills', 'GET', '/')).text);
+      check('the Kurinji Roots home page asks for its banner photo, the width of the page', hillsSlide && hillsSlide.image
+        ? link.includes(`imagesrcset="${srcsetOf(hillsSlide.image)}"`) && link.includes(`imagesizes="${PHOTO.sizes.hero}"`)
+        : !link, link || 'no link');
+    }
+  }
+
   // ---- Switched-off products deleted for good, with their orders (test products and test orders) ----
   {
     r = await call(HOUSE, 'POST', '/api/seller/products', { store: 'hills', name: 'Test Tea To Delete', category_id: honey.id, unit: '100 g', price: '100', stock: '10', tax_rate: '5' });
@@ -2016,9 +2076,14 @@ async function run() {
     check('the seller panel sends the copy it made', r.status === 200 && /\.jpg$/.test(first) && fs.existsSync(path.join(UPLOAD_DIR, first)), JSON.stringify(r.json));
     check('…link previews show it', (await ogImage()).endsWith(`/uploads/${first}`), await ogImage());
     check('…and it is no longer asked for', !(await asked()).some((p) => p.id === honeyProduct.id));
+    // A smaller copy of it, as pages ask for (services/photoSizes.js)
+    const firstSmaller = path.join(UPLOAD_DIR, '.sized', '320', `${first}.webp`);
+    fs.mkdirSync(path.dirname(firstSmaller), { recursive: true });
+    fs.writeFileSync(firstSmaller, 'a smaller copy');
     r = await sendForm('admin', 'POST', `/api/admin/products/${honeyProduct.id}/share-picture`, { of: 'e2e-honey.webp' }, jpeg, HILLS);
     check('a new copy (from the admin panel) replaces the old one, whose file is deleted', r.status === 200 && r.json.share_image !== first && await soon(() => !fs.existsSync(path.join(UPLOAD_DIR, first)))
       && (await ogImage()).endsWith(`/uploads/${r.json.share_image}`), JSON.stringify(r.json));
+    check('…with its smaller copies', await soon(() => !fs.existsSync(firstSmaller)));
     const second = r.json.share_image;
     await inDb(async () => { await products().updateOne({ id: honeyProduct.id }, { $set: { image: 'e2e-honey-2.webp', images: ['e2e-honey-2.webp'] } }); });
     check('once the main photo changes, previews show it until its own copy is made', (await ogImage()).endsWith('/uploads/e2e-honey-2.webp')

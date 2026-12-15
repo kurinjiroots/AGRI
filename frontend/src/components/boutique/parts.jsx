@@ -10,6 +10,7 @@ import { categoryIcon } from '../CategoryGrid.jsx';
 import { Reveal } from '../motion.jsx';
 import { brand } from '../../brand.js';
 import { displayFont, ease } from '../../theme.js';
+import { photoProps } from '../../utils/photos.js';
 
 // The small spaced-out capitals above a heading
 export const eyebrowSx = { color: 'secondary.dark', fontWeight: 600, fontSize: '.74rem', letterSpacing: '.24em', textTransform: 'uppercase' };
@@ -56,7 +57,7 @@ export function CollectionBadges({ categories, photos = {} }) {
                   background: `radial-gradient(circle at 35% 30%, #fff, ${bg} 70%)`, transition: `transform .4s ${ease}`, '& svg': { fontSize: { xs: 40, md: 50 } },
                   boxShadow: photos[c.slug] ? `0 14px 30px rgba(${brand.rgb.shadow},.18)` : 'none' }}>
                   {photos[c.slug]
-                    ? <Box component="img" src={`/uploads/${photos[c.slug]}`} alt="" loading="lazy" sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+                    ? <Box component="img" {...photoProps(photos[c.slug], 'tile')} alt="" sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
                     : <Icon />}
                 </Box>
               </Box>

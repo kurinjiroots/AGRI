@@ -127,7 +127,7 @@ export default function Review() {
       <Panel sx={{ borderRadius: 4 }}>
         <Stack direction="row" spacing={2} sx={{ alignItems: 'center', pb: 2.5, mb: 3, borderBottom: 1, borderColor: 'divider' }}>
           <Box sx={{ width: 84, height: 84, borderRadius: 3, overflow: 'hidden', flexShrink: 0, border: 1, borderColor: 'divider' }}>
-            <ProductImage product={product} cover />
+            <ProductImage product={product} cover sizes="thumb" />
           </Box>
           <Box sx={{ minWidth: 0 }}>
             <Typography variant="body2" color="text.secondary" sx={{ fontWeight: 700, letterSpacing: '.08em', textTransform: 'uppercase', fontSize: '.75rem' }}>

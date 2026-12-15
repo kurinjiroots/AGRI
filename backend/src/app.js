@@ -59,6 +59,8 @@ app.use((req, res, next) => {
   if (['admin', 'seller', 'api'].includes(req.site)) res.set('X-Robots-Tag', 'noindex, nofollow');
   next();
 });
+// Smaller WebP copies of the photos, for pages (services/photoSizes.js)
+app.get('/uploads/w/:width/:file', require('./services/photoSizes').sized);
 app.use('/uploads', express.static(UPLOAD_DIR, { maxAge: '7d', fallthrough: false }));
 app.use(express.json({ limit: '100kb' }));
 // The cookie belongs to the one domain that set it, so signing in to a shop, the admin panel

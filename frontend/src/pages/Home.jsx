@@ -31,6 +31,7 @@ import { ErrorAlert } from '../components/ui.jsx';
 import { displayFont, ease } from '../theme.js';
 import { shopCopy } from '../site.js';
 import { brand } from '../brand.js';
+import { photoProps } from '../utils/photos.js';
 
 const hills = brand.mark === 'hills';
 const AUTOPLAY_MS = 6500;
@@ -43,7 +44,6 @@ const hasWords = (banner) => !!(banner.badge || banner.title || banner.text || b
 const shownWhole = (banner) => !!banner.image && (banner.text_place === 'below' || !hasWords(banner));
 // Read by screen readers and search engines, not shown
 const offScreen = { position: 'absolute', width: 1, height: 1, p: 0, m: -1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap', border: 0 };
-const photo = (name) => `/uploads/${name}`;
 // Fills its frame without ever stretching it
 const fillImg = { position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', display: 'block' };
 
@@ -151,7 +151,7 @@ function Hero({ banners, settings, photos }) {
     // With words, the panel's button is the way in for the keyboard and screen readers; the picture is a shortcut for the mouse
     const link = slide.button_link || (worded && slide.button_text ? '/shop' : '');
     const picture = (
-      <Box key={`img-${slide.id}`} component="img" src={photo(slide.image)} alt={worded ? '' : settings.store_name}
+      <Box key={`img-${slide.id}`} component="img" {...photoProps(slide.image, 'hero', { priority: true })} alt={worded ? '' : settings.store_name}
         sx={{ display: 'block', width: '100%', height: 'auto', animation: `fadeIn .9s ${ease} both` }} />
     );
     return (
@@ -197,7 +197,7 @@ function Hero({ banners, settings, photos }) {
     return (
       <Box component="section" aria-roledescription="carousel" aria-label="Highlights" data-hero="photo" onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}
         sx={{ ...fullWidth, position: 'relative', overflow: 'hidden', minHeight: { xs: 460, md: 560 }, display: 'flex', alignItems: 'center', bgcolor: brand.deep }}>
-        <Box key={`img-${slide.id}`} component="img" src={photo(slide.image)} alt="" sx={{ ...fillImg, animation: `fadeIn .9s ${ease} both` }} />
+        <Box key={`img-${slide.id}`} component="img" {...photoProps(slide.image, 'hero', { priority: true })} alt="" sx={{ ...fillImg, animation: `fadeIn .9s ${ease} both` }} />
         <Box aria-hidden sx={{ position: 'absolute', inset: 0, background: `linear-gradient(90deg, rgba(${brand.rgb.ink},.78) 0%, rgba(${brand.rgb.ink},.45) 45%, rgba(${brand.rgb.ink},.05) 100%)` }} />
         <Box sx={{ position: 'relative', zIndex: 1, width: '100%', maxWidth: 1200, mx: 'auto', px: { xs: 2.5, md: 3 }, py: 6 }}>{words(true)}</Box>
         {arrows}{dots}
@@ -217,7 +217,7 @@ function Hero({ banners, settings, photos }) {
         {pics.length === 0 && <Box sx={{ position: 'absolute', inset: 0, background: brand.banner }} />}
         {pics.map((name, i) => (
           <Box key={name} sx={{ position: 'relative', overflow: 'hidden', gridRow: pics.length >= 3 && i === 0 ? 'span 2' : 'auto', bgcolor: brand.photoBg }}>
-            <Box component="img" src={photo(name)} alt="" sx={{ ...fillImg, transition: `transform 1.2s ${ease}`, '&:hover': { transform: 'scale(1.04)' } }} />
+            <Box component="img" {...photoProps(name, 'tile', { priority: i === 0 })} alt="" sx={{ ...fillImg, transition: `transform 1.2s ${ease}`, '&:hover': { transform: 'scale(1.04)' } }} />
           </Box>
         ))}
       </Box>
@@ -271,7 +271,7 @@ function CategoryTiles({ categories, photos }) {
               <Box className="tile-pic" sx={{ position: 'relative', aspectRatio: '1', borderRadius: 4, overflow: 'hidden', transition: 'box-shadow .3s',
                 ...(image ? { bgcolor: brand.photoBg } : { background: `linear-gradient(145deg, ${light}, ${bg})` }), boxShadow: `0 4px 14px rgba(${brand.rgb.shadow},.08)` }}>
                 {image
-                  ? <Box component="img" src={photo(image)} alt="" loading="lazy" sx={{ ...fillImg, transition: `transform .7s ${ease}` }} />
+                  ? <Box component="img" {...photoProps(image, 'tile')} alt="" sx={{ ...fillImg, transition: `transform .7s ${ease}` }} />
                   : <Box sx={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', color: accent, '& svg': { fontSize: { xs: 38, md: 48 } } }}><Icon /></Box>}
               </Box>
               <Typography className="tile-name" sx={{ mt: 1.25, fontWeight: 700, fontSize: { xs: '.85rem', md: '.95rem' }, lineHeight: 1.3, transition: 'color .2s' }}>{c.name}</Typography>
@@ -358,7 +358,7 @@ function ProductCollage({ images }) {
         <Box key={row.join('|')} sx={{ display: 'grid', gridTemplateColumns: `repeat(${row.length}, minmax(0, 1fr))`, gap: 0.5 }}>
           {row.map((image) => (
             <Box key={image} sx={{ position: 'relative', aspectRatio: '4 / 5', bgcolor: brand.photoBg }}>
-              <Box component="img" src={photo(image)} alt="" loading="lazy" sx={fillImg} />
+              <Box component="img" {...photoProps(image, 'tile')} alt="" sx={fillImg} />
             </Box>
           ))}
         </Box>

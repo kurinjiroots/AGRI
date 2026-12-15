@@ -43,6 +43,7 @@ import { listProducts } from '../services/productService.js';
 import { Enter } from './motion.jsx';
 import Footer from './Footer.jsx';
 import { brand } from '../brand.js';
+import { photoProps } from '../utils/photos.js';
 
 // The search box of the header. As the shopper types, the server suggests a few products (open one
 // with a tap); Enter or the button shows every product found.
@@ -90,7 +91,7 @@ function SearchBox({ sx }) {
             <li key={key} {...rest} data-suggestion={product.slug}>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, width: '100%' }}>
                 <Box sx={{ width: 44, height: 44, flexShrink: 0, borderRadius: 2, overflow: 'hidden', bgcolor: 'background.default' }}>
-                  {product.image && <Box component="img" src={`/uploads/${product.image}`} alt="" loading="lazy" sx={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />}
+                  {product.image && <Box component="img" {...photoProps(product.image, 'thumb')} alt="" sx={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />}
                 </Box>
                 <Box sx={{ flex: 1, minWidth: 0 }}>
                   <Typography noWrap sx={{ fontWeight: 600, fontSize: '.95rem' }}>{product.name}</Typography>

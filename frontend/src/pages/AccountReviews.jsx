@@ -63,7 +63,7 @@ export default function AccountReviews() {
                 <Stack direction="row" spacing={2} sx={{ alignItems: 'center', flex: 1, minWidth: 0 }}>
                   <Box component={RouterLink} to={`/product/${product.slug}`} aria-label={product.name}
                     sx={{ width: 64, height: 64, borderRadius: 2.5, overflow: 'hidden', flexShrink: 0, border: 1, borderColor: 'divider', display: 'block' }}>
-                    <ProductImage product={product} cover />
+                    <ProductImage product={product} cover sizes="thumb" />
                   </Box>
                   <Box sx={{ minWidth: 0 }}>
                     <Typography sx={{ fontWeight: 700, overflowWrap: 'anywhere' }}>{product.name}</Typography>

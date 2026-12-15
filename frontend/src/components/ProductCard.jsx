@@ -25,29 +25,32 @@ import { displayFont, ease, shadows } from '../theme.js';
 import { discountOf, signInPath } from '../utils/format.js';
 import { Reveal } from './motion.jsx';
 import { brand } from '../brand.js';
+import { photoProps, tinyPhoto } from '../utils/photos.js';
 
 // A product without a photo shows on one of the shop's soft colours
 const TONES = brand.photoTones;
 
 // Product photo, or a coloured leaf tile when the product has no photo yet. Fills its parent.
-export function ProductImage({ product, cover = false }) {
+// `sizes` is how big it is drawn (utils/photos.js: card, gallery, thumb), so the copy that fits is
+// loaded; `priority` loads it at once, for the first picture of a page.
+export function ProductImage({ product, cover = false, sizes = 'card', priority = false }) {
   if (product.image && cover) {
     return (
       <Box data-product-photo sx={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden', bgcolor: brand.photoBg }}>
-        <Box component="img" src={`/uploads/${product.image}`} alt={product.name} loading="lazy"
+        <Box component="img" {...photoProps(product.image, sizes, { priority })} alt={product.name}
           sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
       </Box>
     );
   }
   if (product.image) {
-    const src = `/uploads/${product.image}`;
     // The whole photo is always shown, whatever its shape. The space it leaves at the sides or
-    // top is filled with a soft blurred copy of the same photo instead of empty bars.
+    // top is filled with a soft blurred copy of the same photo instead of empty bars (a tiny
+    // copy: blurred, it looks the same).
     return (
       <Box data-product-photo sx={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden', bgcolor: brand.photoBg }}>
-        <Box component="img" src={src} alt="" aria-hidden loading="lazy"
+        <Box component="img" src={tinyPhoto(product.image)} alt="" aria-hidden {...(priority ? {} : { loading: 'lazy' })}
           sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', filter: 'blur(18px) saturate(1.1)', transform: 'scale(1.25)', opacity: 0.55 }} />
-        <Box component="img" src={src} alt={product.name} loading="lazy"
+        <Box component="img" {...photoProps(product.image, sizes, { priority })} alt={product.name}
           sx={{ position: 'relative', width: '100%', height: '100%', objectFit: 'contain', display: 'block' }} />
       </Box>
     );

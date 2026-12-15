@@ -15,6 +15,7 @@ import { LogoLine } from './Logo.jsx';
 import VerifiedOutlinedIcon from '@mui/icons-material/VerifiedOutlined';
 import { ease } from '../theme.js';
 import { brand } from '../brand.js';
+import { photoProps, photoUrl } from '../utils/photos.js';
 
 const AUTOPLAY_MS = 6000;
 
@@ -60,16 +61,18 @@ function Hills() {
   );
 }
 
-// One slide. `image` is a full address, so the admin preview can pass a photo not uploaded yet.
+// One slide. `image` is a full address, so the admin preview can pass a photo not uploaded yet;
+// `photo`, an uploaded photo's name, loads the copy that fits the screen instead.
 // With a photo, it fills the whole slide and the text sits on top of it.
-export function BannerSlide({ banner, image, animate = true }) {
+export function BannerSlide({ banner, image, photo, animate = true }) {
+  const picture = photo ? photoProps(photo, 'hero', { priority: true }) : { src: image };
   const points = pointsOf(banner);
   const text = hasText(banner);
   const enter = animate ? rise : () => ({});
 
   // A photo with no words, or with its words placed under it, is a finished banner design: the shop
   // shows it whole, never trimmed, the words in a band under it (Home.jsx)
-  const whole = <Box component="img" src={image} alt="" sx={{ display: 'block', width: '100%', height: 'auto' }} />;
+  const whole = <Box component="img" {...picture} alt="" sx={{ display: 'block', width: '100%', height: 'auto' }} />;
   if (image && !text) return <Box data-picture-only>{whole}</Box>;
   if (image && banner.text_place === 'below') {
     return (
@@ -109,7 +112,7 @@ export function BannerSlide({ banner, image, animate = true }) {
     }}>
       {image ? (
         <>
-          <Box component="img" src={image} alt="" sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
+          <Box component="img" {...picture} alt="" sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
           {/* Darkens the side the text is on so it stays readable over any photo */}
           {text && <Box aria-hidden sx={{ position: 'absolute', inset: 0, background: { xs: `linear-gradient(180deg, rgba(${brand.rgb.overlay},.72), rgba(${brand.rgb.overlay},.6))`, md: `linear-gradient(90deg, rgba(${brand.rgb.overlay},.86) 0%, rgba(${brand.rgb.overlay},.62) 42%, rgba(${brand.rgb.overlay},.12) 78%, rgba(${brand.rgb.overlay},0) 100%)` } }} />}
         </>
@@ -212,7 +215,7 @@ export default function BannerCarousel({ banners }) {
               sx={{ gridArea: '1 / 1', minWidth: 0, opacity: active ? 1 : 0, visibility: active ? 'visible' : 'hidden', pointerEvents: active ? 'auto' : 'none',
                 transition: `opacity .8s ease, visibility 0s linear ${active ? '0s' : '.8s'}` }}>
               {/* The key restarts the text entrance each time the slide comes round */}
-              <BannerSlide key={active ? 'on' : 'off'} banner={banner} image={banner.image ? `/uploads/${banner.image}` : null} animate={active} />
+              <BannerSlide key={active ? 'on' : 'off'} banner={banner} image={banner.image ? photoUrl(banner.image) : null} photo={banner.image || null} animate={active} />
             </Box>
           );
         })}

@@ -125,7 +125,7 @@ export default function Cart() {
                     ...(boutique ? { py: 2.5, borderBottom: 1, borderColor: 'divider' } : { p: 2, '& + &': { borderTop: 1, borderColor: 'divider' } }) }}>
                   <Box component={RouterLink} to={`/product/${product.slug}`}
                     sx={{ width: boutique ? 88 : 76, aspectRatio: boutique ? '4 / 5' : '4 / 3', borderRadius: boutique ? 3 : 2, overflow: 'hidden', flexShrink: 0 }}>
-                    <ProductImage product={product} />
+                    <ProductImage product={product} sizes="thumb" />
                   </Box>
                   {/* On phones the name takes the rest of the first row; quantity, total and remove go below */}
                   <Box sx={{ flex: 1, minWidth: 0, flexBasis: { xs: 'calc(100% - 110px)', sm: 0 } }}>

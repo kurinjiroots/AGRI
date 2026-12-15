@@ -14,6 +14,7 @@ const Setting = require('./models/settingModel');
 const Product = require('./models/productModel');
 const Category = require('./models/categoryModel');
 const Banner = require('./models/bannerModel');
+const PHOTO = require('./config/photo-sizes.json');
 
 const DIST_DIR = path.join(__dirname, '..', '..', 'frontend', 'dist');
 
@@ -71,6 +72,12 @@ const LOCAL = /(^|\.)localhost$|^127\.\d+\.\d+\.\d+$|^\[?::1\]?$/;
 const baseUrl = (req, store) => (LOCAL.test(req.hostname) ? `${req.protocol}://${req.get('host')}` : URLS[store]);
 const photo = (base, image) => (image ? `${base}/uploads/${encodeURIComponent(image)}` : '');
 const hasFile = (store, file) => fs.existsSync(path.join(DIST_DIR, store, file));
+// The page's first big picture, for the browser to start loading with the page instead of after
+// the app has started: the same copies and sizes as the app's <img> (frontend/src/utils/photos.js),
+// so the picture is loaded once
+const sizedPhoto = (image, width) => `/uploads/w/${width}/${encodeURIComponent(image)}`;
+const srcsetOf = (image) => PHOTO.widths.map((w) => `${sizedPhoto(image, w)} ${w}w`).join(', ');
+const firstPicture = (image, kind) => ({ href: sizedPhoto(image, 640), imagesrcset: srcsetOf(image), imagesizes: PHOTO.sizes[kind] });
 
 // ---- What each page is ----
 
@@ -110,6 +117,11 @@ async function describe(req, store, url, { content = false } = {}) {
     Object.assign(page, { title, description });
     // Google Search Console looks for its code on the home page
     page.verification = clean(settings.google_verification);
+    // The first slide of the banner is the first thing seen: asked for with the page as sent (in the app it is already on its way)
+    if (content) {
+      const [slide] = await Banner.listActive(store);
+      if (slide && slide.image) page.preload = firstPicture(slide.image, PHOTO.home[store] || 'hero');
+    }
     const contact = {};
     if (settings.contact_email) contact.email = settings.contact_email;
     const phone = String(settings.contact_phone || '').replace(/\D/g, '');
@@ -203,6 +215,8 @@ async function describe(req, store, url, { content = false } = {}) {
       canonical: `${base}/product/${encodeURIComponent(p.slug)}`,
     });
     page.extra.push(['product:price:amount', price], ['product:price:currency', currency]);
+    const firstPhoto = (p.images && p.images.length ? p.images : [p.image]).find(Boolean);
+    if (content && firstPhoto) page.preload = firstPicture(firstPhoto, 'gallery');
     const availability = bought.stock > 0 ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock';
     // Several pack sizes: the range of their prices; otherwise (or for the size linked to) the one price
     const offers = sizes.length > 1 && !chosen
@@ -288,8 +302,11 @@ function money(minor, currency) {
 // Text with its paragraphs kept
 const paragraphs = (text) => String(text || '').split(/\n+/).map(clean).filter(Boolean).map((line) => `<p>${esc(line)}</p>`).join('');
 const linkList = (links) => `<ul>${links.map(([label, href]) => `<li><a href="${esc(href)}">${esc(label)}</a></li>`).join('')}</ul>`;
-const picture = (image, alt, size, eager) => (image
-  ? `<img src="/uploads/${esc(encodeURIComponent(image))}" alt="${esc(alt)}" width="${size}" height="${size}"${eager ? '' : ' loading="lazy"'}>`
+// A smaller copy (search engines are given the photo's own address in the product data and
+// sitemap): the one the app shows in its place, as `kind` (config/photo-sizes.json), so a phone
+// loads it once, not once for these words and again for the app
+const picture = (image, alt, size, kind, eager) => (image
+  ? `<img src="${esc(sizedPhoto(image, 640))}" srcset="${esc(srcsetOf(image))}" sizes="${esc(PHOTO.sizes[kind])}" alt="${esc(alt)}" width="${size}" height="${size}"${eager ? ' fetchpriority="high"' : ' loading="lazy"'}>`
   : '');
 
 const STYLE = '.seo-page{max-width:1100px;margin:0 auto;padding:24px 16px 48px;font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#2b2630}'
@@ -299,7 +316,7 @@ const STYLE = '.seo-page{max-width:1100px;margin:0 auto;padding:24px 16px 48px;f
 
 function pageHtml(body, { name, tops, currency, settings, categoryHref }) {
   const priceOf = (p) => `${(p.variants || []).length > 1 ? 'From ' : ''}${money(p.price, currency)}`;
-  const productList = (products) => `<ul class="products">${products.map((p) => `<li><a href="/product/${esc(encodeURIComponent(p.slug))}">${picture(p.image, p.name, 200)}<span>${esc(p.name)}</span></a>`
+  const productList = (products) => `<ul class="products">${products.map((p) => `<li><a href="/product/${esc(encodeURIComponent(p.slug))}">${picture(p.image, p.name, 200, 'card')}<span>${esc(p.name)}</span></a>`
     + `${otherNamesOf(p).length ? `<small>${esc(otherNamesOf(p).join(', '))}</small><br>` : ''}<span>${esc(priceOf(p))}</span></li>`).join('')}</ul>`;
   const parts = [];
   if (body.crumbs) {
@@ -314,7 +331,7 @@ function pageHtml(body, { name, tops, currency, settings, categoryHref }) {
       p.others.length ? `<p>Also called: ${esc(p.others.join(', '))}</p>` : '',
       p.brand ? `<p>Brand: ${esc(p.brand)}</p>` : '',
       p.rating_count > 0 && p.rating ? `<p>Rated ${esc(String(p.rating))} out of 5 by ${p.rating_count} ${p.rating_count === 1 ? 'buyer' : 'buyers'}</p>` : '',
-      photos.length ? `<div class="photos">${photos.map((image, i) => picture(image, i ? `${p.name}, photo ${i + 1}` : p.name, i ? 160 : 480, !i)).join('')}</div>` : '',
+      photos.length ? `<div class="photos">${photos.map((image, i) => picture(image, i ? `${p.name}, photo ${i + 1}` : p.name, i ? 160 : 480, i ? 'thumb' : 'gallery', !i)).join('')}</div>` : '',
       sizes.length
         ? `<h2>Pack sizes and prices</h2><ul>${sizes.map((size) => `<li>${esc(size.label)}: ${esc(money(size.price, currency))}${size.stock > 0 ? '' : ' (out of stock)'}</li>`).join('')}</ul>`
         : `<p>Price: ${esc(money(p.price, currency))}${p.unit ? ` for ${esc(p.unit)}` : ''}${p.stock > 0 ? ', in stock' : ', out of stock'}</p>`,
@@ -350,6 +367,7 @@ function tagsFor(page) {
     meta('robots', page.index ? 'index, follow, max-image-preview:large' : 'noindex, follow'),
     meta('google-site-verification', page.verification),
     ['link', { rel: 'canonical', href: page.canonical }],
+    page.preload && ['link', { rel: 'preload', as: 'image', ...page.preload, fetchpriority: 'high' }],
     meta('og:site_name', page.name, 'property'),
     meta('og:locale', 'en_IN', 'property'),
     meta('og:type', page.type, 'property'),
