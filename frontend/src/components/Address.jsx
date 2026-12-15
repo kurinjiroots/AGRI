@@ -106,11 +106,13 @@ export function AddressHeading({ address }) {
 const EMPTY_PART = { name: '', phone: '', pincode: '', address: '', address2: '', landmark: '', city: '', state: '' };
 const EMPTY = {
   ...EMPTY_PART,
-  billing_same: false,
+  // Most bills go to the delivery address, so a new entry starts with "same as delivery" ticked
+  billing_same: true,
   ...Object.fromEntries(PARTS.map((name) => [`billing_${name}`, ''])),
   is_default: false,
 };
 const FIELDS = Object.keys(EMPTY);
+const copyOfDelivery = (form) => Object.fromEntries(PARTS.map((name) => [`billing_${name}`, form[name]]));
 
 // Add or edit an entry. `address` is the one being edited, or null for a new one;
 // `defaults` pre-fills a new one (name and phone from the profile). `onSaved(entry)` runs after saving.
@@ -134,9 +136,9 @@ function AddressForm({ address, defaults, onClose, onSaved }) {
   const [form, setForm] = useState(() => {
     if (!address) return { ...EMPTY, ...defaults };
     const saved = Object.fromEntries(FIELDS.map((name) => [name, address[name] ?? EMPTY[name]]));
-    // Older entries were saved as "billing same as delivery": their billing fields start as a copy
-    const billing = address.billing_same ? Object.fromEntries(PARTS.map((name) => [`billing_${name}`, saved[name]])) : {};
-    return { ...EMPTY, ...saved, ...billing, billing_same: false, is_default: !!address.is_default };
+    // An entry billed to its delivery address, by the box or by typing it twice, opens with the box ticked
+    const same = !!address.billing_same || PARTS.every((name) => saved[name] === saved[`billing_${name}`]);
+    return { ...EMPTY, ...saved, billing_same: same, is_default: !!address.is_default };
   });
   const [errors, setErrors] = useState({});
   const [error, setError] = useState(null);
@@ -144,7 +146,11 @@ function AddressForm({ address, defaults, onClose, onSaved }) {
 
   const update = (event) => {
     const { name, type, checked, value } = event.target;
-    setForm({ ...form, [name]: type === 'checkbox' ? checked : value });
+    const next = { ...form, [name]: type === 'checkbox' ? checked : value };
+    // Unticking "same as delivery" starts the billing address as a copy of the delivery address typed so far,
+    // unless it holds one of its own (an entry billed elsewhere, or the box ticked and unticked again)
+    if (name === 'billing_same' && !checked && PARTS.every((part) => !form[`billing_${part}`])) Object.assign(next, copyOfDelivery(form));
+    setForm(next);
   };
 
   async function submit(event) {
@@ -211,9 +217,15 @@ function AddressForm({ address, defaults, onClose, onSaved }) {
           <Box sx={{ pt: 1.5, borderTop: 1, borderColor: 'divider' }}>
             <SectionTitle icon={<ReceiptLongOutlinedIcon />}>Billing address</SectionTitle>
             <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>The name and address that go on the bill for orders sent to this address.</Typography>
+            <FormControlLabel label="Same as the delivery address" sx={{ display: 'flex', mt: 0.5 }}
+              control={<Checkbox name="billing_same" checked={form.billing_same} onChange={update} />} />
           </Box>
-          <TextField label="Country/Region" size="medium" value="India" disabled />
-          {partFields('billing_')}
+          {!form.billing_same && (
+            <>
+              <TextField label="Country/Region" size="medium" value="India" disabled />
+              {partFields('billing_')}
+            </>
+          )}
 
           <Box sx={{ pt: 1, borderTop: 1, borderColor: 'divider' }}>
             <FormControlLabel label="Make this my default address" sx={{ display: 'flex' }}

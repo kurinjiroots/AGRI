@@ -724,9 +724,10 @@ async function run() {
       tax_rate: String(p.tax_rate), hsn: p.hsn || '', brand: brandName, mrp: p.mrp ? (p.mrp / 100).toFixed(2) : '', weight: p.weight ? String(p.weight) : '', sku: p.sku || '', barcode: p.barcode || '' });
     await call('admin', 'PUT', `/api/admin/products/${honeyProduct.id}/approval`, { approval: 'approved' }, HILLS);
   };
-  await withBrand('Nilgiri Bee Farm');
+  // Typed with a stray ": " in front, as copied from a label
+  await withBrand(': Nilgiri Bee Farm');
   r = await call('hills', 'GET', '/api/brands');
-  check('the shop lists the brands of its products, with how many each has', r.json.brands.some((b) => b.name === 'Nilgiri Bee Farm' && b.count === 1) && r.json.all >= 1, JSON.stringify(r.json));
+  check('the shop lists the brands of its products, with how many each has (a ": " typed in front of the name dropped)', r.json.brands.some((b) => b.name === 'Nilgiri Bee Farm' && b.count === 1) && r.json.all >= 1, JSON.stringify(r.json));
   r = await call('hills', 'GET', '/api/brands?search=bee');
   const allBrands = r.json.all;
   check('…searched by the server as the shopper types', r.json.brands.length === 1 && r.json.brands[0].name === 'Nilgiri Bee Farm', JSON.stringify(r.json));

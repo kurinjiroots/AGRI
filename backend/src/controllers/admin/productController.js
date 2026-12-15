@@ -99,7 +99,8 @@ async function readProduct(body, store, selfId = null) {
     sku: readSku(body.sku),
     barcode: readBarcode(body.barcode),
     hsn: text(body.hsn, 20),
-    brand: text(body.brand, 80),
+    // Without punctuation left in front from a copied label (": Tropical Agro" is "Tropical Agro")
+    brand: text(body.brand, 80).replace(/^[\s:;,.|-]+/, ''),
     // In grams; empty means the store's usual parcel weight
     weight: String(body.weight ?? '').trim() === '' ? null : Math.round(Number(body.weight)),
     // The price it is marked down from. Empty means the product is not on offer.
