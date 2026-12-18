@@ -2429,6 +2429,40 @@ async function run() {
   r = await honeyMeta();
   check('…and emptied, they are gone again', r.json.title === `${honeyNow.name} – Kurinji Roots Test`, r.json.title);
 
+  // ---- A description typed with marks of formatting (### heading, **bold**, - bullet points) ----
+  {
+    const marked = '### Wild Hill Honey – Raw and Unheated\r\n\r\nGathered from hill forests.\r\n\r\n**Key Benefits:**\r\n- Raw and unheated\r\n- No sugar added.\r\n\r\n**Origin:** Nilgiris  \r\n1. Warm the jar\r\n2. Stir *gently*';
+    r = await call(HOUSE, 'PUT', `/api/seller/products/${honeyProduct.id}`, { ...formOf(honeyNow), description: marked });
+    check('a description typed with marks of formatting is saved as typed', r.status === 200 && r.json.description === marked, JSON.stringify(r.json.errors || r.json.description));
+    await approveHoney();
+    const plain = 'Wild Hill Honey – Raw and Unheated. Gathered from hill forests. Key Benefits: Raw and unheated. No sugar added. Origin: Nilgiris. Warm the jar. Stir gently.';
+    r = await honeyMeta();
+    const markedData = (r.json.tags || []).filter(([name]) => name === 'script').map(([, , text]) => JSON.parse(text)).find((d) => d['@type'] === 'Product');
+    const metaDescription = ((r.json.tags || []).find(([, attrs]) => attrs.name === 'description') || [])[1];
+    check('…Google is given it in plain sentences, its marks taken out: in search results and in the product data', !!metaDescription && metaDescription.content === plain
+      && !!markedData && markedData.description === plain, JSON.stringify([metaDescription && metaDescription.content, markedData && markedData.description]));
+    {
+      const products = () => require('../src/config/db').col('products');
+      let photos;
+      await inDb(async () => {
+        photos = await products().findOne({ id: honeyProduct.id }, { projection: { _id: 0, image: 1, images: 1 } });
+        await products().updateOne({ id: honeyProduct.id }, { $set: { image: 'e2e-honey.webp', images: ['e2e-honey.webp'] } });
+      });
+      r = await call('hills', 'GET', '/product-feed.xml');
+      await inDb(() => products().updateOne({ id: honeyProduct.id }, { $set: { image: photos.image ?? null, images: photos.images ?? [] } }));
+      const honeyItems = r.text.split('<item>').filter((item) => item.includes(`/product/${honeyProduct.slug}`));
+      check('…and in the product feed', honeyItems.length > 0 && honeyItems.every((item) => item.includes(`<g:description>${plain}</g:description>`)), honeyItems[0]);
+    }
+    if (fs.existsSync(path.join(DIST, 'hills', 'index.html'))) {
+      r = await call('hills', 'GET', `/product/${honeyProduct.slug}`);
+      const words = r.text.slice(r.text.indexOf('data-seo-page'));
+      check('…and the page as sent shows it as a heading, paragraphs, bold words and lists', words.includes('<h3>Wild Hill Honey – Raw and Unheated</h3><p>Gathered from hill forests.</p><p><strong>Key Benefits:</strong></p><ul><li>Raw and unheated</li><li>No sugar added.</li></ul><p><strong>Origin:</strong> Nilgiris</p><ol><li>Warm the jar</li><li>Stir <em>gently</em></li></ol>')
+        && !words.includes('**') && !words.includes('###'), words.slice(words.indexOf('About'), words.indexOf('About') + 500));
+    }
+    await call(HOUSE, 'PUT', `/api/seller/products/${honeyProduct.id}`, formOf(honeyNow));
+    await approveHoney();
+  }
+
   // ---- Couriers: the shop's own choice of Shiprocket couriers, Delhivery booked directly, and Shiprocket turned off ----
   check('Shiprocket starts turned off in the Agro shop, which sends with Delhivery, and on in Kurinji Roots', (await call('agro', 'GET', '/api/store')).json.settings.shiprocket === false
     && (await call('hills', 'GET', '/api/store')).json.settings.shiprocket === true);

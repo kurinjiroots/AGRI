@@ -37,6 +37,7 @@ import { fetchAdminProduct, setProductActive, setProductApproval, setProductFeat
 import { fetchAdminCategories } from '../slices/adminCategorySlice.js';
 import * as adminService from '../services/adminService.js';
 import { ProductImage } from '../components/ProductCard.jsx';
+import Description from '../components/Description.jsx';
 import { ErrorAlert, Loading, PageHeader, Panel, TablePanel } from '../components/ui.jsx';
 import { askText, notifySuccess } from '../utils/alerts.js';
 import { AdminEmpty, NoMatches, Pager, TableToolbar, useServerTable } from './tableTools.jsx';
@@ -339,7 +340,7 @@ export function ProductView() {
 
           <Panel>
             <Typography variant="h2" sx={{ mb: 1 }}>Description</Typography>
-            {p.description ? <Typography sx={{ whiteSpace: 'pre-line' }}>{p.description}</Typography> : <Typography color="text.secondary">No description yet.</Typography>}
+            {p.description ? <Description text={p.description} color="text.primary" lineHeight={1.6} /> :<Typography color="text.secondary">No description yet.</Typography>}
           </Panel>
         </Stack>
 

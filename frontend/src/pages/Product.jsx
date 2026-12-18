@@ -34,6 +34,7 @@ import QuantityInput from '../components/QuantityInput.jsx';
 import { PincodeCheck } from '../components/Delivery.jsx';
 import { useOrdersOpen } from '../components/OrdersClosed.jsx';
 import Reviews from '../components/Reviews.jsx';
+import Description from '../components/Description.jsx';
 import BulkEnquiry from '../components/BulkEnquiry.jsx';
 import ShareButton from '../components/ShareButton.jsx';
 import Stars from '../components/Stars.jsx';
@@ -284,7 +285,7 @@ export default function Product() {
             {product.description && (
               <Accordion defaultExpanded disableGutters>
                 <AccordionSummary expandIcon={<ExpandMoreIcon />}><Typography sx={{ fontWeight: 700 }}>About this product</Typography></AccordionSummary>
-                <AccordionDetails sx={{ pt: 0 }}><Typography color="text.secondary" sx={{ whiteSpace: 'pre-line', lineHeight: 1.8 }}>{product.description}</Typography></AccordionDetails>
+                <AccordionDetails sx={{ pt: 0 }}><Description text={product.description} /></AccordionDetails>
               </Accordion>
             )}
             <Accordion disableGutters>

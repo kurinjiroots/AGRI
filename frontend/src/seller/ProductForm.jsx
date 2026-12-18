@@ -23,6 +23,7 @@ import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import CloseIcon from '@mui/icons-material/Close';
 import StarBorderIcon from '@mui/icons-material/StarBorder';
 import { categoryTree, discountOf, flatCategories, formatWeight } from '../utils/format.js';
+import { plainDescription } from '../utils/description.js';
 import { getStore } from '../services/storeService.js';
 import { listPickups } from '../services/sellerService.js';
 import { pointLine } from '../components/PickupPoints.jsx';
@@ -36,9 +37,10 @@ export const EMPTY = { store: 'agro', name: '', category_id: '', unit: '', price
 const MAX_PHOTOS = 8;
 const MAX_SIZES = 10;
 const money2 = (minor) => (minor === null || minor === undefined ? '' : (minor / 100).toFixed(2));
-// The start of the description, as Google is sent it when no description of its own is written
+// The start of the description, as Google is sent it when no description of its own is written:
+// in plain sentences, without its marks of formatting
 function googleDescription(text, max = 160) {
-  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  const t = plainDescription(text);
   if (t.length <= max) return t;
   const cut = t.slice(0, max - 1);
   const space = cut.lastIndexOf(' ');
@@ -328,7 +330,8 @@ export function ProductForm({ id, initial, save, listPath = '/products' }) {
               ))}
             </TextField>
           )}
-          {field('description', 'Description', { multiline: true, rows: 5, className: 'wide' })}
+          {field('description', 'Description', { multiline: true, rows: 5, className: 'wide',
+            helperText: errors.description || 'A line starting with "- " shows as a bullet point, "### " starts a heading and **words** show in bold.' })}
           {/* How its page shows in Google: empty uses its name and the start of its description */}
           <Box className="wide" data-product-google>
             <Typography sx={{ fontWeight: 600 }}>In Google</Typography>

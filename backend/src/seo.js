@@ -15,6 +15,7 @@ const Product = require('./models/productModel');
 const Category = require('./models/categoryModel');
 const Banner = require('./models/bannerModel');
 const PHOTO = require('./config/photo-sizes.json');
+const { plainDescription, descriptionHtml } = require('./utils/description');
 
 const DIST_DIR = path.join(__dirname, '..', '..', 'frontend', 'dist');
 
@@ -235,7 +236,7 @@ async function describe(req, store, url, { content = false } = {}) {
     Object.assign(page, {
       // Link previews show the JPEG copy of the main photo, once a panel has made it (apps do not all show WebP)
       type: 'product', title: clean(p.seo_title) || named, image: (Product.sharePicture(p) ? photo(base, Product.sharePicture(p)) : images[0]) || '', imageAlt: p.name,
-      description: clean(p.seo_description) || clip(p.description) || `Buy ${p.name} online from ${name}.`,
+      description: clean(p.seo_description) || clip(plainDescription(p.description)) || `Buy ${p.name} online from ${name}.`,
       canonical: `${base}/product/${encodeURIComponent(p.slug)}`,
     });
     page.extra.push(['product:price:amount', price], ['product:price:currency', currency]);
@@ -255,7 +256,7 @@ async function describe(req, store, url, { content = false } = {}) {
       : { '@type': 'Offer', url: page.canonical, priceCurrency: currency, price, availability, itemCondition: 'https://schema.org/NewCondition', seller: { '@type': 'Organization', name }, ...shipping, hasMerchantReturnPolicy: returnPolicy(base) };
     page.jsonld.push({
       '@context': 'https://schema.org', '@type': 'Product', name: p.name, ...(others.length ? { alternateName: others } : {}),
-      description: clean(p.description) || page.description,
+      description: plainDescription(p.description) || page.description,
       ...(images.length ? { image: images } : {}), sku: p.sku || String(p.id), ...(Product.isGtin(p.barcode) ? { gtin: p.barcode } : {}), brand: { '@type': 'Brand', name: p.brand || name },
       ...(p.category_name ? { category: p.category_name } : {}),
       // Stars from verified buyers' reviews
@@ -327,8 +328,6 @@ function money(minor, currency) {
     return `${currency} ${(minor / 100).toFixed(2)}`;
   }
 }
-// Text with its paragraphs kept
-const paragraphs = (text) => String(text || '').split(/\n+/).map(clean).filter(Boolean).map((line) => `<p>${esc(line)}</p>`).join('');
 const linkList = (links) => `<ul>${links.map(([label, href]) => `<li><a href="${esc(href)}">${esc(label)}</a></li>`).join('')}</ul>`;
 // A smaller copy (search engines are given the photo's own address in the product data and
 // sitemap): the one the app shows in its place, as `kind` (config/photo-sizes.json), so a phone
@@ -363,7 +362,7 @@ function pageHtml(body, { name, tops, currency, settings, categoryHref }) {
       sizes.length
         ? `<h2>Pack sizes and prices</h2><ul>${sizes.map((size) => `<li>${esc(size.label)}: ${esc(money(size.price, currency))}${size.stock > 0 ? '' : ' (out of stock)'}</li>`).join('')}</ul>`
         : `<p>Price: ${esc(money(p.price, currency))}${p.unit ? ` for ${esc(p.unit)}` : ''}${p.stock > 0 ? ', in stock' : ', out of stock'}</p>`,
-      p.description ? `<h2>About ${esc(p.name)}</h2>${paragraphs(p.description)}` : '',
+      p.description ? `<h2>About ${esc(p.name)}</h2>${descriptionHtml(p.description)}` : '',
     );
   }
   if (body.lead) parts.push(`<p>${esc(body.lead)}</p>`);
@@ -556,7 +555,7 @@ async function productFeed(req, store) {
         field('id', one.sku || (size ? `${p.id}-${size.id}` : String(p.id))),
         field('title', clip(size ? `${p.name} – ${size.label}` : p.name, 150)),
         // Its other names at the end, so a search in Tamil or by a local name finds it too
-        field('description', `${clean(p.description) || `${p.name} from ${name}.`}${otherNamesOf(p).length ? ` Also called: ${otherNamesOf(p).join(', ')}.` : ''}`.slice(0, 5000)),
+        field('description', `${plainDescription(p.description) || `${p.name} from ${name}.`}${otherNamesOf(p).length ? ` Also called: ${otherNamesOf(p).join(', ')}.` : ''}`.slice(0, 5000)),
         field('link', size ? `${link}?size=${size.id}` : link),
         // The JPEG copy of the main photo where a panel has made one: not every app takes WebP
         field('image_link', photo(base, Product.sharePicture(p) || images[0])),
