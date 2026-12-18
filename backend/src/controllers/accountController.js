@@ -47,7 +47,7 @@ exports.register = async (req, res) => {
 
   const customer = await Customer.create({ name, email, passwordHash: await bcrypt.hash(password, 12), store: req.store, phone, offers });
   req.session.customerId = customer.id;
-  notify.customerWelcome(customer);
+  notify.customerJoined(customer, 'email');
   notify.emailConfirmation(customer, await Customer.newEmailToken(customer.id));
   res.status(201).json({ customer: await publicCustomer(customer) });
 };
@@ -149,7 +149,7 @@ exports.googleCallback = async (req, res) => {
     } else {
       const name = person.name.length >= 2 ? person.name : person.email.split('@')[0];
       customer = await Customer.create({ name, email: person.email, passwordHash: null, store: req.store, google: person.sub });
-      notify.customerWelcome(customer);
+      notify.customerJoined(customer, 'google');
     }
   }
   req.session.customerId = customer.id;

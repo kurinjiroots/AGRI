@@ -53,7 +53,7 @@ const SETUP = {
 
 // The two mailboxes emails come from (backend/src/services/mailService.js)
 const MAILBOXES = [
-  { key: 'orders', label: 'Order emails', text: 'Order confirmed, shipped, delivered and cancelled; new order alerts' },
+  { key: 'orders', label: 'Order emails', text: 'Order confirmed, shipped, delivered and cancelled; new order and new customer alerts' },
   { key: 'offers', label: 'Registration and offers', text: 'Welcomes to new customers and sellers; offers' },
 ];
 // Where one mailbox's emails come from, in words
@@ -307,8 +307,8 @@ export default function Notifications() {
           </Table>
         </Box>
 
-        <Typography variant="h3" sx={{ fontSize: '1rem', fontWeight: 700, mt: 3, mb: 0.5 }}>New order alerts</Typography>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>Where this shop’s “New order” and bulk enquiry emails go. Left empty, they go to the shop’s sales email (Store details).</Typography>
+        <Typography variant="h3" sx={{ fontSize: '1rem', fontWeight: 700, mt: 3, mb: 0.5 }}>Alerts to you</Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>Where this shop’s “New order”, “New customer” and bulk enquiry emails go, such as your own email. Left empty, they go to the shop’s sales email (Store details). Turn each on or off above.</Typography>
         <TextField fullWidth size="small" type="email" label={`${storeLabel(currentStore())} alerts to`} value={alertTo} sx={{ maxWidth: 420 }}
           onChange={(e) => setAlertTo(e.target.value)} error={!!errors.alert} helperText={errors.alert} inputProps={{ 'data-alert-email': true }} />
         <Button variant="contained" onClick={save} disabled={busy} sx={{ mt: 2.5 }}>Save</Button>

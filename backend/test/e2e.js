@@ -1802,7 +1802,7 @@ async function run() {
   r = await call('admin', 'GET', '/api/admin/notifications', undefined, HILLS);
   check('the admin sees which mailbox sends which emails', r.json.email.senders.orders.from === 'orders@example.test' && r.json.email.senders.offers.from === 'hello@example.test' && r.json.email.senders.offers.own === true
     && r.json.events.find((e) => e.key === 'customer_welcome').mailbox === 'offers' && r.json.events.find((e) => e.key === 'order_shipped').mailbox === 'orders', JSON.stringify(r.json.email.senders));
-  check('the admin sees what the store sends and the templates', r.status === 200 && r.json.events.length === 11 && r.json.email.mode === 'log' && r.json.whatsapp.mode === 'log'
+  check('the admin sees what the store sends and the templates', r.status === 200 && r.json.events.length === 12 && r.json.email.mode === 'log' && r.json.whatsapp.mode === 'log'
     && r.json.templates.some((t) => t.name === 'offer_message'), JSON.stringify({ events: (r.json.events || []).length, email: r.json.email }));
 
   // Settings › Notifications › Recent messages: a page at a time, searched and filtered by the server
@@ -1843,6 +1843,9 @@ async function run() {
   const fanWelcome = await waitForMessages({ event: 'customer_welcome', customer_id: fan.id }, 2);
   check('…and is welcomed by email and on WhatsApp', fanWelcome.some((m) => m.channel === 'email' && m.to === 'fan@example.test')
     && fanWelcome.some((m) => m.channel === 'whatsapp' && m.to === '919840012345' && m.template === 'welcome_customer'), JSON.stringify(fanWelcome.map((m) => [m.channel, m.to])));
+  const fanJoined = await messagesWhere({ event: 'store_new_customer', customer_id: fan.id });
+  check('…and the shop hears of its new customer at the alert address the admin chose, from the orders mailbox', fanJoined.length === 1 && fanJoined[0].to === 'orders@example.test'
+    && fanJoined[0].sender === 'orders' && fanJoined[0].store === 'hills' && fanJoined[0].subject === 'New customer: Offer Fan', JSON.stringify(fanJoined));
   await call(FAN, 'POST', '/api/account/addresses', { label: 'Home', name: 'Offer Fan', phone: '9840012345', address: '3 Lake View', address2: 'Charring Cross', city: 'Ooty', state: 'Tamil Nadu', pincode: '643001', billing_same: true, is_default_delivery: true });
   const fanAddress = ((await call(FAN, 'GET', '/api/account/addresses')).json || [])[0];
   r = await call(FAN, 'POST', '/api/checkout', { address_id: fanAddress && fanAddress.id, items: [{ id: sized.id, variant: small.id, qty: 1 }, { id: pepper.id, qty: 1 }], whatsapp_updates: false }, { Origin: URLS.hills });
@@ -1855,6 +1858,20 @@ async function run() {
     && !fanTold.some((m) => m.channel === 'whatsapp'), JSON.stringify(fanTold.map((m) => [m.event, m.channel, m.to])));
   check('the new order alert goes to the address the admin chose', fanTold.some((m) => m.event === 'store_new_order' && m.to === 'orders@example.test'));
   check('the seller hears of the order with their product', fanTold.some((m) => m.event === 'seller_new_order' && m.to === SELLER.email && m.seller_id === seller.id));
+  r = await call('admin', 'PUT', '/api/admin/notifications', { on: { order_delivered: { email: false }, store_new_customer: { email: false } }, alert: 'orders@example.test' }, HILLS);
+  check('the admin turns the new customer alert off', r.status === 200 && r.json.events.find((e) => e.key === 'store_new_customer').on.email === false
+    && r.json.events.find((e) => e.key === 'store_new_order').on.email === true, JSON.stringify((r.json.events || []).find((e) => e.key === 'store_new_customer')));
+  // (in a browser of their own: the shopper signed in here stays so)
+  const fanJar = jars[FAN];
+  delete jars[FAN];
+  r = await call(FAN, 'POST', '/api/account/register', { name: 'Quiet Shopper', email: 'quiet@example.test', password: 'quiet-password' });
+  jars[FAN] = fanJar;
+  const quiet = r.json.customer || {};
+  // (the shop would be told before the welcome is sent)
+  const quietWelcome = await waitForMessages({ event: 'customer_welcome', customer_id: quiet.id || -1 });
+  check('…so a shopper who registers then is welcomed, and the shop is not told', r.status === 201 && quietWelcome.length === 1
+    && (await messagesWhere({ event: 'store_new_customer', customer_id: quiet.id })).length === 0, JSON.stringify(r.json));
+  await call('admin', 'PUT', '/api/admin/notifications', { on: { order_delivered: { email: false } }, alert: 'orders@example.test' }, HILLS);
   await call('admin', 'PUT', `/api/admin/orders/${fanOrder.id}/status`, { status: 'delivered' }, HILLS);
   await new Promise((resolve) => { setTimeout(resolve, 500); });
   check('a message the admin turned off is not sent', (await messagesWhere({ order_id: fanOrder.id, event: 'order_delivered' })).length === 0);
@@ -2742,6 +2759,9 @@ async function checkGoogleSignIn() {
   const welcome = await waitForMessages({ event: 'customer_welcome', store: 'agro', to: 'gardener@example.test', channel: 'email' });
   check('…they are welcomed by email, and not asked to confirm an address Google has', welcome.length === 1
     && (await messagesWhere({ event: { $regex: 'confirm' }, to: 'gardener@example.test' })).length === 0, JSON.stringify(welcome.map((m) => m.event)));
+  const gardenerJoined = await messagesWhere({ event: 'store_new_customer', store: 'agro', customer_id: gardener.id });
+  check('…and the shop hears of its new customer, at its sales email while no alert address is chosen', gardenerJoined.length === 1 && /@/.test(gardenerJoined[0].to)
+    && gardenerJoined[0].to !== 'orders@example.test' && gardenerJoined[0].subject === 'New customer: Green Gardener', JSON.stringify(gardenerJoined));
   r = await call(G, 'GET', `/api/account/google/callback?code=again&state=${encodeURIComponent(state)}`);
   check('…and the same callback address cannot be used again', r.headers.location === '/login?google=failed', r.headers.location);
 

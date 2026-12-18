@@ -1,5 +1,5 @@
 // Messages to customers, the store and sellers, by email and WhatsApp, when something happens: a
-// customer registers; an order is paid, shipped, delivered or cancelled; a shopper sends a bulk
+// customer registers (the store hears of it too); an order is paid, shipped, delivered or cancelled; a shopper sends a bulk
 // enquiry; the admin adds a seller; and the offers the admin sends (admin › Offers). Each message goes out in the background, so the
 // request that caused it never waits for it or fails because of it. Every attempt is logged
 // (notificationModel); the admin turns each message on or off in Settings › Notifications.
@@ -33,7 +33,8 @@ const EVENTS = [
   { key: 'order_shipped', label: 'Order shipped', when: 'The order is on its way, with its tracking numbers', to: 'Customer', channels: ['email', 'whatsapp'], mailbox: 'orders' },
   { key: 'order_delivered', label: 'Order delivered', when: 'The order is marked delivered', to: 'Customer', channels: ['email', 'whatsapp'], mailbox: 'orders' },
   { key: 'order_cancelled', label: 'Order cancelled', when: 'A paid order is cancelled', to: 'Customer', channels: ['email', 'whatsapp'], mailbox: 'orders' },
-  { key: 'store_new_order', label: 'New order', when: 'An order is paid: sent to the order alert address below', to: 'Store', channels: ['email'], mailbox: 'orders' },
+  { key: 'store_new_order', label: 'New order', when: 'An order is paid: sent to the alert address below', to: 'Store', channels: ['email'], mailbox: 'orders' },
+  { key: 'store_new_customer', label: 'New customer', when: 'A customer creates an account, with their email or with Google: sent to the alert address below', to: 'Store', channels: ['email'], mailbox: 'orders' },
   { key: 'store_new_enquiry', label: 'New bulk enquiry', when: 'A shopper asks for a price on a larger quantity from a product’s page: sent to the alert address below', to: 'Store', channels: ['email'], mailbox: 'orders' },
   { key: 'enquiry_received', label: 'Bulk enquiry received', when: 'A shopper sends a bulk enquiry and gives their email: what they asked for, and that the shop will get back to them', to: 'Customer', channels: ['email'], mailbox: 'orders' },
   { key: 'seller_new_order', label: 'New order for a seller', when: 'An order with a seller’s products is paid', to: 'Seller', channels: ['email'], mailbox: 'orders' },
@@ -68,8 +69,8 @@ const alertKey = (store) => `notify_alert_email:${store}`;
 const shopKey = (store) => (STORES.includes(store) ? store : 'agro');
 
 // A shop's choices: { store, off: ['order_delivered:whatsapp', …] (the messages turned off), alert
-// (where its new order and bulk enquiry alerts go; empty: its sales email, else its contact
-// email) }
+// (where its new order, new customer and bulk enquiry alerts go; empty: its sales email, else its
+// contact email: alertTo) }
 async function preferences(store) {
   const shop = shopKey(store);
   let off = [];
@@ -90,6 +91,9 @@ async function savePreferences(store, { off, alert }) {
 }
 
 const isOn = (prefs, event, channel) => !prefs.off.includes(`${event}:${channel}`);
+// Where the shop's own alerts go: the address the admin chose, else its sales email, else its
+// contact email
+const alertTo = (prefs, shop) => prefs.alert || shop.settings.sales_email || shop.settings.contact_email;
 
 // ---- Helpers ----
 
@@ -263,7 +267,7 @@ async function confirmToCustomer(order, lines, shop, prefs) {
 
 async function alertStore(order, lines, shop, prefs) {
   if (!isOn(prefs, 'store_new_order', 'email')) return;
-  const to = prefs.alert || shop.settings.sales_email || shop.settings.contact_email;
+  const to = alertTo(prefs, shop);
   if (!to) return;
   const sellers = lines.some((line) => line.seller_name);
   const { html, text } = L.render({
@@ -406,9 +410,6 @@ function orderStatus(orderId, status) {
   });
 }
 
-// ---- Accounts ----
-
-// A customer has just registered. WhatsApp only when they gave a mobile number and agreed to messages.
 // ---- Bulk enquiries ----
 
 // A shopper asked for a price on a larger quantity (models/enquiryModel.js): the shop hears who and
@@ -420,7 +421,7 @@ function bulkEnquiry(enquiry) {
     const entry = { store: shop.store, customer_id: enquiry.customer_id || null };
     const product = `${enquiry.product_name}${enquiry.size ? ` (${enquiry.size})` : ''}`;
     const productUrl = `${shop.url}/product/${enquiry.product_slug}`;
-    const to = prefs.alert || shop.settings.sales_email || shop.settings.contact_email;
+    const to = alertTo(prefs, shop);
     if (isOn(prefs, 'store_new_enquiry', 'email') && to) {
       const { html, text } = L.render({
         store: shop.store, shop: shop.name, preheader: `${enquiry.name} asks for ${enquiry.quantity} of ${product}.`,
@@ -453,35 +454,63 @@ function bulkEnquiry(enquiry) {
   });
 }
 
-function customerWelcome(customer) {
-  later('welcome', async () => {
+// ---- Accounts ----
+
+// A customer has just made an account (`how`: 'email', or 'google' when they came with Google): the
+// shop hears of it at its alert address, then the customer is welcomed
+function customerJoined(customer, how = 'email') {
+  later('new customer', async () => {
     const [prefs, shop] = await Promise.all([preferences(customer.store), shopOf(customer.store)]);
-    const entry = { store: shop.store, event: 'customer_welcome', customer_id: customer.id };
-    const first = firstName(customer.name);
-    if (isOn(prefs, 'customer_welcome', 'email')) {
-      // The shop's code for new customers, when it has one open
-      const offer = await coupons.welcomeOffer(shop.store, shop.settings.currency);
-      const { html, text } = L.render({
-        store: shop.store, shop: shop.name, contact: shop.contact, preheader: offer ? `Your welcome gift: ${offer.message}.` : 'Your account is ready.',
-        parts: [
-          L.heading(`Welcome to ${shop.name}, ${first}!`),
-          L.para('Your account is ready. Sign in with this email address to shop, follow your orders and keep your delivery addresses.'),
-          ...(offer ? [
-            L.para(`As a welcome, here is ${offer.message}:`),
-            L.box('Your welcome code', offer.code, shop.colours),
-            L.small(`Enter it in your cart or at checkout${offer.ends_at ? `, by ${dayWords(offer.ends_at)}` : ''}.`),
-          ] : []),
-          L.button('Start shopping', shop.url, shop.colours.primary),
-          ...(customer.marketing_opt_in ? [L.small('You asked to hear about our offers and sales: we will only write when there is something worth your while. You can stop them at any time from your account.')] : []),
-          L.small('Did not sign up? Just ignore this email.'),
-        ],
-      });
-      await email(entry, { to: customer.email, subject: `Welcome to ${shop.name}`, html, text, ...fromShop(shop), sender: 'offers' });
-    }
-    if (isOn(prefs, 'customer_welcome', 'whatsapp') && customer.marketing_opt_in && whatsapp.toNumber(customer.phone)) {
-      await chat(entry, { to: customer.phone, template: templateFor('customer_welcome'), params: [first, shop.name, shop.url] });
-    }
+    await alertNewCustomer(customer, how, shop, prefs);
+    await welcome(customer, shop, prefs);
   });
+}
+
+async function alertNewCustomer(customer, how, shop, prefs) {
+  if (!isOn(prefs, 'store_new_customer', 'email')) return;
+  const to = alertTo(prefs, shop);
+  if (!to) return;
+  const { html, text } = L.render({
+    store: shop.store, shop: shop.name, preheader: `${customer.name} has made an account.`,
+    parts: [
+      L.heading('New customer'),
+      L.para(`${customer.name} has made an account in the ${shop.name} shop${how === 'google' ? ', with Google' : ''}.`),
+      L.button('Open it in the admin panel', `${URLS.admin}/customers/${customer.id}?shop=${shop.store}`, shop.colours.primary),
+      L.block('Customer', [customer.name, customer.email, customer.phone ? `Phone ${customer.phone}` : '', customer.marketing_opt_in ? 'Asked for offers' : 'Did not ask for offers']),
+    ],
+  });
+  await email({ store: shop.store, event: 'store_new_customer', customer_id: customer.id }, {
+    to, subject: `New customer: ${customer.name}`, html, text, fromName: shop.name, replyTo: customer.email,
+  });
+}
+
+// The welcome: by email, and on WhatsApp when they gave a mobile number and agreed to messages
+async function welcome(customer, shop, prefs) {
+  const entry = { store: shop.store, event: 'customer_welcome', customer_id: customer.id };
+  const first = firstName(customer.name);
+  if (isOn(prefs, 'customer_welcome', 'email')) {
+    // The shop's code for new customers, when it has one open
+    const offer = await coupons.welcomeOffer(shop.store, shop.settings.currency);
+    const { html, text } = L.render({
+      store: shop.store, shop: shop.name, contact: shop.contact, preheader: offer ? `Your welcome gift: ${offer.message}.` : 'Your account is ready.',
+      parts: [
+        L.heading(`Welcome to ${shop.name}, ${first}!`),
+        L.para('Your account is ready. Sign in with this email address to shop, follow your orders and keep your delivery addresses.'),
+        ...(offer ? [
+          L.para(`As a welcome, here is ${offer.message}:`),
+          L.box('Your welcome code', offer.code, shop.colours),
+          L.small(`Enter it in your cart or at checkout${offer.ends_at ? `, by ${dayWords(offer.ends_at)}` : ''}.`),
+        ] : []),
+        L.button('Start shopping', shop.url, shop.colours.primary),
+        ...(customer.marketing_opt_in ? [L.small('You asked to hear about our offers and sales: we will only write when there is something worth your while. You can stop them at any time from your account.')] : []),
+        L.small('Did not sign up? Just ignore this email.'),
+      ],
+    });
+    await email(entry, { to: customer.email, subject: `Welcome to ${shop.name}`, html, text, ...fromShop(shop), sender: 'offers' });
+  }
+  if (isOn(prefs, 'customer_welcome', 'whatsapp') && customer.marketing_opt_in && whatsapp.toNumber(customer.phone)) {
+    await chat(entry, { to: customer.phone, template: templateFor('customer_welcome'), params: [first, shop.name, shop.url] });
+  }
 }
 
 // A link to confirm the customer's email address (Customer.newEmailToken makes `token`)
@@ -679,7 +708,7 @@ function sendCoupon(coupon, people) {
 // A test from one of the two mailboxes (`sender`: orders, or offers for registration and offers)
 async function testEmail(to, store, sender = 'orders') {
   const shop = await shopOf(store);
-  const what = sender === 'offers' ? 'welcome emails to new customers and sellers, and offers' : 'order confirmations, shipping updates and new order alerts';
+  const what = sender === 'offers' ? 'welcome emails to new customers and sellers, and offers' : 'order confirmations, shipping updates, and new order and new customer alerts';
   const { html, text } = L.render({
     store: shop.store, shop: shop.name, contact: shop.contact, preheader: 'Email is working.',
     parts: [
@@ -701,6 +730,6 @@ async function tidy() {
 }
 
 module.exports = {
-  EVENTS, TEMPLATES, preferences, savePreferences, orderPaid, orderStatus, bulkEnquiry, customerWelcome, emailConfirmation, sellerWelcome, sellerPasswordReset,
+  EVENTS, TEMPLATES, preferences, savePreferences, orderPaid, orderStatus, bulkEnquiry, customerJoined, emailConfirmation, sellerWelcome, sellerPasswordReset,
   checkUnsubscribe, unsubscribeToken, audienceCounts, offerTest, offerEmail, offerChat, sendOffer, sendCoupon, testEmail, testWhatsApp, tidy, money,
 };
