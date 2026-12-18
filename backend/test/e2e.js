@@ -2267,6 +2267,50 @@ async function run() {
   check('the API domain answers', r.status === 200 && r.json.ok === true, r.status);
 
   // ---- Search engines (src/seo.js) ----
+  {
+    // A product's title in Google, made for it when it has none of its own: brand, name, kind, and
+    // its other name or else the active ingredient its description gives
+    const { productTitle } = require('../src/seo');
+    const { activeIngredient, namesOf } = require('../src/utils/productNames');
+    const titled = (t) => `${t} – Kurinji Agro`;
+    const ingredients = [
+      'Syngenta CURACRON is a broad-spectrum insecticide containing Profenofos 50% EC. It provides contact action.',
+      'Bayer Folicur is a systemic fungicide containing Tebuconazole 25.9% w/w EC. It works fast.',
+      'A fungicide containing Azoxystrobin 4.8% and Chlorothalonil 40% w/w SC. It combines two actions.',
+      'Category: Fungicides. Active Ingredient: Fosetyl-Aluminium 80% WP. Formulation: Wettable Powder (WP).',
+      'Technical Composition: Carbendazim 25% w/w. Mancozeb 50% w/w. Formulation: WS.',
+      'Nutrient Composition: Nitrogen (N) 4% w/v. Particle Size: 20–50 nm.',
+      'Active Ingredient: Gibberellic Acid (GA₃). Category: Plant Growth Regulator.',
+      'A fertilizer containing NPK 25:16:12 enriched with micronutrients.',
+    ].map(activeIngredient);
+    check('the active ingredient is read from a product\'s description, as farmers search for it', JSON.stringify(ingredients) === JSON.stringify([
+      'Profenofos 50% EC', 'Tebuconazole 25.9% EC', 'Azoxystrobin + Chlorothalonil', 'Fosetyl-Aluminium 80% WP', 'Carbendazim + Mancozeb', 'Nitrogen 4%', 'Gibberellic Acid', 'NPK 25:16:12',
+    ]), JSON.stringify(ingredients));
+    const none = [
+      'Composition: Verify from the physical product label. Formulation: Liquid.',
+      'A biostimulant containing a balanced mixture of free amino acids and peptides.',
+      'A spray adjuvant containing 82% active ingredients.',
+      'Kurinji Roots Premium Tea is a Nilgiris CTC tea with a rich taste.',
+      '',
+    ].map(activeIngredient);
+    check('…and nothing that is not one (a note to check the label, a mixture, no ingredient)', none.every((x) => x === ''), JSON.stringify(none));
+    const curacron = { name: 'CURACRON', brand: 'Syngenta India Pvt. Ltd.', category_name: 'Insecticide', description: 'A broad-spectrum insecticide containing Profenofos 50% EC. It works.' };
+    check('a product without a title of its own is titled with its brand, kind and active ingredient', productTitle(curacron, titled) === 'Syngenta CURACRON Insecticide (Profenofos 50% EC) – Kurinji Agro', productTitle(curacron, titled));
+    check('…its other name before the ingredient', productTitle({ ...curacron, other_names: 'க்யூராக்ரான், Profenofos' }, titled) === 'Syngenta CURACRON Insecticide (க்யூராக்ரான்) – Kurinji Agro');
+    const vidyut = { name: 'VIDYUT', brand: 'SUMITOMO', category_name: 'Plant Growth Regulators(PGR)', description: 'A regulator containing Paclobutrazol 40% SC. It helps.' };
+    check('…and when all of it is too long for Google, the kind goes before the ingredient', productTitle(vidyut, titled) === 'SUMITOMO VIDYUT (Paclobutrazol 40% SC) – Kurinji Agro', productTitle(vidyut, titled));
+    check('…nor is the brand or kind said twice', productTitle({ name: 'Indofil Sprint Fungicide', brand: 'Indofil Industries', category_name: 'Fungicide', description: '' }, titled) === 'Indofil Sprint Fungicide – Kurinji Agro');
+    const folicur = { name: 'folicur', brand: 'bayer', category_name: 'Fungicide', description: 'A fungicide containing Tebuconazole 25.9% w/w EC. It works.' };
+    check('…and a name or brand typed in small letters starts with capitals', productTitle(folicur, titled) === 'Bayer Folicur Fungicide (Tebuconazole 25.9% EC) – Kurinji Agro', productTitle(folicur, titled));
+    const decor = { name: 'DECOR', brand: 'Indofil', category_name: 'Fungicide', description: 'Category: To be confirmed from product label.' };
+    check('…without an ingredient, the title has none (and not the kind again, in Tamil)', productTitle(decor, titled) === 'Indofil DECOR Fungicide – Kurinji Agro', productTitle(decor, titled));
+    // Its other names: those typed in its form, or else its active ingredient and its kind in Tamil
+    const given = [curacron, decor, { ...curacron, other_names: 'Curacron 50 EC, க்யூராக்ரான்' }, { name: 'Wild Honey', category_name: 'Hills Honey', description: 'Raw forest honey.' },
+      { name: 'TAG START', category_name: 'fertilizer', description: 'A fertilizer containing NPK 25:16:12 enriched with micronutrients.' }].map((p) => namesOf(p));
+    check('a product without other names typed in is given its active ingredient and its kind in Tamil; typed ones are its own', JSON.stringify(given) === JSON.stringify([
+      ['Profenofos 50% EC', 'பூச்சிக்கொல்லி'], ['பூஞ்சைக்கொல்லி'], ['Curacron 50 EC', 'க்யூராக்ரான்'], [], ['NPK 25:16:12', 'உரம்'],
+    ]), JSON.stringify(given));
+  }
   r = await call('hills', 'GET', '/robots.txt');
   check('Kurinji Roots robots.txt points to its sitemap', r.status === 200 && r.text.includes(`Sitemap: ${URLS.hills}/sitemap.xml`) && !/Disallow: \/api/.test(r.text), r.status);
   r = await call('admin', 'GET', '/robots.txt');
@@ -2445,6 +2489,23 @@ async function run() {
   await approveHoney();
   r = await honeyMeta();
   check('…and emptied, they are gone again', r.json.title === `${honeyNow.name} – Kurinji Roots Test`, r.json.title);
+  check('…from its page too, its description giving no ingredient', (await call('hills', 'GET', `/api/products/${honeyProduct.slug}`)).json.other_names === '');
+  {
+    // A description that gives an active ingredient: the page shows it, as Google is given it, and the product form stays empty
+    const products = () => require('../src/config/db').col('products');
+    let description;
+    await inDb(async () => {
+      description = (await products().findOne({ id: honeyProduct.id })).description;
+      await products().updateOne({ id: honeyProduct.id }, { $set: { description: 'A test product containing Profenofos 50% EC. It works.' } });
+    });
+    const page = (await call('hills', 'GET', `/api/products/${honeyProduct.slug}`)).json;
+    const form = (await call(HOUSE, 'GET', `/api/seller/products/${honeyProduct.id}`)).json;
+    r = await honeyMeta();
+    await inDb(() => products().updateOne({ id: honeyProduct.id }, { $set: { description } }));
+    check('a product page shows the active ingredient its description gives as its other name, and Google is given it, its form left as typed',
+      page.other_names === 'Profenofos 50% EC' && r.json.title === `${honeyNow.name} (Profenofos 50% EC) – Kurinji Roots Test` && form.other_names === '',
+      JSON.stringify([page.other_names, r.json.title, form.other_names]));
+  }
 
   // ---- A description typed with marks of formatting (### heading, **bold**, - bullet points) ----
   {

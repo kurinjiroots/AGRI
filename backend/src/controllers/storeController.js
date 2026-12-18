@@ -10,6 +10,7 @@ const ordering = require('../services/orderingService');
 const shipping = require('../services/shippingService');
 const google = require('../services/googleService');
 const { text } = require('../utils/helpers');
+const Names = require('../utils/productNames');
 
 exports.store = async (req, res) => {
   const settings = await Setting.all(req.store);
@@ -54,10 +55,12 @@ exports.brands = async (req, res) => {
   }));
 };
 
+// Its page shows its other names under its name: those typed in its form, or else those it is
+// given from its description and category (utils/productNames), as Google is given them
 exports.product = async (req, res) => {
   const product = await Product.findPublicBySlug(req.params.slug, req.store);
   if (!product) return res.status(404).json({ error: 'Product not found' });
-  res.json(product);
+  res.json({ ...product, other_names: Names.namesOf(product).join(', ') });
 };
 
 // `coupon` is a discount code typed in the cart; whether it applies comes back with the prices.

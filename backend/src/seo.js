@@ -16,6 +16,7 @@ const Category = require('./models/categoryModel');
 const Banner = require('./models/bannerModel');
 const PHOTO = require('./config/photo-sizes.json');
 const { plainDescription, descriptionHtml } = require('./utils/description');
+const Names = require('./utils/productNames');
 
 const DIST_DIR = path.join(__dirname, '..', '..', 'frontend', 'dist');
 
@@ -106,15 +107,17 @@ const shippingTo = (paise, currency) => ({
 
 // ---- What each page is ----
 
-// A product's other names, as a list ("மிளகு, Milagu" is ["மிளகு", "Milagu"])
-const otherNamesOf = (p) => String(p.other_names || '').split(',').map(clean).filter(Boolean);
+// A product's other names, as a list: those typed in its form ("மிளகு, Milagu" is ["மிளகு",
+// "Milagu"]), or else its active ingredient and its kind in Tamil (utils/productNames)
+const otherNamesOf = Names.namesOf;
 
 // The brand as people search for it, without the company's legal words ("Tropical Agrosystem
-// (India) Pvt. Ltd." is "Tropical Agrosystem", "Indofil Industries" is "Indofil"); '' when even
-// that is too long to fit a title
+// (India) Pvt. Ltd." is "Tropical Agrosystem", "Syngenta India" is "Syngenta", "Indofil
+// Industries" is "Indofil"); '' when even that is too long to fit a title
 function shortBrand(brand) {
   const words = clean(String(brand || '').split(/[(,]/)[0])
     .replace(/\b(pvt|private|ltd|limited|llp|inc|industries|chemicals|pesticides|sciences?|crop\s+care|plant)\b\.?/gi, ' ')
+    .replace(/(\S)\s+india\b/gi, '$1 ')
     .replace(/\s+/g, ' ').trim();
   return words.length <= 20 ? words : '';
 }
@@ -127,17 +130,21 @@ function kindOf(category) {
 }
 // A product's title in Google when it has none of its own (the product form): the brand before
 // its name and the kind after it, each when the name does not say it already, then its first
-// other name, as long as Google shows the whole title (70 characters); a part that does not fit
-// is left out ("Syngenta CURACRON Insecticide (Profenofos 50% EC) – Kurinji Agro")
+// other name (or else the active ingredient its description gives), as long as Google shows the
+// whole title (70 characters); a part that does not fit is left out ("Syngenta CURACRON
+// Insecticide (Profenofos 50% EC) – Kurinji Agro")
 function productTitle(p, titled) {
-  const name = clean(p.name);
+  const proper = (text) => (text === text.toLowerCase() ? text.replace(/(^|\s)(\S)/g, (m, space, c) => space + c.toUpperCase()) : text);
+  const name = proper(clean(p.name));
   const says = (words) => words.toLowerCase().split(/\s+/).some((w) => w.length > 2 && name.toLowerCase().includes(w));
-  const brand = shortBrand(p.brand);
+  const brand = proper(shortBrand(p.brand));
   const kind = kindOf(p.category_name);
-  const full = [brand && !says(brand) ? brand : '', name, kind && !says(kind) ? kind : ''].filter(Boolean).join(' ');
-  const [other] = otherNamesOf(p);
+  const branded = [brand && !says(brand) ? brand : '', name].filter(Boolean).join(' ');
+  const full = [branded, kind && !says(kind) ? kind : ''].filter(Boolean).join(' ');
+  const other = Names.typedNames(p)[0] || Names.ingredientOf(p);
   const withOther = (text) => (other && !text.toLowerCase().includes(other.toLowerCase()) ? `${text} (${other})` : '');
-  return [withOther(full), full, withOther(name)].filter(Boolean).map(titled).find((t) => t.length <= 70) || titled(name);
+  // Too long with everything: the other name is searched for more than the kind, so the kind goes first
+  return [withOther(full), withOther(branded), full, withOther(name)].filter(Boolean).map(titled).find((t) => t.length <= 70) || titled(name);
 }
 
 // `url` is the page's path with its query ("/shop?category=spices"). Returns the page's title,
@@ -620,4 +627,4 @@ async function productFeed(req, store) {
   ].join('\n');
 }
 
-module.exports = { describe, inject, shell, robots, sitemap, productFeed, clip, home };
+module.exports = { describe, inject, shell, robots, sitemap, productFeed, clip, home, productTitle };
