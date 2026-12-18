@@ -109,6 +109,37 @@ const shippingTo = (paise, currency) => ({
 // A product's other names, as a list ("மிளகு, Milagu" is ["மிளகு", "Milagu"])
 const otherNamesOf = (p) => String(p.other_names || '').split(',').map(clean).filter(Boolean);
 
+// The brand as people search for it, without the company's legal words ("Tropical Agrosystem
+// (India) Pvt. Ltd." is "Tropical Agrosystem", "Indofil Industries" is "Indofil"); '' when even
+// that is too long to fit a title
+function shortBrand(brand) {
+  const words = clean(String(brand || '').split(/[(,]/)[0])
+    .replace(/\b(pvt|private|ltd|limited|llp|inc|industries|chemicals|pesticides|sciences?|crop\s+care|plant)\b\.?/gi, ' ')
+    .replace(/\s+/g, ' ').trim();
+  return words.length <= 20 ? words : '';
+}
+// What kind of product it is, from its category: "Herbicide / Weedicide" is "Herbicide", "Plant
+// Growth Regulators(PGR)" is "Plant Growth Regulator", "fertilizer" is "Fertilizer"
+function kindOf(category) {
+  let kind = clean(String(category || '').split(/[/(]/)[0]);
+  if (kind === kind.toLowerCase()) kind = kind.replace(/\b\w/g, (c) => c.toUpperCase());
+  return kind.includes(' ') ? kind.replace(/([^s])s$/, '$1') : kind;
+}
+// A product's title in Google when it has none of its own (the product form): the brand before
+// its name and the kind after it, each when the name does not say it already, then its first
+// other name, as long as Google shows the whole title (70 characters); a part that does not fit
+// is left out ("Syngenta CURACRON Insecticide (Profenofos 50% EC) – Kurinji Agro")
+function productTitle(p, titled) {
+  const name = clean(p.name);
+  const says = (words) => words.toLowerCase().split(/\s+/).some((w) => w.length > 2 && name.toLowerCase().includes(w));
+  const brand = shortBrand(p.brand);
+  const kind = kindOf(p.category_name);
+  const full = [brand && !says(brand) ? brand : '', name, kind && !says(kind) ? kind : ''].filter(Boolean).join(' ');
+  const [other] = otherNamesOf(p);
+  const withOther = (text) => (other && !text.toLowerCase().includes(other.toLowerCase()) ? `${text} (${other})` : '');
+  return [withOther(full), full, withOther(name)].filter(Boolean).map(titled).find((t) => t.length <= 70) || titled(name);
+}
+
 // `url` is the page's path with its query ("/shop?category=spices"). Returns the page's title,
 // tags for the <head> and the HTTP status (404 for a page or product that does not exist); with
 // `content`, also the page's words, pictures and links as plain HTML (`html`, see pageHtml).
@@ -227,11 +258,9 @@ async function describe(req, store, url, { content = false } = {}) {
     const bought = chosen ? Product.inSize(p, chosen.id) : p;
     const price = (bought.price / 100).toFixed(2);
     const images = (p.images && p.images.length ? p.images : [p.image]).filter(Boolean).map((image) => photo(base, image));
-    // Its first other name goes in its title, when the name does not have it and the title stays
-    // short enough for Google to show it whole ("Nilgiris Black Pepper (மிளகு) – Kurinji Roots")
+    // Without a title of its own: its brand, name, kind and first other name, as fit (productTitle)
     const others = otherNamesOf(p);
-    const named = others[0] && !p.name.toLowerCase().includes(others[0].toLowerCase()) && titled(`${p.name} (${others[0]})`).length <= 70
-      ? titled(`${p.name} (${others[0]})`) : titled(p.name);
+    const named = productTitle(p, titled);
     // Its own title and description for Google (the product form), else its name and description
     Object.assign(page, {
       // Link previews show the JPEG copy of the main photo, once a panel has made it (apps do not all show WebP)
