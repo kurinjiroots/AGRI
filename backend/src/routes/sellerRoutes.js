@@ -32,6 +32,9 @@ router.get('/dashboard', seller.dashboard);
 router.get('/dashboard/period', seller.dashboardPeriod);
 
 router.get('/products', seller.products);
+// HSN codes for the product form: the list to choose from, and the one a product's kind has
+router.get('/hsn', seller.hsnCodes);
+router.get('/hsn/suggest', seller.suggestHsn);
 // JPEG copies of the main photos, for link previews (made by the panel in the browser)
 router.get('/products/share-pictures', seller.sharePicturesNeeded);
 router.post('/products/:id/share-picture', uploadImage, seller.saveSharePicture);

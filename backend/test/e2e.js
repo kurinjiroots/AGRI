@@ -359,6 +359,15 @@ async function run() {
     `${r.status} ${r.json.store} ${r.json.sku} ${r.json.barcode} ${r.json.tax_rate}`);
   check('it waits for the admin, switched on and not featured whatever the form says', r.json.approval === 'pending' && r.json.active === 1 && r.json.featured === 0, `${r.json.approval} ${r.json.active} ${r.json.featured}`);
   const honeyProduct = r.json;
+  check('…with the HSN code of its kind, none having been typed', honeyProduct.hsn === '040900', honeyProduct.hsn);
+  r = await call(HOUSE, 'POST', '/api/seller/products', { store: 'hills', name: 'Odd Code', category_id: honey.id, unit: '1 jar', price: '10', stock: '1', tax_rate: '5', hsn: '409' });
+  check('an HSN code typed must be 4, 6 or 8 digits', r.status === 422 && /4, 6 or 8 digits/.test((r.json.errors || {}).hsn || ''), JSON.stringify(r.json.errors));
+  r = await call(HOUSE, 'GET', `/api/seller/hsn/suggest?store=hills&category_id=${honey.id}&name=Forest%20Honey&tax_rate=5`);
+  check('the product form is told the HSN code of the kind being filled in', r.status === 200 && r.json.code === '040900' && r.json.name === 'Natural honey', JSON.stringify(r.json));
+  r = await call(HOUSE, 'GET', '/api/seller/hsn/suggest?store=hills&name=Something%20Else');
+  check('…none when its kind does not say', r.status === 200 && r.json.code === '', JSON.stringify(r.json));
+  r = await call(HOUSE, 'GET', '/api/seller/hsn');
+  check('…and is offered every code to pick from, with what it is for', r.status === 200 && r.json.length > 50 && r.json.some((entry) => entry.code === '380892' && entry.name === 'Fungicides'), r.status);
   check('a product waiting for approval is not in the shop', (await call('hills', 'GET', `/api/products/${honeyProduct.slug}`)).status === 404);
   r = await call('admin', 'PUT', `/api/admin/products/${honeyProduct.id}/approval`, { approval: 'approved' }, HILLS);
   check('the admin approves it', r.status === 200 && r.json.approval === 'approved' && (await call('hills', 'GET', `/api/products/${honeyProduct.slug}`)).status === 200, r.status);
@@ -758,6 +767,19 @@ async function run() {
   check('the products of the brands ticked come from the server', r.json.length === 1 && r.json[0].id === honeyProduct.id, JSON.stringify(r.json.map((p) => p.name)));
   await withBrand('');
   check('…and a brand no product has any more is not listed', !(await call('hills', 'GET', '/api/brands')).json.brands.some((b) => b.name === 'Nilgiri Bee Farm') && await inShop(honeyProduct));
+
+  // An HSN code typed is kept as typed; cleared, the product gets its kind's again
+  const honeyForHsn = (await call(HOUSE, 'GET', `/api/seller/products/${honeyProduct.id}`)).json;
+  const saveHsn = async (hsn) => {
+    const p = honeyForHsn;
+    const saved = await call(HOUSE, 'PUT', `/api/seller/products/${p.id}`, { store: p.store, name: p.name, category_id: p.category_id || '', unit: p.unit || '', price: (p.price / 100).toFixed(2), stock: String(p.stock), description: p.description || '',
+      tax_rate: String(p.tax_rate), hsn, brand: p.brand || '', mrp: p.mrp ? (p.mrp / 100).toFixed(2) : '', weight: p.weight ? String(p.weight) : '', sku: p.sku || '', barcode: p.barcode || '' });
+    await call('admin', 'PUT', `/api/admin/products/${p.id}/approval`, { approval: 'approved' }, HILLS);
+    return saved.json.hsn;
+  };
+  const typedHsn = await saveHsn(' 04.09 ');
+  const clearedHsn = await saveHsn('');
+  check('an HSN code typed is kept (without spaces or dots); cleared, the product gets its kind\'s again', typedHsn === '0409' && clearedHsn === '040900' && await inShop(honeyProduct), `${typedHsn} ${clearedHsn}`);
   r = await call('hills', 'GET', `/api/shipping/check?pincode=643001&product=${honeyProduct.id}&qty=1`);
   check('the delivery check answers for a pincode', r.status === 200 && r.json.pincode === '643001', r.status);
 
@@ -2342,6 +2364,34 @@ async function run() {
       ['Profenofos 50% EC', 'பூச்சிக்கொல்லி'], ['பூஞ்சைக்கொல்லி'], ['Curacron 50 EC', 'க்யூராக்ரான்'], [], ['NPK 25:16:12', 'உரம்'],
     ]), JSON.stringify(given));
   }
+  // ---- HSN codes (utils/hsn.js): from a product's kind, as the live products are filed ----
+  {
+    const { hsnFor, readHsn } = require('../src/utils/hsn');
+    const codeOf = (category_name, name, more = {}) => (hsnFor({ category_name, name, ...more }) || {}).code || '';
+    const got = [
+      codeOf('Fungicide', 'FOLICUR'), codeOf('Insecticide', 'CURACRON'), codeOf('Herbicide / Weedicide', 'TABAH'),
+      codeOf('Plant Growth Regulators(PGR)', 'VIDYUT', { tax_rate: 18, description: 'A plant growth regulator containing Paclobutrazol 40% SC.' }),
+      codeOf('Plant Growth Regulators(PGR)', 'ISABION', { tax_rate: 5, description: 'Syngenta ISABION is a natural-origin biostimulant containing free amino acids and peptides.' }),
+      codeOf('Nutrients', 'NASA', { tax_rate: 5, description: 'Tropical Agro NASA GOLD – Granulated Organic Manure. It helps.' }),
+      codeOf('fertilizer', 'TAG START', { description: 'A fertilizer containing NPK 25:16:12 enriched with micronutrients.' }),
+      codeOf('nano fertilizer', 'IFFCO Nano Urea (Liquid)'), codeOf('Seeds', 'A. KARTIK Pea Seeds'), codeOf('Seeds', 'Cauliflower Seeds'),
+      codeOf('Mulching Sheet', 'Onion / Garlic Mulch Film 25 Micron'), codeOf('Tools & Equipment', 'Knapsack Sprayer 16 L'),
+      codeOf('Hills Honey', 'Farm Honey'), codeOf('Hills Garlic', 'Malai Poondu – Kodaikanal Hill Garlic'), codeOf('Spices', 'Nilgiris Black Pepper (Milagu)'),
+      codeOf('Spice Powders', 'Cardamom Powder'), codeOf('Tea', 'Kurinji Roots Nilgiris Green Tea'), codeOf('Tea', 'Kurinji Roots Premium Tea – Nilgiris CTC Tea'),
+      codeOf('Spices', 'Nilgiris Bamboo Rice (Moongil Arisi)'), codeOf('Whole Spices', 'Nutmeg Flower (Mace)'), codeOf('Spices', 'Kurinji Roots Turmeric'),
+    ];
+    check('a product\'s HSN code comes from its kind: its category, then its name and first lines', JSON.stringify(got) === JSON.stringify([
+      '380892', '380891', '380893', '380893', '310100', '310100', '310520', '310210', '071310', '120991', '392010', '842441',
+      '040900', '070320', '090411', '090832', '090210', '090230', '100890', '090821', '091030',
+    ]), JSON.stringify(got));
+    const unclear = [
+      codeOf('Plant Growth Regulators(PGR)', 'AGRI 82', { tax_rate: 18, description: 'Vestige AGRI 82 – Advanced Non-Ionic Spray Adjuvant. It spreads.' }),
+      codeOf('Tea', 'Tulsi Herbal Tea'), codeOf('Seeds', 'Cluster Beans'), codeOf('Tools', 'Power Tiller'), codeOf(null, 'Something Else'),
+    ];
+    check('…and none where its kind does not make it clear (a spray adjuvant, a herbal tea, a pulse or machine not listed)', unclear.every((code) => code === ''), JSON.stringify(unclear));
+    check('a typed code loses its spaces and dots, and is 4, 6 or 8 digits', readHsn(' 3808 92 ').code === '380892' && !readHsn('0409').error && !readHsn('3808.92.90').error
+      && !!readHsn('38089').error && !!readHsn('N/A').error && readHsn('').code === '' && !readHsn('').error);
+  }
   r = await call('hills', 'GET', '/robots.txt');
   check('Kurinji Roots robots.txt points to its sitemap', r.status === 200 && r.text.includes(`Sitemap: ${URLS.hills}/sitemap.xml`) && !/Disallow: \/api/.test(r.text), r.status);
   r = await call('admin', 'GET', '/robots.txt');
@@ -3382,6 +3432,7 @@ async function checkAgroRefresh() {
       JSON.stringify(agro.slice(0, 3).map((p) => [p.sku, p.barcode, (p.variants || []).map((c) => c.sku)])));
     const shears = named('Pruning Shears');
     check('an Agro product the admin edited is left as it was', shears.description === 'Our own shears, as the admin described them.' && shears.image === null && shears.price === 7900);
+    check('a product without an HSN code is given its kind\'s when the server starts; a typed one is kept', shears.hsn === '820150' && neemCake.hsn === '2306', `${shears.hsn} ${neemCake.hsn}`);
     const slides = await col('banners').find({ store: 'agro' }).sort({ sort: 1 }).toArray();
     check('the first Agro banner gets its photo, and a second slide follows', slides.length === 2 && !!slides[0].image && slides[0].title === 'Kurinji Roots Agro'
       && slides[0].button2_link === '/shop?category=seeds' && slides[1].title === 'Drip irrigation made simple' && !!slides[1].image, JSON.stringify(slides.map((b) => [b.title, b.image])));

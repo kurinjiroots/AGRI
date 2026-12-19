@@ -4,6 +4,7 @@ const { col, nextId, now, PUBLIC } = require('../config/db');
 const { uniqueSlug, exactly, containing } = require('../utils/helpers');
 const { matchWords, numberOf, allOf, pageOf } = require('../utils/listQuery');
 const Category = require('./categoryModel');
+const { hsnFor } = require('../utils/hsn');
 
 const P = () => col('products');
 
@@ -377,6 +378,22 @@ async function fillMissingCodes() {
   return lacking.length;
 }
 
+// Gives every product still without an HSN code the one its kind has (utils/hsn.js: from its
+// category, name and description), where that is clear. Run when the server starts, so products from
+// before codes were filled in have them too; a code the shop typed is never changed. Returns how many.
+async function fillMissingHsn() {
+  const lacking = await P().find({ $or: [{ hsn: '' }, { hsn: null }, { hsn: { $exists: false } }] },
+    { projection: { _id: 0, id: 1, name: 1, description: 1, category_id: 1, tax_rate: 1, seller_id: 1 } }).toArray();
+  let filled = 0;
+  for (const p of await decorateAll(lacking)) {
+    const found = hsnFor(p);
+    if (!found) continue;
+    const done = await P().updateOne({ id: p.id, $or: [{ hsn: '' }, { hsn: null }, { hsn: { $exists: false } }] }, { $set: { hsn: found.code } });
+    filled += done.modifiedCount;
+  }
+  return filled;
+}
+
 // `photos` is the product's photo filenames, the main one first. `v.store` is the shop it is sold in.
 async function create(values, photos, by = '') {
   const id = await nextId('products');
@@ -503,6 +520,6 @@ const lowStock = (store) => P().find({ active: 1, stock: { $lte: 5 }, store }, {
   .sort({ stock: 1, name: 1 }).limit(10).toArray();
 
 module.exports = {
-  listPublic, brandsShown, findPublicBySlug, findActiveById, forSitemap, forFeed, anyWithPhoto, listAll, search, brands, setApproval, countPending, stockCounts, findById, findShown, create, update, remove, isOrdered, setActive, setFeatured, setFreeDelivery, usingCodes, fillMissingCodes, isGtin, gtinCheckDigit, adjustStock, countActive, lowStock, stockOf,
+  listPublic, brandsShown, findPublicBySlug, findActiveById, forSitemap, forFeed, anyWithPhoto, listAll, search, brands, setApproval, countPending, stockCounts, findById, findShown, create, update, remove, isOrdered, setActive, setFeatured, setFreeDelivery, usingCodes, fillMissingCodes, fillMissingHsn, isGtin, gtinCheckDigit, adjustStock, countActive, lowStock, stockOf,
   inSize, withSizeTotals, setRating, onSale, sharePicture, needingSharePicture, setSharePicture,
 };

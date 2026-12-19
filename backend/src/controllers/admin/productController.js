@@ -7,6 +7,7 @@ const Category = require('../../models/categoryModel');
 const Seller = require('../../models/sellerModel');
 const Removal = require('../../services/productRemovalService');
 const { toMinor, text } = require('../../utils/helpers');
+const { hsnFor, readHsn } = require('../../utils/hsn');
 const { readList } = require('../../utils/listQuery');
 const { removeImage } = require('../../middleware/upload');
 const { adminMay } = require('../../middleware/auth');
@@ -112,7 +113,8 @@ async function readProduct(body, store, selfId = null) {
     tax_rate: String(body.tax_rate ?? '').trim() === '' ? null : Number(body.tax_rate),
     sku: readSku(body.sku),
     barcode: readBarcode(body.barcode),
-    hsn: text(body.hsn, 20),
+    // Without spaces or dots ("3808 92" is "380892"); left empty, its kind's is filled in below
+    hsn: readHsn(body.hsn).code,
     // Without punctuation left in front from a copied label (": Tropical Agro" is "Tropical Agro")
     brand: text(body.brand, 80).replace(/^[\s:;,.|-]+/, ''),
     // In grams; empty means the store's usual parcel weight
@@ -143,6 +145,8 @@ async function readProduct(body, store, selfId = null) {
   if (values.weight !== null && !(values.weight >= 1 && values.weight <= 100000)) errors.weight = 'Enter the weight in grams, or leave it empty';
   if (!sizes.length && String(body.mrp ?? '').trim() !== '' && values.mrp === null) errors.mrp = 'Enter a valid amount, or leave it empty';
   else if (values.mrp !== null && values.price !== null && values.mrp < values.price) errors.mrp = 'The MRP cannot be lower than the price';
+  const hsnError = readHsn(body.hsn).error;
+  if (hsnError) errors.hsn = hsnError;
   if (values.tax_rate === null) errors.tax_rate = 'Choose the tax rate for this product';
   else if (!(values.tax_rate >= 0 && values.tax_rate <= 100)) errors.tax_rate = 'Enter a rate between 0 and 100';
   // No other product or size may use the same SKU or barcode
@@ -157,6 +161,9 @@ async function readProduct(body, store, selfId = null) {
     }
   }
   if (values.category_id && !await Category.findInStore(values.category_id, store)) errors.category_id = 'Choose one of this shop\'s categories';
+  // No HSN code typed: the one its kind has (utils/hsn.js: from its category, name and description),
+  // where that is clear. A typed code is kept as it is.
+  else if (!values.hsn) values.hsn = (hsnFor({ ...values, ...(await Category.namesOf(values.category_id)) }) || {}).code || '';
   return { values, errors };
 }
 

@@ -1,16 +1,18 @@
 // The product form of the seller panel: a seller adds and edits their products here (the shop's
 // own products too, with the house account). The store approves each product, switches it on and
 // off and features it in the admin panel, so those are not part of the form.
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSelector } from 'react-redux';
 import { Link as RouterLink, useNavigate } from 'react-router';
 import Alert from '@mui/material/Alert';
+import Autocomplete from '@mui/material/Autocomplete';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import ButtonBase from '@mui/material/ButtonBase';
 import Chip from '@mui/material/Chip';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import IconButton from '@mui/material/IconButton';
+import Link from '@mui/material/Link';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import Switch from '@mui/material/Switch';
@@ -25,7 +27,7 @@ import StarBorderIcon from '@mui/icons-material/StarBorder';
 import { categoryTree, discountOf, flatCategories, formatWeight } from '../utils/format.js';
 import { plainDescription } from '../utils/description.js';
 import { getStore } from '../services/storeService.js';
-import { listPickups } from '../services/sellerService.js';
+import { hsnCodes, listPickups, suggestHsn } from '../services/sellerService.js';
 import { pointLine } from '../components/PickupPoints.jsx';
 import { storeLabel, STORES } from '../site.js';
 import { ErrorAlert, PageHeader, Panel } from '../components/ui.jsx';
@@ -126,6 +128,36 @@ export const formValues = (product) => ({
 // The add / edit form of the seller panel. `save({ id, form })` sends it (a FormData); afterwards
 // the panel goes back to `listPath`. Whether the product is switched on and featured is the
 // store's decision (admin panel), so the form does not have them.
+// The HSN code, printed on the invoice: typed, or picked from the list by its code or what it is
+// for ("fungicide"). `guess` is the code of the product's kind as it is filled in, offered when the
+// field holds another. `onChange(code, own)`: `own` when the seller typed or picked it themselves.
+const hsnMatches = (entry, word) => (/^\d+$/.test(word) ? entry.code.startsWith(word) : entry.name.toLowerCase().includes(word));
+function HsnField({ value, onChange, codes, guess, error }) {
+  const known = codes.find((entry) => entry.code === value);
+  const helper = error || (guess && guess.code !== value
+    ? <>This kind of product has <b>{guess.code}</b> ({guess.name}). <Link component="button" type="button" onClick={() => onChange(guess.code, false)} sx={{ verticalAlign: 'baseline', fontSize: 'inherit', fontWeight: 600 }} data-hsn-use>Use it</Link></>
+    : known ? `${known.name}${guess && guess.code === value ? ', from its category' : ''}. Printed on the invoice.`
+      : 'Printed on the invoice. Type the code, or search by what the product is (e.g. fungicide).');
+  return (
+    <Autocomplete freeSolo disableClearable options={codes} inputValue={value} data-hsn-field
+      getOptionLabel={(entry) => (typeof entry === 'string' ? entry : entry.code)}
+      filterOptions={(entries, { inputValue }) => {
+        const words = inputValue.toLowerCase().split(/\s+/).filter(Boolean);
+        return (words.length ? entries.filter((entry) => words.every((word) => hsnMatches(entry, word))) : entries).slice(0, 50);
+      }}
+      onInputChange={(event, text, reason) => { if (reason === 'input') onChange(text, true); }}
+      onChange={(event, chosen) => { if (chosen && typeof chosen === 'object') onChange(chosen.code, true); }}
+      renderOption={({ key, ...props }, entry) => (
+        <li key={key} {...props}>
+          <Typography component="span" sx={{ fontWeight: 700, mr: 1, fontVariantNumeric: 'tabular-nums' }}>{entry.code}</Typography>
+          <Typography component="span" variant="body2" color="text.secondary">{entry.name}</Typography>
+        </li>
+      )}
+      renderInput={(params) => <TextField {...params} name="hsn" label="HSN code" size="medium" error={!!error} helperText={helper} />}
+    />
+  );
+}
+
 export function ProductForm({ id, initial, save, listPath = '/products' }) {
   const navigate = useNavigate();
   const panelSettings = useSelector((state) => state.store.settings);
@@ -170,6 +202,30 @@ export function ProductForm({ id, initial, save, listPath = '/products' }) {
   const [errors, setErrors] = useState({});
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
+  // HSN codes (utils/hsn.js on the server): the list to pick from, and the code of the product's kind
+  // as it is filled in (from its category, name and description). A product without a code takes its
+  // kind's, and follows it, until the seller types or picks one of their own.
+  const [codes, setCodes] = useState([]);
+  useEffect(() => { hsnCodes().then(setCodes).catch(() => {}); }, []);
+  const [hsnGuess, setHsnGuess] = useState(null);
+  const followKind = useRef(!initial.hsn);
+  useEffect(() => {
+    let live = true;
+    const timer = setTimeout(() => {
+      const asked = { store: shopStore, category_id: form.category_id, name: form.name, description: String(form.description || '').slice(0, 600), tax_rate: form.tax_rate };
+      suggestHsn(asked).then((found) => {
+        if (!live) return;
+        setHsnGuess(found.code ? found : null);
+        if (followKind.current) setForm((now) => (now.hsn === found.code ? now : { ...now, hsn: found.code }));
+      }).catch(() => {});
+    }, 400);
+    return () => { live = false; clearTimeout(timer); };
+  }, [shopStore, form.category_id, form.name, form.description, form.tax_rate]);
+  const setHsn = (code, own) => {
+    followKind.current = !own;
+    setForm((now) => ({ ...now, hsn: code }));
+    if (errors.hsn) setErrors((now) => ({ ...now, hsn: undefined }));
+  };
 
   const update = (event) => {
     const { name, type, checked, value } = event.target;
@@ -305,7 +361,7 @@ export function ProductForm({ id, initial, save, listPath = '/products' }) {
               ...rateChoices.map((entry) => <MenuItem key={entry.rate} value={String(entry.rate)}>{entry.name} ({entry.rate}%)</MenuItem>),
             ],
           })}
-          {field('hsn', 'HSN code', { helperText: errors.hsn || 'Optional. Printed on the invoice.' })}
+          <HsnField value={form.hsn} onChange={setHsn} codes={codes} guess={hsnGuess} error={errors.hsn} />
           {!sized && field('weight', 'Weight packed (grams)', {
             placeholder: 'e.g. 1200 for 1.2 kg',
             helperText: errors.weight || (weight ? (weight.light ? weight.text : `${weight.text} Used to work out the courier charge.`)

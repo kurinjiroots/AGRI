@@ -8,6 +8,8 @@ const Product = require('../models/productModel');
 const Order = require('../models/orderModel');
 const Setting = require('../models/settingModel');
 const Pickup = require('../models/pickupModel');
+const Category = require('../models/categoryModel');
+const { CODES, hsnFor } = require('../utils/hsn');
 const shiprocket = require('../services/shiprocketService');
 const notify = require('../services/notifyService');
 const { isGstin, isFssai } = require('../services/invoiceService');
@@ -294,6 +296,22 @@ const own = async (req) => {
 
 // The seller's own products in the shops they sell in. ?q searches them; with ?page (and ?limit)
 // one page of them. Each says whether it has been `ordered` (then it cannot be deleted).
+// ---- HSN codes (utils/hsn.js) ----
+// Every code the shops' kinds of product have, with what each is for: [{ code, name }]
+exports.hsnCodes = (req, res) => res.json(CODES);
+
+// The code of the product being filled in, from its kind: ?store, ?category_id (one of that shop's),
+// ?name, ?description (its first lines are enough) and ?tax_rate. { code, name }, both '' when its
+// kind does not say (the seller types or picks one).
+exports.suggestHsn = async (req, res) => {
+  const q = req.query;
+  const store = isStore(q.store) ? q.store : shopOfSeller(req.seller);
+  const id = Number(q.category_id) || null;
+  const names = id && await Category.findInStore(id, store) ? await Category.namesOf(id) : {};
+  const found = hsnFor({ name: text(q.name, 150), description: text(q.description, 1000), tax_rate: q.tax_rate ?? null, ...names });
+  res.json(found || { code: '', name: '' });
+};
+
 exports.products = async (req, res) => res.json(await Product.search({ owner: Seller.ownerOf(req.seller), stores: Seller.storesOf(req.seller) }, readList(req.query)));
 
 exports.product = async (req, res) => {

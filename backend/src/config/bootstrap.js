@@ -210,4 +210,9 @@ module.exports = async function bootstrap() {
   // samples above, get theirs made here (productModel). Products that have them are not touched.
   const coded = await Product.fillMissingCodes();
   if (coded) console.log(`${coded} product(s) given a SKU and barcode`);
+
+  // Every product has its HSN code for the invoice: one without gets its kind's (utils/hsn.js), where
+  // that is clear. A code the shop typed is never changed.
+  const hsn = await Product.fillMissingHsn();
+  if (hsn) console.log(`${hsn} product(s) given the HSN code of their kind`);
 };

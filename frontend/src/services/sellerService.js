@@ -37,6 +37,10 @@ export const getProduct = (id) => get(`/seller/products/${id}`);
 export const createProduct = (form) => post('/seller/products', form);
 export const updateProduct = (id, form) => put(`/seller/products/${id}`, form);
 export const deleteProduct = (id) => del(`/seller/products/${id}`);
+// HSN codes: every code with what it is for ([{ code, name }]), and the one a product's kind has
+// ({ store, category_id, name, description, tax_rate } -> { code, name }, both '' when not clear)
+export const hsnCodes = () => get('/seller/hsn');
+export const suggestHsn = (product) => get(`/seller/hsn/suggest${queryOf(product)}`);
 // JPEG copies of the main photos, for link previews (utils/sharePictures.js): those still to make
 // ([{ id, image }]), and one made (FormData: of, image)
 export const sharePicturesNeeded = () => get('/seller/products/share-pictures');

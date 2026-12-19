@@ -67,6 +67,15 @@ const findById = (id) => C().findOne({ id }, PUBLIC);
 // Only finds a category of that shop
 const findInStore = (id, store) => C().findOne({ id, store }, PUBLIC);
 
+// A category's name and those of the two above it, as products are shown with them (productModel):
+// { category_name, parent_category_name, top_category_name }, null where there is none
+async function namesOf(id) {
+  const c = id ? await findById(id) : null;
+  const pc = c && c.parent_id ? await findById(c.parent_id) : null;
+  const gc = pc && pc.parent_id ? await findById(pc.parent_id) : null;
+  return { category_name: c ? c.name : null, parent_category_name: pc ? pc.name : null, top_category_name: gc ? gc.name : null };
+}
+
 // `parentId` makes it a subcategory of that category. Web addresses (slugs) are unique across
 // both shops, so a second "Honey" becomes honey-2.
 async function create(name, parentId = null, store = 'agro') {
@@ -87,4 +96,4 @@ async function rename(id, name, seo = {}) {
 // Switches the category on or off in the shop (see the top of this file)
 const setActive = (id, on) => C().updateOne({ id }, { $set: { active: on ? 1 : 0 } });
 
-module.exports = { all, allPublic, offIds, isOff, allWithProductCounts, flat, findById, findInStore, create, rename, setActive };
+module.exports = { all, allPublic, offIds, isOff, allWithProductCounts, flat, findById, findInStore, namesOf, create, rename, setActive };
