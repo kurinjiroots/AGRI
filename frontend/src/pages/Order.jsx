@@ -8,9 +8,6 @@ import Button from '@mui/material/Button';
 import Divider from '@mui/material/Divider';
 import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
-import Step from '@mui/material/Step';
-import StepLabel from '@mui/material/StepLabel';
-import Stepper from '@mui/material/Stepper';
 import Typography from '@mui/material/Typography';
 import DownloadOutlinedIcon from '@mui/icons-material/DownloadOutlined';
 import RateReviewOutlinedIcon from '@mui/icons-material/RateReviewOutlined';
@@ -24,15 +21,19 @@ import { AddressLines, billingOf, deliveryOf } from '../components/Address.jsx';
 import { Parcels, Tracking } from '../components/Delivery.jsx';
 import { useOrdersOpen } from '../components/OrdersClosed.jsx';
 import * as orderService from '../services/orderService.js';
-import { EmptyState, Loading, OrderItems, Panel, StatusChip } from '../components/ui.jsx';
+import { EmptyState, Loading, OrderItems, OrderProgress, Panel, StatusChip } from '../components/ui.jsx';
 import { PENDING_ORDER_KEY } from './Checkout.jsx';
 import { MY_REVIEWS } from './Review.jsx';
 import { brand } from '../brand.js';
 
-// Where a paid order is on its way to the customer: placed (paid), approved by the shop and ready
-// for shipment, shipped, delivered
-const PROGRESS = ['processing', 'ready', 'shipped', 'delivered'];
-const PROGRESS_LABELS = ['Order placed', 'Ready for shipment', 'Shipped', 'Delivered'];
+// Where a paid order is on its way to the customer (the same bar as the shop's panels: placed, approved
+// by the shop and ready for shipment, shipped, delivered), and what happens next
+const PROGRESS_NOTES = {
+  processing: 'We have your order and are checking it. It will be ready for shipment soon.',
+  ready: 'Your order is approved and being packed. You will get the tracking number as soon as it ships.',
+  shipped: 'Your order is on its way. Its delivery details are below.',
+  delivered: 'Your order has been delivered. We hope you enjoy it!',
+};
 
 export default function Order() {
   const { token } = useParams();
@@ -121,9 +122,12 @@ export default function Order() {
         <Typography color="text.secondary" sx={{ mb: 2 }}>Placed {formatDate(order.created_at)}</Typography>
 
         {paid && !cancelled && (
-          <Stepper activeStep={PROGRESS.indexOf(order.status) + 1} alternativeLabel sx={{ my: 3 }}>
-            {PROGRESS_LABELS.map((label) => <Step key={label}><StepLabel>{label}</StepLabel></Step>)}
-          </Stepper>
+          <Box data-order-progress={order.status} sx={{ mt: 1, mb: 3, px: { xs: 1.5, sm: 2.5 }, pt: 2.5, pb: 2, borderRadius: 3, bgcolor: brand.bg, border: '1px solid', borderColor: 'divider' }}>
+            <OrderProgress status={order.status} />
+            {PROGRESS_NOTES[order.status] && (
+              <Typography variant="body2" sx={{ mt: 2, textAlign: 'center', color: order.status === 'delivered' ? 'success.main' : 'text.secondary', fontWeight: order.status === 'delivered' ? 600 : 400 }}>{PROGRESS_NOTES[order.status]}</Typography>
+            )}
+          </Box>
         )}
 
         <OrderItems order={order} />

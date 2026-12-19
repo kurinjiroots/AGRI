@@ -291,6 +291,8 @@ export function OrderShipping({ order, api, canShip, shiprocket = true, calculat
   // Placed, not yet approved by the shop (a seller's order carries the whole order's status in `order_status`)
   const awaiting = (order.order_status ?? order.status) === 'processing';
   const toBook = canShip && !awaiting && shipments.some((x) => !onItsWay(x));
+  // Every parcel of the shop's is on its way: only the couriers and tracking numbers are shown then
+  const allOnItsWay = shipments.length > 0 && shipments.every(onItsWay);
   const partnerKeys = direct.map((p) => p.key).join(',');
 
   // The partners' pickup locations, once there is a parcel to book
@@ -483,7 +485,7 @@ export function OrderShipping({ order, api, canShip, shiprocket = true, calculat
           </Stack>
           <SellerParcels shipments={order.seller_shipments} api={api} />
           {/* How the delivery charge was worked out at checkout: one parcel per place it is sent from */}
-          {shiprocket && order.parcels && order.parcels.length > 0 && (
+          {shiprocket && !allOnItsWay && order.parcels && order.parcels.length > 0 && (
             <Box data-order-parcels sx={{ mt: 2 }}>
               <Parcels parcels={order.parcels} always courier title="Delivery charged for" />
               {order.parcels.some((p) => p.from && p.from.seller_id) && (
@@ -510,7 +512,8 @@ export function OrderShipping({ order, api, canShip, shiprocket = true, calculat
           )}
         </Panel>
       )}
-      {shiprocket && order.status !== 'cancelled' && (
+      {/* The couriers' rates while something of the shop's is still to send: not once every parcel is on its way */}
+      {shiprocket && order.status !== 'cancelled' && !['shipped', 'delivered'].includes(order.status) && !allOnItsWay && shipments.length > 0 && (
         <OrderRates order={order} load={api.rates} auto={canShip && (order.status === 'processing' || order.status === 'ready')} onShipWith={toBook && viaShiprocket ? shipWith : null}
           onShipDirect={toBook && direct.length ? (parcel, key) => shipDirect(parcel.key, key, parcel.from.point, parcel.direct?.[key]) : null} booking={busy} request={ratesRequest} calculator={calculator && viaShiprocket} />
       )}

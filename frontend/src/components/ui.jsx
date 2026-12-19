@@ -8,6 +8,9 @@ import Chip from '@mui/material/Chip';
 import Divider from '@mui/material/Divider';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
+import Step from '@mui/material/Step';
+import StepLabel from '@mui/material/StepLabel';
+import Stepper from '@mui/material/Stepper';
 import TableContainer from '@mui/material/TableContainer';
 import Typography from '@mui/material/Typography';
 import { panel, statusTones } from '../theme.js';
@@ -123,6 +126,36 @@ export function Initials({ name, size = 30 }) {
 export const StatusChip = ({ status }) => (inPanel
   ? <StatusDot tone={STATUS_TONES[status]} label={STATUS_LABELS[status] || status} />
   : <Chip size="small" variant="outlined" color={STATUS_COLORS[status] || 'default'} label={STATUS_LABELS[status] || status} />);
+
+// Where a paid order is on its way: placed, approved and ready for shipment, shipped, delivered.
+// The same bar on the admin panel, the seller panel and the customer's order page: only the steps
+// the order has reached are coloured (ticked in the shop's colour, joined by a coloured line, the
+// one it is at in bold); the steps still to come stay grey. `children` show beside it (the next
+// step's button, or a note).
+export const ORDER_STEPS = [['processing', 'Order placed'], ['ready', 'Ready for shipment'], ['shipped', 'Shipped'], ['delivered', 'Delivered']];
+const PROGRESS_LOOK = {
+  flex: 1,
+  '& .MuiStepConnector-line': { borderTopWidth: 3, borderRadius: 2, borderColor: 'divider' },
+  '& .MuiStepConnector-root.Mui-completed .MuiStepConnector-line': { borderColor: 'primary.main' },
+  '& .MuiStepIcon-root': { color: 'action.disabled' },
+  '& .MuiStepIcon-root.Mui-completed': { color: 'primary.main' },
+  '& .MuiStepLabel-label': { color: 'text.disabled', fontWeight: 400 },
+  '& .MuiStepLabel-label.Mui-completed': { color: 'text.primary', fontWeight: 500 },
+  '& .MuiStepLabel-label.Mui-active': { color: 'primary.main', fontWeight: 700 },
+};
+export function OrderProgress({ status, children }) {
+  const at = ORDER_STEPS.findIndex(([step]) => step === status);
+  return (
+    <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} sx={{ alignItems: { md: 'center' } }}>
+      <Stepper activeStep={at} alternativeLabel sx={PROGRESS_LOOK} data-progress-at={status}>
+        {ORDER_STEPS.map(([step, label], index) => (
+          <Step key={step} completed={index <= at} active={index === at} data-step={step} data-reached={index <= at ? 'yes' : 'no'}><StepLabel>{label}</StepLabel></Step>
+        ))}
+      </Stepper>
+      {children}
+    </Stack>
+  );
+}
 
 export const PaymentChip = ({ order }) => {
   const paid = order.payment_status === 'paid';

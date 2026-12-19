@@ -18,9 +18,6 @@ import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
-import Step from '@mui/material/Step';
-import StepLabel from '@mui/material/StepLabel';
-import Stepper from '@mui/material/Stepper';
 import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
 import Table from '@mui/material/Table';
@@ -67,7 +64,7 @@ import { confirmAction, notifyError, notifySuccess } from '../utils/alerts.js';
 import { discountOf, formatDate, formatMoney, STATUS_LABELS } from '../utils/format.js';
 import { ProductImage } from '../components/ProductCard.jsx';
 import { Enter } from '../components/motion.jsx';
-import { ErrorAlert, Initials, Loading, PageHeader, Panel, StatusChip, StatusDot, TablePanel } from '../components/ui.jsx';
+import { ErrorAlert, Initials, Loading, OrderProgress, PageHeader, Panel, StatusChip, StatusDot, TablePanel } from '../components/ui.jsx';
 import { admin as look, adminTheme, displayFont, panel, statusTones } from '../theme.js';
 import { Card, greeting, PERIODS, StatCard, STATUS_COLORS, StatStrip, TrendChip } from '../admin/Dashboard.jsx';
 import { darkScroll, isActive, SideLink, TabBar, topBar, workspace, workspacePadding } from '../admin/panelFrame.jsx';
@@ -584,7 +581,6 @@ const APPROVE = ['ready', 'Approve order'];
 const nextFor = (order, house) => NEXT[order.status] || (house && order.status === 'processing' ? APPROVE : null);
 // The step back after a mistake
 const BACK = { delivered: ['shipped', 'Not delivered yet'] };
-const STAGES = [['processing', 'Order placed'], ['ready', 'Ready for shipment'], ['shipped', 'Shipped'], ['delivered', 'Delivered']];
 const ORDER_FILTERS = [['processing', 'Order placed'], ['ready', 'Ready to ship'], ['shipped', 'Shipped'], ['delivered', 'Delivered'], ['cancelled', 'Cancelled'], ['all', 'All']];
 // What to say when a tab has no orders. "good" ones are tabs you want to be empty.
 const ORDER_EMPTY = {
@@ -602,6 +598,15 @@ const ORDER_EMPTY = {
 function useMoveOrder() {
   const dispatch = useDispatch();
   return async (order, status) => {
+    // Marking delivered tells the customer so: it asks first (and is on the order's own page only)
+    if (status === 'delivered') {
+      const agreed = await confirmAction({
+        title: `Mark order ${order.order_no} as delivered?`,
+        text: 'The customer is told it has been delivered. Do this only once the parcel has reached them.',
+        confirmText: 'Mark delivered', cancelText: 'Not yet', icon: 'question', danger: false,
+      });
+      if (!agreed) return false;
+    }
     try {
       if (status === 'ready' && order.status === 'processing') await sellerService.approveOrder(order.id);
       else await dispatch(setSellerOrderStatus({ id: order.id, status })).unwrap();
@@ -621,7 +626,8 @@ function OrderActions({ order, onChanged }) {
   const move = useMoveOrder();
   const [anchor, setAnchor] = useState(null);
   const [busy, setBusy] = useState(false);
-  const next = nextFor(order, house);
+  // Delivered is marked on the order's own page only, not from a row where it is easily clicked by mistake
+  const next = nextFor(order, house)?.[0] === 'delivered' ? null : nextFor(order, house);
   const back = BACK[order.status];
 
   async function change(status) {
@@ -873,10 +879,7 @@ function OrderView() {
       <Stack spacing={2.5}>
         {cancelled ? <Alert severity="warning">This order was cancelled. Nothing in it is to be sent.</Alert> : (
           <Panel data-order-progress>
-            <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} sx={{ alignItems: { md: 'center' } }}>
-              <Stepper activeStep={STAGES.findIndex(([status]) => status === order.status) + 1} alternativeLabel sx={{ flex: 1 }}>
-                {STAGES.map(([status, text]) => <Step key={status}><StepLabel>{text}</StepLabel></Step>)}
-              </Stepper>
+            <OrderProgress status={order.status}>
               <Stack direction="row" spacing={1} sx={{ flexShrink: 0, justifyContent: 'center' }}>
                 {next ? <Button variant="contained" size="large" disabled={busy} onClick={() => change(next[0])} data-next-step={next[0]}>{next[1]}</Button>
                   : order.status === 'processing'
@@ -885,7 +888,7 @@ function OrderView() {
                       ? <Typography variant="body2" sx={{ color: 'text.secondary', textAlign: 'center', maxWidth: { md: 260 } }} data-ship-hint>Marked shipped once {(order.shipments || []).length > 1 ? 'its parcels are' : 'the parcel is'} sent: see Shipment below.</Typography>
                       : <Typography color="success.main" sx={{ fontWeight: 600, textAlign: 'center' }}>Delivered</Typography>}
               </Stack>
-            </Stack>
+            </OrderProgress>
           </Panel>
         )}
         <Box sx={{ display: 'grid', gap: 2.5, gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'minmax(0, 1fr) 380px' } }}>

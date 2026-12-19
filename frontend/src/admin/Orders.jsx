@@ -11,9 +11,6 @@ import Link from '@mui/material/Link';
 import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
-import Step from '@mui/material/Step';
-import StepLabel from '@mui/material/StepLabel';
-import Stepper from '@mui/material/Stepper';
 import Tab from '@mui/material/Tab';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
@@ -38,7 +35,7 @@ import { OrderShipping } from './OrderShipping.jsx';
 import { formatDate, formatMoney, STATUS_LABELS } from '../utils/format.js';
 import { AddressLines, billingOf, deliveryOf } from '../components/Address.jsx';
 import * as adminService from '../services/adminService.js';
-import { ErrorAlert, Initials, Loading, OrderItems, PageHeader, Panel, PaymentChip, Row, StatusChip, TablePanel } from '../components/ui.jsx';
+import { ErrorAlert, Initials, Loading, OrderItems, OrderProgress, PageHeader, Panel, PaymentChip, Row, StatusChip, TablePanel } from '../components/ui.jsx';
 import { admin as look, statusTones } from '../theme.js';
 
 // An order paid (or to be paid) with the gateway's test keys: no real money
@@ -76,14 +73,21 @@ const MOVES = {
   processing: [NEXT_STEP.processing], ready: [['processing', 'Undo approval']], shipped: [NEXT_STEP.shipped],
   delivered: [['shipped', 'Not delivered yet']], cancelled: [['processing', 'Restore order (to approve again)']],
 };
-// The stages a paid order goes through, in order
-const STAGES = [['processing', 'Order placed'], ['ready', 'Ready for shipment'], ['shipped', 'Shipped'], ['delivered', 'Delivered']];
+
+// Marking an order delivered tells the customer so (email and WhatsApp), so it asks first, and is
+// done from the order's own page only, never from a row of the list where it is easily clicked by mistake
+const confirmDelivered = (order) => confirmAction({
+  title: `Mark order ${order.order_no} as delivered?`,
+  text: 'The customer is told it has been delivered, by email and WhatsApp. Do this only once the parcel has reached them.',
+  confirmText: 'Mark delivered', cancelText: 'Not yet', icon: 'question', danger: false,
+});
 
 // Moving an order from one status to another, used by the list and by the order page.
-// Cancelling asks first. Resolves to true when the status was changed.
+// Cancelling and marking delivered ask first. Resolves to true when the status was changed.
 function useOrderStatus() {
   const dispatch = useDispatch();
   return async (order, status) => {
+    if (status === 'delivered' && !(await confirmDelivered(order))) return false;
     if (status === 'cancelled') {
       const agreed = await confirmAction({
         title: `Cancel order ${order.order_no}?`,
@@ -116,7 +120,8 @@ function OrderActions({ order, onChanged }) {
   const [busy, setBusy] = useState(false);
   const paid = order.payment_status === 'paid';
   const cancelled = order.status === 'cancelled';
-  const next = paid ? NEXT_STEP[order.status] : null;
+  // Delivered is marked on the order's own page only
+  const next = paid && NEXT_STEP[order.status]?.[0] !== 'delivered' ? NEXT_STEP[order.status] : null;
 
   async function change(status) {
     setAnchor(null);
@@ -140,7 +145,7 @@ function OrderActions({ order, onChanged }) {
   }
 
   // The other steps a paid order can be moved to, e.g. back to shipped after a mistake
-  const others = paid ? (MOVES[order.status] || []).filter(([status]) => status !== next?.[0]) : [];
+  const others = paid ? (MOVES[order.status] || []).filter(([status]) => status !== next?.[0] && status !== 'delivered') : [];
 
   return (
     <Stack direction="row" spacing={0.5} sx={{ justifyContent: 'flex-end', alignItems: 'center' }} data-order-actions={order.id}>
@@ -404,10 +409,7 @@ export function OrderDetail() {
 
       {paid && !cancelled && (
         <Panel sx={{ mb: 2.5 }} data-order-progress>
-          <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} sx={{ alignItems: { md: 'center' } }}>
-            <Stepper activeStep={STAGES.findIndex(([status]) => status === order.status) + 1} alternativeLabel sx={{ flex: 1 }}>
-              {STAGES.map(([status, label]) => <Step key={status}><StepLabel>{label}</StepLabel></Step>)}
-            </Stepper>
+          <OrderProgress status={order.status}>
             {NEXT_STEP[order.status]
               ? <Button variant="contained" size="large" disabled={busy} onClick={() => setStatus(NEXT_STEP[order.status][0])} sx={{ flexShrink: 0 }} data-next-step={NEXT_STEP[order.status][0]}>{NEXT_STEP[order.status][1]}</Button>
               : order.status === 'ready'
@@ -415,7 +417,7 @@ export function OrderDetail() {
                   {(order.shipments || []).length ? 'Marked shipped once its parcels are sent: see Shipment below.' : 'Marked shipped once the sellers send their parcels.'}
                 </Typography>
                 : <Typography color="success.main" sx={{ fontWeight: 600, flexShrink: 0, textAlign: 'center' }}>Order complete</Typography>}
-          </Stack>
+          </OrderProgress>
         </Panel>
       )}
 
