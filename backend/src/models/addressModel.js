@@ -2,9 +2,10 @@
 // the customer removes is kept, marked `removed_at`, and no longer shown to them or used for new
 // orders (orders keep their own copy of the address anyway).
 const { col, nextId, now } = require('../config/db');
+const Pincodes = require('../utils/pincodes');
 
 // The fields of one postal address. The billing copy uses the same names with "billing_" in front.
-const PARTS = ['name', 'phone', 'address', 'address2', 'landmark', 'city', 'state', 'pincode'];
+const PARTS = ['name', 'phone', 'address', 'address2', 'landmark', 'district', 'city', 'state', 'pincode'];
 const COLUMNS = ['label', ...PARTS, 'billing_same', ...PARTS.map((part) => `billing_${part}`)];
 
 const A = () => col('addresses');
@@ -54,11 +55,20 @@ async function remove(id, customerId) {
   await settleDefault(customerId);
 }
 
-// One postal address as an order keeps it: flat, area and landmark become the lines of one field
+// "District: The Nilgiris": the district typed, or for an address saved before addresses had one, its
+// PIN code's (utils/pincodes.js). None where the district is the town itself (Chennai, Chennai).
+const bare = (name) => String(name || '').trim().toLowerCase().replace(/^the\s+/, '');
+function districtLine(a, prefix) {
+  const district = String(a[`${prefix}district`] || '').trim() || Pincodes.placeOf(a[`${prefix}pincode`])?.district || '';
+  return district && bare(district) !== bare(a[`${prefix}city`]) ? `District: ${district}` : '';
+}
+
+// One postal address as an order keeps it: flat, area, landmark and district become the lines of
+// one field, which the invoice, the order pages and the courier booking all show
 const forOrder = (a, prefix = '') => ({
   name: a[`${prefix}name`],
   phone: a[`${prefix}phone`],
-  address: [a[`${prefix}address`], a[`${prefix}address2`], a[`${prefix}landmark`] && `Landmark: ${a[`${prefix}landmark`]}`].filter(Boolean).join('\n'),
+  address: [a[`${prefix}address`], a[`${prefix}address2`], a[`${prefix}landmark`] && `Landmark: ${a[`${prefix}landmark`]}`, districtLine(a, prefix)].filter(Boolean).join('\n'),
   city: a[`${prefix}city`],
   state: a[`${prefix}state`],
   pincode: a[`${prefix}pincode`],

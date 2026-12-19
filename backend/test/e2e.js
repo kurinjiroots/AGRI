@@ -469,6 +469,9 @@ async function run() {
   check('checkout sends the shopper back to Kurinji Roots after paying', r.status === 200 && String(r.json.url).startsWith(`${URLS.hills}/pay/mock/`), `${r.status} ${r.json.url || JSON.stringify(r.json)}`);
   const token = r.json.token;
   const unpaid = ((await call('admin', 'GET', '/api/admin/orders?filter=all', undefined, HILLS)).json || []).find((o) => o.token === token);
+  const unpaidOrder = unpaid && (await call('admin', 'GET', `/api/admin/orders/${unpaid.id}`, undefined, HILLS)).json;
+  check('an order\'s address ends with its district, from the PIN code for an address saved without one',
+    unpaidOrder && unpaidOrder.address === '12 Hill Road\nFern Hill\nDistrict: The Nilgiris' && unpaidOrder.billing_address === unpaidOrder.address, JSON.stringify(unpaidOrder && [unpaidOrder.address, unpaidOrder.billing_address]));
   r = await call('admin', 'POST', `/api/admin/orders/${unpaid && unpaid.id}/verify`, undefined, HILLS);
   check('checking an unpaid order says why it is not paid', r.status === 200 && r.json.payment_status !== 'paid' && r.json.payment_check && r.json.payment_check.paid === false && /not paid/.test(r.json.payment_check.note),
     `${r.status} ${JSON.stringify(r.json.payment_check || r.json)}`);
@@ -797,15 +800,21 @@ async function run() {
   const notListed = r.status === 404 && /not on India Post/.test(r.json.error);
   r = await call('hills', 'GET', '/api/pincodes/6432');
   check('a PIN code not on the list is said to be unknown, and one that is not 6 digits is refused', notListed && r.status === 422, r.status);
+  const { deliveryForOrder } = require('../src/models/addressModel');
+  const linesFor = (a) => deliveryForOrder({ address: '9 Lake Road', address2: 'T Nagar', landmark: '', ...a }).address.split('\n');
+  check('an order gets no district line where the district is the town itself, and a typed district before the PIN code\'s',
+    linesFor({ district: 'Chennai', city: 'Chennai', pincode: '600017' }).length === 2 && linesFor({ district: '', city: 'Chennai', pincode: '600017' }).length === 2
+      && linesFor({ district: 'Nilgiris', city: 'Kotagiri', pincode: '643217' })[2] === 'District: Nilgiris', JSON.stringify(linesFor({ district: '', city: 'Chennai', pincode: '600017' })));
 
   r = await call('hills', 'PUT', '/api/account', { name: 'Test Shopper Two', phone: '9876543211' });
   check('the shopper changes their name', r.status === 200, r.status);
   const address = (await call('hills', 'GET', '/api/account/addresses')).json;
   const firstAddress = (Array.isArray(address) ? address : address.addresses)[0];
-  r = await call('hills', 'POST', '/api/account/addresses', { label: 'Work', name: 'Test Shopper', phone: '9876543210', address: '4 Tea Estate Road', address2: 'Coonoor', city: 'Coonoor', state: 'Tamil Nadu', pincode: '643101', billing_same: true, is_default: true });
+  r = await call('hills', 'POST', '/api/account/addresses', { label: 'Work', name: 'Test Shopper', phone: '9876543210', address: '4 Tea Estate Road', address2: 'Coonoor', district: 'The Nilgiris', city: 'Coonoor', state: 'Tamil Nadu', pincode: '643101', billing_same: true, is_default: true });
   const book = (await call('hills', 'GET', '/api/account/addresses')).json;
   const entries = Array.isArray(book) ? book : book.addresses;
   check('a second address becomes the default', r.status === 201 && entries.length === 2 && entries.filter((a) => a.is_default).length === 1 && entries[0].city === 'Coonoor', JSON.stringify(entries.map((a) => [a.city, a.is_default])));
+  check('an address keeps its district', entries[0].district === 'The Nilgiris' && entries[1].district === '', JSON.stringify(entries.map((a) => a.district)));
   r = await call('hills', 'DELETE', `/api/account/addresses/${entries[0].id}`);
   const after = (await call('hills', 'GET', '/api/account/addresses')).json;
   const left = Array.isArray(after) ? after : after.addresses;

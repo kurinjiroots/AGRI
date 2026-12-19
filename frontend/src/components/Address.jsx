@@ -50,7 +50,7 @@ export function placeOfPincode(pincode) {
 }
 
 // The fields of one postal address. The billing copy uses the same names with "billing_" in front.
-const PARTS = ['name', 'phone', 'pincode', 'address', 'address2', 'landmark', 'city', 'state'];
+const PARTS = ['name', 'phone', 'pincode', 'address', 'address2', 'landmark', 'district', 'city', 'state'];
 const part = (entry, prefix) => Object.fromEntries(PARTS.map((name) => [name, entry[prefix + name]]));
 
 // The delivery address of an address-book entry, and its billing address
@@ -70,6 +70,11 @@ export const billingOf = (order) => (order.billing_address ? {
   state: order.billing_state, pincode: order.billing_pincode,
 } : deliveryOf(order));
 
+// An address-book entry's district, when it is not the town itself (Chennai, Chennai). An order
+// keeps its district as a line of its address.
+const bare = (name) => String(name || '').trim().toLowerCase().replace(/^the\s+/, '');
+const districtOf = (a) => (a.district && bare(a.district) !== bare(a.city) ? a.district : '');
+
 // The lines of one postal address
 export function AddressLines({ address, sx }) {
   return (
@@ -78,6 +83,7 @@ export function AddressLines({ address, sx }) {
       <Typography sx={{ whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}>{address.address}</Typography>
       {address.address2 && <Typography sx={{ overflowWrap: 'anywhere' }}>{address.address2}</Typography>}
       {address.landmark && <Typography sx={{ overflowWrap: 'anywhere' }}>Landmark: {address.landmark}</Typography>}
+      {districtOf(address) && <Typography sx={{ overflowWrap: 'anywhere' }}>District: {districtOf(address)}</Typography>}
       <Typography>{cityLine(address)}</Typography>
       <Typography>India</Typography>
       {address.phone && <Typography>Phone number: {address.phone}</Typography>}
@@ -121,7 +127,7 @@ export function AddressHeading({ address }) {
   return <Chip size="small" color="primary" label="Default" sx={{ mb: 1 }} />;
 }
 
-const EMPTY_PART = { name: '', phone: '', pincode: '', address: '', address2: '', landmark: '', city: '', state: '' };
+const EMPTY_PART = { name: '', phone: '', pincode: '', address: '', address2: '', landmark: '', district: '', city: '', state: '' };
 const EMPTY = {
   ...EMPTY_PART,
   // Most bills go to the delivery address, so a new entry starts with "same as delivery" ticked
@@ -168,21 +174,28 @@ function AddressForm({ address, defaults, onClose, onSaved }) {
   // places came from it (filled in or picked), not typed by the customer
   const known = useRef({});
 
-  // Looks the PIN code up; `fill` (the customer typed it) fills in its state and town, which the
-  // customer can still change. A PIN code not on the list takes away the town and state the last one
-  // filled in, for the customer to type; a town they typed themselves stays.
+  // Looks the PIN code up; `fill` (the customer typed it) fills in its town, district and state,
+  // which the customer can still change. A PIN code not on the list takes away the ones the last one
+  // filled in, for the customer to type; a town they typed themselves stays. Without `fill` (an
+  // address opened to edit) only an empty district is filled in: one saved before addresses had one.
   const lookUp = (prefix, pincode, fill) => placeOfPincode(pincode).then((place) => {
     if (place === undefined) return;
     setWhere((now) => ({ ...now, [prefix]: { pincode, place } }));
     const before = known.current[prefix];
     if (place) known.current[prefix] = place;
-    if (!fill) return;
+    const key = (name) => `${prefix}${name}`;
     setForm((now) => {
-      if (now[`${prefix}pincode`] !== pincode) return now;
-      if (place) return { ...now, [`${prefix}state`]: place.state, [`${prefix}city`]: place.town };
+      if (now[key('pincode')] !== pincode) return now;
+      if (!fill) return place && !String(now[key('district')] || '').trim() ? { ...now, [key('district')]: place.district } : now;
+      if (place) return { ...now, [key('city')]: place.town, [key('district')]: place.district, [key('state')]: place.state };
       if (!before) return now;
-      const filled = before.places.includes(now[`${prefix}city`].trim());
-      return { ...now, ...(filled ? { [`${prefix}city`]: '' } : {}), ...(now[`${prefix}state`] === before.state ? { [`${prefix}state`]: '' } : {}) };
+      const filled = before.places.includes(now[key('city')].trim());
+      return {
+        ...now,
+        ...(filled ? { [key('city')]: '' } : {}),
+        ...(now[key('district')] === before.district ? { [key('district')]: '' } : {}),
+        ...(now[key('state')] === before.state ? { [key('state')]: '' } : {}),
+      };
     });
   });
 
@@ -275,14 +288,14 @@ function AddressForm({ address, defaults, onClose, onSaved }) {
         })}
         {field(`${prefix}pincode`, 'Pincode', {
           required: true, placeholder: '6 digits [0-9] PIN code', slotProps: { htmlInput: { inputMode: 'numeric', maxLength: 6 } },
-          helperText: errors[`${prefix}pincode`] || (place ? `${place.district} district, ${place.state}`
-            : place === null ? 'Not on India Post\'s list. Check the PIN code, or type the town and state yourself.' : undefined),
+          helperText: errors[`${prefix}pincode`] || (place === null ? 'Not on India Post\'s list. Check the PIN code, or type the town, district and state yourself.' : undefined),
         })}
         {field(`${prefix}address`, 'Flat, House no., Building, Company, Apartment', { required: true })}
         {field(`${prefix}address2`, 'Area, Street, Sector, Village', { required: true })}
         {field(`${prefix}landmark`, 'Landmark', { placeholder: 'E.g. near the bus stand' })}
+        {townField(prefix)}
         <Box sx={{ display: 'grid', gap: 2.25, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } }}>
-          {townField(prefix)}
+          {field(`${prefix}district`, 'District')}
           {field(`${prefix}state`, 'State', { required: true, select: true, children: states.map((s) => <MenuItem key={s} value={s}>{s}</MenuItem>) })}
         </Box>
       </>

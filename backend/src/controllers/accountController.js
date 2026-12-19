@@ -255,6 +255,7 @@ function readPart(body, prefix) {
     [key('address')]: text(body[key('address')], 200), // flat, house no., building
     [key('address2')]: text(body[key('address2')], 200), // area, street, village
     [key('landmark')]: text(body[key('landmark')], 120),
+    [key('district')]: text(body[key('district')], 80),
     [key('city')]: text(body[key('city')], 80),
     [key('state')]: text(body[key('state')], 80),
     [key('pincode')]: text(body[key('pincode')], 10).replace(/\s+/g, ''),
