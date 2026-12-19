@@ -1,6 +1,6 @@
 // /api/account — customer accounts
 const express = require('express');
-const { customerAuthLimiter } = require('../middleware/rateLimit');
+const { customerAuthLimiter, customerForgotLimiter, customerResetLimiter } = require('../middleware/rateLimit');
 const account = require('../controllers/accountController');
 const support = require('../controllers/supportController');
 const reviews = require('../controllers/reviewController');
@@ -13,6 +13,10 @@ router.put('/password', customerAuthLimiter, account.changePassword);
 router.post('/register', customerAuthLimiter, account.register);
 router.post('/login', customerAuthLimiter, account.login);
 router.post('/logout', account.logout);
+// A forgotten password: a link by email, whether the link still works, then a new password with it
+router.post('/forgot-password', customerForgotLimiter, account.forgotPassword);
+router.post('/reset-password/check', customerResetLimiter, account.checkReset);
+router.post('/reset-password', customerResetLimiter, account.resetPassword);
 // "Continue with Google": opened in the browser, and Google sends it back to the callback
 router.get('/google', account.googleStart);
 router.get('/google/callback', account.googleCallback);

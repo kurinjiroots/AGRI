@@ -88,6 +88,41 @@ exports.login = async (req, res) => {
   res.json({ customer: await publicCustomer(customer) });
 };
 
+// ---- A forgotten password ----
+// POST /api/account/forgot-password { email }: a link to choose a new password, emailed to the
+// account with that email in this shop. The answer is the same whether or not there is one, so no
+// one can find out who has an account here; a new link waits a minute after the last. An account
+// made with Google can set a password this way too.
+exports.forgotPassword = async (req, res) => {
+  const email = text((req.body || {}).email, 160).toLowerCase();
+  if (!EMAIL.test(email)) return res.status(422).json({ error: 'Enter the email you sign in with', errors: { email: 'Enter the email you sign in with' } });
+  const customer = await Customer.findByEmail(email, req.store);
+  const justSent = customer && customer.reset_token_at && customer.reset_token_at > timeIn(-1);
+  if (customer && !justSent) notify.passwordReset(customer, await Customer.newResetToken(customer.id), Customer.RESET_MINUTES);
+  res.json({ ok: true, minutes: Customer.RESET_MINUTES });
+};
+
+const LINK_GONE = { error: 'This link has expired or has already been used. Ask for a new one.' };
+
+// POST /api/account/reset-password/check { token }: whether the link still works, and for whom
+exports.checkReset = async (req, res) => {
+  const customer = await Customer.findByResetToken((req.body || {}).token, req.store);
+  if (!customer) return res.status(410).json(LINK_GONE);
+  res.json({ ok: true, email: customer.email });
+};
+
+// POST /api/account/reset-password { token, password }: the new password; they are signed in with it
+exports.resetPassword = async (req, res) => {
+  const body = req.body || {};
+  const password = String(body.password || '');
+  if (password.length < 8) return res.status(422).json({ error: 'A password needs at least 8 characters', errors: { password: 'At least 8 characters' } });
+  if (password.length > 200) return res.status(422).json({ error: 'Password is too long', errors: { password: 'Password is too long' } });
+  const customer = await Customer.resetPassword(body.token, req.store, await bcrypt.hash(password, 12));
+  if (!customer) return res.status(410).json(LINK_GONE);
+  req.session.customerId = customer.id;
+  res.json({ ok: true, customer: await publicCustomer(customer) });
+};
+
 // ---- Continue with Google (services/googleService.js) ----
 // The button on the sign-in and register pages opens /api/account/google?page=login|register&next=…
 // in the browser; Google sends it back to /api/account/google/callback. A Google account signs in

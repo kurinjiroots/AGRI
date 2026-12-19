@@ -14,6 +14,11 @@ export const createAddress = (address) => post('/account/addresses', address);
 export const updateAddress = (id, address) => put(`/account/addresses/${id}`, address);
 export const deleteAddress = (id) => del(`/account/addresses/${id}`);
 export const changePassword = (current, next) => put('/account/password', { current, next });
+// A forgotten password: a link by email ({ ok, minutes }), whether the link still works ({ email }),
+// and the new password with it ({ ok, customer }: signed in)
+export const forgotPassword = (email) => post('/account/forgot-password', { email });
+export const checkReset = (token) => post('/account/reset-password/check', { token });
+export const resetPassword = (token, password) => post('/account/reset-password', { token, password });
 
 // Confirming their email address: a new link to it, and the link's token checked
 export const sendEmailConfirmation = () => post('/account/confirm-email/send');

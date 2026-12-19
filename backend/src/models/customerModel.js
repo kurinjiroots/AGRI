@@ -48,8 +48,9 @@ async function setOffers(id, on) {
   await C().updateOne({ id, marketing_opt_in: { $ne: !!on } }, { $set: { marketing_opt_in: !!on, marketing_opt_in_at: now() } });
 }
 
+// A new password (from their account): a forgotten-password link sent before stops working
 async function setPassword(id, passwordHash) {
-  await C().updateOne({ id }, { $set: { password_hash: passwordHash } });
+  await C().updateOne({ id }, { $set: { password_hash: passwordHash }, $unset: { reset_token: '', reset_token_at: '' } });
 }
 
 // ---- Confirming the email address ----
@@ -76,6 +77,36 @@ async function confirmEmail(token, store) {
     { returnDocument: 'after', projection: { _id: 0 } },
   );
   return confirmed || null;
+}
+
+// ---- A forgotten password ----
+// A link with a random token is emailed to them; only the token's hash is kept. It works once, for
+// RESET_MINUTES after it was sent, in the shop the account is in; a new link, or a password changed
+// from their account, stops the one before. Using it confirms their email too: the link reached them.
+const RESET_MINUTES = 30;
+const TOKEN = /^[0-9a-f]{48}$/;
+const resetWhere = (token, store) => ({ reset_token: hashOf(token), store, reset_token_at: { $gt: timeIn(-RESET_MINUTES) } });
+
+// A new link's token (the one sent before stops working)
+async function newResetToken(id) {
+  const token = crypto.randomBytes(24).toString('hex');
+  await C().updateOne({ id }, { $set: { reset_token: hashOf(token), reset_token_at: now() } });
+  return token;
+}
+
+// The customer of this shop a link that still works was sent to, or null
+const findByResetToken = (token, store) => (TOKEN.test(String(token || '')) ? C().findOne(resetWhere(token, store), PUBLIC) : null);
+
+// Sets the new password of the customer the link was sent to, and the link stops working. Answers
+// the customer, or null for a link that is unknown, already used or too old.
+async function resetPassword(token, store, passwordHash) {
+  if (!TOKEN.test(String(token || ''))) return null;
+  const customer = await C().findOneAndUpdate(resetWhere(token, store),
+    { $set: { password_hash: passwordHash }, $unset: { reset_token: '', reset_token_at: '' } }, { returnDocument: 'after', projection: { _id: 0 } });
+  if (!customer) return null;
+  if (customer.email_confirmed_at) return customer;
+  await C().updateOne({ id: customer.id, email_confirmed_at: null }, { $set: { email_confirmed_at: now() }, $unset: { email_token: '', email_token_at: '' } });
+  return findById(customer.id);
 }
 
 // ---- Their cart and wishlist, kept with the account ----
@@ -137,7 +168,7 @@ async function search(list, store) {
     const living = await col('addresses').distinct('customer_id', { $or: [{ city: containing(word) }, { state: containing(word) }, { pincode: containing(word) }] });
     return [...(living.length ? [{ id: { $in: living } }] : []), ...(numberOf(word) !== null ? [{ id: numberOf(word) }] : [])];
   });
-  return pageOf(C(), { where: allOf({ store }, where), project: { password_hash: 0, email_token: 0, saved_cart: 0, saved_wishlist: 0 }, list, shape: withFigures });
+  return pageOf(C(), { where: allOf({ store }, where), project: { password_hash: 0, email_token: 0, reset_token: 0, saved_cart: 0, saved_wishlist: 0 }, list, shape: withFigures });
 }
 async function findForAdmin(id) {
   const customer = await findById(id);
@@ -164,4 +195,4 @@ async function giveEachAShop() {
 // A few customers by id, as the admin picks them (e.g. for a discount code): { id, store, name, email, phone, offers }
 const briefs = async (ids) => (ids.length ? (await C().find({ id: { $in: ids } }, PUBLIC).sort({ name: 1 }).toArray()).map(toPublic) : []);
 
-module.exports = { briefs, findById, findByEmail, findByGoogle, linkGoogle, create, updateProfile, setOffers, setPassword, newEmailToken, confirmEmail, CONFIRM_MINUTES, saved, keepSaved, count, countNew, listForAdmin, search, findForAdmin, toPublic, giveEachAShop };
+module.exports = { briefs, findById, findByEmail, findByGoogle, linkGoogle, create, updateProfile, setOffers, setPassword, newEmailToken, confirmEmail, CONFIRM_MINUTES, RESET_MINUTES, newResetToken, findByResetToken, resetPassword, saved, keepSaved, count, countNew, listForAdmin, search, findForAdmin, toPublic, giveEachAShop };

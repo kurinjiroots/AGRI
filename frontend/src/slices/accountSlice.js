@@ -8,6 +8,8 @@ export const login = thunk('account/login', (credentials) => accountService.logi
 export const register = thunk('account/register', (details) => accountService.register(details));
 export const logout = thunk('account/logout', () => accountService.logout());
 export const updateProfile = thunk('account/updateProfile', (profile) => accountService.updateProfile(profile));
+// The new password from a forgotten-password link: it signs them in
+export const resetPassword = thunk('account/resetPassword', ({ token, password }) => accountService.resetPassword(token, password));
 export const changePassword = thunk('account/changePassword', ({ current, next }) => accountService.changePassword(current, next));
 export const fetchMyOrders = thunk('account/fetchOrders', () => accountService.getMyOrders());
 
@@ -70,6 +72,7 @@ const accountSlice = createSlice({
       .addCase(fetchAccount.rejected, signedOut)
       .addCase(login.fulfilled, signedIn)
       .addCase(register.fulfilled, signedIn)
+      .addCase(resetPassword.fulfilled, signedIn)
       .addCase(updateProfile.fulfilled, signedIn)
       .addCase(logout.fulfilled, signedOut)
       .addCase(logout.rejected, signedOut);

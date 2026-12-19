@@ -1828,6 +1828,70 @@ async function run() {
   // ---- The cart and wishlist, kept with the account so they come back after signing in ----
   check('only a signed-in customer has them', (await call(NEWCOMER, 'GET', '/api/account/saved')).status === 401
     && (await call(NEWCOMER, 'PUT', '/api/account/saved', { cart: { 1: 1 } })).status === 401);
+
+  // ---- A forgotten password: a link by email, on the shop the account is in ----
+  {
+    const NEW_EMAIL = 'newcomer@example.test';
+    r = await call(NEWCOMER, 'POST', '/api/account/forgot-password', { email: 'not an email' });
+    check('asking for a new password needs an email', r.status === 422 && !!r.json.errors.email, JSON.stringify(r.json));
+    const nobodyAsks = await call(NEWCOMER, 'POST', '/api/account/forgot-password', { email: 'nobody-shops@example.test' });
+    const otherShopAsks = await call('agro', 'POST', '/api/account/forgot-password', { email: NEW_EMAIL });
+    r = await call(NEWCOMER, 'POST', '/api/account/forgot-password', { email: ` ${NEW_EMAIL.toUpperCase()} ` });
+    const forgotMail = await waitForMessages({ event: 'password_reset', store: 'hills', to: NEW_EMAIL, channel: 'email' });
+    check('a shopper who forgot their password is emailed a link, from the orders mailbox of their shop', r.status === 200 && r.json.minutes === 30 && forgotMail.length === 1
+      && /^Reset your password at /.test(forgotMail[0].subject) && forgotMail[0].sender === 'orders' && forgotMail[0].customer_id === newcomerId, JSON.stringify(forgotMail));
+    check('…and an email without an account in this shop gets the same answer and no email', JSON.stringify(nobodyAsks.json) === JSON.stringify(r.json)
+      && JSON.stringify(otherShopAsks.json) === JSON.stringify(r.json) && (await messagesWhere({ event: 'password_reset', to: 'nobody-shops@example.test' })).length === 0
+      && (await messagesWhere({ event: 'password_reset', store: 'agro' })).length === 0, `${JSON.stringify(nobodyAsks.json)} ${JSON.stringify(otherShopAsks.json)}`);
+    r = await call(NEWCOMER, 'POST', '/api/account/forgot-password', { email: NEW_EMAIL });
+    await new Promise((done) => setTimeout(done, 300));
+    check('…a new link waits a minute after the last', r.status === 200 && (await messagesWhere({ event: 'password_reset', to: NEW_EMAIL })).length === 1);
+
+    // A link made here (the emailed one is only in the email); `minutesOld` makes it that old
+    const resetLinkFor = async (minutesOld = 0) => {
+      let token;
+      await inDb(async () => {
+        token = await require('../src/models/customerModel').newResetToken(newcomerId);
+        if (minutesOld) await require('../src/config/db').col('customers').updateOne({ id: newcomerId }, { $set: { reset_token_at: new Date(Date.now() - minutesOld * 60000).toISOString().slice(0, 19).replace('T', ' ') } });
+      });
+      return token;
+    };
+    const resetTo = (token, password) => call(NEWCOMER, 'POST', '/api/account/reset-password', { token, password });
+    const linkWorks = async (token, client = NEWCOMER) => (await call(client, 'POST', '/api/account/reset-password/check', { token })).status === 200;
+    const staleLink = await resetLinkFor(31);
+    check('a link older than 30 minutes does not work', !(await linkWorks(staleLink)) && (await resetTo(staleLink, 'reset-newcomer-password')).status === 410);
+    const resetLink = await resetLinkFor(29);
+    check('nor does a made-up one, or one opened on the other shop', (await resetTo('f'.repeat(48), 'reset-newcomer-password')).status === 410 && !(await linkWorks(resetLink, 'agro')));
+    r = await call(NEWCOMER, 'POST', '/api/account/reset-password/check', { token: resetLink });
+    check('a link that works says whose account it is for', r.status === 200 && r.json.email === NEW_EMAIL, JSON.stringify(r.json));
+    r = await resetTo(resetLink, 'short');
+    check('the new password needs 8 characters, and the link still works after that', r.status === 422 && !!r.json.errors.password && await linkWorks(resetLink), JSON.stringify(r.json));
+    await inDb(async () => { await require('../src/config/db').col('customers').updateOne({ id: newcomerId }, { $set: { email_confirmed_at: null } }); });
+    r = await resetTo(resetLink, 'reset-newcomer-password');
+    check('the link sets the new password and signs the shopper in, their email confirmed by it', r.status === 200 && r.json.customer.email === NEW_EMAIL
+      && r.json.customer.email_confirmed === true && !('reset_token' in r.json.customer) && (await call(NEWCOMER, 'GET', '/api/account')).json.customer.id === newcomerId, JSON.stringify(r.json).slice(0, 200));
+    check('…once', (await resetTo(resetLink, 'another-newcomer-password')).status === 410 && !(await linkWorks(resetLink)));
+    await call(NEWCOMER, 'POST', '/api/account/logout');
+    // (The password before is checked in the database: a wrong sign-in here would count towards the
+    // shop's limit of failed sign-ins, which the shoppers registering further on need)
+    let oldStillWorks = true;
+    await inDb(async () => {
+      const kept = await require('../src/config/db').col('customers').findOne({ id: newcomerId });
+      oldStillWorks = await require('bcryptjs').compare('newcomer-password', kept.password_hash);
+    });
+    check('the password before no longer works, the new one does', !oldStillWorks
+      && (await call(NEWCOMER, 'POST', '/api/account/login', { email: NEW_EMAIL, password: 'reset-newcomer-password' })).status === 200);
+    const unusedLink = await resetLinkFor();
+    r = await call(NEWCOMER, 'PUT', '/api/account/password', { current: 'reset-newcomer-password', next: 'newcomer-password' });
+    check('a password changed from the account stops a link sent before it', r.status === 200 && !(await linkWorks(unusedLink)));
+    r = await call('admin', 'GET', `/api/admin/customers/${newcomerId}`, undefined, HILLS);
+    check('the admin never sees the link', r.status === 200 && !('reset_token' in r.json) && !('reset_token_at' in r.json) && !('password_hash' in r.json), JSON.stringify(r.json).slice(0, 200));
+    r = await call('hills', 'GET', '/api/meta?path=%2Freset-password');
+    const forgotPage = (await call('hills', 'GET', '/api/meta?path=%2Fforgot-password')).json;
+    check('the forgotten-password pages open, kept out of search', r.json.status === 200 && /^Choose a new password/.test(r.json.title) && /noindex/.test(JSON.stringify(r.json.tags || r.json))
+      && forgotPage.status === 200 && /^Forgot your password/.test(forgotPage.title), `${r.json.status} ${r.json.title} | ${forgotPage.status} ${forgotPage.title}`);
+    await call(NEWCOMER, 'POST', '/api/account/logout');
+  }
   r = await call('hills', 'GET', '/api/account/saved');
   check('nothing is kept until the shop first keeps it', r.status === 200 && r.json.cart === null && r.json.wishlist === null, JSON.stringify(r.json));
   r = await call('hills', 'PUT', '/api/account/saved', { cart: { [honeyProduct.id]: 2, '12:4': 1 }, wishlist: [honeyProduct.id, 7, honeyProduct.id] });

@@ -24,6 +24,44 @@ import GoogleButton, { GOOGLE_PROBLEMS } from '../components/GoogleButton.jsx';
 // Kurinji Roots' boutique look (brand.js) sets the form beside a picture instead of in a box
 const boutique = brand.style === 'boutique';
 
+// The frame of the sign-in pages (this one, and the forgotten-password ones, PasswordReset.jsx):
+// Kurinji Roots' form beside the arched picture of the hills, with `art` written on it, or else a
+// panel with an icon. `onSubmit` makes it a form. `lead` is said under the title.
+export function AuthFrame({ title, eyebrow, lead, art, icon, onSubmit, children, ...props }) {
+  const form = onSubmit ? { component: 'form', onSubmit, noValidate: true } : {};
+  if (boutique) {
+    return (
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: { xs: 4, md: 10 }, alignItems: 'center', maxWidth: 1000, mx: 'auto' }}>
+        <Box sx={{ display: { xs: 'none', md: 'block' }, justifySelf: 'center', width: '100%', maxWidth: 400 }}>
+          <ArchArt>
+            <Box sx={{ position: 'absolute', left: 0, right: 0, bottom: 0, px: 4, pb: 4, color: '#fff', textAlign: 'center' }}>
+              <Typography sx={{ fontFamily: displayFont, fontStyle: 'italic', fontSize: '1.35rem', lineHeight: 1.35 }}>{art}</Typography>
+            </Box>
+          </ArchArt>
+        </Box>
+        <Box {...form} sx={{ width: '100%', maxWidth: 420, mx: 'auto' }} {...props}>
+          {eyebrow && <Typography sx={{ ...eyebrowSx, mb: 1 }}>{eyebrow}</Typography>}
+          <Typography variant="h1" sx={{ fontSize: { xs: '2.1rem', md: '2.6rem' }, fontWeight: 600, mb: 1 }}>{title}</Typography>
+          {lead && <Typography color="text.secondary" sx={{ mb: 3.5, overflowWrap: 'anywhere' }}>{lead}</Typography>}
+          <Stack spacing={2}>{children}</Stack>
+        </Box>
+      </Box>
+    );
+  }
+  return (
+    <Panel {...form} sx={{ maxWidth: 440, mx: 'auto', mt: { xs: 1, md: 4 }, p: { xs: 2.5, sm: 4 } }} {...props}>
+      <Stack spacing={2}>
+        <Stack spacing={1} sx={{ alignItems: 'center', textAlign: 'center' }}>
+          <Avatar sx={{ bgcolor: 'primary.main', width: 52, height: 52 }}>{icon || <PersonOutlinedIcon />}</Avatar>
+          <Typography variant="h1" sx={{ fontSize: '1.6rem' }}>{title}</Typography>
+          {lead && <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>{lead}</Typography>}
+        </Stack>
+        {children}
+      </Stack>
+    </Panel>
+  );
+}
+
 // Sign in, or create an account when `register` is set. Returns to ?next= afterwards.
 export default function Login({ register = false }) {
   const dispatch = useDispatch();
@@ -90,6 +128,10 @@ export default function Login({ register = false }) {
           value={form.email} onChange={update} error={!!errors.email} helperText={errors.email} />
         <PasswordField name="password" label="Password" autoComplete={register ? 'new-password' : 'current-password'} required size="medium"
           value={form.password} onChange={update} error={!!errors.password} helperText={errors.password || (register ? 'At least 8 characters' : '')} />
+        {!register && (
+          <Link component={RouterLink} to="/forgot-password" state={{ email: form.email.trim() }} variant="body2"
+            sx={{ alignSelf: 'flex-end', mt: '8px !important', fontWeight: 600 }} data-forgot-link>Forgot password?</Link>
+        )}
         {register && (
           <>
             <TextField name="phone" label="Mobile number (optional)" type="tel" autoComplete="tel" size="medium" inputProps={{ inputMode: 'tel' }}
@@ -108,40 +150,12 @@ export default function Login({ register = false }) {
     </>
   );
 
-  // Kurinji Roots: the form beside the arched picture of the hills
-  if (boutique) {
-    return (
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: { xs: 4, md: 10 }, alignItems: 'center', maxWidth: 1000, mx: 'auto' }}>
-        <Box sx={{ display: { xs: 'none', md: 'block' }, justifySelf: 'center', width: '100%', maxWidth: 400 }}>
-          <ArchArt>
-            <Box sx={{ position: 'absolute', left: 0, right: 0, bottom: 0, px: 4, pb: 4, color: '#fff', textAlign: 'center' }}>
-              <Typography sx={{ fontFamily: displayFont, fontStyle: 'italic', fontSize: '1.35rem', lineHeight: 1.35 }}>
-                {register ? 'Join us for the best of the hills.' : 'Welcome back to the hills.'}
-              </Typography>
-            </Box>
-          </ArchArt>
-        </Box>
-        <Box component="form" onSubmit={submit} noValidate sx={{ width: '100%', maxWidth: 420, mx: 'auto' }}>
-          <Typography sx={{ ...eyebrowSx, mb: 1 }}>{register ? 'Join us' : 'Welcome back'}</Typography>
-          <Typography variant="h1" sx={{ fontSize: { xs: '2.1rem', md: '2.6rem' }, fontWeight: 600, mb: 1 }}>{register ? 'Create your account' : 'Sign in'}</Typography>
-          <Typography color="text.secondary" sx={{ mb: 3.5 }}>
-            {register ? 'Save your addresses, follow your orders and check out faster.' : 'Sign in to follow your orders and check out faster.'}
-          </Typography>
-          <Stack spacing={2}>{fields}</Stack>
-        </Box>
-      </Box>
-    );
-  }
-
+  // Kurinji Roots: the form beside the arched picture of the hills, with a line under the title
   return (
-    <Panel component="form" onSubmit={submit} noValidate sx={{ maxWidth: 440, mx: 'auto', mt: { xs: 1, md: 4 }, p: { xs: 2.5, sm: 4 } }}>
-      <Stack spacing={2}>
-        <Stack spacing={1} sx={{ alignItems: 'center', textAlign: 'center' }}>
-          <Avatar sx={{ bgcolor: 'primary.main', width: 52, height: 52 }}><PersonOutlinedIcon /></Avatar>
-          <Typography variant="h1" sx={{ fontSize: '1.6rem' }}>{register ? 'Create your account' : 'Sign in'}</Typography>
-        </Stack>
-        {fields}
-      </Stack>
-    </Panel>
+    <AuthFrame onSubmit={submit} title={register ? 'Create your account' : 'Sign in'} eyebrow={register ? 'Join us' : 'Welcome back'}
+      art={register ? 'Join us for the best of the hills.' : 'Welcome back to the hills.'}
+      lead={boutique ? (register ? 'Save your addresses, follow your orders and check out faster.' : 'Sign in to follow your orders and check out faster.') : null}>
+      {fields}
+    </AuthFrame>
   );
 }

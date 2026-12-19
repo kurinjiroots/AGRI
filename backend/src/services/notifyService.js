@@ -574,6 +574,26 @@ function sellerPasswordReset(seller, token, minutes) {
   });
 }
 
+// A customer forgot their password: a link to choose a new one, on the shop their account is in.
+// Always sent (it cannot be switched off), from the orders mailbox.
+function passwordReset(customer, token, minutes) {
+  later('password reset', async () => {
+    const shop = await shopOf(customer.store);
+    const link = `${shop.url}/reset-password?token=${token}`;
+    const { html, text } = L.render({
+      store: shop.store, shop: shop.name, contact: shop.contact, preheader: 'A link to choose a new password.',
+      parts: [
+        L.heading(`Choose a new password, ${firstName(customer.name)}`),
+        L.para(`We were asked to reset the password of your ${shop.name} account, ${customer.email}. Choose a new one with the button below.`),
+        L.button('Choose a new password', link, shop.colours.primary),
+        L.small(`The link works once, for ${minutes} minutes. If it has run out, ask for a new one with "Forgot password?" on the sign-in page.`),
+        L.small('Did not ask for this? Just ignore this email: your password stays as it is.'),
+      ],
+    });
+    await email({ store: shop.store, event: 'password_reset', customer_id: customer.id }, { to: customer.email, subject: `Reset your password at ${shop.name}`, html, text, ...fromShop(shop), sender: 'orders' });
+  });
+}
+
 // ---- Offers ----
 
 // Who has asked for offers is stored on the customer (customerModel.setOffers). A link in every
@@ -730,6 +750,6 @@ async function tidy() {
 }
 
 module.exports = {
-  EVENTS, TEMPLATES, preferences, savePreferences, orderPaid, orderStatus, bulkEnquiry, customerJoined, emailConfirmation, sellerWelcome, sellerPasswordReset,
+  EVENTS, TEMPLATES, preferences, savePreferences, orderPaid, orderStatus, bulkEnquiry, customerJoined, emailConfirmation, passwordReset, sellerWelcome, sellerPasswordReset,
   checkUnsubscribe, unsubscribeToken, audienceCounts, offerTest, offerEmail, offerChat, sendOffer, sendCoupon, testEmail, testWhatsApp, tidy, money,
 };

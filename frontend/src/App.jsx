@@ -24,6 +24,7 @@ import About from './pages/About.jsx';
 import Terms from './pages/Terms.jsx';
 import { DeliveryPolicy, ReturnsPolicy } from './pages/Policies.jsx';
 import ConfirmEmail from './pages/ConfirmEmail.jsx';
+import { ForgotPassword, ResetPassword } from './pages/PasswordReset.jsx';
 import Invoice from './pages/Invoice.jsx';
 import Unsubscribe from './pages/Unsubscribe.jsx';
 import NotFound from './pages/NotFound.jsx';
@@ -61,6 +62,8 @@ function ShopRoutes() {
           <Route path="checkout" element={<Checkout />} />
           <Route path="login" element={<Login />} />
           <Route path="register" element={<Login register />} />
+          <Route path="forgot-password" element={<ForgotPassword />} />
+          <Route path="reset-password" element={<ResetPassword />} />
           <Route path="account" element={<Account />} />
           <Route path="review/:slug" element={<Review />} />
           <Route path="about" element={<AboutPage />} />

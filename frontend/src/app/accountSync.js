@@ -8,7 +8,7 @@
 // send back an older cart or wishlist than the account has.
 import { createListenerMiddleware, isAnyOf } from '@reduxjs/toolkit';
 import * as accountService from '../services/accountService.js';
-import { fetchAccount, login, logout, register, sessionExpired, takeGoogleSignIn } from '../slices/accountSlice.js';
+import { fetchAccount, login, logout, register, resetPassword, sessionExpired, takeGoogleSignIn } from '../slices/accountSlice.js';
 import { CART_KEY, setCartItems } from '../slices/cartSlice.js';
 import { WISHLIST_KEY, setWishlist, takeWishAfterSignIn } from '../slices/wishlistSlice.js';
 
@@ -55,7 +55,7 @@ async function send(state, closing = false) {
 
 // Signed in (or found signed in when the shop opens): what is kept with the account is loaded
 accountSync.startListening({
-  matcher: isAnyOf(fetchAccount.fulfilled, login.fulfilled, register.fulfilled),
+  matcher: isAnyOf(fetchAccount.fulfilled, login.fulfilled, register.fulfilled, resetPassword.fulfilled),
   effect: async (action, api) => {
     const { customer } = action.payload || {};
     if (!customer || keptFor === customer.id) return;

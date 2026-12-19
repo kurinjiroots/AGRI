@@ -32,6 +32,7 @@ const ABOUT_PAGE = {
 const PRIVATE = {
   '/cart': 'Your cart', '/wishlist': 'Your wishlist', '/checkout': 'Checkout', '/login': 'Sign in',
   '/register': 'Create an account', '/account': 'Your account', '/unsubscribe': 'Unsubscribe from offers', '/confirm-email': 'Confirm your email',
+  '/forgot-password': 'Forgot your password', '/reset-password': 'Choose a new password',
 };
 const PRIVATE_PREFIX = [[/^\/order\/[^/]+(\/invoice)?$/, 'Your order'], [/^\/pay\/mock\/[^/]+$/, 'Payment'], [/^\/review\/[^/]+$/, 'Review what you bought']];
 
