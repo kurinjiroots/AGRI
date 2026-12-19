@@ -103,7 +103,7 @@ const NAV = [
     { to: '/', label: 'Dashboard', icon: <SpaceDashboardOutlinedIcon />, exact: true },
   ] },
   { group: 'Sales', items: [
-    { to: '/orders', label: 'Orders', icon: <ReceiptLongOutlinedIcon />, badge: 'toFulfil' },
+    { to: '/orders', label: 'Orders', icon: <ReceiptLongOutlinedIcon />, badge: 'ordersWaiting' },
     { to: '/customers', label: 'Customers', icon: <PeopleAltOutlinedIcon /> },
     { to: '/support', label: 'Support', icon: <SupportAgentOutlinedIcon />, badge: 'supportOpen' },
     { to: '/enquiries', label: 'Bulk enquiries', icon: <RequestQuoteOutlinedIcon />, badge: 'enquiriesNew' },
@@ -359,7 +359,8 @@ function QuickJump({ menu }) {
 // What is waiting for the admin, as on the dashboard: the bell in the top bar has a dot while
 // anything is, and opens the list. [count, one, many, where, main login only]
 const WAITING = [
-  ['toFulfil', 'Order to ship', 'Orders to ship', '/orders?filter=processing'],
+  ['toApprove', 'New order to approve', 'New orders to approve', '/orders?filter=processing'],
+  ['toFulfil', 'Order ready to ship', 'Orders ready to ship', '/orders?filter=ready'],
   ['supportOpen', 'Support request to answer', 'Support requests to answer', '/support'],
   ['enquiriesNew', 'Bulk enquiry to answer', 'Bulk enquiries to answer', '/enquiries'],
   ['inboxUnread', 'Unread email in the sales inbox', 'Unread emails in the sales inbox', '/inbox'],
@@ -406,7 +407,7 @@ function Waiting({ counts, main }) {
 // Phones and tablets: the most used sections along the bottom, and "More" for the whole menu
 const TABS = [
   { to: '/', label: 'Home', icon: <SpaceDashboardOutlinedIcon />, exact: true },
-  { to: '/orders', label: 'Orders', icon: <ReceiptLongOutlinedIcon />, badge: 'toFulfil' },
+  { to: '/orders', label: 'Orders', icon: <ReceiptLongOutlinedIcon />, badge: 'ordersWaiting' },
   { to: '/products', label: 'Products', icon: <Inventory2OutlinedIcon /> },
   { to: '/stock', label: 'Stock', icon: <WarehouseOutlinedIcon /> },
 ];

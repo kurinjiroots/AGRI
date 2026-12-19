@@ -55,7 +55,8 @@ import { currentStore, siteUrl, storeLabel } from '../site.js';
 
 const FILTERS = [
   ['paid', 'Paid'],
-  ['processing', 'Waiting to ship'],
+  ['processing', 'To approve'],
+  ['ready', 'Ready to ship'],
   ['shipped', 'Shipped'],
   ['delivered', 'Delivered'],
   ['unpaid', 'Unpaid'],
@@ -63,15 +64,20 @@ const FILTERS = [
   ['all', 'All'],
 ];
 
-// An order is marked shipped only by sending its parcels (the Shipment panel on its page: through
-// Shiprocket, by your own delivery or with another courier), so the customer is always told how it
-// travels. Once sent it is not put back to processing either: it could not be marked shipped again.
+// A paid order is placed, then approved by the shop (ready for shipment), then shipped, then
+// delivered. It is marked shipped only by sending its parcels (the Shipment panel on its page:
+// through Shiprocket, by your own delivery or with another courier), so the customer is always told
+// how it travels; and nothing can be sent before it is approved. Once sent it is not put back to
+// ready either: it could not be marked shipped again.
 // What comes next for a paid order by hand, and what the button that does it is called
-const NEXT_STEP = { shipped: ['delivered', 'Mark delivered'] };
+const NEXT_STEP = { processing: ['ready', 'Approve order'], shipped: ['delivered', 'Mark delivered'] };
 // Every step a paid order can be moved to by hand from each status, the next one first
-const MOVES = { shipped: [NEXT_STEP.shipped], delivered: [['shipped', 'Not delivered yet']], cancelled: [['processing', 'Mark as processing']] };
+const MOVES = {
+  processing: [NEXT_STEP.processing], ready: [['processing', 'Undo approval']], shipped: [NEXT_STEP.shipped],
+  delivered: [['shipped', 'Not delivered yet']], cancelled: [['processing', 'Restore order (to approve again)']],
+};
 // The stages a paid order goes through, in order
-const STAGES = [['processing', 'Paid, to be packed'], ['shipped', 'Shipped'], ['delivered', 'Delivered']];
+const STAGES = [['processing', 'Order placed'], ['ready', 'Ready for shipment'], ['shipped', 'Shipped'], ['delivered', 'Delivered']];
 
 // Moving an order from one status to another, used by the list and by the order page.
 // Cancelling asks first. Resolves to true when the status was changed.
@@ -257,7 +263,8 @@ export function OrderTable({ orders, toolbar, footer, empty, onChanged, compact 
 // What to say when a tab has no orders in it. "good" ones are tabs you want to be empty.
 const EMPTY = {
   paid: { icon: <ReceiptLongOutlinedIcon />, title: 'No paid orders yet', text: 'Orders show here as soon as a customer pays for one.' },
-  processing: { tone: 'good', icon: <TaskAltOutlinedIcon />, title: 'All caught up', text: 'No paid order is waiting to be shipped. New ones appear here the moment a customer pays.' },
+  processing: { tone: 'good', icon: <TaskAltOutlinedIcon />, title: 'No new orders', text: 'Every paid order has been approved. New ones appear here the moment a customer pays.' },
+  ready: { tone: 'good', icon: <TaskAltOutlinedIcon />, title: 'All caught up', text: 'No approved order is waiting to be shipped. Approve a new order and it moves here.' },
   shipped: { icon: <LocalShippingOutlinedIcon />, title: 'Nothing on the way', text: 'Orders you have shipped stay here until they are marked delivered.' },
   delivered: { icon: <Inventory2OutlinedIcon />, title: 'No delivered orders yet', text: 'Orders move here once they are marked delivered.' },
   unpaid: { tone: 'good', icon: <TaskAltOutlinedIcon />, title: 'No unpaid orders', text: 'Every order that was started has been paid for or cancelled.' },
@@ -287,9 +294,11 @@ export function OrderList() {
     <>
       <PageHeader title="Orders" subtitle="Follow every order from payment to the customer's door." />
 
-      <Box data-order-tiles sx={{ display: 'grid', gap: 2, mb: 3, gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(4, minmax(0, 1fr))' } }}>
-        <OrderTile to="/orders?filter=processing" active={filter === 'processing'} icon={<Inventory2OutlinedIcon />} label="Waiting to ship" color={statusTones.accent}
-          count={countOf('processing')} note={counts ? (counts.processing ? `${money(counts.processingValue)} to send out` : 'Nothing to pack') : ' '} />
+      <Box data-order-tiles sx={{ display: 'grid', gap: 2, mb: 3, gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', md: 'repeat(3, minmax(0, 1fr))', xl: 'repeat(5, minmax(0, 1fr))' } }}>
+        <OrderTile to="/orders?filter=processing" active={filter === 'processing'} icon={<ReceiptLongOutlinedIcon />} label="To approve" color={statusTones.accent}
+          count={countOf('processing')} note={counts ? (counts.processing ? `${money(counts.processingValue)} placed, to approve` : 'No new orders') : ' '} />
+        <OrderTile to="/orders?filter=ready" active={filter === 'ready'} icon={<Inventory2OutlinedIcon />} label="Ready to ship" color={statusTones.teal}
+          count={countOf('ready')} note={counts ? (counts.ready ? `${money(counts.readyValue)} to send out` : 'Nothing to pack') : ' '} />
         <OrderTile to="/orders?filter=shipped" active={filter === 'shipped'} icon={<LocalShippingOutlinedIcon />} label="On the way" color={statusTones.blue}
           count={countOf('shipped')} note="Shipped, not yet delivered" />
         <OrderTile to="/orders?filter=delivered" active={filter === 'delivered'} icon={<TaskAltOutlinedIcon />} label="Delivered" color={statusTones.green}
@@ -400,8 +409,8 @@ export function OrderDetail() {
               {STAGES.map(([status, label]) => <Step key={status}><StepLabel>{label}</StepLabel></Step>)}
             </Stepper>
             {NEXT_STEP[order.status]
-              ? <Button variant="contained" size="large" disabled={busy} onClick={() => setStatus(NEXT_STEP[order.status][0])} sx={{ flexShrink: 0 }}>{NEXT_STEP[order.status][1]}</Button>
-              : order.status === 'processing'
+              ? <Button variant="contained" size="large" disabled={busy} onClick={() => setStatus(NEXT_STEP[order.status][0])} sx={{ flexShrink: 0 }} data-next-step={NEXT_STEP[order.status][0]}>{NEXT_STEP[order.status][1]}</Button>
+              : order.status === 'ready'
                 ? <Typography variant="body2" sx={{ color: 'text.secondary', flexShrink: 0, textAlign: 'center', maxWidth: { md: 260 } }} data-ship-hint>
                   {(order.shipments || []).length ? 'Marked shipped once its parcels are sent: see Shipment below.' : 'Marked shipped once the sellers send their parcels.'}
                 </Typography>

@@ -40,7 +40,7 @@ import { salesReport } from './exportColumns.js';
 import { brand } from '../brand.js';
 import { currentStore, siteUrl, storeLabel } from '../site.js';
 
-export const STATUS_COLORS = { awaiting_payment: statusTones.grey, processing: statusTones.accent, shipped: statusTones.blue, delivered: statusTones.green, cancelled: statusTones.red };
+export const STATUS_COLORS = { awaiting_payment: statusTones.grey, processing: statusTones.accent, ready: statusTones.teal, shipped: statusTones.blue, delivered: statusTones.green, cancelled: statusTones.red };
 
 // "9 Oct" from "2026-10-09"
 const shortDay = (day) => new Date(`${day}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
@@ -185,7 +185,8 @@ export default function Dashboard() {
   const plural = (n, one, many) => (n === 1 ? one : many);
   // What is waiting for the admin, most pressing first. Only the lines with something in them show.
   const todo = [
-    { count: data.toFulfil, label: plural(data.toFulfil, 'Order to ship', 'Orders to ship'), to: '/orders?filter=processing', icon: <LocalShippingOutlinedIcon /> },
+    { count: data.toApprove, label: plural(data.toApprove, 'New order to approve', 'New orders to approve'), to: '/orders?filter=processing', icon: <TaskAltOutlinedIcon /> },
+    { count: data.toFulfil, label: plural(data.toFulfil, 'Order ready to ship', 'Orders ready to ship'), to: '/orders?filter=ready', icon: <LocalShippingOutlinedIcon /> },
     { count: data.supportOpen, label: plural(data.supportOpen, 'Support request to answer', 'Support requests to answer'), to: '/support', icon: <SupportAgentOutlinedIcon /> },
     { count: data.enquiriesNew, label: plural(data.enquiriesNew, 'Bulk enquiry to answer', 'Bulk enquiries to answer'), to: '/enquiries', icon: <RequestQuoteOutlinedIcon /> },
     { count: data.pendingProducts, label: plural(data.pendingProducts, 'Seller product to approve', 'Seller products to approve'), to: '/products?show=pending', icon: <Inventory2OutlinedIcon /> },

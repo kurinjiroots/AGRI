@@ -95,9 +95,9 @@ export function EmptyState({ icon, title, text, to, action }) {
   );
 }
 
-const STATUS_COLORS = { awaiting_payment: 'default', processing: 'warning', shipped: 'info', delivered: 'success', cancelled: 'error' };
+const STATUS_COLORS = { awaiting_payment: 'default', processing: 'warning', ready: 'secondary', shipped: 'info', delivered: 'success', cancelled: 'error' };
 // In the admin and seller panels a status is a coloured dot and its name
-const STATUS_TONES = { awaiting_payment: 'grey', processing: 'accent', shipped: 'blue', delivered: 'green', cancelled: 'red' };
+const STATUS_TONES = { awaiting_payment: 'grey', processing: 'accent', ready: 'teal', shipped: 'blue', delivered: 'green', cancelled: 'red' };
 const inPanel = !!brand.panel;
 
 // A coloured dot with a soft ring, and the words beside it

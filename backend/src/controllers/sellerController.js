@@ -383,12 +383,13 @@ exports.removeProduct = async (req, res) => {
 
 // ---- Orders ----
 
-const SELLER_STATUSES = ['processing', 'shipped', 'delivered', 'cancelled'];
+// Placed (waiting for the shop to approve the order), ready for shipment, shipped, delivered, cancelled
+const SELLER_STATUSES = ['processing', 'ready', 'shipped', 'delivered', 'cancelled'];
 
 // The seller's orders: ?status (how far the seller has got with them) and ?q (a search) pick
 // some. With ?page (and ?limit) the answer is one page: { rows, total, all, counts, page, limit },
-// `counts` saying how many of all their orders are at each status, with `processingValue` (what
-// the items waiting to ship sold for) and `currency`.
+// `counts` saying how many of all their orders are at each status, with `processingValue` and
+// `readyValue` (what the items waiting for approval, and those ready to ship, sold for) and `currency`.
 exports.orders = async (req, res) => {
   const list = readList(req.query);
   const status = SELLER_STATUSES.includes(req.query.status) ? req.query.status : null;
@@ -401,6 +402,7 @@ exports.orders = async (req, res) => {
   const counts = { all: every.length };
   for (const name of SELLER_STATUSES) counts[name] = every.filter((order) => order.status === name).length;
   counts.processingValue = every.filter((order) => order.status === 'processing').reduce((sum, order) => sum + order.total, 0);
+  counts.readyValue = every.filter((order) => order.status === 'ready').reduce((sum, order) => sum + order.total, 0);
   counts.currency = (await Setting.all(shopOfSeller(req.seller))).currency;
   res.json({ ...pageOfRows(rows, list), all: status ? counts[status] : counts.all, counts });
 };
@@ -495,16 +497,32 @@ exports.cancelOrder = async (req, res) => {
   res.json(await orderView(null, id, shops));
 };
 
-// The seller moves their own items of an order on: shipped, then delivered. The house account
-// moves the shop's own items; the order as a whole follows its items (orderModel).
+// The house account approves a placed order, as the admin can: it is then ready for shipment,
+// the sellers' items too, and its parcels can be sent
+exports.approveOrder = async (req, res) => {
+  const id = Number(req.params.id);
+  const shops = Seller.ordersIn(req.seller);
+  if (!(await Order.findForSeller(id, null, shops))) return res.status(404).json({ error: 'Order not found' });
+  const order = await Order.findById(id);
+  if (order.status !== 'processing') return res.status(422).json({ error: order.status === 'cancelled' ? 'This order was cancelled' : 'This order is already approved' });
+  await Order.setStatus(order, 'ready');
+  res.json(await orderView(null, id, shops));
+};
+
+// The seller moves their own items of an order on: shipped, then delivered (or back a step). The
+// house account moves the shop's own items; the order as a whole follows its items (orderModel).
+// Nothing is sent before the shop has approved the order.
 exports.setOrderStatus = async (req, res) => {
   const status = (req.body || {}).status;
-  if (!['processing', 'shipped', 'delivered'].includes(status)) return res.status(422).json({ error: 'Choose a valid status' });
+  if (!['processing', 'ready', 'shipped', 'delivered'].includes(status)) return res.status(422).json({ error: 'Choose a valid status' });
   const owner = Seller.ownerOf(req.seller);
   const shops = Seller.ordersIn(req.seller);
   const order = await Order.findForSeller(Number(req.params.id), owner, shops);
   if (!order) return res.status(404).json({ error: 'Order not found' });
   if (order.status === 'cancelled') return res.status(422).json({ error: 'This order was cancelled' });
+  if (order.order_status === 'processing' && (status === 'shipped' || status === 'delivered')) {
+    return res.status(422).json({ error: 'The shop has not approved this order yet: it can be sent once it is ready for shipment' });
+  }
   await Order.setSellerItemsStatus(order.id, owner, status);
   res.json(await orderView(owner, order.id, shops));
 };

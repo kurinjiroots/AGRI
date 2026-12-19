@@ -36,6 +36,7 @@ exports.show = async (req, res) => {
   const sellers = req.shopOnly ? [] : await Seller.list();
   const thisWeek = series.slice(-7);
   const lastWeek = series.slice(-14, -7);
+  const [toApprove, toFulfil] = await Promise.all([Order.countToApprove(store), Order.countToFulfil(store)]);
 
   res.json({
     currency: (await Setting.all(store)).currency,
@@ -44,7 +45,8 @@ exports.show = async (req, res) => {
     paidOrders: paid.orders,
     taxCollected: paid.tax,
     averageOrder: paid.orders ? Math.round(paid.revenue / paid.orders) : 0,
-    toFulfil: await Order.countToFulfil(store),
+    // Placed orders to approve, and approved ones to ship (`ordersWaiting`: both, the menu's count)
+    toApprove, toFulfil, ordersWaiting: toApprove + toFulfil,
     supportOpen: await Support.countOpen(store),
     enquiriesNew: await Enquiry.countNew(store),
     pendingProducts: await Product.countPending(store),

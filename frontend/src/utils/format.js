@@ -20,7 +20,10 @@ export function formatDate(value) {
 
 export const STATUS_LABELS = {
   awaiting_payment: 'Awaiting payment',
-  processing: 'Processing',
+  // Paid, waiting for the shop to approve it
+  processing: 'Order placed',
+  // Approved: its parcels can be sent
+  ready: 'Ready for shipment',
   shipped: 'Shipped',
   delivered: 'Delivered',
   cancelled: 'Cancelled',

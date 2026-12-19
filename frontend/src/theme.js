@@ -146,7 +146,7 @@ export const admin = {
 
 // The pale band of a status ("Shipped", "Paid") in the panels: a dot in its colour and the words
 export const statusTones = {
-  grey: '#9a948a', accent: p.accent, blue: '#3b6fd4', green: '#1f9d55', red: '#d64545',
+  grey: '#9a948a', accent: p.accent, teal: '#0f8b8d', blue: '#3b6fd4', green: '#1f9d55', red: '#d64545',
 };
 
 export const adminTheme = createTheme(theme, {

@@ -30,6 +30,9 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 // (Payment return links: see storeUrl in config/sites.js)
 
-const ORDER_STATUSES = ['awaiting_payment', 'processing', 'shipped', 'delivered', 'cancelled'];
+// How an order goes: awaiting payment (an online payment not made yet) → processing ("Order
+// placed": paid, waiting for the shop to approve it) → ready ("Ready for shipment": approved) →
+// shipped (its parcels are on their way) → delivered. It can be cancelled at any step.
+const ORDER_STATUSES = ['awaiting_payment', 'processing', 'ready', 'shipped', 'delivered', 'cancelled'];
 
 module.exports = { toMinor, slugify, uniqueSlug, exactly, containing, text, EMAIL, ORDER_STATUSES };

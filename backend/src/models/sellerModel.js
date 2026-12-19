@@ -114,7 +114,7 @@ async function counts(seller) {
   const [products, pendingProducts, toShip] = await Promise.all([
     col('products').countDocuments({ seller_id: owner, store: { $in: storesOf(seller) } }),
     col('products').countDocuments({ seller_id: owner, store: { $in: storesOf(seller) }, approval: 'pending' }),
-    col('orders').countDocuments({ ...SOLD_ORDER, ...ordersIn(seller), items: { $elemMatch: { seller_id: owner, status: 'processing' } } }),
+    col('orders').countDocuments({ ...SOLD_ORDER, ...ordersIn(seller), items: { $elemMatch: { seller_id: owner, status: { $in: ['processing', 'ready'] } } } }),
   ]);
   return { products, pendingProducts, toShip };
 }

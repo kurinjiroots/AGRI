@@ -225,7 +225,7 @@ function LatestOrders({ orders, onChanged, house }) {
 }
 
 // Where the seller's part of each order is now, in the words of the Orders page
-const ORDER_STAGES = [['processing', 'Waiting to ship'], ['shipped', 'Shipped'], ['delivered', 'Delivered'], ['cancelled', 'Cancelled']];
+const ORDER_STAGES = [['processing', 'Order placed'], ['ready', 'Ready to ship'], ['shipped', 'Shipped'], ['delivered', 'Delivered'], ['cancelled', 'Cancelled']];
 const PERIOD_KEY = 'sellerDashboardPeriod';
 
 // The period chosen at the top of the dashboard (remembered) and its figures, fetched again on a
@@ -572,31 +572,39 @@ function EditProduct() {
 
 // ---- Orders ----
 
-// The seller's part of an order: what comes next by hand, and the button that does it. Items are
-// marked shipped only by sending their parcel (the Shipment panel on the order's page: own delivery
-// or another courier, and Shiprocket for the house account), so the customer is always told how it
-// travels; and not put back to processing once sent, as they could not be marked shipped again.
+// The seller's part of an order: what comes next by hand, and the button that does it. A paid order
+// is placed, then approved by the shop (the house account here, or the admin panel): it is then
+// ready for shipment, and only then can its parcels be sent. Items are marked shipped only by
+// sending their parcel (the Shipment panel on the order's page: own delivery or another courier,
+// and Shiprocket for the house account), so the customer is always told how it travels; and not
+// put back to ready once sent, as they could not be marked shipped again.
 const NEXT = { shipped: ['delivered', 'Mark delivered'] };
+// The house account approves a placed order
+const APPROVE = ['ready', 'Approve order'];
+const nextFor = (order, house) => NEXT[order.status] || (house && order.status === 'processing' ? APPROVE : null);
 // The step back after a mistake
 const BACK = { delivered: ['shipped', 'Not delivered yet'] };
-const STAGES = [['processing', 'Paid, to be packed'], ['shipped', 'Shipped'], ['delivered', 'Delivered']];
-const ORDER_FILTERS = [['processing', 'Waiting to ship'], ['shipped', 'Shipped'], ['delivered', 'Delivered'], ['cancelled', 'Cancelled'], ['all', 'All']];
+const STAGES = [['processing', 'Order placed'], ['ready', 'Ready for shipment'], ['shipped', 'Shipped'], ['delivered', 'Delivered']];
+const ORDER_FILTERS = [['processing', 'Order placed'], ['ready', 'Ready to ship'], ['shipped', 'Shipped'], ['delivered', 'Delivered'], ['cancelled', 'Cancelled'], ['all', 'All']];
 // What to say when a tab has no orders. "good" ones are tabs you want to be empty.
 const ORDER_EMPTY = {
-  processing: { tone: 'good', icon: <TaskAltOutlinedIcon />, title: 'All caught up', text: 'Nothing is waiting to be shipped. New orders appear here the moment a customer pays.' },
+  processing: { tone: 'good', icon: <TaskAltOutlinedIcon />, title: 'No new orders', text: 'Every paid order has been approved. New orders appear here the moment a customer pays.' },
+  ready: { tone: 'good', icon: <TaskAltOutlinedIcon />, title: 'All caught up', text: 'Nothing is waiting to be shipped. Orders appear here once the shop approves them.' },
   shipped: { icon: <LocalShippingOutlinedIcon />, title: 'Nothing on the way', text: 'Orders you have shipped stay here until they are marked delivered.' },
   delivered: { icon: <Inventory2OutlinedIcon />, title: 'No delivered orders yet', text: 'Orders move here once they are marked delivered.' },
   cancelled: { tone: 'good', icon: <TaskAltOutlinedIcon />, title: 'No cancelled orders', text: 'Nothing has been cancelled.' },
   all: { icon: <ReceiptLongOutlinedIcon />, title: 'No orders yet', text: 'Orders appear here as soon as a customer pays for a product.' },
 };
 
-// Moves the seller's items of an order on (the shop's own, for the house account). Resolves to
-// true when it worked. The "to ship" count in the menu follows.
+// Moves the seller's items of an order on (the shop's own, for the house account), or (the house
+// account, 'ready' for a placed order) approves the order. Resolves to true when it worked. The
+// "to ship" count in the menu follows.
 function useMoveOrder() {
   const dispatch = useDispatch();
   return async (order, status) => {
     try {
-      await dispatch(setSellerOrderStatus({ id: order.id, status })).unwrap();
+      if (status === 'ready' && order.status === 'processing') await sellerService.approveOrder(order.id);
+      else await dispatch(setSellerOrderStatus({ id: order.id, status })).unwrap();
       notifySuccess(`Order ${order.order_no}: ${STATUS_LABELS[status].toLowerCase()}`);
       dispatch(fetchSellerDashboard());
       return true;
@@ -609,10 +617,11 @@ function useMoveOrder() {
 
 // The buttons at the end of an order's row: the next step, plus a menu with the rest
 function OrderActions({ order, onChanged }) {
+  const house = useSelector((state) => state.seller.seller?.house);
   const move = useMoveOrder();
   const [anchor, setAnchor] = useState(null);
   const [busy, setBusy] = useState(false);
-  const next = NEXT[order.status];
+  const next = nextFor(order, house);
   const back = BACK[order.status];
 
   async function change(status) {
@@ -742,7 +751,8 @@ function Orders() {
   const house = useSelector((state) => state.seller.seller?.house);
   const [params] = useSearchParams();
   const requested = params.get('filter');
-  const filter = ORDER_FILTERS.some(([value]) => value === requested) ? requested : 'processing';
+  // The house account starts with the orders to approve; a seller with those ready to send
+  const filter = ORDER_FILTERS.some(([value]) => value === requested) ? requested : house ? 'processing' : 'ready';
   // The server searches the orders under the tab and sends one page at a time, with the counts
   const table = useServerTable(sellerService.listOrders, { filters: { status: filter === 'all' ? '' : filter } });
   const orders = table.rows;
@@ -757,9 +767,11 @@ function Orders() {
         ? 'Paid orders with the shop’s own products, in both shops. Sellers send their own items in the same order. Open an order to send its parcels: with Shiprocket on the shop’s wallet, by your own delivery or with another courier. The admin panel can do the same.'
         : 'Paid orders that include your products. You see and send only your own items: open an order to enter its courier and tracking number, which the customer is given.'} />
 
-      <Box data-order-tiles sx={{ display: 'grid', gap: 2, mb: 3, gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(4, minmax(0, 1fr))' } }}>
-        <OrderTile to="/orders?filter=processing" active={filter === 'processing'} icon={<Inventory2OutlinedIcon />} label="Waiting to ship" color="#d97706"
-          count={countOf('processing')} note={counts ? (counts.processing ? `${money(counts.processingValue)} to send out` : 'Nothing to pack') : ' '} />
+      <Box data-order-tiles sx={{ display: 'grid', gap: 2, mb: 3, gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', md: 'repeat(3, minmax(0, 1fr))', xl: 'repeat(5, minmax(0, 1fr))' } }}>
+        <OrderTile to="/orders?filter=processing" active={filter === 'processing'} icon={<ReceiptLongOutlinedIcon />} label={house ? 'To approve' : 'Order placed'} color="#d97706"
+          count={countOf('processing')} note={counts ? (counts.processing ? (house ? `${money(counts.processingValue)} placed, to approve` : 'Waiting for the shop to approve') : 'No new orders') : ' '} />
+        <OrderTile to="/orders?filter=ready" active={filter === 'ready'} icon={<Inventory2OutlinedIcon />} label="Ready to ship" color="#0f8b8d"
+          count={countOf('ready')} note={counts ? (counts.ready ? `${money(counts.readyValue)} to send out` : 'Nothing to pack') : ' '} />
         <OrderTile to="/orders?filter=shipped" active={filter === 'shipped'} icon={<LocalShippingOutlinedIcon />} label="On the way" color="#2563eb"
           count={countOf('shipped')} note="Shipped, not yet delivered" />
         <OrderTile to="/orders?filter=delivered" active={filter === 'delivered'} icon={<TaskAltOutlinedIcon />} label="Delivered" color="#16a34a"
@@ -822,7 +834,7 @@ function OrderView() {
   if (error) return <ErrorAlert>{error.message}</ErrorAlert>;
   if (!order) return <Loading />;
   const money = (minor) => formatMoney(minor, order.currency);
-  const next = NEXT[order.status];
+  const next = nextFor(order, house);
   const cancelled = order.status === 'cancelled';
   const several = new Set(order.items.map((x) => x.pickup_name || '')).size > 1;
   const label = { fontWeight: 700, fontSize: '.78rem', letterSpacing: '.08em', textTransform: 'uppercase', color: 'text.secondary', mb: 0.5 };
@@ -866,10 +878,12 @@ function OrderView() {
                 {STAGES.map(([status, text]) => <Step key={status}><StepLabel>{text}</StepLabel></Step>)}
               </Stepper>
               <Stack direction="row" spacing={1} sx={{ flexShrink: 0, justifyContent: 'center' }}>
-                {next ? <Button variant="contained" size="large" disabled={busy} onClick={() => change(next[0])}>{next[1]}</Button>
+                {next ? <Button variant="contained" size="large" disabled={busy} onClick={() => change(next[0])} data-next-step={next[0]}>{next[1]}</Button>
                   : order.status === 'processing'
-                    ? <Typography variant="body2" sx={{ color: 'text.secondary', textAlign: 'center', maxWidth: { md: 260 } }} data-ship-hint>Marked shipped once {(order.shipments || []).length > 1 ? 'its parcels are' : 'the parcel is'} sent: see Shipment below.</Typography>
-                    : <Typography color="success.main" sx={{ fontWeight: 600, textAlign: 'center' }}>Delivered</Typography>}
+                    ? <Typography variant="body2" sx={{ color: 'text.secondary', textAlign: 'center', maxWidth: { md: 260 } }} data-ship-hint>Waiting for the shop to approve this order. You can send your items once it is ready for shipment.</Typography>
+                    : order.status === 'ready'
+                      ? <Typography variant="body2" sx={{ color: 'text.secondary', textAlign: 'center', maxWidth: { md: 260 } }} data-ship-hint>Marked shipped once {(order.shipments || []).length > 1 ? 'its parcels are' : 'the parcel is'} sent: see Shipment below.</Typography>
+                      : <Typography color="success.main" sx={{ fontWeight: 600, textAlign: 'center' }}>Delivered</Typography>}
               </Stack>
             </Stack>
           </Panel>

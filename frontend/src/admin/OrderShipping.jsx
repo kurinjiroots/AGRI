@@ -262,7 +262,8 @@ function PickupLocation({ partner, name, found, value, busy, parcel, onChange })
 }
 
 // The Shipment panel and, with Shiprocket, the Courier rates panel of an order. `canShip`: the
-// order is paid and not cancelled. `shiprocket`: the shop's parcels (booked through Shiprocket,
+// order is paid and not cancelled. Its parcels are sent only once the shop has approved it (ready
+// for shipment): till then the panel says so, and nothing can be booked. `shiprocket`: the shop's parcels (booked through Shiprocket,
 // with the couriers' rates); without it, a seller's own (own delivery or another courier only).
 // `calculator`: link to the admin panel's rate calculator. `onChanged()` runs after each change.
 export function OrderShipping({ order, api, canShip, shiprocket = true, calculator = false, onChanged }) {
@@ -287,7 +288,9 @@ export function OrderShipping({ order, api, canShip, shiprocket = true, calculat
   const nameOf = (key) => (direct.find((p) => p.key === key) || {}).name || key;
   // Booking without choosing a courier follows the shop's couriers and rule, once it has set them
   const yourCouriers = !!order.sending?.courier_choice;
-  const toBook = canShip && shipments.some((x) => !onItsWay(x));
+  // Placed, not yet approved by the shop (a seller's order carries the whole order's status in `order_status`)
+  const awaiting = (order.order_status ?? order.status) === 'processing';
+  const toBook = canShip && !awaiting && shipments.some((x) => !onItsWay(x));
   const partnerKeys = direct.map((p) => p.key).join(',');
 
   // The partners' pickup locations, once there is a parcel to book
@@ -404,7 +407,8 @@ export function OrderShipping({ order, api, canShip, shiprocket = true, calculat
     }
   }
 
-  const state = !shipments.length ? (shiprocket ? 'Every item in this order is sent by its seller, so there is nothing for the shop to ship.' : 'Nothing of yours is left to send in this order.')
+  const state = awaiting && shipments.length && !shipments.some(onItsWay) ? `Approve the order first: ${shiprocket ? 'its parcels can be sent' : 'you can send your items'} once it is ready for shipment.${shiprocket ? '' : ' The shop approves it.'}`
+    : !shipments.length ? (shiprocket ? 'Every item in this order is sent by its seller, so there is nothing for the shop to ship.' : 'Nothing of yours is left to send in this order.')
     : several ? `${whose} in ${shipments.length} parcels, one from each pickup point they are sent from. ${booked} of ${shipments.length} on their way.`
       : shipments[0].method === 'direct' ? 'On its way with your own delivery.'
         : shipments[0].awb ? `${shipments[0].method === 'other' ? 'Sent with' : 'Booked with'} ${shipments[0].courier || 'a courier'}. Tracking number ${shipments[0].awb}.`
@@ -445,7 +449,7 @@ export function OrderShipping({ order, api, canShip, shiprocket = true, calculat
                     <Button variant="outlined" size="small" disabled={busy} onClick={() => setEditing(shipment.key)} sx={{ flexShrink: 0 }} data-edit-shipment={shipment.key}>Edit details</Button>
                   )}
                 </Stack>
-                {!onItsWay(shipment) && (
+                {!onItsWay(shipment) && !awaiting && (
                   <SendChoice shipment={shipment} busy={busy} onSave={saveManual} methods={direct.length || !viaShiprocket ? methodsWith(direct, viaShiprocket) : shiprocket ? undefined : SELLER_METHODS}
                     partners={Object.fromEntries(direct.map(({ key, name }) => [key, (
                       <Stack key={key} spacing={1.5}>
@@ -487,7 +491,7 @@ export function OrderShipping({ order, api, canShip, shiprocket = true, calculat
               )}
             </Box>
           )}
-          {shipments.length > 0 && !shipments.some((x) => x.shiprocket_shipment_id || onItsWay(x)) && (
+          {shipments.length > 0 && !awaiting && !shipments.some((x) => x.shiprocket_shipment_id || onItsWay(x)) && (
             <Typography variant="body2" color="text.secondary" data-shipment-hint sx={{ mt: 1.5 }}>
               {shiprocket ? (
                 <>
@@ -507,8 +511,8 @@ export function OrderShipping({ order, api, canShip, shiprocket = true, calculat
         </Panel>
       )}
       {shiprocket && order.status !== 'cancelled' && (
-        <OrderRates order={order} load={api.rates} auto={canShip && order.status === 'processing'} onShipWith={canShip && viaShiprocket ? shipWith : null}
-          onShipDirect={canShip && direct.length ? (parcel, key) => shipDirect(parcel.key, key, parcel.from.point, parcel.direct?.[key]) : null} booking={busy} request={ratesRequest} calculator={calculator && viaShiprocket} />
+        <OrderRates order={order} load={api.rates} auto={canShip && (order.status === 'processing' || order.status === 'ready')} onShipWith={toBook && viaShiprocket ? shipWith : null}
+          onShipDirect={toBook && direct.length ? (parcel, key) => shipDirect(parcel.key, key, parcel.from.point, parcel.direct?.[key]) : null} booking={busy} request={ratesRequest} calculator={calculator && viaShiprocket} />
       )}
     </>
   );

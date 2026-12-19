@@ -541,7 +541,7 @@ async function run() {
   r = await call('admin', 'GET', '/api/admin/products?page=0&show=hidden&q=wild', undefined, HILLS);
   check('a filter and a search together', r.json.total === 0, r.json.total);
   const dash = (await call('admin', 'GET', '/api/admin/dashboard', undefined, HILLS)).json;
-  check('the Kurinji Roots dashboard counts its sale', dash.paidOrders === 1 && dash.toFulfil === 1 && dash.products === hillsProductsBefore.length + 1, `paid ${dash.paidOrders}, to ship ${dash.toFulfil}, products ${dash.products}`);
+  check('the Kurinji Roots dashboard counts its sale', dash.paidOrders === 1 && dash.toApprove === 1 && dash.toFulfil === 0 && dash.products === hillsProductsBefore.length + 1, `paid ${dash.paidOrders}, to approve ${dash.toApprove}, to ship ${dash.toFulfil}, products ${dash.products}`);
 
   r = await call('hills', 'POST', '/api/account/support', { topic: 'Order', subject: 'Where is it?', body: 'Checking on my honey order' });
   check('a support request is raised on Kurinji Roots', r.status === 201 && r.json.store === 'hills', r.status);
@@ -605,11 +605,30 @@ async function run() {
   check('Shiprocket test mode without a login says what to add', r.status === 200 && r.json.test === true && r.json.ok === true && /No Shiprocket API login/.test(r.json.message), JSON.stringify(r.json).slice(0, 160));
   const stockAfterSale = (await call('admin', 'GET', `/api/admin/products/${honeyProduct.id}`, undefined, HILLS)).json.stock;
   check('paying takes the stock out', stockAfterSale === 18, stockAfterSale);
+  // The order goes: placed (paid) → approved by the shop, ready for shipment → shipped → delivered
+  r = await call('admin', 'GET', `/api/admin/orders/${order.id}`, undefined, HILLS);
+  check('a paid order is placed, waiting for the shop to approve it', r.json.status === 'processing' && !r.json.approved_at && r.json.items.every((l) => l.status === 'processing'), r.json.status);
+  r = await call('admin', 'POST', `/api/admin/orders/${order.id}/shipment`, undefined, HILLS);
+  check('…and cannot be shipped before it is approved', r.status === 422 && /Approve the order first/.test(r.json.error), `${r.status} ${r.json.error}`);
+  check('…nor marked shipped or delivered by hand', (await call('admin', 'PUT', `/api/admin/orders/${order.id}/status`, { status: 'shipped' }, HILLS)).status === 422
+    && (await call('admin', 'PUT', `/api/admin/orders/${order.id}/status`, { status: 'delivered' }, HILLS)).status === 422);
+  r = await call('admin', 'PUT', `/api/admin/orders/${order.id}/status`, { status: 'ready' }, HILLS);
+  check('approving it makes it ready for shipment, every line too', r.status === 200 && r.json.status === 'ready' && !!r.json.approved_at && r.json.items.every((l) => l.status === 'ready'), `${r.status} ${r.json.status}`);
+  check('…the shopper sees it ready for shipment', (await call('hills', 'GET', `/api/orders/${token}`)).json.status === 'ready');
+  r = await call('admin', 'GET', '/api/admin/orders/counts', undefined, HILLS);
+  check('…and it moves from the orders to approve to those ready to ship', r.json.processing === 0 && r.json.ready === 1 && r.json.readyValue === order.total && r.json.processingValue === 0, JSON.stringify(r.json));
+  const readyDash = (await call('admin', 'GET', '/api/admin/dashboard', undefined, HILLS)).json;
+  check('…on the dashboard too', readyDash.toApprove === 0 && readyDash.toFulfil === 1, `${readyDash.toApprove} ${readyDash.toFulfil}`);
+  r = await call('admin', 'PUT', `/api/admin/orders/${order.id}/status`, { status: 'processing' }, HILLS);
+  check('the approval can be taken back while nothing is sent', r.status === 200 && r.json.status === 'processing' && !r.json.approved_at && r.json.items.every((l) => l.status === 'processing'), `${r.status} ${r.json.status}`);
+  r = await call('admin', 'PUT', `/api/admin/orders/${order.id}/status`, { status: 'ready' }, HILLS);
   r = await call('admin', 'POST', `/api/admin/orders/${order.id}/shipment`, undefined, HILLS);
   check('a shipment is entered (Shiprocket test mode)', r.status === 200 && !!r.json.shiprocket_shipment_id, `${r.status} ${JSON.stringify(r.json).slice(0, 120)}`);
   r = await call('admin', 'POST', `/api/admin/orders/${order.id}/shipment/awb`, undefined, HILLS);
   check('a courier is booked and the order is shipped, with an invoice', r.status === 200 && r.json.status === 'shipped' && !!r.json.awb && !!r.json.invoice, `${r.status} ${r.json.status}`);
   const invoice = r.json.invoice;
+  check('a shipped order is not put back to ready or placed', (await call('admin', 'PUT', `/api/admin/orders/${order.id}/status`, { status: 'ready' }, HILLS)).status === 422
+    && (await call('admin', 'PUT', `/api/admin/orders/${order.id}/status`, { status: 'processing' }, HILLS)).status === 422);
   const sheet = invoice && invoice.sheets && invoice.sheets[0];
   check('the invoice number is in the shop\'s own series', !!invoice && /^KRH-\d{4}-\d{5}$/.test(invoice.number), invoice && invoice.number);
   await call('admin', 'PUT', '/api/admin/settings', { ...savedInvoiceSettings, ...sameMoney, invoice_prefix: 'NEW' }, HILLS);
@@ -975,10 +994,12 @@ async function run() {
   r = await call('admin', 'GET', `/api/admin/orders/${twoPoint.id}/rates`, undefined, HILLS);
   check('…and its courier rates for each, with the key each is booked by', r.status === 200 && r.json.parcels.length === 2 && r.json.parcels[1].from.pincode === '685509' && !!r.json.parcels[1].card
     && r.json.parcels.map((p) => p.key).join() === `pickup-${shopMain.id},pickup-${kumily.id}` && r.json.parcels.every((p) => p.booked === null), JSON.stringify(r.json.parcels.map((p) => [p.key, p.from.pincode])).slice(0, 200));
+  await call('admin', 'PUT', `/api/admin/orders/${twoPoint.id}/status`, { status: 'ready' }, HILLS);
   r = await call('admin', 'POST', `/api/admin/orders/${twoPoint.id}/shipment`, {}, HILLS);
   check('each parcel goes to Shiprocket on its own', r.status === 200 && !!r.json.shipments[0].shiprocket_shipment_id && !r.json.shipments[1].shiprocket_shipment_id, JSON.stringify(r.json.shipments || r.json).slice(0, 240));
   r = await call('admin', 'POST', `/api/admin/orders/${twoPoint.id}/shipment/awb`, {}, HILLS);
-  check('booking the first parcel (Shiprocket choosing) leaves the order processing', r.status === 200 && !!r.json.shipments[0].awb && r.json.shipments[0].courier_id === null && !r.json.shipments[1].awb && r.json.status === 'processing', `${r.status} ${r.json.status}`);
+  check('booking the first parcel (Shiprocket choosing) leaves the order ready for shipment', r.status === 200 && !!r.json.shipments[0].awb && r.json.shipments[0].courier_id === null && !r.json.shipments[1].awb && r.json.status === 'ready', `${r.status} ${r.json.status}`);
+  check('…and, a parcel on its way, the approval cannot be taken back', (await call('admin', 'PUT', `/api/admin/orders/${twoPoint.id}/status`, { status: 'processing' }, HILLS)).status === 422);
   const kumilyKey = `pickup-${kumily.id}`;
   check('the courier chosen must be one from the rates', (await call('admin', 'POST', `/api/admin/orders/${twoPoint.id}/shipment/awb`, { key: kumilyKey, courier_id: 'fast' }, HILLS)).status === 422
     && (await call('admin', 'POST', `/api/admin/orders/${twoPoint.id}/shipment/awb`, { key: kumilyKey, courier_id: 99 }, HILLS)).status === 422
@@ -1001,13 +1022,14 @@ async function run() {
   r = await call('hills', 'POST', '/api/checkout', { address_id: (await call('hills', 'GET', '/api/account/addresses')).json[0].id, items: [{ id: honeyProduct.id, qty: 1 }, { id: kumilyCardamom.id, qty: 1 }] }, { Origin: URLS.hills });
   const manualToken = r.json.token;
   const manualOrder = (await call('hills', 'POST', `/api/pay/mock/${manualToken}`)).json;
+  await call('admin', 'PUT', `/api/admin/orders/${manualOrder.id}/status`, { status: 'ready' }, HILLS);
   const mainKey = `pickup-${shopMain.id}`;
   const sendManually = (body) => call('admin', 'POST', `/api/admin/orders/${manualOrder.id}/shipment/manual`, body, HILLS);
   r = await sendManually({ key: mainKey, method: 'other', courier: 'DTDC', awb: '', tracking_url: 'not a link' });
   check('another courier needs its tracking number, and its link must be a link', r.status === 422 && !!r.json.errors.awb && !!r.json.errors.tracking_url && !r.json.errors.courier, JSON.stringify(r.json));
   r = await sendManually({ key: mainKey, method: 'other', courier: 'DTDC', awb: 'd 1234 5678 9', tracking_url: 'https://www.dtdc.example/track' });
   check('a parcel sent with another courier keeps its name and tracking number', r.status === 200 && r.json.shipments[0].method === 'other' && r.json.shipments[0].courier === 'DTDC'
-    && r.json.shipments[0].awb === 'D123456789' && r.json.status === 'processing', JSON.stringify(r.json.shipments || r.json).slice(0, 300));
+    && r.json.shipments[0].awb === 'D123456789' && r.json.status === 'ready', JSON.stringify(r.json.shipments || r.json).slice(0, 300));
   check('…and is not booked through Shiprocket as well', (await call('admin', 'POST', `/api/admin/orders/${manualOrder.id}/shipment/awb`, { key: mainKey }, HILLS)).status === 422
     && (await call('admin', 'POST', `/api/admin/orders/${manualOrder.id}/shipment`, { key: mainKey }, HILLS)).status === 422);
   r = await sendManually({ key: kumilyKey, method: 'direct', note: 'Our van brings it on Saturday' });
@@ -1042,14 +1064,23 @@ async function run() {
   check("a seller cannot book on the shop's Shiprocket, see the shop's rates or cancel the order", (await call('seller', 'POST', `/api/seller/orders/${shared.id}/shipment`, {})).status === 403
     && (await call('seller', 'POST', `/api/seller/orders/${shared.id}/shipment/awb`, { courier_id: 2 })).status === 403 && (await call('seller', 'GET', `/api/seller/orders/${shared.id}/rates`)).status === 403
     && (await call('seller', 'PUT', `/api/seller/orders/${shared.id}/cancel`)).status === 403);
-  check("…nor send the shop's parcel", (await sellerShip({ key: mainKey, method: 'direct' })).status === 404);
+  r = await sellerShip({ key: sellerKey, method: 'other', courier: 'Professional Couriers', awb: 'PC55512345' });
+  check('nothing is sent before the shop approves the order', r.status === 422 && /Approve the order first/.test(r.json.error)
+    && (await call('seller', 'PUT', `/api/seller/orders/${shared.id}/status`, { status: 'shipped' })).status === 422, `${r.status} ${r.json.error}`);
+  check('…which a seller cannot do', (await call('seller', 'PUT', `/api/seller/orders/${shared.id}/approve`)).status === 403);
+  r = await call(HOUSE, 'PUT', `/api/seller/orders/${shared.id}/approve`);
+  check("the house account approves it: the shop's items and the seller's are ready for shipment", r.status === 200 && r.json.status === 'ready' && r.json.order_status === 'ready', `${r.status} ${JSON.stringify(r.json).slice(0, 160)}`);
+  r = await call('seller', 'GET', `/api/seller/orders/${shared.id}`);
+  check('…the seller sees their part ready for shipment', r.json.status === 'ready' && r.json.items.every((l) => l.status === 'ready'), r.json.status);
+  check('…once', (await call(HOUSE, 'PUT', `/api/seller/orders/${shared.id}/approve`)).status === 422);
+  check("a seller cannot send the shop's parcel", (await sellerShip({ key: mainKey, method: 'direct' })).status === 404);
   r = await sellerShip({ method: 'other', courier: 'DTDC', awb: '' });
   check("the seller's courier needs its tracking number", r.status === 422 && !!r.json.errors.awb, JSON.stringify(r.json));
   r = await sellerShip({ key: sellerKey, method: 'other', courier: 'Professional Couriers', awb: 'pc 5551 2345', tracking_url: 'https://www.tpcindia.example/track' });
-  check("the seller sends their parcel with a courier they booked: their items are shipped, the order waits for the shop's", r.status === 200 && r.json.status === 'shipped' && r.json.order_status === 'processing'
+  check("the seller sends their parcel with a courier they booked: their items are shipped, the order waits for the shop's", r.status === 200 && r.json.status === 'shipped' && r.json.order_status === 'ready'
     && r.json.shipments[0].method === 'other' && r.json.shipments[0].awb === 'PC55512345' && !!r.json.shipments[0].sent_at, JSON.stringify(r.json).slice(0, 300));
   r = await call('admin', 'GET', `/api/admin/orders/${shared.id}`, undefined, HILLS);
-  check("the admin sees the seller's parcel on its way, and the shop's still to send", r.json.status === 'processing' && r.json.seller_shipments.length === 1 && r.json.seller_shipments[0].courier === 'Professional Couriers'
+  check("the admin sees the seller's parcel on its way, and the shop's still to send", r.json.status === 'ready' && r.json.seller_shipments.length === 1 && r.json.seller_shipments[0].courier === 'Professional Couriers'
     && r.json.seller_shipments[0].seller_name === seller.name && r.json.shipments.length === 1 && r.json.shipments[0].key === mainKey && !r.json.shipments[0].awb, JSON.stringify([r.json.shipments, r.json.seller_shipments]).slice(0, 300));
 
   // An order keeps what it was placed with: renaming the seller, or changing the product's weight
@@ -1187,7 +1218,7 @@ async function run() {
   check("the house account lists the shop's shipped order with its items", r.status === 200 && !!houseOrder && houseOrder.items.length === 2 && houseOrder.items.every((item) => item.seller_id === null), JSON.stringify(r.json).slice(0, 200));
   const adminStatus = async () => (await call('admin', 'GET', `/api/admin/orders/${twoPoint.id}`, undefined, HILLS)).json.status;
   r = await call(HOUSE, 'PUT', `/api/seller/orders/${twoPoint.id}/status`, { status: 'processing' });
-  check('…moves it back to "not shipped yet", and the order follows', r.status === 200 && r.json.status === 'processing' && (await adminStatus()) === 'processing', `${r.status} ${JSON.stringify(r.json).slice(0, 120)}`);
+  check('…moves it back to "not shipped yet" (ready for shipment, as it is approved), and the order follows', r.status === 200 && r.json.status === 'ready' && (await adminStatus()) === 'ready', `${r.status} ${JSON.stringify(r.json).slice(0, 120)}`);
   r = await call(HOUSE, 'PUT', `/api/seller/orders/${twoPoint.id}/status`, { status: 'shipped' });
   check('…and marks it shipped again', r.status === 200 && r.json.status === 'shipped' && (await adminStatus()) === 'shipped', `${r.status}`);
   check("…but cannot touch an order without the shop's items", (await call(HOUSE, 'PUT', '/api/seller/orders/999999/status', { status: 'shipped' })).status === 404);
@@ -1195,7 +1226,7 @@ async function run() {
   check("the house account opens one order, with the shop's items in it", r.status === 200 && r.json.items.length === 2 && r.json.status === 'shipped', `${r.status}`);
   check("…which a seller with nothing in it cannot", (await call('seller', 'GET', `/api/seller/orders/${twoPoint.id}`)).status === 404);
   r = await call(HOUSE, 'GET', '/api/seller/orders?page=1&status=processing');
-  check('the orders list says what the orders waiting to ship are worth', typeof r.json.counts.processingValue === 'number' && r.json.counts.currency === 'INR' && typeof r.json.counts.cancelled === 'number', JSON.stringify(r.json.counts));
+  check('the orders list says what the orders waiting to ship are worth', typeof r.json.counts.processingValue === 'number' && typeof r.json.counts.readyValue === 'number' && typeof r.json.counts.ready === 'number' && r.json.counts.currency === 'INR' && typeof r.json.counts.cancelled === 'number', JSON.stringify(r.json.counts));
   r = await call('admin', 'DELETE', `/api/admin/pickups/${kumily.id}`, undefined, HILLS);
   check('deleting a pickup point sends its products from the main one', r.status === 200 && r.json.moved === 1 && (await call('admin', 'GET', `/api/admin/products/${kumilyCardamom.id}`, undefined, HILLS)).json.pickup_id === null, JSON.stringify(r.json));
   r = await call('seller', 'PUT', `/api/seller/pickups/${salem.id}`, { name: 'Salem godown', pincode: '636001', city: 'Salem', state: 'Tamil Nadu', is_default: true });
@@ -1872,7 +1903,7 @@ async function run() {
   check('…so a shopper who registers then is welcomed, and the shop is not told', r.status === 201 && quietWelcome.length === 1
     && (await messagesWhere({ event: 'store_new_customer', customer_id: quiet.id })).length === 0, JSON.stringify(r.json));
   await call('admin', 'PUT', '/api/admin/notifications', { on: { order_delivered: { email: false } }, alert: 'orders@example.test' }, HILLS);
-  await call('admin', 'PUT', `/api/admin/orders/${fanOrder.id}/status`, { status: 'delivered' }, HILLS);
+  for (const status of ['ready', 'shipped', 'delivered']) await call('admin', 'PUT', `/api/admin/orders/${fanOrder.id}/status`, { status }, HILLS);
   await new Promise((resolve) => { setTimeout(resolve, 500); });
   check('a message the admin turned off is not sent', (await messagesWhere({ order_id: fanOrder.id, event: 'order_delivered' })).length === 0);
   await call('admin', 'PUT', '/api/admin/notifications', { on: { order_delivered: { email: true } }, alert: '' }, HILLS);
@@ -2603,6 +2634,7 @@ async function run() {
     const placeCourierOrder = async () => {
       const made = await call('hills', 'POST', '/api/checkout', { address_id: shopperAddress, items: [{ id: courierHoney.id, qty: 1 }] }, { Origin: URLS.hills });
       const paid = await call('hills', 'POST', `/api/pay/mock/${made.json.token}`);
+      await call('admin', 'PUT', `/api/admin/orders/${paid.json.id}/status`, { status: 'ready' }, HILLS);
       return { ...paid.json, token: made.json.token, status_code: made.status };
     };
     const byAir = await placeCourierOrder();

@@ -145,34 +145,78 @@ async function markShipped(orderId) {
   if (first.modifiedCount) await require('../services/invoiceService').freeze(orderId);
 }
 
-// Admin status change. Cancelling a paid order puts its items back in stock.
+// Has the shop approved the order (it is ready for shipment, or further on)? An order sent or
+// delivered before orders were approved counts as approved.
+const approved = (order) => !!order.approved_at || ['ready', 'shipped', 'delivered'].includes(order.status);
+
+// Where an order may be moved by hand (the admin panel, the shop's own account in the seller
+// panel), from where it is: approved once placed and paid, delivered once shipped (shipped only
+// by sending its parcels: shipmentService), back a step after a mistake, cancelled at any time,
+// and brought back from cancelled to be approved again. Null when the move is allowed, else why not.
+const MOVES = {
+  processing: ['ready', 'cancelled'],
+  ready: ['processing', 'shipped', 'cancelled'],
+  shipped: ['delivered', 'cancelled'],
+  delivered: ['shipped', 'cancelled'],
+  cancelled: ['processing'],
+  awaiting_payment: ['cancelled'],
+};
+function refusedMove(order, status) {
+  if (order.status === status) return null;
+  // Once a parcel of it is on its way, the approval stays
+  const sentSome = (order.shipments || []).some((s) => s.awb || s.method === 'direct' || s.sent_at);
+  if (order.status === 'ready' && status === 'processing' && sentSome) return 'Some of this order is already on its way, so it stays approved';
+  if ((MOVES[order.status] || []).includes(status)) return null;
+  if (order.status === 'processing' && (status === 'shipped' || status === 'delivered')) return 'Approve the order first: it is shipped once it is ready for shipment';
+  if (order.status === 'cancelled') return 'A cancelled order is brought back as placed, to be approved again';
+  return `An order that is ${LABELS[order.status] || order.status} cannot be moved to ${LABELS[status] || status}`;
+}
+const LABELS = { awaiting_payment: 'awaiting payment', processing: 'placed', ready: 'ready for shipment', shipped: 'shipped', delivered: 'delivered', cancelled: 'cancelled' };
+
+// Admin status change. Cancelling a paid order puts its items back in stock. Approving it
+// ('ready') keeps when, and readies every line still to be sent, the sellers' too; taking the
+// approval back (to 'processing') puts them back. A cancelled order brought back is placed again.
 async function setStatus(order, status) {
   if (order.status === status) return;
   if (order.payment_status === 'paid') {
     if (status === 'cancelled') await adjustStock(order.id, +1);
     else if (order.status === 'cancelled') await adjustStock(order.id, -1);
   }
+  if (status === 'ready' || (status === 'processing' && order.status === 'ready')) {
+    const from = status === 'ready' ? 'processing' : 'ready';
+    await O().updateOne({ id: order.id }, {
+      $set: { status, 'items.$[line].status': status, approved_at: status === 'ready' ? now() : null },
+    }, { arrayFilters: [{ 'line.status': from }] });
+    notify().orderStatus(order.id, status);
+    return;
+  }
   // The store moves the whole order, so every line follows
   const set = status === 'awaiting_payment' ? { status } : { status, 'items.$[].status': status };
+  if (status === 'processing') set.approved_at = null;
   await O().updateOne({ id: order.id }, { $set: set });
   if (status === 'shipped' || status === 'delivered') await markShipped(order.id);
   notify().orderStatus(order.id, status);
 }
 
 // A seller moves their own lines of an order on. The order as a whole follows its lines:
-// delivered once every line is, shipped once every line has at least been sent.
+// delivered once every line is, shipped once every line has at least been sent, else ready for
+// shipment once the shop has approved it (placed before). A line taken back from shipped goes
+// back to ready (to placed, while the order is not approved).
 async function setSellerItemsStatus(orderId, sellerId, status) {
-  await O().updateOne({ id: orderId }, { $set: { 'items.$[line].status': status } },
+  const before = await O().findOne({ id: orderId }, { projection: { status: 1, approved_at: 1 } });
+  const waiting = before && approved(before) ? 'ready' : 'processing';
+  const lineStatus = status === 'processing' || status === 'ready' ? waiting : status;
+  await O().updateOne({ id: orderId }, { $set: { 'items.$[line].status': lineStatus } },
     { arrayFilters: [{ 'line.seller_id': sellerId, 'line.status': { $ne: 'cancelled' } }] });
   const order = await O().findOne({ id: orderId });
   if (order.payment_status !== 'paid' || order.status === 'cancelled') return;
   const lines = order.items.filter((line) => line.status !== 'cancelled').map((line) => line.status);
-  let next = 'processing';
+  let next = waiting;
   if (lines.length && lines.every((s) => s === 'delivered')) next = 'delivered';
   else if (lines.length && lines.every((s) => s === 'shipped' || s === 'delivered')) next = 'shipped';
   if (next === order.status) return;
   await O().updateOne({ id: orderId }, { $set: { status: next } });
-  if (next !== 'processing') await markShipped(orderId);
+  if (next === 'shipped' || next === 'delivered') await markShipped(orderId);
   notify().orderStatus(orderId, next);
 }
 
@@ -194,9 +238,12 @@ const SELLER_PART = { _id: 0, id: 1, order_no: 1, store: 1, created_at: 1, paid_
 function sellerPart({ items: all, status: orderStatus, ...order }, sellerId) {
   const lines = all.filter((line) => (line.seller_id ?? null) === sellerId).map((line) => ({ ...line, order_id: order.id }));
   const live = lines.filter((line) => line.status !== 'cancelled');
+  // Placed (waiting for the shop to approve the order), ready for shipment, shipped, delivered
   let status = 'cancelled';
   if (orderStatus !== 'cancelled' && live.length) {
-    status = live.every((l) => l.status === 'delivered') ? 'delivered' : live.every((l) => l.status !== 'processing') ? 'shipped' : 'processing';
+    status = live.every((l) => l.status === 'delivered') ? 'delivered'
+      : live.every((l) => l.status === 'shipped' || l.status === 'delivered') ? 'shipped'
+        : orderStatus === 'processing' ? 'processing' : 'ready';
   }
   const total = live.reduce((sum, l) => sum + l.price * l.quantity, 0);
   const commission = live.reduce((sum, l) => sum + l.commission, 0);
@@ -279,7 +326,9 @@ const listByCustomer = (customerId, store) => O().find({ customer_id: customerId
 const FILTERS = {
   all: {},
   paid: { payment_status: 'paid' },
+  // Placed, waiting for the shop to approve it; then ready for shipment
   processing: { status: 'processing' },
+  ready: { status: 'ready' },
   shipped: { status: 'shipped' },
   delivered: { status: 'delivered' },
   cancelled: { status: 'cancelled' },
@@ -289,13 +338,15 @@ const FILTERS = {
 // Does `order` match one of the FILTERS?
 const matches = (order, filter) => Object.entries(FILTERS[filter]).every(([field, want]) => (typeof want === 'object' ? order[field] !== want.$ne : order[field] === want));
 
-// How many orders each filter holds, and the value of those waiting to ship and those unpaid
+// How many orders each filter holds, and the value of those waiting to be approved, those ready
+// to ship and those unpaid
 async function filterCounts(store) {
   const orders = await O().find(inStore(store), { projection: { _id: 0, status: 1, payment_status: 1, total: 1 } }).toArray();
-  const out = { processingValue: 0, unpaidValue: 0 };
+  const out = { processingValue: 0, readyValue: 0, unpaidValue: 0 };
   for (const name of Object.keys(FILTERS)) out[name === 'all' ? 'total' : name] = orders.filter((o) => matches(o, name)).length;
   for (const o of orders) {
     if (matches(o, 'processing')) out.processingValue += o.total;
+    if (matches(o, 'ready')) out.readyValue += o.total;
     if (matches(o, 'unpaid')) out.unpaidValue += o.total;
   }
   return out;
@@ -397,10 +448,11 @@ async function sellerSales(sellerId, days, skip = 0, shops = {}) {
   };
 }
 
-// Where a seller's part of each order paid for in the period is now: waiting to ship while any of
-// their items is, then shipped, then delivered; cancelled when all their items (or the order) were
+// Where a seller's part of each order paid for in the period is now: placed (waiting for the shop
+// to approve it) or ready for shipment while any of their items is, then shipped, then delivered;
+// cancelled when all their items (or the order) were
 const sellerStatusCounts = async (sellerId, days, shops = {}) => {
-  const counts = { processing: 0, shipped: 0, delivered: 0, cancelled: 0 };
+  const counts = { processing: 0, ready: 0, shipped: 0, delivered: 0, cancelled: 0 };
   const orders = await O().aggregate([
     { $match: { payment_status: 'paid', ...shops, ...within(days), 'items.seller_id': sellerId } },
     { $unwind: '$items' },
@@ -408,7 +460,7 @@ const sellerStatusCounts = async (sellerId, days, shops = {}) => {
     { $group: { _id: '$id', order: { $first: '$status' }, lines: { $addToSet: '$items.status' } } },
   ]).toArray();
   for (const { order, lines } of orders) {
-    const status = order === 'cancelled' ? 'cancelled' : ['processing', 'shipped', 'delivered'].find((one) => lines.includes(one)) || 'cancelled';
+    const status = order === 'cancelled' ? 'cancelled' : ['processing', 'ready', 'shipped', 'delivered'].find((one) => lines.includes(one)) || 'cancelled';
     counts[status] += 1;
   }
   return counts;
@@ -507,10 +559,12 @@ async function topCustomers(limit, days, store) {
   return rows.filter((r) => customers.has(r._id)).map((r) => ({ id: r._id, name: customers.get(r._id).name, email: customers.get(r._id).email, orders: r.orders, spent: r.spent }));
 }
 
-const countToFulfil = (store) => O().countDocuments({ status: 'processing', ...inStore(store) });
+// Orders waiting for the shop: placed ones to approve, and approved ones to ship
+const countToApprove = (store) => O().countDocuments({ status: 'processing', ...inStore(store) });
+const countToFulfil = (store) => O().countDocuments({ status: 'ready', ...inStore(store) });
 
 module.exports = {
-  findById, findByToken, items, invoiceFor, adjustStock, setSellerItemsStatus, listForSeller, findForSeller, setShipment, setShipments, awbsOf, manualShipment, create, markPaid, setStatus, setPaymentRef, setMockPaid, listByCustomer,
+  findById, findByToken, items, invoiceFor, adjustStock, approved, refusedMove, setSellerItemsStatus, listForSeller, findForSeller, setShipment, setShipments, awbsOf, manualShipment, create, markPaid, setStatus, setPaymentRef, setMockPaid, listByCustomer,
   lapsedUnpaid, cancelUnpaid,
-  list, search, filterCounts, listAllByCustomer, recentPaid, paidTotals, countToFulfil, todayTotals, moneySplit, salesByCategory, topCustomers, dailySales, sellerDailySales, sellerSales, sellerStatusCounts, sellerTopProducts, statusCounts, topProducts,
+  list, search, filterCounts, listAllByCustomer, recentPaid, paidTotals, countToApprove, countToFulfil, todayTotals, moneySplit, salesByCategory, topCustomers, dailySales, sellerDailySales, sellerSales, sellerStatusCounts, sellerTopProducts, statusCounts, topProducts,
 };

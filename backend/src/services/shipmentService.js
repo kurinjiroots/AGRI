@@ -157,7 +157,12 @@ async function saveShipment(order, groups, key, fields) {
 }
 
 const shippable = (order) => order.payment_status === 'paid' && order.status !== 'cancelled';
-const mustShip = (order) => { if (!shippable(order)) throw new Refused(422, 'Only a paid order that is not cancelled can be shipped'); };
+// Nothing is sent before the shop has approved the order (it is then ready for shipment)
+const NOT_APPROVED = 'Approve the order first: its parcels can be sent once it is ready for shipment';
+const mustShip = (order) => {
+  if (!shippable(order)) throw new Refused(422, 'Only a paid order that is not cancelled can be shipped');
+  if (!Order.approved(order)) throw new Refused(422, NOT_APPROVED);
+};
 // Booking through Shiprocket, only while the shop uses it (Settings › Shipping)
 const SHIPROCKET_OFF = 'Shiprocket is turned off for this shop (Settings › Shipping)';
 async function mustUseShiprocket(order) {
@@ -341,15 +346,16 @@ async function bookCourier(order, { key, courier_id: chosen } = {}) {
 // One owner's items are on their way once every parcel of theirs is (its tracking number, or
 // delivered by hand); the order with them when nothing of anyone else's is still to be sent. That
 // is when the customer hears it has shipped, with every courier and tracking number. The shop's
-// items move on while the order waits to be sent; a seller's while all of theirs do.
+// items move on while the order waits to be sent (ready for shipment); a seller's while all of theirs do.
+const toSend = (status) => status === 'ready' || status === 'processing';
 async function allSent(order, groups, owner) {
   if (!groups.every(sent)) return;
   if (owner === null) {
-    if (order.status === 'processing') await Order.setSellerItemsStatus(order.id, null, 'shipped');
+    if (toSend(order.status)) await Order.setSellerItemsStatus(order.id, null, 'shipped');
     return;
   }
   const lines = (await Order.items(order.id)).filter((item) => item.seller_id === owner && item.status !== 'cancelled');
-  if (lines.length && lines.every((item) => item.status === 'processing')) await Order.setSellerItemsStatus(order.id, owner, 'shipped');
+  if (lines.length && lines.every((item) => toSend(item.status))) await Order.setSellerItemsStatus(order.id, owner, 'shipped');
 }
 
 const AWB = /^[A-Za-z0-9-]{4,40}$/;

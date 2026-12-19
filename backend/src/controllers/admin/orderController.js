@@ -31,7 +31,7 @@ exports.list = async (req, res) => {
   res.json(await Order.search({ filter: req.query.filter, store: req.store, customer, onlyStore: !!req.shopOnly, lines: req.query.lines === '1' }, readList(req.query)));
 };
 
-// { total, paid, processing, shipped, delivered, cancelled, unpaid, processingValue, unpaidValue, currency }
+// { total, paid, processing, ready, shipped, delivered, cancelled, unpaid, processingValue, readyValue, unpaidValue, currency }
 exports.counts = async (req, res) => res.json({ ...await Order.filterCounts(req.store), currency: (await Setting.all(req.store)).currency });
 
 exports.show = async (req, res) => {
@@ -50,6 +50,9 @@ exports.setStatus = async (req, res) => {
   if (order.payment_status !== 'paid' && status !== 'cancelled') {
     return res.status(422).json({ error: 'An unpaid order can only be cancelled' });
   }
+  // Placed → approved (ready for shipment) → shipped → delivered, or cancelled (Order.refusedMove)
+  const refused = Order.refusedMove(order, status);
+  if (refused) return res.status(422).json({ error: refused });
   await Order.setStatus(order, status);
   res.json(await detail(await Order.findById(order.id)));
 };

@@ -47,7 +47,7 @@ export const listOrders = (params) => get(`/seller/orders${queryOf(params)}`);
 // One order, with only the seller's items (the shop's, for the house account) and their parcels
 // (`shipments`, each with its `key`)
 export const getOrder = (id) => get(`/seller/orders/${id}`);
-// status: shipped, delivered, or processing to take a step back
+// status: shipped, delivered, or ready to take a step back
 export const setOrderStatus = (id, status) => put(`/seller/orders/${id}/status`, { status });
 // Sending one's own parcel without Shiprocket ({ key, method: 'direct', note } or { key, method:
 // 'other', courier, awb, tracking_url }), and where a parcel is. Each answers with the order.
@@ -59,5 +59,7 @@ export const createShipment = (id, key) => post(`/seller/orders/${id}/shipment`,
 export const assignAwb = (id, key, courierId) => post(`/seller/orders/${id}/shipment/awb`, { key, ...(courierId ? { courier_id: courierId } : {}) });
 export const orderRates = (id) => get(`/seller/orders/${id}/rates`);
 export const cancelOrder = (id) => put(`/seller/orders/${id}/cancel`);
+// The house account approves a placed order: it is then ready for shipment
+export const approveOrder = (id) => put(`/seller/orders/${id}/approve`);
 
 export const getEarnings = () => get('/seller/earnings');

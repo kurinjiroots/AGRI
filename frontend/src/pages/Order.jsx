@@ -29,9 +29,10 @@ import { PENDING_ORDER_KEY } from './Checkout.jsx';
 import { MY_REVIEWS } from './Review.jsx';
 import { brand } from '../brand.js';
 
-// Where a paid order is on its way to the customer
-const PROGRESS = ['processing', 'shipped', 'delivered'];
-const PROGRESS_LABELS = ['Payment received', 'Shipped', 'Delivered'];
+// Where a paid order is on its way to the customer: placed (paid), approved by the shop and ready
+// for shipment, shipped, delivered
+const PROGRESS = ['processing', 'ready', 'shipped', 'delivered'];
+const PROGRESS_LABELS = ['Order placed', 'Ready for shipment', 'Shipped', 'Delivered'];
 
 export default function Order() {
   const { token } = useParams();
