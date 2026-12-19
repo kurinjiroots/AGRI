@@ -30,7 +30,7 @@ const PROVIDERS = { razorpay: 'Online payment (Razorpay)', mock: 'Online payment
 
 function Party({ title, address }) {
   return (
-    <Box sx={{ p: 2, minWidth: 0 }}>
+    <Box sx={{ p: 2, minWidth: 0, '@media print': { px: 1.75, py: 1.25 } }}>
       <Label>{title}</Label>
       <Typography sx={{ fontWeight: 700, fontSize: '.9rem' }}>{address.name}</Typography>
       {linesOf(address.address).map((text) => <Typography key={text} sx={{ ...small, overflowWrap: 'anywhere' }}>{text}</Typography>)}
@@ -41,7 +41,7 @@ function Party({ title, address }) {
 }
 
 // A QR code of `text`, drawn as one SVG path with the standard light margin round it
-function QrCode({ text, size = 92 }) {
+function QrCode({ text, size = 92, paper = 72 }) {
   const { path, width } = useMemo(() => {
     const qr = qrCode(text);
     const quiet = 4;
@@ -51,7 +51,7 @@ function QrCode({ text, size = 92 }) {
   }, [text]);
   return (
     <Box component="svg" data-invoice-qr={text} viewBox={`0 0 ${width} ${width}`} role="img" aria-label="QR code that opens this invoice online"
-      sx={{ width: size, height: size, flexShrink: 0, display: 'block', shapeRendering: 'crispEdges' }}>
+      sx={{ width: size, height: size, flexShrink: 0, display: 'block', shapeRendering: 'crispEdges', '@media print': { width: paper, height: paper } }}>
       <rect width={width} height={width} fill="#fff" />
       <path d={path} fill="#000" />
     </Box>
@@ -86,7 +86,7 @@ function Sheet({ sheet, invoice, order, settings, first, last }) {
     <Box data-invoice={sheet.number} data-invoice-kind={sheet.kind} sx={sheetSx(last)}>
 
       {/* The shop's logo and what the document is */}
-      <Stack direction="row" spacing={2} sx={{ justifyContent: 'space-between', alignItems: 'flex-start', pb: 2 }}>
+      <Stack direction="row" spacing={2} sx={{ justifyContent: 'space-between', alignItems: 'flex-start', pb: 2, '@media print': { pb: 1.25 } }}>
         <Box data-invoice-logo sx={{ '& svg': { height: { xs: 36, sm: 46 } } }}><Logo /></Box>
         <Box sx={{ textAlign: 'right' }}>
           <Typography component="h1" sx={{ fontFamily: displayFont, fontWeight: 800, fontSize: { xs: '1.35rem', sm: '1.75rem' }, letterSpacing: '.04em', color: brand.primary.main, lineHeight: 1.1, textTransform: 'uppercase' }}>{TITLES[sheet.kind]}</Typography>
@@ -96,12 +96,12 @@ function Sheet({ sheet, invoice, order, settings, first, last }) {
 
       {/* Who sold it, and the invoice's own details */}
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1.3fr 1fr' }, border: `1px solid ${line}`, borderRadius: 2, overflow: 'hidden' }}>
-        <Box data-invoice-seller sx={{ p: 2, minWidth: 0, borderRight: { sm: `1px solid ${line}` }, borderBottom: { xs: `1px solid ${line}`, sm: 0 } }}>
+        <Box data-invoice-seller sx={{ p: 2, '@media print': { px: 1.75, py: 1.25 }, minWidth: 0, borderRight: { sm: `1px solid ${line}` }, borderBottom: { xs: `1px solid ${line}`, sm: 0 } }}>
           <SoldBy supplier={supplier}>
             {supplier.seller_id && <Typography sx={{ ...small, mt: 1, color: 'text.secondary' }}>Sold on {settings.store_name}</Typography>}
           </SoldBy>
         </Box>
-        <Box sx={{ p: 2, bgcolor: brand.tintSoft, printColorAdjust: 'exact', WebkitPrintColorAdjust: 'exact' }}>
+        <Box sx={{ p: 2, '@media print': { px: 1.75, py: 1.25 }, bgcolor: brand.tintSoft, printColorAdjust: 'exact', WebkitPrintColorAdjust: 'exact' }}>
           <Label>Invoice details</Label>
           <Fact label="Invoice no." strong>{sheet.number}</Fact>
           <Fact label="Invoice date">{day(invoice.date)}</Fact>
@@ -114,7 +114,7 @@ function Sheet({ sheet, invoice, order, settings, first, last }) {
       </Box>
 
       {/* Who it is billed and shipped to */}
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, border: `1px solid ${line}`, borderTop: 0, borderRadius: '0 0 8px 8px', mb: 2.5, '& > div + div': { borderLeft: { sm: `1px solid ${line}` }, borderTop: { xs: `1px solid ${line}`, sm: 0 } } }}>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, border: `1px solid ${line}`, borderTop: 0, borderRadius: '0 0 8px 8px', mb: 2.5, '@media print': { mb: 1.5 }, '& > div + div': { borderLeft: { sm: `1px solid ${line}` }, borderTop: { xs: `1px solid ${line}`, sm: 0 } } }}>
         <Box data-invoice-part="billing"><Party title="Bill to" address={billingOf(order)} /></Box>
         <Box data-invoice-part="delivery"><Party title="Ship to" address={deliveryOf(order)} /></Box>
       </Box>
@@ -122,7 +122,7 @@ function Sheet({ sheet, invoice, order, settings, first, last }) {
       <Box sx={{ overflowX: 'auto' }}><Grid columns={columns} rows={rows} footer={footer} lines /></Box>
 
       {/* The amount in words, and what it all comes to */}
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 270px' }, gap: 3, mt: 2.5, breakInside: 'avoid' }}>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 270px' }, gap: 3, mt: 2.5, '@media print': { mt: 1.5 }, breakInside: 'avoid' }}>
         <Box sx={{ minWidth: 0 }}>
           {order.currency === 'INR' && (
             <Box>
@@ -146,7 +146,7 @@ function Sheet({ sheet, invoice, order, settings, first, last }) {
       </Box>
 
       {/* The declaration, and a QR code that opens this invoice online (to check it, or get a copy) */}
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr auto' }, alignItems: 'center', gap: 3, mt: 3, pt: 2, borderTop: `1px solid ${line}`, breakInside: 'avoid' }}>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr auto' }, alignItems: 'center', gap: 3, mt: 3, pt: 2, '@media print': { mt: 1.75, pt: 1.5 }, borderTop: `1px solid ${line}`, breakInside: 'avoid' }}>
         <Box>
           <Label>Declaration</Label>
           <Typography sx={{ ...small, color: 'text.secondary' }}>
@@ -164,7 +164,7 @@ function Sheet({ sheet, invoice, order, settings, first, last }) {
         </Stack>
       </Box>
 
-      <Box sx={{ mt: 2.5, textAlign: 'center' }}>
+      <Box sx={{ mt: 2.5, textAlign: 'center', breakInside: 'avoid', '@media print': { mt: 1.5 } }}>
         <Typography sx={{ fontSize: '.82rem', fontWeight: 600 }}>Thank you for shopping with {settings.store_name}.</Typography>
         <Typography sx={{ fontSize: '.72rem', color: 'text.secondary' }}>
           This is a computer-generated invoice and needs no signature.{settings.contact_email ? ` Questions about it? Write to ${settings.contact_email}${settings.contact_phone ? ` or call ${settings.contact_phone}` : ''}.` : ''}

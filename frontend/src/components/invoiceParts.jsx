@@ -51,7 +51,7 @@ export function Fact({ label, children, strong }) {
 export function Grid({ columns, rows, footer, lines, sx }) {
   const cell = { px: 1, py: 0.85, fontSize: '.78rem', borderBottom: `1px solid ${line}`, verticalAlign: 'top' };
   return (
-    <Box component="table" sx={{ width: '100%', borderCollapse: 'collapse', '& th': { ...cell, bgcolor: brand.tintMid, color: brand.primary.dark, fontWeight: 700, fontSize: '.66rem', letterSpacing: '.06em', textTransform: 'uppercase', whiteSpace: 'nowrap', printColorAdjust: 'exact', WebkitPrintColorAdjust: 'exact' }, '& td': cell, '& tfoot td': { fontWeight: 700, borderBottom: 0, borderTop: `1.5px solid ${brand.ink}` }, ...sx }}>
+    <Box component="table" sx={{ width: '100%', borderCollapse: 'collapse', '& th': { ...cell, bgcolor: brand.tintMid, color: brand.primary.dark, fontWeight: 700, fontSize: '.66rem', letterSpacing: '.06em', textTransform: 'uppercase', whiteSpace: 'nowrap', printColorAdjust: 'exact', WebkitPrintColorAdjust: 'exact' }, '& td': cell, '& tfoot td': { fontWeight: 700, borderBottom: 0, borderTop: `1.5px solid ${brand.ink}` }, '@media print': { '& th, & td': { py: 0.6 }, '& tr': { breakInside: 'avoid' } }, ...sx }}>
       <thead><tr>{columns.map(([heading, align, width]) => <th key={heading} style={{ textAlign: align || 'left', width }}>{heading}</th>)}</tr></thead>
       <tbody>{rows.map((cells, r) => <tr key={r} {...(lines && { 'data-invoice-line': true })}>{cells.map((value, c) => <td key={c} style={{ textAlign: columns[c][1] || 'left' }}>{value}</td>)}</tr>)}</tbody>
       {footer && <tfoot><tr>{footer.map((value, c) => <td key={c} style={{ textAlign: columns[c][1] || 'left' }}>{value}</td>)}</tr></tfoot>}
@@ -91,10 +91,11 @@ export function TaxFacts({ sheet, money, taxName }) {
   );
 }
 
-// The page's sheet of paper: A4 when printed, the white space round it its own padding
+// The page's sheet of paper: A4 when printed, the white space round it its own padding. On paper
+// the spacing inside is tighter than on screen (pages/Invoice.jsx), so an order's invoice fits one page.
 export const sheetSx = (last) => ({
   maxWidth: 840, mx: 'auto', mb: last ? 0 : 3, bgcolor: '#fff', color: brand.ink, borderRadius: 3, boxShadow: `0 18px 44px rgba(${brand.rgb.shadow},.12)`, p: { xs: 2, sm: 4.5 },
-  '@media print': { maxWidth: 'none', boxShadow: 'none', borderRadius: 0, p: '12mm 13mm', mb: 0, breakAfter: last ? 'auto' : 'page' },
+  '@media print': { maxWidth: 'none', boxShadow: 'none', borderRadius: 0, p: '9mm 12mm', mb: 0, breakAfter: last ? 'auto' : 'page' },
 });
 export const pageSx = { minHeight: '100vh', bgcolor: brand.canvas, py: { xs: 2, sm: 4 }, px: { xs: 1.5, sm: 3 }, '@media print': { bgcolor: '#fff', p: 0, minHeight: 0 } };
-export const printStyles = { '@media print': { '@page': { size: 'A4', margin: 0 }, body: { background: '#fff !important' }, '.no-print': { display: 'none !important' } } };
+export const printStyles = { '@media print': { '@page': { size: 'A4', margin: 0 }, body: { background: '#fff !important' }, '.no-print, .MuiFab-root': { display: 'none !important' } } };

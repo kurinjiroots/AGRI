@@ -40,12 +40,14 @@ export default function WhatsAppButton() {
     ? `Hi ${settings.store_name}, I have a question about ${product.name}: ${window.location.origin}/product/${product.slug}`
     : `Hi ${settings.store_name}, `;
   const whatsapp = !!whatsappNumber(settings);
-  // Not on the checkout and payment pages, where it would cover the buttons
-  if (/^\/(checkout|pay)/.test(pathname)) return null;
+  // Not on the checkout and payment pages, where it would cover the buttons, nor on an invoice
+  if (/^\/(checkout|pay)/.test(pathname) || /^\/order\/[^/]+\/invoice/.test(pathname)) return null;
   return (
     <Tooltip title="Chat with us" placement="left">
       <Fab {...chatProps(settings, message)} aria-label="Chat with us" data-whatsapp={whatsapp || undefined}
         sx={{
+          // Never on paper
+          '@media print': { display: 'none' },
           position: 'fixed', right: { xs: 14, md: 24 }, bottom: { xs: onProduct ? 86 : 18, md: 24 }, zIndex: 1200, color: '#fff',
           ...(whatsapp
             ? { bgcolor: '#25d366', boxShadow: '0 10px 24px rgba(37,211,102,.45)', '&:hover': { bgcolor: '#1ebe5b' } }
