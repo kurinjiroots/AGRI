@@ -11,6 +11,7 @@ const shipping = require('../services/shippingService');
 const google = require('../services/googleService');
 const { text } = require('../utils/helpers');
 const Names = require('../utils/productNames');
+const Pincodes = require('../utils/pincodes');
 
 exports.store = async (req, res) => {
   const settings = await Setting.all(req.store);
@@ -73,6 +74,18 @@ exports.priceCart = async (req, res) => {
     Setting.all(req.store),
   ]);
   res.json({ ...cart, offers: await coupons.offersFor(req.store, customerId, settings.currency, cart.subtotal) });
+};
+
+// Where a PIN code is, for the address forms to fill in the town and state:
+// { pincode, state, district, town, places } (utils/pincodes.js)
+exports.pincode = (req, res) => {
+  const pincode = String(req.params.pincode || '');
+  if (!shipping.PINCODE.test(pincode)) return res.status(422).json({ error: 'Enter a valid 6-digit PIN code' });
+  const place = Pincodes.placeOf(pincode);
+  if (!place) return res.status(404).json({ error: 'This PIN code is not on India Post\'s list' });
+  // The same for everyone, and India Post's list changes rarely
+  res.set('Cache-Control', 'public, max-age=86400');
+  res.json(place);
 };
 
 // "Can you deliver to my pincode?" for one product, from its page: ?pincode=643212&product=12&qty=1

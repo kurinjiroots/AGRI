@@ -1,7 +1,8 @@
 // Showing and editing the customer's address book. Every entry holds a delivery address
 // and the billing address that goes with it.
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useDispatch } from 'react-redux';
+import Autocomplete from '@mui/material/Autocomplete';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
@@ -20,6 +21,7 @@ import CloseIcon from '@mui/icons-material/Close';
 import LocalShippingOutlinedIcon from '@mui/icons-material/LocalShippingOutlined';
 import ReceiptLongOutlinedIcon from '@mui/icons-material/ReceiptLongOutlined';
 import { saveAddress } from '../slices/accountSlice.js';
+import { pincodePlace } from '../services/storeService.js';
 import { ErrorAlert } from './ui.jsx';
 import { brand } from '../brand.js';
 
@@ -30,6 +32,22 @@ export const INDIAN_STATES = [
   'Mizoram', 'Nagaland', 'Odisha', 'Puducherry', 'Punjab', 'Rajasthan', 'Sikkim', 'Tamil Nadu', 'Telangana', 'Tripura',
   'Uttar Pradesh', 'Uttarakhand', 'West Bengal',
 ];
+
+// What is known of each PIN code asked about: a promise of { state, district, town, places }, of
+// null for one not on India Post's list, or of undefined when the server could not be asked (it is
+// asked again the next time)
+const PLACES = new Map();
+export function placeOfPincode(pincode) {
+  if (!/^\d{6}$/.test(pincode)) return Promise.resolve(null);
+  if (!PLACES.has(pincode)) {
+    PLACES.set(pincode, pincodePlace(pincode).catch((err) => {
+      if (err.status === 404) return null;
+      PLACES.delete(pincode);
+      return undefined;
+    }));
+  }
+  return PLACES.get(pincode);
+}
 
 // The fields of one postal address. The billing copy uses the same names with "billing_" in front.
 const PARTS = ['name', 'phone', 'pincode', 'address', 'address2', 'landmark', 'city', 'state'];
@@ -143,14 +161,51 @@ function AddressForm({ address, defaults, onClose, onSaved }) {
   const [errors, setErrors] = useState({});
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
+  // Where the PIN code of each address is, by prefix ('' delivery, 'billing_' billing):
+  // { pincode, place }, the place null when India Post's list does not have the PIN code
+  const [where, setWhere] = useState({});
+  // The place last looked up for each address: a town in the Town/City box that is one of its
+  // places came from it (filled in or picked), not typed by the customer
+  const known = useRef({});
+
+  // Looks the PIN code up; `fill` (the customer typed it) fills in its state and town, which the
+  // customer can still change. A PIN code not on the list takes away the town and state the last one
+  // filled in, for the customer to type; a town they typed themselves stays.
+  const lookUp = (prefix, pincode, fill) => placeOfPincode(pincode).then((place) => {
+    if (place === undefined) return;
+    setWhere((now) => ({ ...now, [prefix]: { pincode, place } }));
+    const before = known.current[prefix];
+    if (place) known.current[prefix] = place;
+    if (!fill) return;
+    setForm((now) => {
+      if (now[`${prefix}pincode`] !== pincode) return now;
+      if (place) return { ...now, [`${prefix}state`]: place.state, [`${prefix}city`]: place.town };
+      if (!before) return now;
+      const filled = before.places.includes(now[`${prefix}city`].trim());
+      return { ...now, ...(filled ? { [`${prefix}city`]: '' } : {}), ...(now[`${prefix}state`] === before.state ? { [`${prefix}state`]: '' } : {}) };
+    });
+  });
+
+  // The places of the PIN codes already there: an address being edited, a billing address copied
+  useEffect(() => {
+    for (const prefix of ['', 'billing_']) {
+      const pincode = form[`${prefix}pincode`];
+      if (/^\d{6}$/.test(pincode) && where[prefix]?.pincode !== pincode) lookUp(prefix, pincode, false);
+    }
+  }, [form.pincode, form.billing_pincode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const update = (event) => {
-    const { name, type, checked, value } = event.target;
+    const { name, type, checked } = event.target;
+    let { value } = event.target;
+    const pin = name.endsWith('pincode');
+    // A PIN code is digits only ("643 217" pasted is 643217)
+    if (pin) value = value.replace(/\D/g, '').slice(0, 6);
     const next = { ...form, [name]: type === 'checkbox' ? checked : value };
     // Unticking "same as delivery" starts the billing address as a copy of the delivery address typed so far,
     // unless it holds one of its own (an entry billed elsewhere, or the box ticked and unticked again)
     if (name === 'billing_same' && !checked && PARTS.every((part) => !form[`billing_${part}`])) Object.assign(next, copyOfDelivery(form));
     setForm(next);
+    if (pin && value.length === 6 && value !== form[name]) lookUp(name.slice(0, -'pincode'.length), value, true);
   };
 
   async function submit(event) {
@@ -176,9 +231,39 @@ function AddressForm({ address, defaults, onClose, onSaved }) {
     <TextField name={name} label={label} size="medium" value={form[name]} onChange={update} error={!!errors[name]} helperText={errors[name]} {...props} />
   );
 
+  // The place of an address's PIN code as typed now: an object, null (not on the list) or undefined
+  const placeNow = (prefix) => {
+    const at = where[prefix];
+    return at && at.pincode === form[`${prefix}pincode`] ? at.place : undefined;
+  };
+
+  // Town/City: filled in from the PIN code, with the other places it serves to pick from; or typed
+  const townField = (prefix) => {
+    const name = `${prefix}city`;
+    const places = placeNow(prefix)?.places || [];
+    const set = (value) => setForm((now) => ({ ...now, [name]: value }));
+    return (
+      <Autocomplete freeSolo disableClearable options={places} inputValue={form[name]} data-town-field={prefix || 'delivery'}
+        // Opened on a town already there, the list shows every place; typing narrows it
+        filterOptions={(options, { inputValue }) => {
+          const typed = inputValue.trim().toLowerCase();
+          if (!typed || options.some((option) => option.toLowerCase() === typed)) return options;
+          return options.filter((option) => option.toLowerCase().includes(typed));
+        }}
+        onInputChange={(event, text, reason) => { if (reason === 'input') set(text); }}
+        onChange={(event, chosen) => { if (typeof chosen === 'string') set(chosen); }}
+        renderInput={(params) => (
+          <TextField {...params} name={name} label="Town/City" required size="medium" error={!!errors[name]}
+            helperText={errors[name] || (places.length > 1 ? 'Pick another place from the list, or type it' : undefined)} />
+        )}
+      />
+    );
+  };
+
   // The inputs of one postal address. `prefix` is '' for delivery and 'billing_' for billing.
   const partFields = (prefix) => {
     const saved = form[`${prefix}state`];
+    const place = placeNow(prefix);
     // A saved state that is not in the list (older data) stays selectable
     const states = saved && !INDIAN_STATES.includes(saved) ? [saved, ...INDIAN_STATES] : INDIAN_STATES;
     return (
@@ -188,12 +273,16 @@ function AddressForm({ address, defaults, onClose, onSaved }) {
           required: true, type: 'tel', autoComplete: prefix ? 'off' : 'tel',
           helperText: errors[`${prefix}phone`] || (prefix ? '' : 'May be used to assist delivery'),
         })}
-        {field(`${prefix}pincode`, 'Pincode', { required: true, placeholder: '6 digits [0-9] PIN code', slotProps: { htmlInput: { inputMode: 'numeric', maxLength: 6 } } })}
+        {field(`${prefix}pincode`, 'Pincode', {
+          required: true, placeholder: '6 digits [0-9] PIN code', slotProps: { htmlInput: { inputMode: 'numeric', maxLength: 6 } },
+          helperText: errors[`${prefix}pincode`] || (place ? `${place.district} district, ${place.state}`
+            : place === null ? 'Not on India Post\'s list. Check the PIN code, or type the town and state yourself.' : undefined),
+        })}
         {field(`${prefix}address`, 'Flat, House no., Building, Company, Apartment', { required: true })}
         {field(`${prefix}address2`, 'Area, Street, Sector, Village', { required: true })}
         {field(`${prefix}landmark`, 'Landmark', { placeholder: 'E.g. near the bus stand' })}
         <Box sx={{ display: 'grid', gap: 2.25, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } }}>
-          {field(`${prefix}city`, 'Town/City', { required: true })}
+          {townField(prefix)}
           {field(`${prefix}state`, 'State', { required: true, select: true, children: states.map((s) => <MenuItem key={s} value={s}>{s}</MenuItem>) })}
         </Box>
       </>

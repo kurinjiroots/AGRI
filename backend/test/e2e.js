@@ -783,6 +783,21 @@ async function run() {
   r = await call('hills', 'GET', `/api/shipping/check?pincode=643001&product=${honeyProduct.id}&qty=1`);
   check('the delivery check answers for a pincode', r.status === 200 && r.json.pincode === '643001', r.status);
 
+  // The address forms fill in the town and state from the PIN code (India Post's list)
+  r = await call('hills', 'GET', '/api/pincodes/643217');
+  check('a PIN code gives its state, district and town, and the other places it serves',
+    r.status === 200 && r.json.state === 'Tamil Nadu' && r.json.district === 'The Nilgiris' && r.json.town === 'Kotagiri'
+      && r.json.places[0] === 'Kotagiri' && r.json.places.includes('Kodanad') && /max-age/.test(r.headers['cache-control'] || ''),
+    JSON.stringify(r.json).slice(0, 200));
+  const townOf = async (pin, site = 'hills') => (await call(site, 'GET', `/api/pincodes/${pin}`)).json.town;
+  const cityTowns = [await townOf('600017'), await townOf('411038', 'agro'), await townOf('500032'), await townOf('110001'), await townOf('643001'), await townOf('422007')];
+  check('a part of a city has the city for its town; elsewhere the post office that delivers there',
+    cityTowns.join() === 'Chennai,Pune,Hyderabad,New Delhi,Udagamandalam,Nashik', cityTowns.join());
+  r = await call('hills', 'GET', '/api/pincodes/999999');
+  const notListed = r.status === 404 && /not on India Post/.test(r.json.error);
+  r = await call('hills', 'GET', '/api/pincodes/6432');
+  check('a PIN code not on the list is said to be unknown, and one that is not 6 digits is refused', notListed && r.status === 422, r.status);
+
   r = await call('hills', 'PUT', '/api/account', { name: 'Test Shopper Two', phone: '9876543211' });
   check('the shopper changes their name', r.status === 200, r.status);
   const address = (await call('hills', 'GET', '/api/account/addresses')).json;

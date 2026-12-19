@@ -21,6 +21,8 @@ router.get('/reviews', reviews.latest);
 router.post('/enquiries', enquiryLimiter, enquiries.create);
 router.post('/cart', store.priceCart);
 router.get('/shipping/check', store.checkPincode);
+// The town and state of a PIN code, for the address forms
+router.get('/pincodes/:pincode', store.pincode);
 // The unsubscribe link of offer emails (no sign-in: the link is signed)
 router.post('/unsubscribe', require('../controllers/accountController').unsubscribe);
 
