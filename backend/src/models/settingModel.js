@@ -42,7 +42,8 @@ const DEFAULTS = {
   shiprocket: '0',
   // Delivery (each shop its own): 'flat' charges shipping_fee everywhere; 'shiprocket' asks Shiprocket for the rate to
   // the customer's pincode and refuses pincodes no courier serves (only while the shop uses
-  // Shiprocket); 'delhivery' the same with Delhivery, booked directly (partnerService). The shop's parcels leave from
+  // Shiprocket); 'delhivery' the same with Delhivery, booked directly (partnerService), 'shadowfax'
+  // with Shadowfax, 'cheapest' with whichever of the two asks less for each parcel. The shop's parcels leave from
   // pickup_pincode (in pickup_city, pickup_state, shown to shoppers as where it ships from), from
   // the pickup address Shiprocket knows as pickup_location; sellers' parcels from their own
   // pickup address. A product without a weight of its own counts as default_weight grams.

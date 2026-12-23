@@ -2836,7 +2836,7 @@ async function run() {
     check('the courier rates show Delhivery’s price for the parcel', r.status === 200 && delhiveryQuote.serviceable === true && delhiveryQuote.charge === byDelhivery.shipping && delhiveryQuote.service === 'Express'
       && Object.keys(delhiveryParcel.direct || {}).join() === 'delhivery' && !!delhiveryParcel.card && r.json.shiprocket === true && r.json.partners.delhivery.made_up === true, JSON.stringify(r.json).slice(0, 300));
     r = await call('admin', 'POST', `/api/admin/orders/${byDelhivery.id}/shipment/direct`, { key: delhiveryParcel.key, partner: 'dtdc' }, HILLS);
-    check('only Delhivery can be booked directly (DTDC was taken out)', r.status === 422 && /Choose Delhivery/.test(r.json.error || ''), JSON.stringify(r.json));
+    check('only Delhivery and Shadowfax can be booked directly (DTDC was taken out)', r.status === 422 && /Choose Delhivery or Shadowfax/.test(r.json.error || ''), JSON.stringify(r.json));
     const badPlaces = await Promise.all([{ name: ' ' }, { name: 'x'.repeat(101) }, { name: 'Main\nPickup' }, { name: 'Main Pickup One', pincode: '6432' }]
       .map((location) => call('admin', 'POST', `/api/admin/orders/${byDelhivery.id}/shipment/direct`, { key: delhiveryParcel.key, partner: 'delhivery', location }, HILLS)));
     check('a pickup location chosen without a name, or with a wrong PIN code, is refused', badPlaces.every((x) => x.status === 422 && /pickup location/.test(x.json.error || '')), badPlaces.map((x) => `${x.status} ${x.json.error}`).join(' | '));
@@ -2859,6 +2859,67 @@ async function run() {
     check('Delhivery’s connection check says the token is still to be added', r.status === 200 && r.json.test === true && /DELHIVERY_TOKEN/.test(r.json.message), JSON.stringify(r.json));
     r = await call(HOUSE, 'GET', `/api/seller/orders/${byDelhivery.id}`);
     check('the seller panel never offers booking a partner directly', r.status === 200 && Array.isArray(r.json.sending && r.json.sending.partners) && !r.json.sending.partners.length, JSON.stringify(r.json.sending || r.status));
+
+    // Shadowfax booked directly too (asked for on 23 Dec 2026: "shadowfax360"), and the cheaper of
+    // Delhivery and Shadowfax for each parcel. Made up in test without tokens: Shadowfax asks less
+    // near by, Delhivery far away, and Shadowfax does not serve PIN codes starting with 98.
+    r = await saveCouriers({ delivery_mode: 'shadowfax', delhivery_mode: 'surface' });
+    check('Shadowfax rates can be switched on', r.status === 200, JSON.stringify(r.json));
+    r = await call('admin', 'GET', '/api/admin/settings', undefined, HILLS);
+    check('…and Shadowfax says it has no token, and collects from the pickup point (no pickup locations to choose)', r.json.delivery_mode === 'shadowfax' && r.json.partners.shadowfax.login === false
+      && r.json.partners.shadowfax.loginNames.join() === 'SHADOWFAX_TOKEN' && r.json.partners.shadowfax.ownLogin.join() === 'HILLS_SHADOWFAX_TOKEN' && r.json.partners.shadowfax.locations === false && r.json.partners.delhivery.locations === true,
+    JSON.stringify(r.json.partners));
+    r = await saveCouriers({ shipping_mode: 'live' });
+    check('live delivery with Shadowfax needs its token', r.status === 422 && /SHADOWFAX_TOKEN/.test(r.json.errors.shipping_mode || ''), JSON.stringify(r.json));
+    const bySfx = await quoteTo('600001');
+    check('checkout charges Shadowfax’s price: Ooty to Chennai (made up in test)', bySfx.serviceable === true && bySfx.charge === 4000 && bySfx.parcels[0].courier === 'Shadowfax' && bySfx.days === 3, JSON.stringify(bySfx).slice(0, 240));
+    r = await call('admin', 'GET', `/api/admin/orders/${byDelhivery.id}`, undefined, HILLS);
+    check("an order's page offers Shadowfax once the shop charges by it, without pickup locations to choose", r.json.sending.partners.map((p) => `${p.key}:${p.locations}`).join() === 'shadowfax:false' && r.json.sending.cheapest === false, JSON.stringify(r.json.sending));
+    r = await saveCouriers({ delivery_mode: 'cheapest' });
+    check('the cheaper of Delhivery and Shadowfax can be charged', r.status === 200 && (await call('admin', 'GET', '/api/admin/settings', undefined, HILLS)).json.delivery_mode === 'cheapest', JSON.stringify(r.json));
+    r = await saveCouriers({ shipping_mode: 'live' });
+    check('…which, live, needs the token of at least one of them', r.status === 422 && /DELHIVERY_TOKEN or SHADOWFAX_TOKEN/.test(r.json.errors.shipping_mode || ''), JSON.stringify(r.json));
+    const near = await quoteTo('600001');
+    check('checkout charges the cheaper: Shadowfax to Chennai', near.serviceable === true && near.charge === 4000 && near.parcels[0].courier === 'Shadowfax' && near.parcels[0].partner === 'shadowfax'
+      && near.parcels[0].options === 2 && near.parcels[0].compared.map((c) => `${c.partner}:${c.charge}`).join() === 'shadowfax:4000,delhivery:4500', JSON.stringify(near).slice(0, 400));
+    const far = await quoteTo('110001');
+    check('…and Delhivery to Delhi', far.charge === 7500 && far.parcels[0].courier === 'Delhivery' && far.parcels[0].partner === 'delhivery', JSON.stringify(far.parcels));
+    const oneServes = await quoteTo('980001');
+    check('…and the one that delivers where the other does not', oneServes.serviceable === true && oneServes.parcels[0].courier === 'Delhivery' && oneServes.parcels[0].options === 1, JSON.stringify(oneServes.parcels));
+    check('a PIN code neither delivers to cannot be ordered to', (await quoteTo('990001')).serviceable === false);
+    r = await call('admin', 'GET', '/api/admin/shipping/rate?from=643001&to=600001&weight=400', undefined, HILLS);
+    check("Settings' rate tester asks both and says which is cheaper", r.status === 200 && r.json.partner === 'cheapest' && r.json.chosen === 'shadowfax' && r.json.charge === 4000 && r.json.courier === 'Shadowfax'
+      && r.json.compared.length === 2 && r.json.compared[1].name === 'Delhivery' && r.json.compared[1].charge === 4500, JSON.stringify(r.json));
+
+    const byCheapest = await placeCourierOrder();
+    check('an order pays the cheaper partner’s price (Ooty to Ooty: Shadowfax)', byCheapest.payment_status === 'paid' && byCheapest.shipping === 3000 && byCheapest.parcels[0].courier === 'Shadowfax' && byCheapest.parcels[0].partner === 'shadowfax',
+      JSON.stringify(byCheapest.parcels).slice(0, 240));
+    r = await call('admin', 'GET', `/api/admin/orders/${byCheapest.id}`, undefined, HILLS);
+    check("its page offers both partners, the cheaper first by the shop's way", r.json.sending.cheapest === true && r.json.sending.partners.map((p) => p.key).join() === 'delhivery,shadowfax'
+      && r.json.sending.partners[1].locations === false && r.json.sending.partners[1].usual === '', JSON.stringify(r.json.sending));
+    r = await call('admin', 'GET', `/api/admin/orders/${byCheapest.id}/rates`, undefined, HILLS);
+    const cheapParcel = r.json.parcels[0];
+    check('the courier rates show what each partner asks for the parcel, and mark the cheaper', r.status === 200 && r.json.by_cheapest === true && cheapParcel.cheapest === 'shadowfax'
+      && cheapParcel.direct.shadowfax.charge === 3000 && cheapParcel.direct.delhivery.charge === 3500 && r.json.partners.shadowfax.made_up === true, JSON.stringify(r.json).slice(0, 400));
+    r = await call('admin', 'GET', '/api/admin/shipping/partner/shadowfax/locations', undefined, HILLS);
+    check('Shadowfax has no pickup locations to list', r.status === 200 && r.json.listed === false && r.json.locations.length === 0 && r.json.login === false, JSON.stringify(r.json));
+    r = await call('admin', 'POST', `/api/admin/orders/${byCheapest.id}/shipment/direct`, { key: cheapParcel.key, partner: 'cheapest', location: { name: 'Main Pickup One' } }, HILLS);
+    const cheapShipment = (r.json.shipments || [])[0] || {};
+    check('booking "the cheaper" (in test) books Shadowfax, from the pickup point, with a TEST tracking number and its price, and ships the order', r.status === 200 && cheapShipment.method === 'shadowfax'
+      && cheapShipment.courier === 'Shadowfax' && cheapShipment.partner_location === '' && /^TEST/.test(cheapShipment.awb) && cheapShipment.charge === 3000 && cheapShipment.partner === true && r.json.status === 'shipped',
+    JSON.stringify(r.json).slice(0, 300));
+    r = await call('admin', 'POST', `/api/admin/orders/${byCheapest.id}/shipment/direct`, { key: cheapParcel.key, partner: 'cheapest' }, HILLS);
+    check('…and is not booked twice', r.status === 422 && /already/.test(r.json.error || ''), JSON.stringify(r.json));
+    r = await call('admin', 'GET', `/api/admin/orders/${byCheapest.id}/shipment/track?awb=${cheapShipment.awb}`, undefined, HILLS);
+    check('its tracking is made up in test, with Shadowfax', r.status === 200 && /test/i.test(r.json.status) && /Shadowfax/.test(r.json.events[0].text), JSON.stringify(r.json));
+    r = await call('hills', 'GET', `/api/orders/${byCheapest.token}/track?awb=${cheapShipment.awb}`);
+    check('…and the customer follows it from the order page', r.status === 200 && /Shadowfax/.test((r.json.events || [])[0]?.text || ''), JSON.stringify(r.json));
+    r = await call('admin', 'GET', '/api/admin/shipping/partner/shadowfax/status', undefined, HILLS);
+    check('Shadowfax’s connection check says the token is still to be added', r.status === 200 && r.json.test === true && /SHADOWFAX_TOKEN/.test(r.json.message), JSON.stringify(r.json));
+    const byDelhiveryToo = await placeCourierOrder();
+    r = await call('admin', 'POST', `/api/admin/orders/${byDelhiveryToo.id}/shipment/direct`, { partner: 'delhivery' }, HILLS);
+    check('the dearer partner can still be booked by choice', r.status === 200 && r.json.shipments[0].method === 'delhivery' && r.json.shipments[0].charge === 3500, JSON.stringify(r.json.shipments || r.json).slice(0, 200));
+    await saveCouriers({ delivery_mode: 'delhivery', delhivery_mode: 'express' });
 
     // Shiprocket turned off for the shop (Agro's way: "disable shiprocket"): its parcels go with
     // Delhivery, or another way, and nothing is booked through Shiprocket
@@ -2934,6 +2995,7 @@ async function run() {
   await checkMailServer();
   await checkShopChannels();
   await checkDelhiveryApi();
+  await checkShadowfaxApi();
   checkSetEnv();
   checkModes();
   checkInvoiceSheets();
@@ -4065,6 +4127,134 @@ async function checkDelhiveryApi() {
           && unlisted.locations.map((l) => l.name).join() === 'KR Main,Busy Point,Main Pickup One', JSON.stringify(unlisted));
       } finally {
         await Setting.setMany({ shipping_mode: before.mode || 'test', delhivery_mode: before.how || 'surface', delhivery_warehouse: before.at || '', delhivery_locations: before.places || '[]' }, 'hills');
+      }
+    });
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    stand.close();
+  }
+}
+
+// Shadowfax's API, against a stand-in for it: what is asked, in Shadowfax's shapes, and what is
+// made of its answers (shadowfaxService)
+async function checkShadowfaxApi() {
+  const seen = [];
+  let base = '';
+  const stand = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (chunk) => { raw += chunk; });
+    req.on('end', () => {
+      const url = new URL(req.url, 'http://stand-in');
+      let body = null;
+      try { body = raw ? JSON.parse(raw) : null; } catch { body = raw; }
+      seen.push({ method: req.method, path: url.pathname, query: url.searchParams, headers: req.headers, body });
+      const json = (status, data) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); };
+      const plain = (status, text, type = 'text/html') => { res.writeHead(status, { 'Content-Type': type }); res.end(text); };
+      if (url.pathname === '/s3/sfx-label.pdf') return plain(200, '%PDF-1.4 stand-in Shadowfax label', 'application/pdf');
+      if (req.headers.authorization !== 'Token sf-token') return json(401, { detail: 'Invalid token.' });
+      if (url.pathname === '/v1/clients/serviceability/') {
+        const pin = url.searchParams.get('pincodes');
+        if (pin === '999999') return json(200, []);
+        return json(200, [{ code: Number(pin), services: ['Regular', 'Surface'] }]);
+      }
+      if (url.pathname === '/v1/clients/rate_calculator/') {
+        if (body.origin_pincode === 110002) return plain(429, 'Too many requests');
+        if (body.destination_pincode === 700001) return json(200, { message: 'Rate not available for the given pincodes', zone: null, shipping_rate: null, gst: null });
+        return json(200, { message: 'Success', zone: 'C', shipping_rate: body.weight > 0.5 ? '138.00' : '69.00', gst: body.weight > 0.5 ? '24.84' : '12.42' });
+      }
+      if (url.pathname === '/v3/clients/orders/') {
+        if (body.customer_details.pincode === 560001) return json(200, { message: 'Failure', errors: { customer_details: { pincode: ['Pincode not serviceable'] } } });
+        if (body.customer_details.pincode === 560002) return json(400, 'Insufficient balance in wallet');
+        return json(200, { message: 'Success', data: { awb_number: 'SF1234567890', client_order_id: body.order_details.client_order_id } });
+      }
+      if (url.pathname === '/client/generate_label/') {
+        if (body.awb_number !== 'SF1234567890') return json(400, { message: 'Failure', errors: 'AWB not found' });
+        return json(200, { message: 'Success', data: { label_url: `${base}/s3/sfx-label.pdf` } });
+      }
+      if (url.pathname === '/v4/clients/orders/SF1234567890/track/') {
+        return json(200, { order_details: { status: 'in_transit', status_display: 'In Transit' }, tracking_details: [
+          { created: '2026-12-23T04:30:00Z', location: 'Ooty', status: 'Picked up', remarks: '' },
+          { created: '2026-12-23T12:15:00Z', location: 'Coimbatore Hub', status: 'In Transit', remarks: 'Reached the hub' },
+        ] });
+      }
+      return json(404, { detail: 'Not found.' });
+    });
+  });
+  await new Promise((resolve) => { stand.listen(0, '127.0.0.1', resolve); });
+  base = `http://127.0.0.1:${stand.address().port}`;
+  const keys = ['SHADOWFAX_TOKEN', 'SHADOWFAX_API_URL'];
+  const saved = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  Object.assign(process.env, { SHADOWFAX_TOKEN: 'sf-token', SHADOWFAX_API_URL: base });
+  const rates = () => seen.filter((x) => x.path === '/v1/clients/rate_calculator/');
+  try {
+    await inDb(async () => {
+      const Setting = require('../src/models/settingModel');
+      const shadowfax = require('../src/services/shadowfaxService');
+      const before = await Setting.get('shipping_mode', 'hills');
+      await Setting.set('shipping_mode', 'live', 'hills');
+      try {
+        const service = shadowfax.of('hills');
+        const rate = await service.serviceability('643001', '600001', 400);
+        const asked = rates()[0];
+        const pin = seen.find((x) => x.path === '/v1/clients/serviceability/');
+        check("with a Shadowfax token, Shadowfax's own price is charged with its GST, for the 500 g slab, and its zone gives the days", rate.serviceable === true && rate.courier === 'Shadowfax' && rate.charge === 8142 && rate.days === 4
+          && pin && pin.query.get('service') === 'customer_delivery' && pin.query.get('pincodes') === '600001' && pin.headers.authorization === 'Token sf-token'
+          && asked && asked.method === 'POST' && asked.body.origin_pincode === 643001 && asked.body.destination_pincode === 600001 && asked.body.service === 'forward' && asked.body.weight === 0.5
+          && /json/.test(asked.headers['content-type']), JSON.stringify([rate, asked && asked.body]));
+        await service.serviceability('643001', '600001', 450);
+        check('a parcel in the same 500 g slab is not priced again', rates().length === 1, rates().length);
+        const heavier = await service.quote({ from: '643001', to: '600001', grams: 800 });
+        check('…and a heavier one is priced at its 500 g slabs, with its zone', heavier.serviceable && heavier.charge === 16284 && rates().at(-1).body.weight === 1 && heavier.zone_name === 'Zone C' && heavier.chargeable === 1000, JSON.stringify(heavier));
+        check('a PIN code Shadowfax does not list is not served', (await service.serviceability('643001', '999999', 400)).serviceable === false);
+        const noRate = await service.quote({ from: '643001', to: '700001', grams: 400 });
+        check('…nor a route Shadowfax has no rate for', noRate.serviceable === false && /no rate/.test(noRate.message), JSON.stringify(noRate));
+        let busy = '';
+        try { await service.serviceability('110002', '600001', 400); } catch (err) { busy = err.message; }
+        check('too many asks is said as such, not as a wrong token', /too many requests/.test(busy) && !/token/.test(busy), busy);
+
+        const order = { id: 79, order_no: 'AR79', customer_name: 'Asha & Co', phone: '+91 98765 43210', address: '4 Lake Road\nNear the Temple', city: 'Chennai', state: 'Tamil Nadu', pincode: '600001' };
+        const items = [{ name: 'Wild Hill Honey', product_id: 12, price: 30000, quantity: 2, discount: 1000, hsn: '0409' }];
+        const from = { name: 'Ooty factory', contact: 'Kurinji Roots', phone: '86829 95445', address: '12 Charing Cross', pincode: '643001', city: 'Ooty', state: 'Tamil Nadu' };
+        const booked = await service.book(order, items, { ref: '-2', weightGrams: 800, from });
+        const sent = seen.find((x) => x.path === '/v3/clients/orders/');
+        const b = (sent && sent.body) || {};
+        check("a parcel is booked as Shadowfax's order form asks, prepaid, collected from the pickup point's address and sent back there, and its tracking number is kept", booked.awb === 'SF1234567890' && booked.courier === 'Shadowfax'
+          && b.order_details.client_order_id === 'AR79-2' && b.order_details.payment_mode === 'prepaid' && b.order_details.cod_amount === 0 && b.order_details.product_value === 590 && b.order_details.total_amount === 590
+          && b.order_details.actual_weight === 0.8 && b.customer_details.contact === '9876543210' && b.customer_details.pincode === 600001 && b.customer_details.address_line_1 === '4 Lake Road, Near the Temple'
+          && b.pickup_details.pickup_type === 'seller' && b.pickup_details.contact === '8682995445' && b.pickup_details.pincode === 643001 && b.pickup_details.address_line_1 === '12 Charing Cross' && b.pickup_details.city === 'Ooty'
+          && b.return_details.return_type === 'seller' && b.return_details.pincode === 643001 && b.product_details[0].sku_name === 'Wild Hill Honey' && b.product_details[0].hsn_code === '0409' && b.product_details[0].price === 300,
+        JSON.stringify(b).slice(0, 500));
+        let refused = '';
+        try { await service.book({ ...order, pincode: '560001' }, items, { weightGrams: 500, from }); } catch (err) { refused = err.message; }
+        check("a booking Shadowfax fails is reported with its reason, though the answer is 200", /Pincode not serviceable/.test(refused), refused);
+        refused = '';
+        try { await service.book({ ...order, pincode: '560002' }, items, { weightGrams: 500, from }); } catch (err) { refused = err.message; }
+        check('…and so is a wallet without the money for it', /Insufficient balance in wallet/.test(refused), refused);
+        refused = '';
+        try { await service.book(order, [{ ...items[0], price: 2600000 }], { weightGrams: 500, from }); } catch (err) { refused = err.message; }
+        check('goods worth ₹50,000 or more are not booked (they need an e-way bill)', /e-way bill/.test(refused) && seen.filter((x) => x.path === '/v3/clients/orders/').length === 3, refused);
+        refused = '';
+        try { await service.book(order, items, { weightGrams: 500, from: { ...from, phone: '' } }); } catch (err) { refused = err.message; }
+        check('…nor without a phone number for the pickup', /contact phone/.test(refused), refused);
+        const label = await service.label('SF1234567890');
+        check("the label is Shadowfax's PDF, fetched from the link it gives", label.type === 'application/pdf' && label.data.toString().startsWith('%PDF') && seen.find((x) => x.path === '/client/generate_label/').body.file_type === 'pdf', label.type);
+        let none = '';
+        try { await service.label('NOPE'); } catch (err) { none = err.message; }
+        check('…and an unknown tracking number has none, with its reason', /AWB not found/.test(none), none);
+        const tracked = await service.track('SF1234567890');
+        check("tracking lists Shadowfax's updates, newest first, in India's time", tracked.status === 'In Transit' && tracked.events.length === 2 && tracked.events[0].text === 'In Transit: Reached the hub'
+          && tracked.events[0].date === '2026-12-23 17:45' && tracked.events[0].place === 'Coimbatore Hub' && tracked.events[1].date === '2026-12-23 10:00' && tracked.url === '', JSON.stringify(tracked));
+        let ok = true;
+        try { await service.check(); } catch { ok = false; }
+        process.env.SHADOWFAX_TOKEN = 'wrong';
+        let wrong = '';
+        try { await service.check(); } catch (err) { wrong = err.message; }
+        check('the connection check passes with the right token, and says when Shadowfax does not accept it', ok && /did not accept the API token/.test(wrong) && /SHADOWFAX_TOKEN/.test(wrong), wrong);
+      } finally {
+        await Setting.set('shipping_mode', before || 'test', 'hills');
       }
     });
   } finally {

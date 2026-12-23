@@ -43,6 +43,8 @@ async function items(orderId) {
 // The parcels of a delivery quote (services/shippingService.js), as an order keeps them
 const parcelsFor = (delivery) => ((delivery && delivery.parcels) || []).map((p) => ({
   from: p.from, weight: p.weight, charge: p.charge || 0, courier: p.courier || '', etd: p.etd || '', days: p.days || null,
+  // Charged by the cheaper of the delivery partners: which one it was (partnerService)
+  ...(p.partner ? { partner: p.partner } : {}),
   // Sent within the customer's own PIN code, so free
   ...(p.local ? { local: true } : {}),
   // Products in it whose delivery is always charged, even when the rest goes free

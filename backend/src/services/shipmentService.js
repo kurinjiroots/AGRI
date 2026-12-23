@@ -229,7 +229,7 @@ async function rates(order) {
   const useShiprocket = await Setting.shiprocketOn(order.store);
   const missing = useShiprocket ? await ship.configError() : null;
   const direct = (await partners.readyFor(order.store)).map((key) => [key, partners.of(key, order.store)]);
-  if (!useShiprocket && !direct.length) throw new Refused(422, 'Shiprocket is turned off for this shop, and Delhivery is not set up yet (Settings › Shipping)');
+  if (!useShiprocket && !direct.length) throw new Refused(422, `Shiprocket is turned off for this shop, and no delivery partner (${partners.allNames()}) is set up yet (Settings › Shipping)`);
   if (missing && !direct.length) throw new Refused(422, missing);
   const settings = await Setting.all(order.store);
   const items = (await Order.items(order.id)).filter((item) => item.status !== 'cancelled');
@@ -281,14 +281,19 @@ async function rates(order) {
             parcel.direct[key] = { error: err.message };
           }
         }
+        // The partner that asks least for this parcel, to book first
+        const best = Object.entries(parcel.direct).filter(([, quote]) => quote.serviceable).sort(([, a], [, b]) => a.charge - b.charge)[0];
+        if (best) parcel.cheapest = best[0];
       }
     }
     parcels.push(parcel);
   }
   // `shiprocket`: the shop uses Shiprocket (each parcel has its `card`); `test`: Shiprocket's rates
-  // are made up (no Shiprocket login); `testBooking`: booking only pretends
+  // are made up (no Shiprocket login); `testBooking`: booking only pretends. Each parcel the delivery
+  // partners can be booked for has `direct` (what each asks) and `cheapest` (the key of the one that
+  // asks least); `by_cheapest`: the shop charges delivery by the cheaper of them.
   return {
-    shiprocket: useShiprocket, test: useShiprocket && !missing && await ship.madeUp(), testBooking: await ship.isTest(), to: { pincode: order.pincode, city: order.city || '', state: order.state || '' }, charged: order.shipping || 0, parcels,
+    shiprocket: useShiprocket, by_cheapest: settings.delivery_mode === partners.CHEAPEST, test: useShiprocket && !missing && await ship.madeUp(), testBooking: await ship.isTest(), to: { pincode: order.pincode, city: order.city || '', state: order.state || '' }, charged: order.shipping || 0, parcels,
     partners: Object.fromEntries(await Promise.all(direct.map(async ([key, service]) => [key, { name: partners.nameOf(key), test: await service.isTest(), made_up: await service.madeUp() }]))),
   };
 }
@@ -395,18 +400,21 @@ async function sendManually(order, body = {}, owner = null) {
   await allSent(order, groups, owner);
 }
 
-// ---- Delivery partners booked directly (partnerService: Delhivery) ----
+// ---- Delivery partners booked directly (partnerService: Delhivery, Shadowfax) ----
 
 // How the shop's parcels of an order can be sent, for the order's page: `courier_choice` the shop
 // has chosen its couriers or rule (booking without choosing one follows them: bookCourier),
-// `partners` the delivery partners that can be booked directly: [{ key, name }]
+// `partners` the delivery partners that can be booked directly: [{ key, name, usual, locations }],
+// `cheapest` the shop charges delivery by the cheaper of them (booked with the cheaper one first)
 async function sendingFor(store) {
   const choice = await Setting.courierChoice(store);
   const settings = await Setting.all(store);
-  // Each partner's `usual` pickup location (Delhivery's delhivery_warehouse), chosen first on the order's page
+  // Each partner's `usual` pickup location (Delhivery's delhivery_warehouse), chosen first on the
+  // order's page, and whether it has pickup locations to choose at all (Shadowfax collects from the
+  // pickup point's address)
   return {
-    shiprocket: settings.shiprocket, courier_choice: choice.ids.length > 0 || choice.rule !== 'cheapest',
-    partners: (await partners.readyFor(store)).map((key) => ({ key, name: partners.nameOf(key), usual: key === 'delhivery' ? settings.delhivery_warehouse : '' })),
+    shiprocket: settings.shiprocket, courier_choice: choice.ids.length > 0 || choice.rule !== 'cheapest', cheapest: settings.delivery_mode === partners.CHEAPEST,
+    partners: (await partners.readyFor(store)).map((key) => ({ key, name: partners.nameOf(key), usual: key === 'delhivery' ? settings.delhivery_warehouse : '', locations: partners.hasLocations(key) })),
   };
 }
 
@@ -428,10 +436,15 @@ async function viaPartner(name, work) {
 // the partner's tracking page; the shop's items are marked shipped once every parcel of the shop's
 // is on its way, as with Shiprocket.
 // `location`: the partner's pickup location chosen on the order's page ({ name, pincode }: the name
-// as registered with the partner, and its PIN code when known, which the charge is worked out from)
+// as registered with the partner, and its PIN code when known, which the charge is worked out from),
+// for a partner that has pickup locations (Delhivery; Shadowfax collects from the pickup point).
+// `partner` 'cheapest' asks every partner ready for the shop what it charges for the parcel now and
+// books the one that asks least (with `location` when that one has pickup locations).
 async function bookDirect(order, { key, partner, location = null } = {}) {
   mustShip(order);
-  if (!partners.isPartner(partner)) throw new Refused(422, 'Choose Delhivery');
+  if (partner === partners.CHEAPEST) partner = await cheapestFor(order, key);
+  if (!partners.isPartner(partner)) throw new Refused(422, `Choose ${partners.KEYS.map(partners.nameOf).join(' or ')}`);
+  if (!partners.hasLocations(partner)) location = null;
   const chosen = location && typeof location === 'object' ? { name: String(location.name || '').trim(), pincode: String(location.pincode || '').trim() } : null;
   if (chosen && (!chosen.name || chosen.name.length > 100 || /[\n\r]/.test(chosen.name))) throw new Refused(422, 'Choose the pickup location, or type its name as your Delhivery account lists it');
   if (chosen && chosen.pincode && !shipping.PINCODE.test(chosen.pincode)) throw new Refused(422, 'The pickup location\'s PIN code has 6 digits');
@@ -476,6 +489,27 @@ async function bookDirect(order, { key, partner, location = null } = {}) {
   });
 }
 
+// The delivery partner that asks least to send one of the shop's parcels of the order now (`key`:
+// which parcel, the first not yet sent when left out), from the parcel's pickup point: its key
+async function cheapestFor(order, key) {
+  const settings = await Setting.all(order.store);
+  const groups = await shopShipments(order, await Order.items(order.id), settings);
+  if (!groups.length) throw new Refused(422, 'Every item in this order is sent by its seller, so there is nothing for the shop to ship');
+  const group = key ? groups.find((g) => g.key === key) : groups.find((g) => !sent(g));
+  if (!group) throw new Refused(key ? 404 : 422, key ? 'Nothing in this order is sent from that pickup point' : 'Every parcel of this order is already on its way');
+  if (sent(group)) throw new Refused(422, 'This parcel is already on its way');
+  if (!shipping.PINCODE.test(group.pincode || '')) throw new Refused(422, 'This parcel\'s pickup point has no PIN code');
+  if (!shipping.PINCODE.test(order.pincode || '')) throw new Refused(422, 'This order\'s delivery address has no 6-digit PIN code');
+  const grams = group.weight || settings.default_weight;
+  const answers = await partners.compare(order.store, (service) => service.quote({ from: group.pincode, to: order.pincode, grams, value: valueOf(group.items) }));
+  if (!answers.length) throw new Refused(422, `No delivery partner (${partners.allNames()}) is set up for this shop (Settings › Shipping)`);
+  if (!answers[0].serviceable) {
+    const why = answers.map((answer) => answer.error || answer.message || `${answer.name} does not deliver from ${group.pincode} to ${order.pincode}`).join('; ');
+    throw new Refused(422, `None of ${answers.map((answer) => answer.name).join(' and ')} can send this parcel: ${why}`);
+  }
+  return answers[0].key;
+}
+
 // The partner service a parcel of the order was booked with, by its tracking number: { key, service }, or null
 function partnerFor(order, awb) {
   const shipment = ((order && order.shipments) || []).find((x) => x.awb === awb && partners.isPartner(x.method));
@@ -485,7 +519,7 @@ function partnerFor(order, awb) {
 // The shipping label of one of the order's parcels booked with a partner directly: { type, data }
 async function partnerLabel(order, awb) {
   const found = partnerFor(order, awb);
-  if (!found) throw new Refused(404, 'No parcel booked with Delhivery has that tracking number in this order');
+  if (!found) throw new Refused(404, `No parcel booked with ${partners.allNames().replace(' and ', ' or ')} has that tracking number in this order`);
   if (partners.PARTNERS[found.key].isTestAwb(awb)) throw new Refused(422, 'A parcel booked while delivery was in test has no label');
   return viaPartner(partners.nameOf(found.key), () => found.service.label(awb));
 }

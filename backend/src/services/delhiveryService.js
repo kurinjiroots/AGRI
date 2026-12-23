@@ -355,4 +355,4 @@ function of(store, account) {
   };
 }
 
-module.exports = { KEY, NAME, SHARED, MODES, of, accountOf, namesOf, loginNames, isTestAwb, trackingPage };
+module.exports = { KEY, NAME, SHARED, MODES, of, accountOf, namesOf, loginNames, isTestAwb, trackingPage, zoneOf };

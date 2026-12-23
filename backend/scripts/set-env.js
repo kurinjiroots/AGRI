@@ -15,8 +15,8 @@ const ALLOWED = new Set([
   'SALES_MAIL_USER', 'SALES_MAIL_PASSWORD', 'IMAP_HOST', 'IMAP_PORT',
   'WHATSAPP_TOKEN', 'WHATSAPP_PHONE_NUMBER_ID', 'WHATSAPP_TEMPLATE_LANG',
   'SHIPROCKET_EMAIL', 'SHIPROCKET_PASSWORD', 'SHIPROCKET_MODE',
-  // Delhivery, booked directly (delhiveryService)
-  'DELHIVERY_TOKEN',
+  // Delhivery and Shadowfax, booked directly (delhiveryService, shadowfaxService), and each shop's own account with them
+  'DELHIVERY_TOKEN', 'SHADOWFAX_TOKEN', 'AGRO_DELHIVERY_TOKEN', 'HILLS_DELHIVERY_TOKEN', 'AGRO_SHADOWFAX_TOKEN', 'HILLS_SHADOWFAX_TOKEN',
   // "Continue with Google" for customers (googleService), the shared client and each shop's own
   'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'AGRO_GOOGLE_CLIENT_ID', 'AGRO_GOOGLE_CLIENT_SECRET', 'HILLS_GOOGLE_CLIENT_ID', 'HILLS_GOOGLE_CLIENT_SECRET',
   'RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET',

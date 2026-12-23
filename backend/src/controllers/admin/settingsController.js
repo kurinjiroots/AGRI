@@ -37,8 +37,8 @@ function readRates(list, label) {
 // is (each shop can have its own: `own`, and `login` the names of the two settings its login is in,
 // `ownLogin` those a login of the shop's own goes in), shown beside the online orders switch and the
 // test or live choices; `partners` how its account with each delivery partner it can book directly
-// is (partnerService: { delhivery }, with `tracking`: whether its tracking works too, and its
-// `modes`); `shiprocket` (from the settings) whether the shop uses Shiprocket at all; `test_customers` one email per line.
+// is (partnerService: { delhivery, shadowfax }, with `tracking`: whether its tracking works too,
+// `locations`: whether it has pickup locations to choose, and Delhivery's `modes`); `shiprocket` (from the settings) whether the shop uses Shiprocket at all; `test_customers` one email per line.
 exports.show = async (req, res) => {
   const settings = await Setting.all(req.store);
   const payment = await payments.status(req.store);
@@ -47,7 +47,7 @@ exports.show = async (req, res) => {
   const partnerState = {};
   for (const key of partners.KEYS) {
     const service = partners.of(key, req.store);
-    partnerState[key] = { name: service.name, login: service.hasLogin(), tracking: service.canTrack(), own: service.own, names: Object.values(service.names), ownNames: Object.values(partners.PARTNERS[key].namesOf(req.store)), loginNames: service.login, ownLogin: partners.PARTNERS[key].loginNames(req.store) };
+    partnerState[key] = { name: service.name, login: service.hasLogin(), locations: partners.hasLocations(key), tracking: service.canTrack(), own: service.own, names: Object.values(service.names), ownNames: Object.values(partners.PARTNERS[key].namesOf(req.store)), loginNames: service.login, ownLogin: partners.PARTNERS[key].loginNames(req.store) };
   }
   Object.assign(partnerState.delhivery, { modes: delhivery.MODES });
   const testCustomers = (await Setting.testCustomers(req.store)).join('\n');
@@ -100,7 +100,7 @@ exports.update = async (req, res) => {
   if (body.fssai === undefined) delete values.fssai;
   // How delivery is charged (flat, Shiprocket's rates or a delivery partner's), when the form sends it
   if (body.delivery_mode !== undefined) {
-    values.delivery_mode = body.delivery_mode === 'shiprocket' || partners.isPartner(body.delivery_mode) ? body.delivery_mode : 'flat';
+    values.delivery_mode = body.delivery_mode === 'shiprocket' || partners.isMode(body.delivery_mode) ? body.delivery_mode : 'flat';
     const usingShiprocket = body.shiprocket !== undefined ? body.shiprocket === true || body.shiprocket === '1' : await Setting.shiprocketOn(req.store);
     if (values.delivery_mode === 'shiprocket' && !usingShiprocket) errors.delivery_mode = 'Shiprocket is turned off: choose another way to charge delivery';
     const weight = Number(String(body.default_weight ?? '').trim() || '500');
@@ -165,13 +165,16 @@ exports.update = async (req, res) => {
     }
   }
   // Test or live delivery (this shop). Live needs the login of the delivery partner the shop
-  // charges by on the server: Delhivery's when it charges by Delhivery, else Shiprocket's (while the
-  // shop uses Shiprocket)
+  // charges by on the server: Delhivery's when it charges by Delhivery (Shadowfax's by Shadowfax),
+  // at least one of theirs by the cheaper of them, else Shiprocket's (while the shop uses Shiprocket)
   const shippingMode = readMode(body.shipping_mode);
   if (shippingMode) {
     values.shipping_mode = shippingMode;
     const chargedBy = values.delivery_mode ?? (await Setting.get('delivery_mode', req.store));
-    if (shippingMode === 'live' && partners.isPartner(chargedBy)) {
+    if (shippingMode === 'live' && chargedBy === partners.CHEAPEST) {
+      const services = partners.KEYS.map((key) => partners.of(key, req.store));
+      if (!services.some((service) => service.hasLogin())) errors.shipping_mode = `Live delivery with the cheaper of ${partners.allNames()} needs the API login of at least one of them: ${services.map((service) => service.login.join(' and ')).join(' or ')}`;
+    } else if (shippingMode === 'live' && partners.isPartner(chargedBy)) {
       const direct = partners.of(chargedBy, req.store);
       if (!direct.hasLogin()) errors.shipping_mode = `Live delivery with ${direct.name} needs the ${direct.name} API login: ${direct.login.join(' and ')}`;
     } else if (shippingMode === 'live' && (values.shiprocket !== undefined ? values.shiprocket === '1' : await Setting.shiprocketOn(req.store))) {
@@ -225,7 +228,7 @@ exports.update = async (req, res) => {
 // button. In test mode the login in .env (if any) is still tried, so it is known to work before
 // going live.
 exports.shippingStatus = async (req, res) => {
-  if (!(await Setting.shiprocketOn(req.store))) return res.json({ ok: true, off: true, message: 'Shiprocket is turned off for this shop: parcels are booked with Delhivery, or sent another way.' });
+  if (!(await Setting.shiprocketOn(req.store))) return res.json({ ok: true, off: true, message: `Shiprocket is turned off for this shop: parcels are booked with ${partners.allNames().replace(' and ', ' or ')}, or sent another way.` });
   const ship = shiprocket.of(req.store);
   const whose = ship.own ? 'This shop has its own Shiprocket account. ' : '';
   if (await ship.isTest()) {
@@ -251,7 +254,7 @@ exports.shippingStatus = async (req, res) => {
 };
 
 // GET /api/admin/shipping/partner/:partner/status: is the shop's account with a delivery partner
-// (delhivery) set up, and does its login work? For the partner's "Test connection" button
+// (delhivery, shadowfax) set up, and does its login work? For the partner's "Test connection" button
 exports.partnerStatus = async (req, res) => {
   const key = req.params.partner;
   if (!partners.isPartner(key)) return res.status(404).json({ error: 'No such delivery partner' });
@@ -294,8 +297,8 @@ exports.pickupLocations = async (req, res) => {
   }
 };
 
-// GET /api/admin/shipping/rate?from=643001&to=600001&weight=500: what Shiprocket would charge
-// for one parcel, for trying routes from Settings › Shipping
+// GET /api/admin/shipping/rate?from=643001&to=600001&weight=500: what the courier the shop charges
+// by would charge for one parcel, for trying routes from Settings › Shipping
 exports.rate = async (req, res) => {
   const from = text(req.query.from, 10).replace(/\s+/g, '');
   const to = text(req.query.to, 10).replace(/\s+/g, '');
@@ -305,15 +308,17 @@ exports.rate = async (req, res) => {
   if (!/^\d{6}$/.test(to)) errors.to = 'Enter a 6-digit PIN code';
   if (!(weight >= 1 && weight <= 100000)) errors.weight = 'Enter a weight in grams';
   if (Object.keys(errors).length) return res.status(422).json({ error: 'Please check the route', errors });
-  // With the delivery partner the shop charges by (Delhivery), else Shiprocket while the shop uses
-  // it, else Delhivery
+  // With the delivery partner the shop charges by (Delhivery, Shadowfax, or the cheaper of them:
+  // `compared` then says what each asked), else Shiprocket while the shop uses it, else Delhivery
   const settings = await Setting.all(req.store);
-  const partner = partners.isPartner(settings.delivery_mode) ? settings.delivery_mode : settings.shiprocket ? 'shiprocket' : partners.KEYS[0];
-  const ship = partner === 'shiprocket' ? shiprocket.of(req.store) : partners.of(partner, req.store);
+  const partner = partners.isMode(settings.delivery_mode) ? settings.delivery_mode : settings.shiprocket ? 'shiprocket' : partners.KEYS[0];
+  const ship = partner === 'shiprocket' ? shiprocket.of(req.store) : partner === partners.CHEAPEST ? partners.cheapest(req.store) : partners.of(partner, req.store);
   const missing = await ship.configError();
   if (missing) return res.status(422).json({ error: missing });
   try {
-    res.json({ from, to, weight, partner, ...(await shipping.carrierOf({ ...settings, delivery_mode: partner }).serviceability(from, to, weight)) });
+    // By the cheaper of the partners: `chosen` the one that asks least, and `compared` what each asked
+    const { partner: chosen, ...rate } = await shipping.carrierOf({ ...settings, delivery_mode: partner }).serviceability(from, to, weight);
+    res.json({ from, to, weight, partner, ...rate, ...(chosen ? { chosen } : {}) });
   } catch (err) {
     res.status(502).json({ error: err.message });
   }

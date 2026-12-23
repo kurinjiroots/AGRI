@@ -450,6 +450,14 @@ Settings › Shipping: Delhivery's service, the exact name of the pickup locatio
 Delhivery, whether delivery is charged by Delhivery's prices, and whether the shop uses Shiprocket
 at all.
 
+**Shadowfax**, booked directly on the shop's own account, the same way: `SHADOWFAX_TOKEN` (the
+production API token from the Shadowfax 360 portal, shadowfax360.in › Resources). Its rates need a
+prepaid Shadowfax account, paid from its wallet. Shadowfax collects each parcel from its pickup
+point's address, so there is no pickup location to register. Settings › Shipping › Delivery charge
+can charge by Shadowfax's prices, or by **the cheaper of Delhivery and Shadowfax** for each parcel:
+the customer pays the lower price, and the order's page books that partner ("Cheapest"). Live
+delivery that way needs at least one of the two tokens; a partner without its token is left out.
+
 **Continue with Google** (customers sign in or register with their Google account) the same way:
 the secrets `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Until both are set the button is not
 shown. To make them, signed in to Google with the shop's own Google account:

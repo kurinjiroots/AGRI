@@ -4,6 +4,9 @@
 //   shiprocket  Shiprocket's live rate to the customer's pincode, from the shop's couriers (pincodes
 //               none of them serves are refused)
 //   delhivery   the same with Delhivery, booked directly (partnerService)
+//   shadowfax   the same with Shadowfax, booked directly
+//   cheapest    the cheaper of Delhivery and Shadowfax for each parcel (partnerService.cheapest): the
+//               parcel remembers which (`partner`), and its order's page books that one first
 // "Free delivery over" applies either way, and so does free delivery within the PIN code a
 // parcel is sent from (sentWithin). Products the store takes out of free delivery (excludedFrom)
 // are charged for either way.
@@ -26,10 +29,11 @@ const PINCODE = /^\d{6}$/;
 const weightOf = (lines, settings) => lines.reduce((sum, line) => sum + (line.product.weight || settings.default_weight) * line.qty, 0);
 
 // Live rates: the courier's charge to the customer's PIN code, from Shiprocket or from a delivery
-// partner booked directly (partnerService: Delhivery's own charges), whichever
-// the shop charges by (Settings › Shipping)
-const usesLiveRates = (settings) => settings.delivery_mode === 'shiprocket' || partners.isPartner(settings.delivery_mode);
-const carrierOf = (settings) => (partners.isPartner(settings.delivery_mode) ? partners.of(settings.delivery_mode, settings.store) : shiprocket.of(settings.store));
+// partner booked directly (partnerService: Delhivery's or Shadowfax's own charges, or the cheaper
+// of them), whichever the shop charges by (Settings › Shipping)
+const usesLiveRates = (settings) => settings.delivery_mode === 'shiprocket' || partners.isMode(settings.delivery_mode);
+const carrierOf = (settings) => (settings.delivery_mode === partners.CHEAPEST ? partners.cheapest(settings.store)
+  : partners.isPartner(settings.delivery_mode) ? partners.of(settings.delivery_mode, settings.store) : shiprocket.of(settings.store));
 
 // A pickup point as a parcel's origin. `point` is the point's own name ("Ooty factory"), `name`
 // the shop's or seller's; `location` is the shop's name for it in Shiprocket.
@@ -131,12 +135,13 @@ const contents = (lines) => lines.map((line) => ({ name: line.product.name, unit
 // are never delivered free, when there are any.
 // With live rates and a pincode it adds `parcels`: for each place the order is sent from,
 // { from: { name, pincode, city, state, seller_id }, items, weight, charge, cost, courier, etd,
-// days, options, serviceable }, and `to`: { pincode, city, state }. A parcel's `charge` is what
+// days, options, serviceable, and with the cheaper of the partners `partner` (the cheaper one's key)
+// and `compared` (what each asked) }, and `to`: { pincode, city, state }. A parcel's `charge` is what
 // the customer pays for it, `cost` what the courier charges; the order's `charge` is the parcels'
 // charges added up, and `etd` / `days` its latest arrival.
 // A parcel that would be free (over the free-delivery amount, or sent within the customer's own
 // PIN code: `local`) is charged only for the products in it that are never delivered free.
-// If Shiprocket cannot be reached the fixed fee is used, so the store keeps selling.
+// If the courier cannot be reached the fixed fee is used, so the store keeps selling.
 // `settings` are the shop's (Setting.all(store)): its delivery charges, and its Shiprocket account.
 async function quote({ subtotal, lines, pincode }, settings) {
   const out = lines.filter((line) => excludedFrom(line.product));
@@ -171,6 +176,8 @@ async function quote({ subtotal, lines, pincode }, settings) {
         from: { name: from.name, point: from.point, pickup_id: from.pickup_id, pincode: from.pincode, city: from.city, state: from.state, seller_id: from.seller_id },
         items: contents(held), weight: grams, serviceable: live.serviceable,
         ...(live.serviceable ? { cost: live.cost ?? live.charge, courier: live.courier, etd: live.etd, days: live.days, options: live.options ?? 1 } : {}),
+        ...(live.partner ? { partner: live.partner } : {}),
+        ...(live.compared ? { compared: live.compared } : {}),
         ...(local ? { local: true } : {}),
         ...(live.unset ? { unset: true } : {}),
         _city: live.city, _state: live.state,
@@ -212,7 +219,7 @@ async function quote({ subtotal, lines, pincode }, settings) {
       courier: parcels.length === 1 ? parcels[0].courier : '', etd: last.etd, days: last.days,
     };
   } catch (err) {
-    console.error('Shiprocket rate check failed, using the fixed delivery fee:', err.message);
+    console.error('Courier rate check failed, using the fixed delivery fee:', err.message);
     return { ...(await fixed()), pincode: to, fallback: true };
   }
 }

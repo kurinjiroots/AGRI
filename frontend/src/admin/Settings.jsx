@@ -40,7 +40,7 @@ import { LOGO_MARKS } from '../components/logoMarks.js';
 const SHOP = storeLabel(currentStore());
 const SCOPE = {
   store: <>Everything here is for the <b>{SHOP}</b> shop only: its name, contact details, currency, seller commission and invoice details (its own business name, GSTIN and invoice numbers).</>,
-  delivery: <>Everything here is for the <b>{SHOP}</b> shop only: how delivery is charged, the fees, pickup points, parcel weight, its couriers, and its Shiprocket and Delhivery accounts.</>,
+  delivery: <>Everything here is for the <b>{SHOP}</b> shop only: how delivery is charged, the fees, pickup points, parcel weight, its couriers, and its Shiprocket, Delhivery and Shadowfax accounts.</>,
   tax: <>Tax settings are for the <b>{SHOP}</b> shop only.</>,
   search: <>Everything here is for the <b>{SHOP}</b> shop only: to Google each shop is a site of its own.</>,
   orders: <>Everything here is for the <b>{SHOP}</b> shop only, test customers included: each shop can take payments into its own Razorpay account and send parcels through its own Shiprocket account.</>,
@@ -152,26 +152,36 @@ function PaymentMode({ form, update, error }) {
   );
 }
 
-// Test or live delivery with Shiprocket (or the delivery partner the shop charges by, Delhivery,
-// or books with when it does not use Shiprocket), in the shop's own account or the shared one
+// Test or live delivery with Shiprocket (or the delivery partner the shop charges by, Delhivery or
+// Shadowfax, or the cheaper of them, or books with when it does not use Shiprocket), in the shop's
+// own account or the shared one
 function ShippingMode({ form, update, error }) {
-  const key = form.partners?.[form.delivery_mode] ? form.delivery_mode : form.shiprocket ? null : 'delhivery';
-  const direct = (key && form.partners?.[key]) || null;
-  const shipping = direct ? { ...direct, names: direct.loginNames || [], ownLogin: direct.ownLogin || [] } : form.shipping || {};
+  // By the cheaper of the partners: live once at least one of them has its login
+  const both = form.delivery_mode === 'cheapest' ? Object.values(form.partners || {}) : null;
+  const key = form.partners?.[form.delivery_mode] ? form.delivery_mode : form.shiprocket || both ? null : 'delhivery';
+  const direct = both ? { name: both.map((p) => p.name).join(' and '), login: both.some((p) => p.login) } : (key && form.partners?.[key]) || null;
+  const shipping = both ? direct : direct ? { ...direct, names: direct.loginNames || [], ownLogin: direct.ownLogin || [] } : form.shipping || {};
   const partner = direct ? direct.name : 'Shiprocket';
   const login = !!shipping.login;
-  const loginLine = login
-    ? <NeedLine ok>The {partner} API login is set (try it with Test connection under Shipping)</NeedLine>
-    : <NeedLine>No {partner} API login yet: {(shipping.names || []).join(' and ')}</NeedLine>;
+  const loginLine = both
+    ? (login
+      ? <NeedLine ok>{both.filter((p) => p.login).map((p) => p.name).join(' and ')}: the API login is set (try it with Test connection under Shipping){both.some((p) => !p.login) ? `. ${both.filter((p) => !p.login).map((p) => p.name).join(' and ')} is left out until its login is added.` : ''}</NeedLine>
+      : <NeedLine>No API login yet for {partner}: {both.map((p) => (p.loginNames || []).join(' and ')).join(' or ')}</NeedLine>)
+    : login
+      ? <NeedLine ok>The {partner} API login is set (try it with Test connection under Shipping)</NeedLine>
+      : <NeedLine>No {partner} API login yet: {(shipping.names || []).join(' and ')}</NeedLine>;
   return (
     <>
-      <AccountNote own={shipping.own} what={`${partner} account`} shared={shipping.names} ownNames={shipping.ownLogin} />
+      {both
+        ? both.map((p) => <AccountNote key={p.name} own={p.own} what={`${p.name} account`} shared={p.loginNames || []} ownNames={p.ownLogin || []} />)
+        : <AccountNote own={shipping.own} what={`${partner} account`} shared={shipping.names} ownNames={shipping.ownLogin} />}
       <RadioGroup name="shipping_mode" value={form.shipping_mode} onChange={update} data-shipping-mode={form.shipping_mode}>
         <ModeOption value="test" title="Test" status={login ? loginLine : null}
           text={login ? `Delivery charges and PIN code checks are the real ones${` from ${partner}`}, but booking a courier only pretends: nothing is booked or charged, and tracking numbers start with TEST.`
             : `${direct ? 'Delivery charges, PIN code checks' : 'Delivery charges, couriers'} and tracking are made up, and nothing is booked or charged. Tracking numbers start with TEST.`} />
         <ModeOption value="live" title="Live" status={login ? null : loginLine} disabled={!login && form.shipping_mode !== 'live'}
-          text={direct ? `Booking ${partner} from an order’s page books it on your ${partner} account, and ${partner} charges you by your contract.${form.shiprocket ? ' Bookings through Shiprocket are real too.' : ''}` : 'Booking a courier from an order’s page books it with Shiprocket, and Shiprocket charges your wallet for it. Bookings with Delhivery are real too.'} />
+          text={both ? `Booking from an order’s page books the cheaper of ${partner} (or the one you choose) on your account with it, and it charges you by your contract.${form.shiprocket ? ' Bookings through Shiprocket are real too.' : ''}`
+            : direct ? `Booking ${partner} from an order’s page books it on your ${partner} account, and ${partner} charges you by your contract.${form.shiprocket ? ' Bookings through Shiprocket are real too.' : ''}` : 'Booking a courier from an order’s page books it with Shiprocket, and Shiprocket charges your wallet for it. Bookings with Delhivery and Shadowfax are real too.'} />
       </RadioGroup>
       {error && <Alert severity="error" sx={{ mt: 1 }}>{error}</Alert>}
     </>
@@ -266,9 +276,18 @@ function RateTester({ start, weight, by = 'Shiprocket' }) {
       {rate && (
         <Alert severity={rate.serviceable ? 'success' : 'warning'} sx={{ mt: 1.5 }} data-rate-result={rate.serviceable ? 'yes' : 'no'}>
           {rate.serviceable
-            ? <>{formatWeight(rate.weight)} from {rate.from} to {rate.to}{rate.city ? ` (${rate.city})` : ''}: <b>{money(rate.charge)}</b> with {rate.courier || 'a courier'}{rate.options > 1 ? `, the ${{ fastest: 'quickest', preferred: 'first in your order' }[rate.rule] || 'cheapest'} of ${rate.options}` : ''}{rate.days ? `, about ${rate.days} day${rate.days === 1 ? '' : 's'}` : ''}{rate.etd ? ` (by ${rate.etd})` : ''}.</>
+            ? <>{formatWeight(rate.weight)} from {rate.from} to {rate.to}{rate.city ? ` (${rate.city})` : ''}: <b>{money(rate.charge)}</b> with {rate.courier || 'a courier'}{rate.options > 1 ? `, the ${{ fastest: 'quickest', preferred: 'first in your order' }[rate.rule] || (rate.compared ? 'cheaper' : 'cheapest')} of ${rate.options}` : ''}{rate.days ? `, about ${rate.days} day${rate.days === 1 ? '' : 's'}` : ''}{rate.etd ? ` (by ${rate.etd})` : ''}.</>
             : rate.others ? <>None of your couriers delivers from {rate.from} to {rate.to} ({rate.others} other{rate.others === 1 ? ' does' : 's do'}).</>
               : <>No courier delivers from {rate.from} to {rate.to}.</>}
+          {/* By the cheaper of the delivery partners: what each asked */}
+          {rate.compared && (
+            <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', mt: 1 }} data-rate-compared>
+              {rate.compared.map((c) => (
+                <Chip key={c.partner} size="small" variant={c.partner === rate.chosen ? 'filled' : 'outlined'} color={c.partner === rate.chosen ? 'success' : 'default'} data-compared={c.partner}
+                  label={c.serviceable ? `${c.name}: ${money(c.charge)}${c.partner === rate.chosen ? ' · cheaper' : ''}` : `${c.name}: does not deliver here`} />
+              ))}
+            </Stack>
+          )}
         </Alert>
       )}
     </Box>
@@ -370,7 +389,7 @@ function CourierChoice({ form, setForm, errors, live }) {
   );
 }
 
-// Says whether a delivery partner (delhivery) is set up for the shop and its login works,
+// Says whether a delivery partner (delhivery, shadowfax) is set up for the shop and its login works,
 // with a button to try it again
 function PartnerStatus({ partner, name }) {
   const [state, setState] = useState(null); // null while checking, then { ok, test, message }
@@ -388,6 +407,29 @@ function PartnerStatus({ partner, name }) {
       action={<Button color="inherit" size="small" disabled={!state} onClick={check} sx={{ whiteSpace: 'nowrap' }}>{state ? 'Test connection' : 'Checking…'}</Button>}>
       {!state ? `Checking the ${name} connection…` : state.message}
     </Alert>
+  );
+}
+
+// Shadowfax booked directly, with the shop's own Shadowfax account (Shadowfax 360): its API token (on
+// the server). Shadowfax prices each parcel itself (a prepaid account's rate calculator) and collects
+// it from the pickup point's address, so there is nothing else to choose here.
+function ShadowfaxSettings({ form }) {
+  const shadowfax = form.partners?.shadowfax;
+  if (!shadowfax) return null;
+  const byShadowfax = form.delivery_mode === 'shadowfax';
+  const byCheapest = form.delivery_mode === 'cheapest';
+  return (
+    <Box data-shadowfax-settings sx={{ mt: 4 }}>
+      <Typography variant="h2" sx={{ mb: 0.5 }}>Shadowfax</Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+        Book parcels with Shadowfax directly, on your own Shadowfax account. Its API token (Shadowfax 360 › Resources, the production one) goes in <b>backend/.env</b> as {names(shadowfax.loginNames)}.
+        {!shadowfax.own && <> For a Shadowfax account of this shop&rsquo;s own, use {names(shadowfax.ownLogin)} instead.</>} Restart the server after changing it.
+        {' '}Shadowfax prices each parcel by your account (its rates need a prepaid account, paid from your Shadowfax wallet)
+        {byShadowfax ? ': those prices are what customers pay for delivery.' : byCheapest ? ': customers pay whichever of Delhivery and Shadowfax asks less.' : '. Choose “Shadowfax rates” or “The cheaper of Delhivery and Shadowfax” above to charge customers by them; until then they show on an order’s page.'}
+        {' '}Shadowfax collects each parcel from its pickup point&rsquo;s address, without a pickup to ask for.
+      </Typography>
+      <PartnerStatus partner="shadowfax" name="Shadowfax" />
+    </Box>
   );
 }
 
@@ -484,10 +526,11 @@ function StoreSettingsForm({ initial, section }) {
 
   const setRate = (index, change) => setForm({ ...form, tax_rates: form.tax_rates.map((row, i) => (i === index ? { ...row, ...change } : row)) });
 
-  // Live rates: Shiprocket's (while the shop uses it), or Delhivery's prices for its contract
+  // Live rates: Shiprocket's (while the shop uses it), or Delhivery's or Shadowfax's prices for the
+  // shop's own contract, or the cheaper of the two
   const live = form.delivery_mode !== 'flat';
   const byShiprocket = form.delivery_mode === 'shiprocket';
-  const chargedBy = byShiprocket ? 'Shiprocket' : form.partners?.[form.delivery_mode]?.name || 'the delivery partner';
+  const chargedBy = byShiprocket ? 'Shiprocket' : form.delivery_mode === 'cheapest' ? 'Delhivery and Shadowfax' : form.partners?.[form.delivery_mode]?.name || 'the delivery partner';
   // Google search: the shop's address, its domain, and the home page's title and description made
   // for it when none are written (from the server, seo.js)
   const shopUrl = siteUrl(currentStore());
@@ -548,10 +591,14 @@ function StoreSettingsForm({ initial, section }) {
         <TextField select name="delivery_mode" label="Delivery charge" size="medium" className="wide" value={form.delivery_mode} onChange={update}
           helperText={byShiprocket ? 'Shiprocket is asked for the courier rate to the customer\'s PIN code, from your couriers below. PIN codes they do not serve cannot be ordered to.'
             : form.delivery_mode === 'delhivery' ? 'Delhivery is asked for its price to the customer\'s PIN code, by your contract (its service below). PIN codes Delhivery does not serve cannot be ordered to.'
-                : 'Every order pays the same delivery fee, wherever it goes.'}
+              : form.delivery_mode === 'shadowfax' ? 'Shadowfax is asked for its price to the customer\'s PIN code, for the parcel\'s weight, by your account. PIN codes Shadowfax does not serve cannot be ordered to.'
+                : form.delivery_mode === 'cheapest' ? 'Delhivery and Shadowfax are both asked for their price to the customer\'s PIN code, for the parcel\'s weight: the customer pays the lower one, and the order\'s page books that partner first. A PIN code neither serves cannot be ordered to.'
+                  : 'Every order pays the same delivery fee, wherever it goes.'}
           slotProps={{ htmlInput: { 'data-delivery-mode': form.delivery_mode } }}>
           <MenuItem value="flat">A fixed fee for every order</MenuItem>
+          <MenuItem value="cheapest">The cheaper of Delhivery and Shadowfax, for each parcel</MenuItem>
           <MenuItem value="delhivery">Delhivery rates (your own Delhivery contract)</MenuItem>
+          <MenuItem value="shadowfax">Shadowfax rates (your own Shadowfax account)</MenuItem>
           {form.shiprocket && <MenuItem value="shiprocket">Live courier rates from Shiprocket</MenuItem>}
         </TextField>
         {field('shipping_fee', live ? 'Fallback delivery fee' : 'Delivery fee', live ? `Used if ${chargedBy} cannot be reached, so customers can still order` : 'Charged once per order. 0 for free delivery on every order')}
@@ -560,6 +607,7 @@ function StoreSettingsForm({ initial, section }) {
       </Box>
       {errors.pickup && <Alert severity="warning" sx={{ mt: 2 }} data-settings-pickup-error>{errors.pickup}</Alert>}
       <DelhiverySettings form={form} errors={errors} update={update} />
+      <ShadowfaxSettings form={form} />
       {/* Shiprocket, on or off for the shop: on, parcels can be booked with it even while another way charges delivery */}
       <Box data-shiprocket-settings={form.shiprocket ? 'on' : 'off'} sx={{ mt: 4 }}>
         <Stack direction="row" spacing={2} sx={{ alignItems: 'center', justifyContent: 'space-between', mb: 0.5 }}>
@@ -742,7 +790,7 @@ function ShopPickups() {
       <PickupPoints api={api} shop editable={false}
         readOnlyNote={<>Until one is added the shop&rsquo;s products cannot be delivered, as delivery is worked out from its PIN code. Add one in the seller panel, signed in with the shop&rsquo;s own account.</>}
         intro={<>Where couriers collect the <b>{SHOP}</b> shop&rsquo;s own parcels. These are set in the <Link href={siteUrl('seller')} target="_blank" rel="noopener">seller panel</Link>, signed in with the shop&rsquo;s own account (under Sellers), as sellers set theirs. Each product ships from the main point or the one chosen on its page, and an order with products from more than one place travels as one parcel per place.</>} />
-      <RateTester start={main} weight={settings?.default_weight} by={settings?.partners?.[settings?.delivery_mode]?.name || (settings?.shiprocket ? 'Shiprocket' : 'Delhivery')} />
+      <RateTester start={main} weight={settings?.default_weight} by={settings?.delivery_mode === 'cheapest' ? 'Delhivery and Shadowfax' : settings?.partners?.[settings?.delivery_mode]?.name || (settings?.shiprocket ? 'Shiprocket' : 'Delhivery')} />
     </Panel>
   );
 }
