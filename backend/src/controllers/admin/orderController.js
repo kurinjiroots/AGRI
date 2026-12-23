@@ -17,7 +17,9 @@ const orderFor = async (req) => {
 // shop's can be sent (`sending`: Shipments.sendingFor)
 const detail = async ({ invoice_suppliers, ...order }) => {
   const items = await Order.items(order.id);
-  const shipments = (await Shipments.shopShipments(order, items, await Setting.all(order.store))).map(Shipments.shown);
+  const settings = await Setting.all(order.store);
+  // Each of the shop's parcels not yet on its way with how it is booked once the order is approved (`choice`)
+  const shipments = (await Shipments.withChoices(order, await Shipments.shopShipments(order, items, settings), settings)).map(Shipments.shown);
   const sellerShipments = (await Shipments.sellersParcels(order, items)).map(Shipments.shown);
   return { ...order, items, shipments, seller_shipments: sellerShipments, sending: await Shipments.sendingFor(order.store), invoice: await Order.invoiceFor({ ...order, invoice_suppliers }, items) };
 };
@@ -53,8 +55,12 @@ exports.setStatus = async (req, res) => {
   // Placed → approved (ready for shipment) → shipped → delivered, or cancelled (Order.refusedMove)
   const refused = Order.refusedMove(order, status);
   if (refused) return res.status(422).json({ error: refused });
+  const approving = status === 'ready' && order.status === 'processing';
   await Order.setStatus(order, status);
-  res.json(await detail(await Order.findById(order.id)));
+  // Approved from its page with { book: true }: the shop's parcels are booked as chosen there, each
+  // with its pickup asked for (`booking`: [{ key, method, booked, error }])
+  const booking = approving && (req.body || {}).book === true ? await Shipments.bookChosen(await Order.findById(order.id)) : null;
+  res.json({ ...(await detail(await Order.findById(order.id))), ...(booking ? { booking } : {}) });
 };
 
 // Ask the payment provider again, for orders where the customer paid but never came back to the site
@@ -89,7 +95,11 @@ const act = (work) => async (req, res) => {
 };
 
 // Step 1: enter one of the shop's parcels in Shiprocket ({ key }: which; nothing is charged yet)
-exports.createShipment = act((order, body) => Shipments.createShipment(order, body.key));
+exports.createShipment = act((order, body) => Shipments.createShipment(order, body.key, body.pickup_id));
+
+// How one of the shop's parcels is booked once the order is approved ({ key, method, courier_id,
+// courier, pickup_id, location }; no method: the shop's way), chosen before approving it
+exports.chooseShipping = act((order, body) => Shipments.choose(order, body));
 
 // Step 2: book a courier for one of the shop's parcels ({ key, courier_id }), charged to the
 // shop's Shiprocket wallet

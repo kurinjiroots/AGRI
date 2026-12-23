@@ -41,21 +41,26 @@ export const listOrders = (params) => get(`/admin/orders${queryOf(params)}`);
 // How many orders are under each filter, and the value of those waiting
 export const getOrderCounts = () => get('/admin/orders/counts');
 export const getOrder = (id) => get(`/admin/orders/${id}`);
-export const setOrderStatus = (id, status) => put(`/admin/orders/${id}/status`, { status });
+// `book`: approving from the order's page also books its parcels as chosen there (with their pickups)
+export const setOrderStatus = (id, status, book = false) => put(`/admin/orders/${id}/status`, { status, ...(book ? { book: true } : {}) });
+// How one of the order's parcels is booked once it is approved: { key, method, courier_id, courier,
+// pickup_id, location }, or { key } alone for the shop's usual way
+export const chooseShipping = (id, body) => put(`/admin/orders/${id}/shipment/choice`, body);
 export const verifyOrderPayment = (id) => post(`/admin/orders/${id}/verify`);
 
 // Shipment with Shiprocket: enter the order there, then book a courier (which gives the tracking number)
 // An order with products from several pickup points travels as one parcel per point (the order's
 // `shipments`): `key` names the parcel.
-export const createShipment = (id, key) => post(`/admin/orders/${id}/shipment`, { key });
+// pickupId: the pickup point Shiprocket collects it from (else Shiprocket's own, else the parcel's)
+export const createShipment = (id, key, pickupId = null) => post(`/admin/orders/${id}/shipment`, { key, ...(pickupId ? { pickup_id: pickupId } : {}) });
 // courierId: a courier from the order's rates (it is entered in Shiprocket first if need be);
 // without it Shiprocket chooses
-export const assignAwb = (id, key, courierId) => post(`/admin/orders/${id}/shipment/awb`, { key, ...(courierId ? { courier_id: courierId } : {}) });
+export const assignAwb = (id, key, courierId, pickupId = null) => post(`/admin/orders/${id}/shipment/awb`, { key, ...(courierId ? { courier_id: courierId } : {}), ...(pickupId ? { pickup_id: pickupId } : {}) });
 // Sent without Shiprocket: { key, method: 'direct', note } or { key, method: 'other', courier, awb, tracking_url }
 export const sendManually = (id, body) => post(`/admin/orders/${id}/shipment/manual`, body);
 // Booked directly with a delivery partner ('delhivery'), on the shop's own account with
 // it: key names the parcel
-export const bookDirect = (id, key, partner, location = null) => post(`/admin/orders/${id}/shipment/direct`, { key, partner, ...(location ? { location } : {}) });
+export const bookDirect = (id, key, partner, location = null, pickupId = null) => post(`/admin/orders/${id}/shipment/direct`, { key, partner, ...(location ? { location } : {}), ...(pickupId ? { pickup_id: pickupId } : {}) });
 // The shipping label of a parcel booked with a delivery partner: downloads the PDF to print
 export async function downloadLabel(id, awb) {
   const res = await fetch(`/api/admin/orders/${id}/shipment/label${queryOf({ awb })}`, { headers: { 'X-Requested-With': 'fetch', 'X-Store': currentStore() }, credentials: 'same-origin' });

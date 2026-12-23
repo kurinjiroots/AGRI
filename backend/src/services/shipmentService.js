@@ -32,7 +32,7 @@ class Refused extends Error {
 // The fields a parcel's shipment keeps. `shiprocket_account` is the Shiprocket account the parcel
 // was entered in (the shop's own or 'shared': shiprocketService), so it is booked and tracked
 // with that one; a parcel entered before shops could have accounts of their own has none (shared).
-const FIELDS = ['method', 'partner_account', 'partner_location', 'pickup_note', 'shiprocket_account', 'shiprocket_order_id', 'shiprocket_shipment_id', 'awb', 'courier', 'courier_id', 'charge', 'tracking_url', 'note', 'sent_at'];
+const FIELDS = ['method', 'partner_account', 'partner_location', 'pickup_note', 'collect_point', 'pickup_at', 'shiprocket_account', 'shiprocket_order_id', 'shiprocket_shipment_id', 'awb', 'courier', 'courier_id', 'charge', 'tracking_url', 'note', 'sent_at'];
 const saved = (shipment = {}) => ({
   shiprocket_account: shipment.shiprocket_account || '',
   // The account a parcel booked with a delivery partner directly was booked in (partnerService)
@@ -41,6 +41,11 @@ const saved = (shipment = {}) => ({
   partner_location: shipment.partner_location || '',
   // What the partner said of collecting it, for the admin (Delhivery's pickup request), when not booked for it
   pickup_note: shipment.pickup_note || '',
+  // The pickup point the courier collects it from, when not its products' own (the courier's pickup
+  // point: Settings › Shipping, or chosen on the order's page)
+  collect_point: shipment.collect_point || '',
+  // When the courier is to collect it, India's time ("2026-12-24 11:00"), when it said
+  pickup_at: shipment.pickup_at || '',
   shiprocket_order_id: shipment.shiprocket_order_id || '', shiprocket_shipment_id: shipment.shiprocket_shipment_id || '', awb: shipment.awb || '', courier: shipment.courier || '',
   method: shipment.method || (shipment.shiprocket_shipment_id ? 'shiprocket' : null),
   tracking_url: shipment.tracking_url || '', note: shipment.note || '', sent_at: shipment.sent_at || null,
@@ -169,17 +174,39 @@ async function mustUseShiprocket(order) {
   if (!(await Setting.shiprocketOn(order.store))) throw new Refused(422, SHIPROCKET_OFF);
 }
 
+// Where a courier (`key`: shiprocket, delhivery, shadowfax) collects one of the shop's parcels: the
+// pickup point chosen for it on the order's page (`chosenId`), else the shop's pickup point for that
+// courier (Settings › Shipping, courier_points), else the parcel's own. `points`: the shop's pickup
+// points. { pickup_id, point, location (its name in Shiprocket), pincode, city, state, address,
+// elsewhere (not the parcel's own point) }
+function collectFrom(points, settings, key, group, chosenId = null) {
+  const wanted = Number(chosenId) || (settings.courier_points || {})[key] || group.pickup_id;
+  const point = points.find((p) => p.id === wanted && shipping.PINCODE.test(p.pincode || '')) || points.find((p) => p.id === group.pickup_id);
+  if (!point) return { pickup_id: group.pickup_id, point: group.point, location: group.location, pincode: group.pincode, city: group.city, state: settings.pickup_state || '', address: settings.store_address || '', elsewhere: false };
+  return { pickup_id: point.id, point: point.name, location: point.location || settings.pickup_location || 'Primary', pincode: point.pincode, city: point.city || '', state: point.state || '', address: point.address || '', elsewhere: point.id !== group.pickup_id };
+}
+const shopPoints = (order) => Pickup.list(Pickup.shopOf(order.store));
+// A pickup point chosen on the order's page (its id): one of the shop's, else refused. Null when none is.
+async function chosenPoint(order, value) {
+  if (value === undefined || value === null || value === '') return null;
+  const point = (await shopPoints(order)).find((p) => p.id === Number(value));
+  if (!point) throw new Refused(422, 'Choose one of the shop\'s pickup points');
+  if (!shipping.PINCODE.test(point.pincode || '')) throw new Refused(422, `The pickup point ${point.name} has no PIN code`);
+  return point.id;
+}
+
 // The Shiprocket service for one of the shop's parcels: the account it was entered in, or (not yet
 // entered) the order's shop's own account now
 const shiprocketFor = (order, group) => shiprocket.of(order.store, group && group.shiprocket_shipment_id ? group.shiprocket_account || shiprocket.SHARED : undefined);
 
 // Enters one of the shop's parcels (a group of shopShipments) in Shiprocket and keeps its ids, and
-// the account it is in. The first parcel keeps the order number; the others add -2, -3…
-async function enter(order, groups, group, settings) {
+// the account it is in. The first parcel keeps the order number; the others add -2, -3… `at`: where
+// Shiprocket collects it (collectFrom), else the parcel's own pickup point.
+async function enter(order, groups, group, settings, at = null) {
   const index = groups.indexOf(group);
   const ship = shiprocket.of(order.store);
-  const made = await ship.createOrder(order, group.items, { weightGrams: group.weight || settings.default_weight, pickupLocation: group.location, ref: index ? `-${index + 1}` : '' });
-  Object.assign(group, { shiprocket_account: ship.account, shiprocket_order_id: made.orderId, shiprocket_shipment_id: made.shipmentId, awb: '', courier: '' });
+  const made = await ship.createOrder(order, group.items, { weightGrams: group.weight || settings.default_weight, pickupLocation: at ? at.location : group.location, ref: index ? `-${index + 1}` : '' });
+  Object.assign(group, { shiprocket_account: ship.account, shiprocket_order_id: made.orderId, shiprocket_shipment_id: made.shipmentId, awb: '', courier: '', collect_point: at && at.elsewhere ? at.point : '' });
   await saveShipment(order, groups, group.key, {});
 }
 
@@ -199,10 +226,12 @@ async function viaShiprocket(work) {
 
 // Step 1: enter one of the shop's parcels in Shiprocket. Nothing is charged yet. One shipment per
 // pickup point the shop's items are sent from, each picked up from that point's address in
-// Shiprocket. `key` says which (the first not yet entered when left out).
-async function createShipment(order, key) {
+// Shiprocket. `key` says which (the first not yet entered when left out); `pickupId` the pickup point
+// Shiprocket collects it from (else Shiprocket's own: Settings › Shipping, else the parcel's).
+async function createShipment(order, key, pickupId = null) {
   mustShip(order);
   await mustUseShiprocket(order);
+  const chosenId = await chosenPoint(order, pickupId);
   const settings = await Setting.all(order.store);
   const groups = await shopShipments(order, await Order.items(order.id), settings);
   if (!groups.length) throw new Refused(422, 'Every item in this order is sent by its seller, so there is nothing for the shop to ship');
@@ -210,7 +239,8 @@ async function createShipment(order, key) {
   if (!group) throw new Refused(key ? 404 : 422, key ? 'Nothing in this order is sent from that pickup point' : 'This order is already in Shiprocket');
   if (offShiprocket(group)) throw new Refused(422, goneWith(group));
   if (group.shiprocket_shipment_id) throw new Refused(422, groups.length > 1 ? 'This parcel is already in Shiprocket' : 'This order is already in Shiprocket');
-  await viaShiprocket(() => enter(order, groups, group, settings));
+  const at = collectFrom(await shopPoints(order), settings, 'shiprocket', group, chosenId);
+  await viaShiprocket(() => enter(order, groups, group, settings, at));
 }
 
 // What each courier would charge to send this order, worked out from the order itself: one parcel
@@ -244,8 +274,11 @@ async function rates(order) {
     const pickupId = item.pickup_id !== undefined ? item.pickup_id : found ? found.pickup_id ?? null : null;
     lines.push({ item, qty: item.quantity, product: { name: item.name, unit: item.unit, seller_id: item.seller_id || null, weight, store: order.store, pickup_id: pickupId } });
   }
-  // The shop's own parcels as they are booked (shopShipments), to say which can be booked from here
+  // The shop's own parcels as they are booked (shopShipments), to say which can be booked from here,
+  // and where each courier collects them (collectFrom: its pickup point, or the one chosen here)
   const groups = await shopShipments(order, items, settings);
+  const points = await shopPoints(order);
+  const choices = order.ship_choices || {};
   const parcels = [];
   for (const { from, lines: held } of await shipping.parcelsOf(lines, settings)) {
     const grams = shipping.weightOf(held, settings);
@@ -257,28 +290,41 @@ async function rates(order) {
     };
     // One of the shop's: `key` books it with a courier chosen from its card (bookCourier), `booked`
     // says with whom once it is
+    let group = null;
     if (!from.seller_id) {
-      const group = groups.find((g) => g.pickup_id === (from.pickup_id ?? null)) || (groups.length === 1 ? groups[0] : null);
+      group = groups.find((g) => g.pickup_id === (from.pickup_id ?? null)) || (groups.length === 1 ? groups[0] : null);
       if (group) {
         parcel.key = group.key;
         parcel.booked = sent(group) ? { method: group.method, awb: group.awb, courier: group.courier, courier_id: group.courier_id, charge: group.charge } : null;
       }
     }
+    // Where a courier collects one of the shop's parcels: { pickup_id, point, pincode, elsewhere }, null for a seller's
+    const at = (key) => {
+      if (from.seller_id || !group) return null;
+      const choice = choices[group.key] || {};
+      return collectFrom(points, settings, key, group, choice.method === key ? choice.pickup_id : null);
+    };
+    const collected = (point) => (point ? { from: { pickup_id: point.pickup_id, point: point.point, pincode: point.pincode, elsewhere: point.elsewhere } } : {});
     if (!shipping.PINCODE.test(from.pincode || '')) parcel.error = from.seller_id ? 'This seller has no pickup point yet' : 'The shop has no pickup point yet: add one in the seller panel, signed in with the shop’s own account';
     else {
       try {
+        const viaPoint = at('shiprocket');
         if (missing) parcel.error = `Shiprocket: ${missing}`;
-        else if (useShiprocket) parcel.card = await ship.rateCard({ from: from.pincode, to: order.pincode, grams, cod: false, value });
+        else if (useShiprocket) {
+          parcel.card = await ship.rateCard({ from: viaPoint ? viaPoint.pincode : from.pincode, to: order.pincode, grams, cod: false, value });
+          if (viaPoint && viaPoint.elsewhere) parcel.card_from = collected(viaPoint).from;
+        }
       } catch (err) {
         parcel.error = err.message;
       }
       if (direct.length && !from.seller_id) {
         parcel.direct = {};
         for (const [key, service] of direct) {
+          const point = at(key);
           try {
-            parcel.direct[key] = await service.quote({ from: from.pincode, to: order.pincode, grams, value });
+            parcel.direct[key] = { ...(await service.quote({ from: point ? point.pincode : from.pincode, to: order.pincode, grams, value })), ...collected(point) };
           } catch (err) {
-            parcel.direct[key] = { error: err.message };
+            parcel.direct[key] = { error: err.message, ...collected(point) };
           }
         }
         // The partner that asks least for this parcel, to book first
@@ -305,21 +351,27 @@ async function rates(order) {
 // first when it is not yet; without it the parcel must be entered already and Shiprocket chooses
 // the courier. The shop's items are marked shipped once every parcel of the shop's has its
 // tracking number, and the order with them when nothing of a seller's is still to be sent.
-async function bookCourier(order, { key, courier_id: chosen } = {}) {
+// `pickup_id`: the pickup point Shiprocket collects it from (else Shiprocket's own: Settings ›
+// Shipping, else the parcel's), for a parcel not yet entered in Shiprocket.
+async function bookCourier(order, { key, courier_id: chosen, pickup_id: pickupId } = {}) {
   mustShip(order);
   await mustUseShiprocket(order);
+  const chosenId = await chosenPoint(order, pickupId);
   const settings = await Setting.all(order.store);
   const groups = await shopShipments(order, await Order.items(order.id), settings);
   let courierId = chosen === undefined || chosen === null || chosen === '' ? null : Number(chosen);
   if (courierId !== null && !(Number.isInteger(courierId) && courierId > 0)) throw new Refused(422, 'Choose a courier from the rates');
   const group = key ? groups.find((g) => g.key === key) : groups.find((g) => g.shiprocket_shipment_id && !g.awb) || groups.find((g) => !sent(g));
+  // Where Shiprocket collects it: where it was entered, else its pickup point (or the one chosen)
+  const at = group ? collectFrom(await shopPoints(order), settings, 'shiprocket', group, chosenId) : null;
+  const origin = group && group.shiprocket_shipment_id ? (group.collect_point ? at.pincode : group.pincode) : at && at.pincode;
   // No courier named: the shop's couriers and rule pick it, once the shop has set them (Settings ›
   // Shipping › Couriers); otherwise Shiprocket chooses, by the account's courier priority
   if (courierId === null && group && group.shiprocket_shipment_id && !group.awb && !offShiprocket(group)) {
     const choice = await Setting.courierChoice(order.store);
     if (choice.ids.length || choice.rule !== 'cheapest') {
-      if (!shipping.PINCODE.test(group.pincode || '') || !shipping.PINCODE.test(order.pincode || '')) throw new Refused(422, 'This parcel needs its pickup and delivery PIN codes to choose your courier');
-      const card = await viaShiprocket(() => shiprocketFor(order, group).rateCard({ from: group.pincode, to: order.pincode, grams: group.weight || settings.default_weight, cod: false, value: valueOf(group.items) }));
+      if (!shipping.PINCODE.test(origin || '') || !shipping.PINCODE.test(order.pincode || '')) throw new Refused(422, 'This parcel needs its pickup and delivery PIN codes to choose your courier');
+      const card = await viaShiprocket(() => shiprocketFor(order, group).rateCard({ from: origin, to: order.pincode, grams: group.weight || settings.default_weight, cod: false, value: valueOf(group.items) }));
       if (!card.chosen) throw new Refused(422, card.serviceable ? 'None of your couriers (Settings › Shipping) serves this route. Choose one from the courier rates.' : 'No courier serves this route');
       courierId = card.chosen;
     }
@@ -334,15 +386,15 @@ async function bookCourier(order, { key, courier_id: chosen } = {}) {
     // The chosen courier's price for this parcel now, which also says it still serves the route
     let quote = null;
     if (courierId !== null) {
-      if (!shipping.PINCODE.test(group.pincode || '')) throw new Refused(422, 'This parcel\'s pickup point has no PIN code');
+      if (!shipping.PINCODE.test(origin || '')) throw new Refused(422, 'This parcel\'s pickup point has no PIN code');
       if (!shipping.PINCODE.test(order.pincode || '')) throw new Refused(422, 'This order\'s delivery address has no 6-digit PIN code');
-      const card = await ship.rateCard({ from: group.pincode, to: order.pincode, grams: group.weight || settings.default_weight, cod: false, value: valueOf(group.items) });
+      const card = await ship.rateCard({ from: origin, to: order.pincode, grams: group.weight || settings.default_weight, cod: false, value: valueOf(group.items) });
       quote = (card.couriers || []).find((c) => c.id === courierId);
       if (!quote) throw new Refused(422, 'That courier does not serve this route now. Check the rates again and choose another.');
-      if (!group.shiprocket_shipment_id) await enter(order, groups, group, settings);
+      if (!group.shiprocket_shipment_id) await enter(order, groups, group, settings, at);
     }
     const booked = await ship.assignAwb(group.shiprocket_shipment_id, courierId);
-    Object.assign(group, { method: 'shiprocket', awb: booked.awb, courier: booked.courier || (quote ? quote.name : ''), courier_id: courierId, charge: quote ? quote.charge : null, sent_at: now() });
+    Object.assign(group, { method: 'shiprocket', awb: booked.awb, courier: booked.courier || (quote ? quote.name : ''), courier_id: courierId, charge: quote ? quote.charge : null, pickup_at: booked.pickup_at || '', pickup_note: booked.pickup_note || '', sent_at: now() });
     await saveShipment(order, groups, group.key, {});
     await allSent(order, groups, null);
   });
@@ -412,9 +464,13 @@ async function sendingFor(store) {
   // Each partner's `usual` pickup location (Delhivery's delhivery_warehouse), chosen first on the
   // order's page, and whether it has pickup locations to choose at all (Shadowfax collects from the
   // pickup point's address)
+  // `points`: the shop's pickup points, to choose where a courier collects a parcel from;
+  // `courier_points`: each courier's own (Settings › Shipping), chosen first
+  const points = (await Pickup.list(Pickup.shopOf(store))).map((p) => ({ id: p.id, name: p.name, pincode: p.pincode || '', city: p.city || '' }));
   return {
     shiprocket: settings.shiprocket, courier_choice: choice.ids.length > 0 || choice.rule !== 'cheapest', cheapest: settings.delivery_mode === partners.CHEAPEST,
     partners: (await partners.readyFor(store)).map((key) => ({ key, name: partners.nameOf(key), usual: key === 'delhivery' ? settings.delhivery_warehouse : '', locations: partners.hasLocations(key) })),
+    points, courier_points: settings.courier_points || {},
   };
 }
 
@@ -440,14 +496,15 @@ async function viaPartner(name, work) {
 // for a partner that has pickup locations (Delhivery; Shadowfax collects from the pickup point).
 // `partner` 'cheapest' asks every partner ready for the shop what it charges for the parcel now and
 // books the one that asks least (with `location` when that one has pickup locations).
-async function bookDirect(order, { key, partner, location = null } = {}) {
+// `pickup_id`: the pickup point the partner collects it from (else the partner's own: Settings ›
+// Shipping, else the parcel's); with 'cheapest' each partner's own.
+async function bookDirect(order, { key, partner, location = null, pickup_id: pickupId = null } = {}) {
   mustShip(order);
+  const chosenId = partner === partners.CHEAPEST ? null : await chosenPoint(order, pickupId);
   if (partner === partners.CHEAPEST) partner = await cheapestFor(order, key);
   if (!partners.isPartner(partner)) throw new Refused(422, `Choose ${partners.KEYS.map(partners.nameOf).join(' or ')}`);
   if (!partners.hasLocations(partner)) location = null;
-  const chosen = location && typeof location === 'object' ? { name: String(location.name || '').trim(), pincode: String(location.pincode || '').trim() } : null;
-  if (chosen && (!chosen.name || chosen.name.length > 100 || /[\n\r]/.test(chosen.name))) throw new Refused(422, 'Choose the pickup location, or type its name as your Delhivery account lists it');
-  if (chosen && chosen.pincode && !shipping.PINCODE.test(chosen.pincode)) throw new Refused(422, 'The pickup location\'s PIN code has 6 digits');
+  const chosen = readLocation(location);
   const name = partners.nameOf(partner);
   const settings = await Setting.all(order.store);
   const groups = await shopShipments(order, await Order.items(order.id), settings);
@@ -460,28 +517,29 @@ async function bookDirect(order, { key, partner, location = null } = {}) {
   if (!(await partners.ready(partner, order.store))) throw new Refused(422, `${name} is not set up for this shop: add ${service.login.join(' and ')} to the server's settings`);
   const missing = await service.configError();
   if (missing) throw new Refused(422, missing);
-  if (!shipping.PINCODE.test(group.pincode || '')) throw new Refused(422, 'This parcel\'s pickup point has no PIN code');
+  // Where the partner collects it: its pickup point (chosen here, the partner's own, else the
+  // parcel's), with the shop's name and phone
+  const at = collectFrom(await shopPoints(order), settings, partner, group, chosenId);
+  if (!shipping.PINCODE.test(at.pincode || '')) throw new Refused(422, 'This parcel\'s pickup point has no PIN code');
   if (!shipping.PINCODE.test(order.pincode || '')) throw new Refused(422, 'This order\'s delivery address has no 6-digit PIN code');
-  // Where the partner collects it: the pickup point's address, with the shop's name and phone
-  const point = group.pickup_id ? await Pickup.findOwned(group.pickup_id, Pickup.shopOf(order.store)) : null;
   const from = {
-    id: point ? point.id : null, name: (point && point.name) || settings.store_name, contact: settings.legal_name || settings.store_name, phone: settings.contact_phone,
-    address: (point && point.address) || settings.store_address || '', pincode: group.pincode,
-    city: (point && point.city) || group.city || settings.pickup_city || '', state: (point && point.state) || settings.pickup_state || '',
+    id: at.pickup_id, name: at.point || settings.store_name, contact: settings.legal_name || settings.store_name, phone: settings.contact_phone,
+    address: at.address || settings.store_address || '', pincode: at.pincode,
+    city: at.city || group.city || settings.pickup_city || '', state: at.state || settings.pickup_state || '',
   };
   if (!from.address) throw new Refused(422, `Add the street address of this pickup point first (seller panel, signed in with the shop’s own account): ${name} collects from it`);
   const grams = group.weight || settings.default_weight;
   const value = valueOf(group.items);
   await viaPartner(name, async () => {
     // Collected from the chosen location: the charge is from its PIN code, when known
-    const origin = (chosen && chosen.pincode) || group.pincode;
+    const origin = (chosen && chosen.pincode) || at.pincode;
     const quote = await service.quote({ from: origin, to: order.pincode, grams, value });
     if (!quote.serviceable) throw new Refused(422, `${name} does not deliver from ${origin} to ${order.pincode}`);
     const index = groups.indexOf(group);
     const booked = await service.book(order, group.items, { ref: index ? `-${index + 1}` : '', weightGrams: grams, from, location: chosen ? chosen.name : '', locationPincode: chosen ? chosen.pincode : '' });
     const module = partners.PARTNERS[partner];
     Object.assign(group, {
-      method: partner, partner_account: service.account, partner_location: booked.location || (chosen && chosen.name) || '', pickup_note: booked.pickup_note || '', awb: booked.awb, courier: booked.courier || name, courier_id: null, charge: quote.charge ?? null, note: '',
+      method: partner, partner_account: service.account, partner_location: booked.location || (chosen && chosen.name) || '', pickup_note: booked.pickup_note || '', pickup_at: booked.pickup_at || '', collect_point: at.elsewhere ? at.point : '', awb: booked.awb, courier: booked.courier || name, courier_id: null, charge: quote.charge ?? null, note: '',
       tracking_url: module.isTestAwb(booked.awb) ? '' : module.trackingPage(booked.awb), sent_at: now(),
     });
     await saveShipment(order, groups, group.key, {});
@@ -501,13 +559,114 @@ async function cheapestFor(order, key) {
   if (!shipping.PINCODE.test(group.pincode || '')) throw new Refused(422, 'This parcel\'s pickup point has no PIN code');
   if (!shipping.PINCODE.test(order.pincode || '')) throw new Refused(422, 'This order\'s delivery address has no 6-digit PIN code');
   const grams = group.weight || settings.default_weight;
-  const answers = await partners.compare(order.store, (service) => service.quote({ from: group.pincode, to: order.pincode, grams, value: valueOf(group.items) }));
+  // Each partner from its own pickup point (Settings › Shipping), else the parcel's
+  const points = await shopPoints(order);
+  const answers = await partners.compare(order.store, (service) => service.quote({ from: collectFrom(points, settings, service.key, group).pincode, to: order.pincode, grams, value: valueOf(group.items) }));
   if (!answers.length) throw new Refused(422, `No delivery partner (${partners.allNames()}) is set up for this shop (Settings › Shipping)`);
   if (!answers[0].serviceable) {
     const why = answers.map((answer) => answer.error || answer.message || `${answer.name} does not deliver from ${group.pincode} to ${order.pincode}`).join('; ');
     throw new Refused(422, `None of ${answers.map((answer) => answer.name).join(' and ')} can send this parcel: ${why}`);
   }
   return answers[0].key;
+}
+
+// A partner's pickup location chosen on the order's page: { name, pincode }, null when none is
+function readLocation(location) {
+  const chosen = location && typeof location === 'object' ? { name: String(location.name || '').trim(), pincode: String(location.pincode || '').trim() } : null;
+  if (chosen && (!chosen.name || chosen.name.length > 100 || /[\n\r]/.test(chosen.name))) throw new Refused(422, 'Choose the pickup location, or type its name as your Delhivery account lists it');
+  if (chosen && chosen.pincode && !shipping.PINCODE.test(chosen.pincode)) throw new Refused(422, 'The pickup location\'s PIN code has 6 digits');
+  return chosen;
+}
+
+// ---- The courier chosen before the order is approved, booked once it is (asked for on 23 Dec
+// 2026: "Approval before need to choose courier also after approve automatically booking need to
+// create and pickup also need to schedule") ----
+
+// The ways a parcel can be booked from here: the cheaper of the delivery partners, Shiprocket (a
+// courier from the rates, or the shop's couriers' rule), or one delivery partner
+const bookable = (method) => method === partners.CHEAPEST || method === 'shiprocket' || partners.isPartner(method);
+
+// How one of the shop's parcels is booked once the order is approved: as chosen on the order's page
+// (order.ship_choices[key]: { method, courier_id, courier, pickup_id, location }), else as the shop
+// charges delivery (the cheaper of the partners, the partner it charges by, Shiprocket by the shop's
+// couriers), else not at all (null). `ready`: the partners ready for the shop. `chosen`: chosen on
+// the page; `error`: why booking it on approval failed, when it did.
+function choiceOf(order, group, settings, ready) {
+  const saved = (order.ship_choices || {})[group.key] || {};
+  const error = saved.error || '';
+  if (bookable(saved.method)) return { method: saved.method, courier_id: saved.courier_id || null, courier: saved.courier || '', pickup_id: saved.pickup_id || null, location: saved.location || null, chosen: true, error };
+  const mode = settings.delivery_mode;
+  const method = mode === partners.CHEAPEST ? (ready.length > 1 ? partners.CHEAPEST : ready[0] || null)
+    : partners.isPartner(mode) ? (ready.includes(mode) ? mode : null)
+      : mode === 'shiprocket' && settings.shiprocket ? 'shiprocket' : null;
+  if (method) return { method, courier_id: null, courier: '', pickup_id: null, location: null, chosen: false, error };
+  return error ? { method: null, chosen: false, error } : null;
+}
+
+// The shop's parcels of an order, each not yet on its way with how it is to be booked (`choice`)
+async function withChoices(order, groups, settings) {
+  const ready = await partners.readyFor(order.store);
+  return groups.map((group) => (sent(group) ? group : { ...group, choice: choiceOf(order, group, settings, ready) }));
+}
+
+// Chooses how one of the shop's parcels is booked once the order is approved ({ key, method:
+// 'cheapest', 'shiprocket' or a partner's key, courier_id and courier (a Shiprocket courier from the
+// rates; none: the shop's couriers' rule), pickup_id (the pickup point the courier collects it from),
+// location (a partner's pickup location: { name, pincode }) }), or (no method) leaves it to the shop's way
+async function choose(order, body = {}) {
+  if (!shippable(order)) throw new Refused(422, 'Only a paid order that is not cancelled can be shipped');
+  const settings = await Setting.all(order.store);
+  const groups = await shopShipments(order, await Order.items(order.id), settings);
+  const group = groups.find((g) => g.key === body.key);
+  if (!group) throw new Refused(404, 'Nothing in this order is sent from that pickup point');
+  if (sent(group)) throw new Refused(422, 'This parcel is already on its way');
+  const method = body.method || null;
+  if (!method) return Order.setShipChoice(order.id, group.key, null);
+  if (!bookable(method)) throw new Refused(422, `Choose ${['the cheapest', ...(settings.shiprocket ? ['Shiprocket'] : []), ...partners.KEYS.map(partners.nameOf)].join(', ')}`);
+  if (method === 'shiprocket' && !settings.shiprocket) throw new Refused(422, SHIPROCKET_OFF);
+  const ready = await partners.readyFor(order.store);
+  if (method === partners.CHEAPEST && ready.length < 2) throw new Refused(422, `The cheaper one can be booked once ${partners.allNames()} are both set up (Settings › Shipping)`);
+  if (partners.isPartner(method) && !ready.includes(method)) throw new Refused(422, `${partners.nameOf(method)} is not set up for this shop (Settings › Shipping)`);
+  let courierId = null;
+  if (method === 'shiprocket' && body.courier_id !== undefined && body.courier_id !== null && body.courier_id !== '') {
+    courierId = Number(body.courier_id);
+    if (!(Number.isInteger(courierId) && courierId > 0)) throw new Refused(422, 'Choose a courier from the rates');
+  }
+  const pickupId = method === partners.CHEAPEST ? null : await chosenPoint(order, body.pickup_id);
+  const location = partners.isPartner(method) && partners.hasLocations(method) ? readLocation(body.location) : null;
+  return Order.setShipChoice(order.id, group.key, { method, courier_id: courierId, courier: courierId ? text(body.courier, 80) : '', pickup_id: pickupId, location, error: '' });
+}
+
+// Books the shop's parcels of an order just approved as chosen (choiceOf), each with its pickup asked
+// for (Shiprocket and Delhivery; Shadowfax collects without being asked). A parcel that cannot be
+// booked keeps why, for the order's page, where another way can be chosen: the order stays approved.
+// Answers [{ key, method, booked, error }].
+async function bookChosen(order) {
+  const settings = await Setting.all(order.store);
+  const groups = await shopShipments(order, await Order.items(order.id), settings);
+  const ready = await partners.readyFor(order.store);
+  const done = [];
+  for (const group of groups) {
+    if (sent(group)) continue;
+    const choice = choiceOf(order, group, settings, ready);
+    if (!choice || !bookable(choice.method)) continue;
+    const saved = (order.ship_choices || {})[group.key] || null;
+    try {
+      if (choice.method === 'shiprocket') {
+        if (!choice.courier_id && !group.shiprocket_shipment_id) await createShipment(await Order.findById(order.id), group.key, choice.pickup_id);
+        await bookCourier(await Order.findById(order.id), { key: group.key, courier_id: choice.courier_id, pickup_id: choice.pickup_id });
+      } else {
+        await bookDirect(await Order.findById(order.id), { key: group.key, partner: choice.method, location: choice.location, pickup_id: choice.pickup_id });
+      }
+      if (saved && saved.error) await Order.setShipChoice(order.id, group.key, { ...saved, error: '' });
+      done.push({ key: group.key, method: choice.method, booked: true });
+    } catch (err) {
+      if (!(err instanceof Refused)) console.error('Booking on approval failed:', err);
+      await Order.setShipChoice(order.id, group.key, { ...(saved || {}), error: String(err.message).slice(0, 300) });
+      done.push({ key: group.key, method: choice.method, booked: false, error: err.message });
+    }
+  }
+  return done;
 }
 
 // The partner service a parcel of the order was booked with, by its tracking number: { key, service }, or null
@@ -562,5 +721,5 @@ const shown = ({ items: held, ...group }) => ({ ...group, partner: partners.isPa
 
 module.exports = {
   Refused, shopShipments, sellerShipments, sellersParcels, parcelsOf, shown, sent, manual,
-  createShipment, rates, bookCourier, sendManually, track, trackerFor, bookDirect, partnerLabel, sendingFor,
+  createShipment, rates, bookCourier, sendManually, track, trackerFor, bookDirect, partnerLabel, sendingFor, choose, bookChosen, withChoices,
 };

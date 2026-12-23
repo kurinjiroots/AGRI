@@ -2919,6 +2919,84 @@ async function run() {
     const byDelhiveryToo = await placeCourierOrder();
     r = await call('admin', 'POST', `/api/admin/orders/${byDelhiveryToo.id}/shipment/direct`, { partner: 'delhivery' }, HILLS);
     check('the dearer partner can still be booked by choice', r.status === 200 && r.json.shipments[0].method === 'delhivery' && r.json.shipments[0].charge === 3500, JSON.stringify(r.json.shipments || r.json).slice(0, 200));
+
+    // Each courier's own pickup point (asked for on 23 Dec 2026: "Pick Points need to choose for each
+    // couriers"), and the courier chosen before approving, booked on approval with its pickup asked
+    // for ("Approval before need to choose courier also after approve automatically booking need to
+    // create and pickup also need to schedule"). Made up in test: Shadowfax collects nothing from PIN
+    // codes starting with 68.
+    r = await call('admin', 'POST', '/api/admin/pickups', { name: 'Kumily shed', address: 'Spice market road', pincode: '685509', city: 'Kumily', state: 'Kerala', location: 'Kumily shed' }, HILLS);
+    const shed = r.json;
+    let honeyPoint = null;
+    await inDb(async () => {
+      const { col } = require('../src/config/db');
+      honeyPoint = (await col('products').findOne({ id: courierHoney.id })).pickup_id ?? null;
+      await col('products').updateOne({ id: courierHoney.id }, { $set: { pickup_id: shed.id } });
+    });
+    const fromShed = await quoteTo('600001');
+    check('a parcel from a pickup point Shadowfax does not collect from is charged at the other partner’s price', r.status === 201 && fromShed.serviceable === true && fromShed.parcels[0].courier === 'Delhivery'
+      && fromShed.parcels[0].compared.find((c) => c.partner === 'shadowfax').serviceable === false, JSON.stringify(fromShed.parcels).slice(0, 400));
+    r = await saveCouriers({ courier_points: { shadowfax: 99999 } });
+    check('a courier’s pickup point is one of the shop’s', r.status === 422 && !!r.json.errors.courier_points, JSON.stringify(r.json));
+    r = await saveCouriers({ courier_points: { shadowfax: point.id, delhivery: '' } });
+    const pointsSaved = (await call('admin', 'GET', '/api/admin/settings', undefined, HILLS)).json.courier_points;
+    check('Shadowfax can have a pickup point of its own', r.status === 200 && pointsSaved.shadowfax === point.id && !('delhivery' in pointsSaved), JSON.stringify([r.json, pointsSaved]));
+    const viaOoty = await quoteTo('600001');
+    const shadowfaxAsked = viaOoty.parcels[0].compared.find((c) => c.partner === 'shadowfax');
+    check('…and checkout prices Shadowfax from there: cheaper than Delhivery from the parcel’s own point', viaOoty.parcels[0].courier === 'Shadowfax' && viaOoty.charge === 4000 && shadowfaxAsked.from === '643001'
+      && viaOoty.parcels[0].compared.find((c) => c.partner === 'delhivery').charge === 5500, JSON.stringify(viaOoty.parcels).slice(0, 400));
+
+    const placeUnapproved = async () => {
+      const made = await call('hills', 'POST', '/api/checkout', { address_id: shopperAddress, items: [{ id: courierHoney.id, qty: 1 }] }, { Origin: URLS.hills });
+      const paid = await call('hills', 'POST', `/api/pay/mock/${made.json.token}`);
+      return { ...paid.json, token: made.json.token };
+    };
+    const toChoose = await placeUnapproved();
+    r = await call('admin', 'GET', `/api/admin/orders/${toChoose.id}`, undefined, HILLS);
+    const chooseKey = r.json.shipments[0].key;
+    check('before approval, an order’s parcel is to be booked the shop’s way (the cheaper partner), and its page lists the pickup points to choose from', r.json.status === 'processing' && r.json.shipments[0].choice.method === 'cheapest'
+      && r.json.shipments[0].choice.chosen === false && r.json.sending.points.map((p) => p.id).includes(shed.id) && r.json.sending.courier_points.shadowfax === point.id, JSON.stringify([r.json.shipments[0].choice, r.json.sending.points]));
+    r = await call('admin', 'GET', `/api/admin/orders/${toChoose.id}/rates`, undefined, HILLS);
+    check('its courier rates price each partner from where it collects', r.json.parcels[0].direct.shadowfax.from.pincode === '643001' && r.json.parcels[0].direct.shadowfax.from.elsewhere === true
+      && r.json.parcels[0].direct.delhivery.from.pincode === '685509' && r.json.parcels[0].cheapest === 'shadowfax', JSON.stringify(r.json.parcels[0].direct));
+    const badChoices = await Promise.all([{ key: chooseKey, method: 'dtdc' }, { key: chooseKey, method: 'shadowfax', pickup_id: 99999 }, { key: 'nowhere', method: 'shadowfax' }]
+      .map((body) => call('admin', 'PUT', `/api/admin/orders/${toChoose.id}/shipment/choice`, body, HILLS)));
+    check('a courier or pickup point that is not the shop’s cannot be chosen', badChoices.map((x) => x.status).join() === '422,422,404', badChoices.map((x) => `${x.status} ${x.json.error}`).join(' | '));
+    r = await call('admin', 'PUT', `/api/admin/orders/${toChoose.id}/shipment/choice`, { key: chooseKey, method: 'shadowfax', pickup_id: shed.id }, HILLS);
+    check('the courier and the pickup point it collects from are chosen before approving', r.status === 200 && r.json.status === 'processing' && r.json.shipments[0].choice.method === 'shadowfax'
+      && r.json.shipments[0].choice.pickup_id === shed.id && r.json.shipments[0].choice.chosen === true, JSON.stringify(r.json.shipments && r.json.shipments[0]));
+    r = await call('admin', 'PUT', `/api/admin/orders/${toChoose.id}/status`, { status: 'ready', book: true }, HILLS);
+    check('approving books it: one that cannot be booked leaves the order approved, with why', r.status === 200 && r.json.status === 'ready' && r.json.booking.length === 1 && r.json.booking[0].booked === false
+      && /Shadowfax does not deliver from 685509/.test(r.json.booking[0].error) && /685509/.test(r.json.shipments[0].choice.error), JSON.stringify([r.json.booking, r.json.shipments && r.json.shipments[0].choice]));
+    r = await call('admin', 'PUT', `/api/admin/orders/${toChoose.id}/shipment/choice`, { key: chooseKey, method: 'shadowfax' }, HILLS);
+    check('choosing again clears it', r.status === 200 && r.json.shipments[0].choice.error === '' && r.json.shipments[0].choice.pickup_id === null, JSON.stringify(r.json.shipments && r.json.shipments[0].choice));
+    r = await call('admin', 'POST', `/api/admin/orders/${toChoose.id}/shipment/direct`, { key: chooseKey, partner: 'shadowfax' }, HILLS);
+    check('booking Shadowfax then collects from its own pickup point', r.status === 200 && r.json.shipments[0].method === 'shadowfax' && r.json.shipments[0].collect_point === 'Main' && r.json.shipments[0].charge === 3000, JSON.stringify(r.json.shipments || r.json).slice(0, 300));
+
+    const approveBooks = await placeUnapproved();
+    r = await call('admin', 'PUT', `/api/admin/orders/${approveBooks.id}/status`, { status: 'ready', book: true }, HILLS);
+    const autoBooked = (r.json.shipments || [])[0] || {};
+    check('approving books the shop’s way when nothing was chosen: the cheaper partner, Shadowfax from its pickup point, and the order is shipped', r.status === 200 && r.json.booking[0].booked === true
+      && autoBooked.method === 'shadowfax' && autoBooked.collect_point === 'Main' && /^TEST/.test(autoBooked.awb) && autoBooked.charge === 3000 && r.json.status === 'shipped', JSON.stringify([r.json.booking, autoBooked]).slice(0, 400));
+    const byChosenCourier = await placeUnapproved();
+    r = await call('admin', 'GET', `/api/admin/orders/${byChosenCourier.id}`, undefined, HILLS);
+    await call('admin', 'PUT', `/api/admin/orders/${byChosenCourier.id}/shipment/choice`, { key: r.json.shipments[0].key, method: 'shiprocket', courier_id: air.id, courier: air.name }, HILLS);
+    r = await call('admin', 'PUT', `/api/admin/orders/${byChosenCourier.id}/status`, { status: 'ready', book: true }, HILLS);
+    check('…or the Shiprocket courier chosen from the rates before approving', r.status === 200 && r.json.booking[0].booked === true && r.json.shipments[0].method === 'shiprocket' && r.json.shipments[0].courier_id === air.id && !!r.json.shipments[0].awb,
+      JSON.stringify([r.json.booking, r.json.shipments && r.json.shipments[0]]).slice(0, 400));
+    const approveOnly = await placeUnapproved();
+    r = await call('admin', 'PUT', `/api/admin/orders/${approveOnly.id}/status`, { status: 'ready' }, HILLS);
+    check('approving without booking (an order’s row in the list) books nothing', r.status === 200 && r.json.status === 'ready' && !r.json.booking && !r.json.shipments[0].awb, JSON.stringify(r.json.shipments && r.json.shipments[0]));
+    await saveCouriers({ courier_points: { delhivery: shed.id } });
+    await inDb(async () => {
+      const { col } = require('../src/config/db');
+      await col('products').updateOne({ id: courierHoney.id }, { $set: { pickup_id: honeyPoint } });
+      await col('pickups').deleteOne({ id: shed.id });
+    });
+    r = await saveCouriers({ courier_points: { delhivery: shed.id }, default_weight: 500 });
+    const afterGone = (await call('admin', 'GET', '/api/admin/settings', undefined, HILLS)).json.courier_points;
+    check('a courier’s pickup point deleted since never stops the settings being saved: it is dropped', r.status === 200 && !('delhivery' in afterGone), JSON.stringify([r.json.errors || r.status, afterGone]));
+    await saveCouriers({ courier_points: {} });
     await saveCouriers({ delivery_mode: 'delhivery', delhivery_mode: 'express' });
 
     // Shiprocket turned off for the shop (Agro's way: "disable shiprocket"): its parcels go with
@@ -4077,7 +4155,7 @@ async function checkDelhiveryApi() {
         JSON.stringify(p).slice(0, 400));
         check('…without the characters Delhivery refuses', !/[;#&\n]/.test(p.add) && p.name === 'Asha Co', JSON.stringify([p.name, p.add]));
         const pickup = seen.find((x) => x.path === '/fm/request/new/');
-        check('…and a pickup is asked for at that location (Delhivery collects only when asked)', booked.pickup_note === '' && pickup && pickup.body.pickup_location === 'KR Main' && pickup.body.expected_package_count === 1
+        check('…and a pickup is asked for at that location (Delhivery collects only when asked), and when it is kept', booked.pickup_note === '' && /^\d{4}-\d{2}-\d{2} (14|11):00$/.test(booked.pickup_at) && pickup && pickup.body.pickup_location === 'KR Main' && pickup.body.expected_package_count === 1
           && /^\d{4}-\d{2}-\d{2}$/.test(pickup.body.pickup_date) && /^\d{2}:00:00$/.test(pickup.body.pickup_time) && /json/.test(pickup.headers['content-type']), JSON.stringify(pickup && pickup.body));
         let refused = '';
         await Setting.set('delhivery_warehouse', 'Nowhere', 'hills');
@@ -4157,6 +4235,7 @@ async function checkShadowfaxApi() {
       if (req.headers.authorization !== 'Token sf-token') return json(401, { detail: 'Invalid token.' });
       if (url.pathname === '/v1/clients/serviceability/') {
         const pin = url.searchParams.get('pincodes');
+        if (url.searchParams.get('service') === 'seller_pickup') return json(200, pin === '624103' ? [] : [{ code: Number(pin), services: ['Marketplace'] }]);
         if (pin === '999999') return json(200, []);
         return json(200, [{ code: Number(pin), services: ['Regular', 'Surface'] }]);
       }
@@ -4168,6 +4247,7 @@ async function checkShadowfaxApi() {
       if (url.pathname === '/v3/clients/orders/') {
         if (body.customer_details.pincode === 560001) return json(200, { message: 'Failure', errors: { customer_details: { pincode: ['Pincode not serviceable'] } } });
         if (body.customer_details.pincode === 560002) return json(400, 'Insufficient balance in wallet');
+        if (body.pickup_details.pincode === 643002) return json(200, { message: 'Failure', errors: 'Invalid Pickup Pincode. Pickup pincode 643002 is not serviceable' });
         return json(200, { message: 'Success', data: { awb_number: 'SF1234567890', client_order_id: body.order_details.client_order_id } });
       }
       if (url.pathname === '/client/generate_label/') {
@@ -4199,7 +4279,9 @@ async function checkShadowfaxApi() {
         const service = shadowfax.of('hills');
         const rate = await service.serviceability('643001', '600001', 400);
         const asked = rates()[0];
-        const pin = seen.find((x) => x.path === '/v1/clients/serviceability/');
+        const pin = seen.find((x) => x.path === '/v1/clients/serviceability/' && x.query.get('service') === 'customer_delivery');
+        const pickupPin = seen.find((x) => x.path === '/v1/clients/serviceability/' && x.query.get('service') === 'seller_pickup');
+        check('Shadowfax is asked whether it collects from the pickup point’s PIN code (seller pickup), as well as whether it delivers', pickupPin && pickupPin.query.get('pincodes') === '643001' && pickupPin.headers.authorization === 'Token sf-token', JSON.stringify(seen.map((x) => `${x.path}?${x.query}`)));
         check("with a Shadowfax token, Shadowfax's own price is charged with its GST, for the 500 g slab, and its zone gives the days", rate.serviceable === true && rate.courier === 'Shadowfax' && rate.charge === 8142 && rate.days === 4
           && pin && pin.query.get('service') === 'customer_delivery' && pin.query.get('pincodes') === '600001' && pin.headers.authorization === 'Token sf-token'
           && asked && asked.method === 'POST' && asked.body.origin_pincode === 643001 && asked.body.destination_pincode === 600001 && asked.body.service === 'forward' && asked.body.weight === 0.5
@@ -4211,6 +4293,8 @@ async function checkShadowfaxApi() {
         check('a PIN code Shadowfax does not list is not served', (await service.serviceability('643001', '999999', 400)).serviceable === false);
         const noRate = await service.quote({ from: '643001', to: '700001', grams: 400 });
         check('…nor a route Shadowfax has no rate for', noRate.serviceable === false && /no rate/.test(noRate.message), JSON.stringify(noRate));
+        const noPickup = await service.quote({ from: '624103', to: '600001', grams: 400 });
+        check('a pickup PIN code Shadowfax does not collect from is not served, though its rate calculator prices it', noPickup.serviceable === false && /does not collect from 624103/.test(noPickup.message), JSON.stringify(noPickup));
         let busy = '';
         try { await service.serviceability('110002', '600001', 400); } catch (err) { busy = err.message; }
         check('too many asks is said as such, not as a wrong token', /too many requests/.test(busy) && !/token/.test(busy), busy);
@@ -4239,6 +4323,11 @@ async function checkShadowfaxApi() {
         refused = '';
         try { await service.book(order, items, { weightGrams: 500, from: { ...from, phone: '' } }); } catch (err) { refused = err.message; }
         check('…nor without a phone number for the pickup', /contact phone/.test(refused), refused);
+        check('a pickup PIN code is offered until Shadowfax refuses to collect from it…', (await service.quote({ from: '643002', to: '600001', grams: 400 })).serviceable === true);
+        refused = '';
+        try { await service.book(order, items, { weightGrams: 500, from: { ...from, pincode: '643002' } }); } catch (err) { refused = err.message; }
+        const afterRefusal = await service.quote({ from: '643002', to: '600001', grams: 400 });
+        check('…and once it has, it is not offered from there again', /Invalid Pickup Pincode/.test(refused) && afterRefusal.serviceable === false && /does not collect from 643002/.test(afterRefusal.message), JSON.stringify([refused, afterRefusal]));
         const label = await service.label('SF1234567890');
         check("the label is Shadowfax's PDF, fetched from the link it gives", label.type === 'application/pdf' && label.data.toString().startsWith('%PDF') && seen.find((x) => x.path === '/client/generate_label/').body.file_type === 'pdf', label.type);
         let none = '';

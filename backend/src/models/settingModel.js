@@ -69,6 +69,11 @@ const DEFAULTS = {
   // The Delhivery pickup locations the shop has booked from, remembered for the order page's list
   // when Delhivery does not give its own (delhiveryService.locations), as JSON [{ name, pincode }]
   delhivery_locations: '[]',
+  // The pickup point each courier collects the shop's own parcels from, when the shop chooses one for
+  // it (Settings › Shipping): JSON { shiprocket, delhivery, shadowfax: a pickup point's id }. A courier
+  // left out collects each parcel from its products' own pickup point (asked for on 23 Dec 2026:
+  // "Pick Points need to choose for each couriers": Shadowfax does not collect from every PIN code).
+  courier_points: '{}',
   // The store's share of what a seller sells, in percent, unless the seller has their own rate
   commission_rate: '10',
   // Google search (Settings › Google search): the home page's own title and description in search
@@ -147,6 +152,16 @@ function readLocations(value) {
     .filter((l) => l.name && !seen.has(l.name) && seen.add(l.name)).slice(0, 30);
 }
 
+// The couriers a pickup point can be chosen for (courier_points above)
+const COURIER_KEYS = ['shiprocket', 'delhivery', 'shadowfax'];
+// The pickup point chosen for each courier, as saved: { <courier>: id }
+function readCourierPoints(value) {
+  let map;
+  try { map = JSON.parse(value || '{}'); } catch { return {}; }
+  if (!map || typeof map !== 'object' || Array.isArray(map)) return {};
+  return Object.fromEntries(COURIER_KEYS.map((key) => [key, Number(map[key])]).filter(([, id]) => Number.isInteger(id) && id > 0));
+}
+
 // How the courier is picked among the shop's couriers (courier_rule above)
 const COURIER_RULES = ['cheapest', 'fastest', 'preferred'];
 // The shop's couriers as saved (couriers above): [{ id, name }], in the shop's order
@@ -219,6 +234,7 @@ async function all(store = SHOP || 'agro') {
   out.delhivery_mode = out.delhivery_mode === 'express' ? 'express' : 'surface';
   out.delhivery_warehouse = String(out.delhivery_warehouse || '');
   out.delhivery_locations = readLocations(out.delhivery_locations);
+  out.courier_points = readCourierPoints(out.courier_points);
   // The contact details: from .env (the shop's own there, else the shared ones), else as saved,
   // else the business's own
   for (const [key, { fallback }] of Object.entries(CONTACT)) {
@@ -261,4 +277,4 @@ async function setMany(values, store) {
   })));
 }
 
-module.exports = { PER_STORE, CONTACT, COURIER_RULES, fromEnv, ensureDefaults, get, all, set, setMany, ordersOpen, paymentMode, shippingMode, shiprocketOn, courierChoice, readCouriers, readLocations, emailsIn, testCustomers, isTestCustomer };
+module.exports = { PER_STORE, CONTACT, COURIER_RULES, fromEnv, ensureDefaults, get, all, set, setMany, ordersOpen, paymentMode, shippingMode, shiprocketOn, courierChoice, readCouriers, readLocations, COURIER_KEYS, readCourierPoints, emailsIn, testCustomers, isTestCustomer };

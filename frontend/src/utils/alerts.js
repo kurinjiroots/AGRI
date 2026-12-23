@@ -30,6 +30,29 @@ export async function confirmAction({ title, text = '', confirmText = 'Delete', 
   return result.isConfirmed;
 }
 
+// Asks how to approve an order: approving and booking its parcels (`lines`: one line of text for
+// each, what is booked), or approving only. Resolves to 'book', 'only', or null when cancelled.
+export async function askApproval({ title, text = '', lines = [], bookText = 'Approve and book', onlyText = 'Approve only', cancelText = 'Cancel' }) {
+  const plain = (value) => String(value).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  const result = await Swal.fire({
+    ...base,
+    icon: 'question',
+    title,
+    html: `${text ? `<p style="margin:0 0 .7em">${plain(text)}</p>` : ''}`
+      + (lines.length ? `<ul style="text-align:left;margin:0 auto;padding-left:1.2em;max-width:30em">${lines.map((line) => `<li style="margin:.25em 0">${plain(line)}</li>`).join('')}</ul>` : ''),
+    showCancelButton: true,
+    showDenyButton: true,
+    confirmButtonText: bookText,
+    denyButtonText: onlyText,
+    cancelButtonText: cancelText,
+    confirmButtonColor: GREEN,
+    denyButtonColor: '#3f6f6a',
+    cancelButtonColor: '#5f7170',
+    focusCancel: false,
+  });
+  return result.isConfirmed ? 'book' : result.isDenied ? 'only' : null;
+}
+
 // Asks for a few words before going ahead. Resolves to the text, or null when cancelled.
 export async function askText({ title, label, confirmText = 'OK', cancelText = 'Cancel' }) {
   const result = await Swal.fire({

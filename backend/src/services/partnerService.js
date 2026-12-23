@@ -70,16 +70,18 @@ async function compare(store, ask) {
 // The cheaper of the partners ready for the shop, as a service that prices a parcel as one partner
 // does (serviceability): the cheapest partner's answer, with `partner` (its key), `options` (how
 // many serve the route) and `compared` (what each asked: [{ partner, name, serviceable, charge }]).
-// None ready, or none could be asked: an error, so checkout falls back to the fixed fee.
-function cheapest(store) {
+// None ready, or none could be asked: an error, so checkout falls back to the fixed fee. `pins`: the
+// PIN code a partner collects the parcel from, when not the parcel's own ({ <key>: pincode }: the
+// shop's pickup point for that partner).
+function cheapest(store, pins = {}) {
   return {
     key: CHEAPEST, name: `The cheaper of ${allNames()}`, store,
     configError: async () => ((await readyFor(store)).length ? null : `No delivery partner is set up: add ${KEYS.map((key) => of(key, store).login.join(' and ')).join(' or ')} to the server's settings`),
     async serviceability(from, to, grams) {
-      const answers = await compare(store, (service) => service.serviceability(from, to, grams));
+      const answers = await compare(store, (service) => service.serviceability(pins[service.key] || from, to, grams));
       if (!answers.length) throw new Error(`No delivery partner is set up (${allNames()})`);
       if (answers.every((answer) => answer.error)) throw new Error(answers.map((answer) => answer.error).join('; '));
-      const compared = answers.map((answer) => ({ partner: answer.key, name: answer.name, serviceable: !!answer.serviceable, charge: answer.serviceable ? answer.charge : null }));
+      const compared = answers.map((answer) => ({ partner: answer.key, name: answer.name, serviceable: !!answer.serviceable, charge: answer.serviceable ? answer.charge : null, from: pins[answer.key] || String(from) }));
       const [best] = answers;
       // None delivers there, as far as is known: while one of them could not be asked, the fixed fee
       // is charged instead (the error), so the shop keeps selling

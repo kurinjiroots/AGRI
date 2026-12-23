@@ -122,6 +122,29 @@ exports.update = async (req, res) => {
     else values.delhivery_mode = body.delhivery_mode;
   }
   if (body.delhivery_warehouse !== undefined) values.delhivery_warehouse = text(body.delhivery_warehouse, 60);
+  // The pickup point each courier collects the shop's parcels from ({ <courier>: a pickup point's id,
+  // or empty for each product's own point), when the form sends it
+  if (body.courier_points !== undefined) {
+    const sent = body.courier_points;
+    if (!sent || typeof sent !== 'object' || Array.isArray(sent)) errors.courier_points = 'Choose a pickup point for each courier';
+    else {
+      const points = await Pickup.list(Pickup.shopOf(req.store));
+      // One saved before whose pickup point has since been deleted is dropped (each product's own
+      // again), so it never stops the other settings being saved
+      const before = (await Setting.all(req.store)).courier_points || {};
+      const chosen = {};
+      for (const key of Setting.COURIER_KEYS) {
+        const value = sent[key];
+        if (value === undefined || value === null || value === '') continue;
+        const point = points.find((p) => p.id === Number(value));
+        if (!point && Number(value) === before[key]) continue;
+        if (!point) errors.courier_points = 'Choose one of the shop\'s pickup points';
+        else if (!/^\d{6}$/.test(point.pincode || '')) errors.courier_points = `The pickup point ${point.name} has no PIN code`;
+        else chosen[key] = point.id;
+      }
+      if (!errors.courier_points) values.courier_points = JSON.stringify(chosen);
+    }
+  }
   // The shop's Shiprocket couriers and how one is picked among them, when the form sends them
   if (body.couriers !== undefined) {
     if (!Array.isArray(body.couriers) || body.couriers.length > 60) errors.couriers = 'Choose from the list of couriers';

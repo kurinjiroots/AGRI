@@ -31,9 +31,32 @@ const weightOf = (lines, settings) => lines.reduce((sum, line) => sum + (line.pr
 // Live rates: the courier's charge to the customer's PIN code, from Shiprocket or from a delivery
 // partner booked directly (partnerService: Delhivery's or Shadowfax's own charges, or the cheaper
 // of them), whichever the shop charges by (Settings › Shipping)
+// `pins`: the PIN code each courier collects the parcel from, when not the parcel's own ({ <courier>:
+// pincode }: the shop's pickup point for that courier, Settings › Shipping › courier_points).
 const usesLiveRates = (settings) => settings.delivery_mode === 'shiprocket' || partners.isMode(settings.delivery_mode);
-const carrierOf = (settings) => (settings.delivery_mode === partners.CHEAPEST ? partners.cheapest(settings.store)
-  : partners.isPartner(settings.delivery_mode) ? partners.of(settings.delivery_mode, settings.store) : shiprocket.of(settings.store));
+function carrierOf(settings, pins = {}) {
+  if (settings.delivery_mode === partners.CHEAPEST) return partners.cheapest(settings.store, pins);
+  const key = partners.isPartner(settings.delivery_mode) ? settings.delivery_mode : 'shiprocket';
+  const service = key === 'shiprocket' ? shiprocket.of(settings.store) : partners.of(key, settings.store);
+  return pins[key] ? { ...service, serviceability: (from, to, grams) => service.serviceability(pins[key], to, grams) } : service;
+}
+
+// The pickup point each courier collects the shop's own parcels from, when the shop has chosen one
+// for it (Settings › Shipping, courier_points): { <courier>: the point, as originOf }
+async function courierPoints(settings) {
+  const chosen = settings.courier_points || {};
+  if (!Object.keys(chosen).length) return {};
+  const points = await Pickup.list(Pickup.shopOf(settings.store));
+  const out = {};
+  for (const [key, id] of Object.entries(chosen)) {
+    const point = points.find((p) => p.id === id);
+    if (point && PINCODE.test(point.pincode || '')) out[key] = originOf(point, null, settings.store_name);
+  }
+  return out;
+}
+// For a parcel sent from `from`: the PIN code each courier collects it from, when not `from`'s own (the
+// shop's parcels only: a seller's courier collects from the seller)
+const pinsFor = (from, points) => (from.seller_id ? {} : Object.fromEntries(Object.entries(points).map(([key, point]) => [key, point.pincode])));
 
 // A pickup point as a parcel's origin. `point` is the point's own name ("Ooty factory"), `name`
 // the shop's or seller's; `location` is the shop's name for it in Shiprocket.
@@ -106,18 +129,18 @@ const namesOf = (lines) => [...new Set(lines.map((line) => line.product.name))];
 // A parcel sent within the customer's own PIN code: free, and delivered even where no courier
 // goes (the shop can take it itself). Couriers are still asked, for when it arrives and what
 // sending it would have cost.
-async function localRate(from, to, grams, settings) {
+async function localRate(from, to, grams, settings, pins = {}) {
   let live = { serviceable: false };
-  try { live = await carrierOf(settings).serviceability(from.pincode, to, grams); } catch { /* not needed to deliver it */ }
+  try { live = await carrierOf(settings, pins).serviceability(from.pincode, to, grams); } catch { /* not needed to deliver it */ }
   if (live.serviceable) return { ...live, charge: 0, cost: live.charge };
   return { serviceable: true, charge: 0, cost: 0, courier: '', etd: '', days: null, options: 0, city: from.city, state: from.state };
 }
 
 // What a courier charges for part of a parcel (the products that are never delivered free),
 // or the fixed fee where no courier goes (the shop takes it itself)
-async function partRate(from, to, grams, settings) {
+async function partRate(from, to, grams, settings, pins = {}) {
   try {
-    const live = await carrierOf(settings).serviceability(from.pincode, to, grams);
+    const live = await carrierOf(settings, pins).serviceability(from.pincode, to, grams);
     if (live.serviceable) return live.charge;
   } catch { /* the fixed fee, as below */ }
   return settings.shipping_fee;
@@ -166,12 +189,14 @@ async function quote({ subtotal, lines, pincode }, settings) {
 
   try {
     const parcels = [];
+    const points = await courierPoints(settings);
     for (const { from, lines: held } of await parcelsOf(lines, settings)) {
       const grams = weightOf(held, settings);
       const local = sentWithin(from, to);
+      const pins = pinsFor(from, points);
       // No pickup PIN code to price this parcel from: it cannot be delivered yet (`unset`)
       const live = !PINCODE.test(from.pincode || '') ? { serviceable: false, unset: true }
-        : local ? await localRate(from, to, grams, settings) : await carrierOf(settings).serviceability(from.pincode, to, grams);
+        : local ? await localRate(from, to, grams, settings, pins) : await carrierOf(settings, pins).serviceability(from.pincode, to, grams);
       const parcel = {
         from: { name: from.name, point: from.point, pickup_id: from.pickup_id, pincode: from.pincode, city: from.city, state: from.state, seller_id: from.seller_id },
         items: contents(held), weight: grams, serviceable: live.serviceable,
@@ -190,7 +215,7 @@ async function quote({ subtotal, lines, pincode }, settings) {
         parcel.charge = !(free || local) ? live.charge
           : !kept.length ? 0
             : kept.length === held.length ? (parcel.cost || settings.shipping_fee)
-              : await partRate(from, to, weightOf(kept, settings), settings);
+              : await partRate(from, to, weightOf(kept, settings), settings, pins);
       }
       parcels.push(parcel);
     }
@@ -224,4 +249,4 @@ async function quote({ subtotal, lines, pincode }, settings) {
   }
 }
 
-module.exports = { quote, weightOf, usesLiveRates, carrierOf, parcelsOf, fromOf, excludedFrom, PINCODE };
+module.exports = { quote, weightOf, usesLiveRates, carrierOf, courierPoints, parcelsOf, fromOf, excludedFrom, PINCODE };

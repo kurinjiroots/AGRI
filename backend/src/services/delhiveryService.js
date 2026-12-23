@@ -204,20 +204,22 @@ function indiaNow(at = new Date()) {
 }
 
 // Asks Delhivery to collect from the pickup location: today at 2 pm when asked in the morning,
-// else tomorrow at 11 am. Answers a note for the admin when it was not booked for the parcel (one
-// already asked for today is enough: Delhivery takes every parcel ready there), '' when it was.
+// else tomorrow at 11 am. Answers { note, at }: `note` for the admin when it was not booked for the
+// parcel (one already asked for that day is enough: Delhivery takes every parcel ready there), ''
+// when it was; `at` when the pickup is, India's time ("2026-12-24 11:00"), '' when not known.
 async function askPickup(ctx, location) {
   const now = indiaNow();
   const [day, time] = now.hour < 11 ? [now.day, '14:00:00'] : [now.plusDay, '11:00:00'];
+  const at = `${day} ${time.slice(0, 5)}`;
   try {
     const answer = await call(ctx, '/fm/request/new/', { method: 'POST', json: { pickup_location: location, pickup_date: day, pickup_time: time, expected_package_count: 1 } });
-    if (answer.status < 300 && answer.body && answer.body.pickup_id) return '';
+    if (answer.status < 300 && answer.body && answer.body.pickup_id) return { note: '', at };
     const why = answer.body ? Object.values(answer.body).flat().filter((v) => typeof v === 'string').join('; ') : answer.text.slice(0, 160);
-    if (/already exist/i.test(why)) return '';
-    if (/auto pickup/i.test(why)) return '';
-    return `Delhivery did not take the pickup request (${why || `answer ${answer.status}`}): ask for a pickup in Delhivery's panel`;
+    if (/already exist/i.test(why)) return { note: '', at };
+    if (/auto pickup/i.test(why)) return { note: '', at: '' };
+    return { note: `Delhivery did not take the pickup request (${why || `answer ${answer.status}`}): ask for a pickup in Delhivery's panel`, at: '' };
   } catch (err) {
-    return `Delhivery did not take the pickup request (${err.message}): ask for a pickup in Delhivery's panel`;
+    return { note: `Delhivery did not take the pickup request (${err.message}): ask for a pickup in Delhivery's panel`, at: '' };
   }
 }
 
@@ -256,7 +258,7 @@ async function remember(ctx, name, pincode) {
 }
 
 // Books one parcel with Delhivery (it charges the shop's account once the parcel is collected),
-// asks for its pickup and answers { awb, courier, pickup_note, location }. `parcel` is { ref (after
+// asks for its pickup and answers { awb, courier, pickup_note, pickup_at, location }. `parcel` is { ref (after
 // the order number), weightGrams, from: the pickup point { name, address, pincode, city, state,
 // phone, contact }, location: the Delhivery pickup location chosen on the order's page }. Without
 // one: the shop's usual one (delhivery_warehouse), else one it has booked from at the pickup
@@ -294,7 +296,8 @@ async function book(ctx, order, items, parcel) {
   }
   // Booked: a failure to remember the name must not lose the tracking number
   await remember(ctx, location, parcel.locationPincode || '').catch(() => {});
-  return { awb: String(pack.waybill), courier: NAME, pickup_note: await askPickup(ctx, location), location };
+  const pickup = await askPickup(ctx, location);
+  return { awb: String(pack.waybill), courier: NAME, pickup_note: pickup.note, pickup_at: pickup.at, location };
 }
 
 // The parcel's shipping label: { type, data (a PDF) }. Delhivery answers with a link to the PDF.

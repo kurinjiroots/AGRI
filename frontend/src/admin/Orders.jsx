@@ -30,8 +30,8 @@ import ReceiptLongOutlinedIcon from '@mui/icons-material/ReceiptLongOutlined';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import { useLoad } from '../hooks.js';
 import { fetchDashboard } from '../slices/adminDashboardSlice.js';
-import { assignAwb, bookDirect, createShipment, fetchAdminOrder, sendManually, setOrderStatus, verifyOrderPayment } from '../slices/adminOrderSlice.js';
-import { OrderShipping } from './OrderShipping.jsx';
+import { assignAwb, bookDirect, chooseShipping, createShipment, fetchAdminOrder, sendManually, setOrderStatus, verifyOrderPayment } from '../slices/adminOrderSlice.js';
+import { OrderShipping, pickupTime, planOf } from './OrderShipping.jsx';
 import { formatDate, formatMoney, STATUS_LABELS } from '../utils/format.js';
 import { AddressLines, billingOf, deliveryOf } from '../components/Address.jsx';
 import * as adminService from '../services/adminService.js';
@@ -44,7 +44,7 @@ const TestChip = () => (
     <Chip size="small" color="warning" label="Test" data-test-order-chip sx={{ ml: 1, height: 20, fontSize: 11, fontWeight: 700, verticalAlign: 'middle' }} />
   </Tooltip>
 );
-import { confirmAction, notifyError, notifyInfo, notifySuccess } from '../utils/alerts.js';
+import { askApproval, confirmAction, notifyError, notifyInfo, notifySuccess } from '../utils/alerts.js';
 import { BackLink } from './Products.jsx';
 import { AdminEmpty, NoMatches, OrderTile, Pager, TabLabel, TableToolbar, useServerTable } from './tableTools.jsx';
 import { orderReport } from './exportColumns.js';
@@ -82,11 +82,23 @@ const confirmDelivered = (order) => confirmAction({
   confirmText: 'Mark delivered', cancelText: 'Not yet', icon: 'question', danger: false,
 });
 
+// Approving an order asks whether to book its parcels too, as chosen on its page (each with its
+// pickup asked for), or to approve only. `lines`: what is booked, one line for each parcel (the
+// order's page), none from the list. Resolves to 'book', 'only' or null (not approved).
+const askToApprove = (order, lines = []) => askApproval({
+  title: `Approve order ${order.order_no}?`,
+  text: lines.length
+    ? 'Approve and book books each parcel as chosen under Shipment, on your account with the courier, with the pickup arranged:'
+    : 'Approve and book books the shop’s parcels as chosen on the order’s page (else the shop’s way, Settings › Shipping), on your account with the courier, with the pickup arranged. Approve only leaves them to book on its page.',
+  lines,
+});
+
 // Moving an order from one status to another, used by the list and by the order page.
 // Cancelling and marking delivered ask first. Resolves to true when the status was changed.
+// `book`: approving books the parcels as chosen (the answer tells how each went).
 function useOrderStatus() {
   const dispatch = useDispatch();
-  return async (order, status) => {
+  return async (order, status, { book = false } = {}) => {
     if (status === 'delivered' && !(await confirmDelivered(order))) return false;
     if (status === 'cancelled') {
       const agreed = await confirmAction({
@@ -100,8 +112,12 @@ function useOrderStatus() {
       if (!agreed) return false;
     }
     try {
-      await dispatch(setOrderStatus({ id: order.id, status })).unwrap();
-      notifySuccess(`Order ${order.order_no}: ${STATUS_LABELS[status].toLowerCase()}`);
+      const updated = await dispatch(setOrderStatus({ id: order.id, status, book })).unwrap();
+      const failed = (updated.booking || []).filter((b) => !b.booked);
+      const sent = (updated.booking || []).filter((b) => b.booked).map((b) => (updated.shipments || []).find((x) => x.key === b.key)).filter(Boolean);
+      if (failed.length) notifyError(`Order ${order.order_no} approved, but ${failed.length === (updated.booking || []).length ? 'not booked' : `${failed.length} parcel${failed.length === 1 ? '' : 's'} not booked`}: ${failed[0].error}`);
+      else if (sent.length) notifySuccess(`Order ${order.order_no} approved and booked`, sent.map((x) => `${x.courier || 'Courier'}${x.awb ? `, tracking number ${x.awb}` : ''}${x.pickup_at ? `, pickup ${pickupTime(x.pickup_at)}` : ''}`).join(' · '));
+      else notifySuccess(`Order ${order.order_no}: ${STATUS_LABELS[updated.status || status].toLowerCase()}`);
       // The "waiting to ship" counts in the sidebar and top bar
       dispatch(fetchDashboard());
       return true;
@@ -125,8 +141,10 @@ function OrderActions({ order, onChanged }) {
 
   async function change(status) {
     setAnchor(null);
+    const answer = status === 'ready' && order.status === 'processing' ? await askToApprove(order) : 'only';
+    if (!answer) return;
     setBusy(true);
-    if (await changeStatus(order, status)) onChanged();
+    if (await changeStatus(order, status, { book: answer === 'book' })) onChanged();
     setBusy(false);
   }
 
@@ -355,6 +373,8 @@ export function OrderDetail() {
   // What the payment provider said when the payment was last checked from this page
   const [paymentNote, setPaymentNote] = useState(null);
   const changeStatus = useOrderStatus();
+  // The courier rates, once the Courier rates panel has worked them out: the prices of what approving books
+  const [rates, setRates] = useState(null);
 
   async function checkPayment() {
     setBusy(true);
@@ -374,10 +394,11 @@ export function OrderDetail() {
   // Sending the parcels. The slice replaces the order shown here with the updated one the server
   // sends back.
   const shipping = useMemo(() => ({
-    createShipment: (key) => dispatch(createShipment({ id, key })).unwrap(),
-    assignAwb: (key, courierId) => dispatch(assignAwb({ id, key, courierId })).unwrap(),
+    createShipment: (key, pickupId) => dispatch(createShipment({ id, key, pickupId })).unwrap(),
+    assignAwb: (key, courierId, pickupId) => dispatch(assignAwb({ id, key, courierId, pickupId })).unwrap(),
+    chooseShipping: (body) => dispatch(chooseShipping({ id, ...body })).unwrap(),
     sendManually: (key, body) => dispatch(sendManually({ id, key, ...body })).unwrap(),
-    bookDirect: (key, partner, location) => dispatch(bookDirect({ id, key, partner, location })).unwrap(),
+    bookDirect: (key, partner, location, pickupId) => dispatch(bookDirect({ id, key, partner, location, pickupId })).unwrap(),
     partnerLocations: (partner) => adminService.getPartnerLocations(partner),
     partnerLabel: (awb) => adminService.downloadLabel(id, awb),
     rates: () => adminService.orderRates(id),
@@ -389,6 +410,18 @@ export function OrderDetail() {
     await changeStatus(order, status);
     setBusy(false);
   };
+
+  // Approving books each parcel as chosen under Shipment (asked first, listing what is booked);
+  // with nothing to book there, it only approves
+  async function approve() {
+    const plan = planOf(order, rates);
+    const several = (order.shipments || []).length > 1;
+    const answer = plan.length ? await askToApprove(order, plan.map((p) => `${several ? `From ${p.point || 'the shop'}: ` : ''}${p.text}${p.problem ? ` (${p.problem})` : ''}`)) : 'only';
+    if (!answer) return;
+    setBusy(true);
+    await changeStatus(order, 'ready', { book: answer === 'book' });
+    setBusy(false);
+  }
 
   if (error) return <ErrorAlert>{error.message}</ErrorAlert>;
   if (!order) return <Loading />;
@@ -411,7 +444,7 @@ export function OrderDetail() {
         <Panel sx={{ mb: 2.5 }} data-order-progress>
           <OrderProgress status={order.status}>
             {NEXT_STEP[order.status]
-              ? <Button variant="contained" size="large" disabled={busy} onClick={() => setStatus(NEXT_STEP[order.status][0])} sx={{ flexShrink: 0 }} data-next-step={NEXT_STEP[order.status][0]}>{NEXT_STEP[order.status][1]}</Button>
+              ? <Button variant="contained" size="large" disabled={busy} onClick={() => (order.status === 'processing' ? approve() : setStatus(NEXT_STEP[order.status][0]))} sx={{ flexShrink: 0 }} data-next-step={NEXT_STEP[order.status][0]}>{NEXT_STEP[order.status][1]}</Button>
               : order.status === 'ready'
                 ? <Typography variant="body2" sx={{ color: 'text.secondary', flexShrink: 0, textAlign: 'center', maxWidth: { md: 260 } }} data-ship-hint>
                   {(order.shipments || []).length ? 'Marked shipped once its parcels are sent: see Shipment below.' : 'Marked shipped once the sellers send their parcels.'}
@@ -465,7 +498,7 @@ export function OrderDetail() {
         </Box>
 
         {/* Shown on every paid order, so the shipment can be booked from here whichever way delivery is charged; the courier rates are worked out at once while the order waits to be sent, on request after that */}
-        <OrderShipping order={order} api={shipping} canShip={paid && !cancelled} calculator />
+        <OrderShipping order={order} api={shipping} canShip={paid && !cancelled} calculator onApprove={busy ? () => {} : approve} onRates={setRates} />
 
         <Panel data-order-panel="customer">
           <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mb: 2 }}>

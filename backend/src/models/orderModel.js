@@ -280,6 +280,13 @@ async function setShipments(id, shipments) {
   } });
 }
 
+// How one of the shop's parcels (`key`) is to be booked once the order is approved, chosen on the
+// order's page (shipmentService.choose): `ship_choices.<key>`, or (null) left to the shop's way
+async function setShipChoice(id, key, choice) {
+  const field = `ship_choices.${String(key).replace(/[.$]/g, '')}`;
+  await O().updateOne({ id }, choice ? { $set: { [field]: choice } } : { $unset: { [field]: '' } });
+}
+
 // What tracking says for a parcel sent with a courier the shop booked itself (Shiprocket cannot
 // track it): the courier's own tracking page, when the shop gave one. Null for any other parcel.
 function manualShipment(order, awb) {
@@ -566,7 +573,7 @@ const countToApprove = (store) => O().countDocuments({ status: 'processing', ...
 const countToFulfil = (store) => O().countDocuments({ status: 'ready', ...inStore(store) });
 
 module.exports = {
-  findById, findByToken, items, invoiceFor, adjustStock, approved, refusedMove, setSellerItemsStatus, listForSeller, findForSeller, setShipment, setShipments, awbsOf, manualShipment, create, markPaid, setStatus, setPaymentRef, setMockPaid, listByCustomer,
+  findById, findByToken, items, invoiceFor, adjustStock, approved, refusedMove, setSellerItemsStatus, listForSeller, findForSeller, setShipment, setShipments, setShipChoice, awbsOf, manualShipment, create, markPaid, setStatus, setPaymentRef, setMockPaid, listByCustomer,
   lapsedUnpaid, cancelUnpaid,
   list, search, filterCounts, listAllByCustomer, recentPaid, paidTotals, countToApprove, countToFulfil, todayTotals, moneySplit, salesByCategory, topCustomers, dailySales, sellerDailySales, sellerSales, sellerStatusCounts, sellerTopProducts, statusCounts, topProducts,
 };

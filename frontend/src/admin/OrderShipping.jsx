@@ -8,7 +8,7 @@
 // rates(), track(awb) }, and in the admin panel bookDirect(key, partner, location), partnerLocations(partner)
 // and partnerLabel(awb) for a delivery partner booked directly (Delhivery, Shadowfax: order.sending.partners; 'cheapest' books the one that asks least). A shop that does not use
 // Shiprocket (order.sending.shiprocket false) is offered no Shiprocket booking.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link as RouterLink } from 'react-router';
 import Alert from '@mui/material/Alert';
 import Autocomplete from '@mui/material/Autocomplete';
@@ -16,6 +16,7 @@ import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
 import Link from '@mui/material/Link';
+import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
@@ -43,8 +44,9 @@ const byHand = (x) => x.method === 'direct' || x.method === 'other';
 // `calculator`: each parcel links to the admin panel's rate calculator. A parcel a delivery partner
 // can be booked for directly (Delhivery, Shadowfax) shows what each partner charges, the cheaper
 // marked, booked with `onShipDirect(parcel, key)`. `onRates(rates)` hears the rates each time they
-// are worked out.
-export function OrderRates({ order, load: fetchRates, auto, onShipWith = null, onShipDirect = null, booking = false, request = null, calculator = false, onRates = null }) {
+// are worked out. `waiting`: why nothing can be booked yet (the order is still to be approved).
+// `choosing`: the order is still to be approved, so picking a courier chooses it (booked on approval).
+export function OrderRates({ order, load: fetchRates, auto, onShipWith = null, onShipDirect = null, booking = false, request = null, calculator = false, onRates = null, waiting = null, choosing = false }) {
   const money = (minor) => formatMoney(minor, order.currency);
   const [rates, setRates] = useState(null);
   const [error, setError] = useState(null);
@@ -64,7 +66,9 @@ export function OrderRates({ order, load: fetchRates, auto, onShipWith = null, o
     setBusy(false);
   }, [fetchRates]);
   // Worked out again when a parcel is booked, so its card says with whom
-  const bookedNow = (order.shipments || []).map((x) => x.awb).join();
+  // …and when a courier or pickup point is chosen, as the prices are from where each courier collects
+  const bookedNow = (order.shipments || []).map((x) => `${x.awb}:${x.choice ? `${x.choice.method}:${x.choice.pickup_id}` : ''}`).join();
+  const choiceAt = (key) => ((order.shipments || []).find((x) => x.key === key) || {}).choice || null;
   const shown = rates !== null;
   useEffect(() => { if (auto || shown) load(); }, [auto, order.id, bookedNow]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
@@ -103,6 +107,7 @@ export function OrderRates({ order, load: fetchRates, auto, onShipWith = null, o
       {error && <Alert severity="error">{error}</Alert>}
       {rates && (
         <Stack spacing={2.5} data-order-rates={parcels.length}>
+          {waiting && <Alert severity="info" data-rates-waiting>{waiting}</Alert>}
           {rates.test && <Alert severity="warning" data-test-mode>Delivery is in test and no Shiprocket login is set, so these couriers and rates are made up. The real ones show once the server has the Shiprocket API login.</Alert>}
           {Object.entries(rates.partners || {}).filter(([, partner]) => partner.made_up).map(([key, partner]) => (
             <Alert key={key} severity="warning" data-partner-made-up={key}>
@@ -158,7 +163,8 @@ export function OrderRates({ order, load: fetchRates, auto, onShipWith = null, o
               )}
               {!parcel.booked && parcel.key && onShipWith && parcel.card && parcel.card.serviceable && (
                 <Typography variant="body2" color="text.secondary" sx={{ px: 2, pt: 1.5 }} data-ship-with-hint>
-                  Choose the courier for this parcel: &ldquo;Ship with this&rdquo; enters it in Shiprocket and books that courier.
+                  {choosing ? <>Choose the courier for this parcel: it is booked when you approve the order, with its pickup arranged.</>
+                    : <>Choose the courier for this parcel: &ldquo;Ship with this&rdquo; enters it in Shiprocket and books that courier.</>}
                 </Typography>
               )}
               {parcel.from.seller_id && onShipWith && (
@@ -169,11 +175,16 @@ export function OrderRates({ order, load: fetchRates, auto, onShipWith = null, o
               {parcel.error ? <Alert severity="warning" sx={{ m: 2 }}>{parcel.error}</Alert>
                 : !parcel.card ? null
                 : !parcel.card.serviceable ? <Alert severity="error" sx={{ m: 2 }}>No courier delivers from {parcel.from.pincode} to {rates.to.pincode}{parcel.card.message ? `: ${parcel.card.message}` : ''}.</Alert>
-                  : <CourierList card={parcel.card} busy={booking} bookedId={parcel.booked && parcel.booked.method === 'shiprocket' ? parcel.booked.courier_id ?? null : null}
-                    onPick={!parcel.booked && parcel.key && onShipWith ? (courier) => onShipWith(parcel, courier) : null} />}
+                  : <>
+                    {parcel.card_from && <Typography variant="body2" color="text.secondary" sx={{ px: 2, pt: 1.5 }} data-card-from>Shiprocket collects it from {parcel.card_from.point} ({parcel.card_from.pincode}): these prices are from there.</Typography>}
+                    <CourierList card={parcel.card} busy={booking} bookedId={parcel.booked && parcel.booked.method === 'shiprocket' ? parcel.booked.courier_id ?? null : null}
+                      pickLabel={choosing ? 'Choose this' : 'Ship with this'} chosenId={choiceAt(parcel.key)?.method === 'shiprocket' ? choiceAt(parcel.key).courier_id ?? null : null}
+                      onPick={!parcel.booked && parcel.key && onShipWith ? (courier) => onShipWith(parcel, courier) : null} />
+                  </>}
               {Object.entries(parcel.direct || {}).map(([key, quote]) => (
                 <PartnerQuote key={key} partner={key} name={rates.partners?.[key]?.name || key} quote={quote} parcel={parcel} to={rates.to} money={money} busy={booking}
                   cheapest={parcel.cheapest === key && Object.values(parcel.direct).filter((q) => q.serviceable).length > 1}
+                  choosing={choosing} chosen={choiceAt(parcel.key)?.method === key}
                   onShip={!parcel.booked && parcel.key && onShipDirect ? () => onShipDirect(parcel, key) : null} />
               ))}
             </Box>
@@ -189,7 +200,8 @@ export function OrderRates({ order, load: fetchRates, auto, onShipWith = null, o
 
 // What a delivery partner booked directly charges for one parcel (Delhivery, Shadowfax: its own
 // price for the shop's account), booked with it by `onShip`. `cheapest`: it asks less than the others.
-function PartnerQuote({ partner, name, quote, parcel, to, money, busy, onShip, cheapest = false }) {
+// `choosing`: picking it chooses it, booked on approval; `chosen`: it is the one chosen.
+function PartnerQuote({ partner, name, quote, parcel, to, money, busy, onShip, cheapest = false, choosing = false, chosen = false }) {
   return (
     <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} data-partner-quote={partner} data-quote-charge={quote.serviceable ? quote.charge : 'no'} data-quote-cheapest={cheapest ? 'yes' : undefined}
       sx={{ px: 2, py: 1.5, borderTop: 1, borderColor: 'divider', alignItems: { sm: 'center' }, justifyContent: 'space-between', ...(cheapest ? { bgcolor: 'rgba(46, 125, 50, 0.06)' } : {}) }}>
@@ -197,17 +209,18 @@ function PartnerQuote({ partner, name, quote, parcel, to, money, busy, onShip, c
         <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
           <Typography sx={{ fontWeight: 600 }}>{name}, booked directly</Typography>
           {cheapest && <Chip size="small" color="success" label="Cheapest" />}
+          {chosen && <Chip size="small" color="primary" label="Chosen" data-partner-chosen={partner} />}
           <Chip size="small" variant="outlined" label={`Your ${name} account`} />
         </Stack>
         <Typography variant="body2" color="text.secondary">
           {quote.error ? quote.error : !quote.serviceable ? quote.message || `${name} does not deliver from ${parcel.from.pincode} to ${to.pincode}`
-            : [quote.zone_name, `charged for ${(quote.chargeable / 1000).toFixed(2)} kg`, quote.days ? `about ${quote.days} day${quote.days === 1 ? '' : 's'}${quote.etd ? ` (by ${quote.etd})` : ''}` : null, quote.service].filter(Boolean).join(' · ')}
+            : [quote.from && quote.from.elsewhere ? `collected from ${quote.from.point} (${quote.from.pincode})` : null, quote.zone_name, `charged for ${(quote.chargeable / 1000).toFixed(2)} kg`, quote.days ? `about ${quote.days} day${quote.days === 1 ? '' : 's'}${quote.etd ? ` (by ${quote.etd})` : ''}` : null, quote.service].filter(Boolean).join(' · ')}
         </Typography>
       </Box>
       {quote.serviceable && (
         <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', flexShrink: 0 }}>
           <Typography sx={{ fontWeight: 700, fontSize: '1.02rem' }}>{money(quote.charge)}</Typography>
-          {onShip && <Button size="small" variant={cheapest ? 'contained' : 'outlined'} disabled={busy} onClick={onShip} startIcon={<LocalShippingOutlinedIcon />} sx={{ whiteSpace: 'nowrap' }} data-ship-direct={`${partner}:${parcel.key}`}>Ship with {name}</Button>}
+          {onShip && <Button size="small" variant={cheapest ? 'contained' : 'outlined'} disabled={busy} onClick={onShip} startIcon={<LocalShippingOutlinedIcon />} sx={{ whiteSpace: 'nowrap' }} data-ship-direct={`${partner}:${parcel.key}`}>{choosing ? `Choose ${name}` : `Ship with ${name}`}</Button>}
         </Stack>
       )}
     </Stack>
@@ -237,6 +250,89 @@ function SellerParcels({ shipments, api }) {
 }
 
 const SELLER_METHODS = [['direct', 'Own delivery'], ['other', 'Other courier']];
+
+// When a courier collects a parcel: "YYYY-MM-DD HH:MM" (or Shiprocket's date) as "Thu 24 Dec, 11:00 am"
+export function pickupTime(text) {
+  const at = new Date(String(text).trim().replace(' ', 'T'));
+  if (Number.isNaN(at.getTime())) return text;
+  return at.toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+}
+
+// What approving the order books for each of the shop's parcels not yet on its way, as chosen on its
+// page (its `choice`, else the shop's way), priced from the courier rates once they are worked out:
+// [{ key, point, method, courier, name, charge, price, from, problem, text }]. `courier`: who is booked
+// (the cheaper partner once known); `from`: the pickup point it collects from, when not the parcel's
+// own; `problem`: why it cannot be booked so, when the rates show it.
+export function planOf(order, rates) {
+  const partners = order.sending?.partners || [];
+  const points = order.sending?.points || [];
+  const usual = order.sending?.courier_points || {};
+  const nameOf = (key) => (partners.find((p) => p.key === key) || {}).name || key;
+  const plan = [];
+  for (const shipment of order.shipments || []) {
+    const choice = shipment.choice;
+    if (onItsWay(shipment) || !choice || !choice.method) continue;
+    const { method } = choice;
+    const parcel = rates && (rates.parcels || []).find((p) => p.key === shipment.key);
+    let key = method;
+    let courier;
+    let name;
+    let charge = null;
+    let problem = '';
+    if (method === 'cheapest') {
+      const list = Object.entries(parcel?.direct || {}).filter(([, q]) => q.serviceable).sort((a, b) => a[1].charge - b[1].charge);
+      if (list.length) [key, charge] = [list[0][0], list[0][1].charge];
+      courier = list.length ? nameOf(key) : 'the cheaper partner';
+      name = list.length ? `${courier}, the cheaper partner` : `the cheaper of ${partners.map((p) => p.name).join(' and ')}`;
+      if (parcel && parcel.direct && !list.length) problem = `Neither ${partners.map((p) => p.name).join(' nor ')} delivers this parcel`;
+    } else if (method === 'shiprocket') {
+      const found = choice.courier_id && (parcel?.card?.couriers || []).find((c) => c.id === choice.courier_id);
+      courier = choice.courier_id ? choice.courier || 'the courier chosen' : 'Shiprocket';
+      name = choice.courier_id ? `${courier} through Shiprocket` : order.sending?.courier_choice ? 'Shiprocket, with your usual courier' : 'Shiprocket, with the courier it chooses';
+      if (found) charge = found.charge;
+      if (parcel && parcel.card && !parcel.card.serviceable) problem = 'No Shiprocket courier delivers this parcel';
+    } else {
+      const quote = parcel?.direct?.[method];
+      courier = nameOf(method);
+      name = courier;
+      if (quote && quote.serviceable) charge = quote.charge;
+      else if (quote) problem = quote.error || quote.message || `${courier} does not deliver this parcel`;
+    }
+    const at = points.find((p) => p.id === (choice.pickup_id || usual[key] || shipment.pickup_id));
+    const from = at && at.id !== shipment.pickup_id ? at.name : '';
+    const price = charge !== null && charge !== undefined ? formatMoney(charge, order.currency) : '';
+    plan.push({ key: shipment.key, point: shipment.point, method, courier, name, charge, price, from, problem,
+      text: `${name}${price ? ` · ${price}` : ''}${from ? `, collected from ${from}` : ''}` });
+  }
+  return plan;
+}
+
+// "Approve and book …": approves the order from its page, which books each parcel as chosen
+function ApproveButton({ plan, name, busy, onApprove, parcel }) {
+  return (
+    <Button variant="contained" color="success" disabled={busy} startIcon={<LocalShippingOutlinedIcon />} onClick={() => onApprove()} sx={{ flexShrink: 0 }} data-approve-book={parcel}>
+      Approve and book {plan ? `${plan.courier}${plan.price ? ` · ${plan.price}` : ''}` : name}
+    </Button>
+  );
+}
+
+// The pickup point a courier collects one of the shop's parcels from, among the shop's (`points`:
+// [{ id, name, pincode, city }]). `own`: the parcel's own point; `usual`: the courier's own
+// (Settings › Shipping). Its prices and booking are from the point chosen.
+function CollectFrom({ courier, name, points, value, own, usual, busy, parcel, onChange }) {
+  return (
+    <TextField select size="small" label={`${name} collects from`} value={points.some((p) => p.id === value) ? value : ''} disabled={busy}
+      onChange={(event) => onChange(Number(event.target.value))} sx={{ minWidth: 260, maxWidth: 420 }}
+      helperText="Its price and booking are from this pickup point" slotProps={{ htmlInput: { 'data-collect-from': `${courier}:${parcel}` } }}>
+      {points.map((p) => (
+        <MenuItem key={p.id} value={p.id} data-collect-option={p.id}>
+          {p.name}{[p.city, p.pincode].filter(Boolean).length ? ` · ${[p.city, p.pincode].filter(Boolean).join(' ')}` : ''}
+          {p.id === own ? ' (its own)' : p.id === usual ? ` (usual for ${name})` : ''}
+        </MenuItem>
+      ))}
+    </TextField>
+  );
+}
 
 // The pickup location a delivery partner collects a parcel from, among those of the shop's account
 // with it (`found`: { locations: [{ name, pincode, city, active, saved }], listed }, null while
@@ -278,7 +374,9 @@ function PickupLocation({ partner, name, found, value, busy, parcel, onChange })
 // for shipment): till then the panel says so, and nothing can be booked. `shiprocket`: the shop's parcels (booked through Shiprocket,
 // with the couriers' rates); without it, a seller's own (own delivery or another courier only).
 // `calculator`: link to the admin panel's rate calculator. `onChanged()` runs after each change.
-export function OrderShipping({ order, api, canShip, shiprocket = true, calculator = false, onChanged }) {
+// `onApprove()`: approves the order from its page, booking each parcel as chosen here (the admin
+// panel's order page); `onRates(rates)` hears the courier rates each time they are worked out.
+export function OrderShipping({ order, api, canShip, shiprocket = true, calculator = false, onChanged, onApprove = null, onRates: tellRates = null }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [editing, setEditing] = useState(null); // the key of the parcel whose details are being corrected
@@ -303,24 +401,29 @@ export function OrderShipping({ order, api, canShip, shiprocket = true, calculat
   // The shop's parcels can be booked through Shiprocket (while the shop uses it)
   const viaShiprocket = shiprocket && order.sending?.shiprocket !== false;
   const nameOf = (key) => (direct.find((p) => p.key === key) || {}).name || key;
+  // The shop's pickup points, to choose where a courier collects a parcel, and each courier's own (Settings › Shipping)
+  const points = order.sending?.points || [];
+  const courierPoints = order.sending?.courier_points || {};
   // Booking without choosing a courier follows the shop's couriers and rule, once it has set them
   const yourCouriers = !!order.sending?.courier_choice;
   // Placed, not yet approved by the shop (a seller's order carries the whole order's status in `order_status`)
   const awaiting = (order.order_status ?? order.status) === 'processing';
   const toBook = canShip && !awaiting && shipments.some((x) => !onItsWay(x));
+  // Still to be approved: the courier for each parcel is chosen now, and booked on approval
+  const choosing = canShip && awaiting && !!api.chooseShipping && !!onApprove && (direct.length > 0 || viaShiprocket);
   // Every parcel of the shop's is on its way: only the couriers and tracking numbers are shown then
   const allOnItsWay = shipments.length > 0 && shipments.every(onItsWay);
   const partnerKeys = withLocations.map((p) => p.key).join(',');
 
   // The partners' pickup locations, once there is a parcel to book
   useEffect(() => {
-    if (!toBook || !partnerKeys || !api.partnerLocations) return;
+    if (!(toBook || choosing) || !partnerKeys || !api.partnerLocations) return;
     let gone = false;
     for (const key of partnerKeys.split(',')) {
       api.partnerLocations(key).then((found) => { if (!gone) setPlaces((all) => ({ ...all, [key]: found })); }, () => { if (!gone) setPlaces((all) => ({ ...all, [key]: { locations: [], listed: false } })); });
     }
     return () => { gone = true; };
-  }, [toBook, partnerKeys]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [toBook, choosing, partnerKeys]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The pickup location a parcel is booked from with a partner: the one chosen here, else the
   // partner's location at the parcel's PIN code, else the shop's usual one, else the only one.
@@ -359,7 +462,7 @@ export function OrderShipping({ order, api, canShip, shiprocket = true, calculat
       text: `${yourCouriers ? 'Your couriers and rule (Settings › Shipping) pick the courier; Shiprocket books it' : 'Shiprocket picks the courier'}, charges your Shiprocket wallet and arranges the pickup${several ? ' from this place' : ''}. ${several ? 'The order is marked shipped once every parcel is booked.' : 'The order is then marked shipped.'}`,
       confirmText: 'Book courier', icon: 'question', danger: false,
     });
-    if (agreed) run(() => api.assignAwb(shipment.key, null));
+    if (agreed) run(() => api.assignAwb(shipment.key, null, chosenPoint('shiprocket', shipment)));
   }
 
   // A courier chosen from a parcel's rates: the parcel is entered in Shiprocket if it is not yet
@@ -373,10 +476,29 @@ export function OrderShipping({ order, api, canShip, shiprocket = true, calculat
       confirmText: `Book ${courier.name}`, icon: 'question', danger: false,
     });
     if (!agreed) return;
-    const updated = await run(() => api.assignAwb(parcel.key, courier.id));
+    const updated = await run(() => api.assignAwb(parcel.key, courier.id, chosenPoint('shiprocket', shipments.find((x) => x.key === parcel.key) || {})));
     const shipment = updated && (updated.shipments || []).find((x) => x.key === parcel.key);
     if (updated) notifySuccess(`Booked with ${shipment?.courier || courier.name}${shipment?.awb ? `. Tracking number ${shipment.awb}` : ''}`);
   }
+
+  // How one of the shop's parcels is booked (its `choice`), chosen here: { method, courier_id, courier,
+  // pickup_id, location }. Saved at once; the order's page shows it back.
+  async function choose(shipment, body) {
+    await run(() => api.chooseShipping({ key: shipment.key, ...body }));
+  }
+  // …and a pickup location as it is typed: saved once the typing stops, without holding up the page
+  const typing = useRef({});
+  function chooseLater(shipment, body) {
+    clearTimeout(typing.current[shipment.key]);
+    typing.current[shipment.key] = setTimeout(() => {
+      api.chooseShipping({ key: shipment.key, ...body }).then((updated) => onChanged?.(updated), (err) => notifyError(err.message));
+    }, 800);
+  }
+  // The pickup point a courier collects a parcel from: the one chosen here, else the courier's own, else the parcel's
+  const chosenPoint = (key, shipment) => (shipment.choice && shipment.choice.method === key && shipment.choice.pickup_id) || null;
+  const pointOf = (key, shipment) => chosenPoint(key, shipment) || courierPoints[key] || shipment.pickup_id;
+  // A Shiprocket courier chosen from the rates before approving
+  const chooseCourier = (parcel, courier) => choose({ key: parcel.key }, { method: 'shiprocket', courier_id: courier.id, courier: courier.name, pickup_id: chosenPoint('shiprocket', shipments.find((x) => x.key === parcel.key) || {}) });
 
   // What each delivery partner asks for one of the shop's parcels, from the courier rates, the
   // cheapest first: { best: { key, name, charge, days }, others: [...] }, or null before they are worked out
@@ -426,7 +548,7 @@ export function OrderShipping({ order, api, canShip, shiprocket = true, calculat
       confirmText: `Book ${name}`, icon: 'question', danger: false,
     });
     if (!agreed) return;
-    const updated = await run(() => api.bookDirect(key, partner, place));
+    const updated = await run(() => api.bookDirect(key, partner, place, chosenPoint(partner, shipment)));
     const now = updated && (updated.shipments || []).find((x) => x.key === key);
     if (updated) notifySuccess(`Booked with ${name}${now?.awb ? `. Tracking number ${now.awb}` : ''}`);
   }
@@ -458,7 +580,8 @@ export function OrderShipping({ order, api, canShip, shiprocket = true, calculat
     }
   }
 
-  const state = awaiting && shipments.length && !shipments.some(onItsWay) ? `Approve the order first: ${shiprocket ? 'its parcels can be sent' : 'you can send your items'} once it is ready for shipment.${shiprocket ? '' : ' The shop approves it.'}`
+  const state = awaiting && shipments.length && !shipments.some(onItsWay) ? (choosing ? `Choose how ${several ? 'each parcel is' : 'it is'} sent: approving the order books ${several ? 'them' : 'it'} so, with the pickup arranged.`
+    : `Approve the order first: ${shiprocket ? 'its parcels can be sent' : 'you can send your items'} once it is ready for shipment.${shiprocket ? '' : ' The shop approves it.'}`)
     : !shipments.length ? (shiprocket ? 'Every item in this order is sent by its seller, so there is nothing for the shop to ship.' : 'Nothing of yours is left to send in this order.')
     : several ? `${whose} in ${shipments.length} parcels, one from each pickup point they are sent from. ${booked} of ${shipments.length} on their way.`
       : shipments[0].method === 'direct' ? 'On its way with your own delivery.'
@@ -500,18 +623,44 @@ export function OrderShipping({ order, api, canShip, shiprocket = true, calculat
                     <Button variant="outlined" size="small" disabled={busy} onClick={() => setEditing(shipment.key)} sx={{ flexShrink: 0 }} data-edit-shipment={shipment.key}>Edit details</Button>
                   )}
                 </Stack>
-                {!onItsWay(shipment) && !awaiting && (
-                  <SendChoice shipment={shipment} busy={busy} onSave={saveManual} methods={direct.length || !viaShiprocket ? methodsWith(direct, viaShiprocket, !!order.sending?.cheapest) : shiprocket ? undefined : SELLER_METHODS}
+                {shipment.choice && shipment.choice.error && !onItsWay(shipment) && (
+                  <Alert severity="error" sx={{ mt: 1.5 }} data-choice-error={shipment.key}>Not booked when the order was approved: {shipment.choice.error.replace(/\.$/, '')}. Choose another courier or pickup point below.</Alert>
+                )}
+                {choosing && !onItsWay(shipment) && (() => {
+                  const plan = planOf(order, rates).find((p) => p.key === shipment.key);
+                  return (
+                    <Alert severity={plan && plan.problem ? 'warning' : 'info'} icon={false} sx={{ mt: 1.5 }} data-choice-plan={shipment.key} data-plan-problem={plan && plan.problem ? 'yes' : undefined}>
+                      {!plan ? <>Choose how it is sent: it is booked when you approve the order.</>
+                        : plan.problem ? <>Chosen: <b>{plan.text}</b>. {plan.problem.replace(/\.$/, '')}, so approving cannot book it: choose another courier{points.length > 1 ? ' or pickup point' : ''}.</>
+                          : <>When you approve the order: <b>{plan.text}</b>, with the pickup arranged.</>}
+                    </Alert>
+                  );
+                })()}
+                {!onItsWay(shipment) && (!awaiting || choosing) && (
+                  <SendChoice shipment={shipment} busy={busy} onSave={saveManual} initial={shipment.choice?.method}
+                    onMethod={choosing ? (method) => choose(shipment, { method }) : null}
+                    methods={(direct.length || !viaShiprocket ? methodsWith(direct, viaShiprocket, !!order.sending?.cheapest) : shiprocket ? methodsWith([], true) : SELLER_METHODS)
+                      .filter(([method]) => !choosing || (method !== 'direct' && method !== 'other'))}
                     partners={{
                       ...Object.fromEntries(direct.map(({ key, name, locations }) => [key, (
                       <Stack key={key} spacing={1.5}>
-                        {api.partnerLocations && locations !== false && (
-                          <PickupLocation partner={key} name={name} found={places[key]} value={placeFor(key, shipment)} busy={busy} parcel={shipment.key}
-                            onChange={(place) => setPicked((all) => ({ ...all, [`${key}:${shipment.key}`]: place }))} />
-                        )}
+                        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
+                          {points.length > 1 && (
+                            <CollectFrom courier={key} name={name} points={points} value={pointOf(key, shipment)} own={shipment.pickup_id} usual={courierPoints[key]} busy={busy} parcel={shipment.key}
+                              onChange={(pickupId) => choose(shipment, { method: key, pickup_id: pickupId, location: placeWith(key, shipment) })} />
+                          )}
+                          {api.partnerLocations && locations !== false && (
+                            <Box sx={{ flex: 1, minWidth: 0 }}>
+                              <PickupLocation partner={key} name={name} found={places[key]} value={placeFor(key, shipment)} busy={busy} parcel={shipment.key}
+                                onChange={(place) => { setPicked((all) => ({ ...all, [`${key}:${shipment.key}`]: place })); if (choosing) chooseLater(shipment, { method: key, pickup_id: chosenPoint(key, shipment), location: place }); }} />
+                            </Box>
+                          )}
+                        </Stack>
                         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ alignItems: { sm: 'center' } }}>
-                          <Button variant="contained" disabled={busy} startIcon={<LocalShippingOutlinedIcon />} onClick={() => shipDirect(shipment.key, key, shipment.point)} sx={{ flexShrink: 0 }} data-book-direct={`${key}:${shipment.key}`}>Book with {name}</Button>
-                          <Typography variant="body2" color="text.secondary">On your {name} account: {name} collects it from {placeWith(key, shipment) ? `the pickup location chosen` : shipment.point || 'your pickup point'}. What {name} charges shows under Courier rates.</Typography>
+                          {choosing
+                            ? <ApproveButton plan={planOf(order, rates).find((p) => p.key === shipment.key && p.method === key)} name={name} busy={busy} onApprove={onApprove} parcel={shipment.key} />
+                            : <Button variant="contained" disabled={busy} startIcon={<LocalShippingOutlinedIcon />} onClick={() => shipDirect(shipment.key, key, shipment.point)} sx={{ flexShrink: 0 }} data-book-direct={`${key}:${shipment.key}`}>Book with {name}</Button>}
+                          <Typography variant="body2" color="text.secondary">On your {name} account: {name} collects it from {placeWith(key, shipment) ? `the pickup location chosen` : (points.find((p) => p.id === pointOf(key, shipment)) || {}).name || shipment.point || 'your pickup point'}{key === 'shadowfax' ? ', without a pickup request' : ', and the pickup is asked for'}. What {name} charges shows under Courier rates.</Typography>
                         </Stack>
                       </Stack>
                       )])),
@@ -532,20 +681,36 @@ export function OrderShipping({ order, api, canShip, shiprocket = true, calculat
                                   : <><b>{best.name}</b> asks least: <b>{money(best.charge)}</b>{best.days ? `, about ${best.days} day${best.days === 1 ? '' : 's'}` : ''}{offer.others.length ? <> ({offer.others.map((o) => `${o.name} ${money(o.charge)}`).join(', ')})</> : <> (the only one that delivers here)</>}.</>}
                             </Typography>
                             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ alignItems: { sm: 'center' } }}>
-                              <Button variant="contained" disabled={busy || (offer && !best)} startIcon={<LocalShippingOutlinedIcon />} onClick={() => shipCheapest(shipment)} sx={{ flexShrink: 0 }} data-book-cheapest={shipment.key}>
-                                {best ? `Book ${best.name} · ${money(best.charge)}` : 'Book the cheapest'}
-                              </Button>
-                              <Typography variant="body2" color="text.secondary">Booked on your own account with it. To book the other one, choose it above.</Typography>
+                              {choosing
+                                ? <ApproveButton plan={planOf(order, rates).find((p) => p.key === shipment.key && p.method === 'cheapest')} name={best ? best.name : 'the cheapest'} busy={busy || (offer && !best)} onApprove={onApprove} parcel={shipment.key} />
+                                : <Button variant="contained" disabled={busy || (offer && !best)} startIcon={<LocalShippingOutlinedIcon />} onClick={() => shipCheapest(shipment)} sx={{ flexShrink: 0 }} data-book-cheapest={shipment.key}>
+                                  {best ? `Book ${best.name} · ${money(best.charge)}` : 'Book the cheapest'}
+                                </Button>}
+                              <Typography variant="body2" color="text.secondary">Booked on your own account with it, from its own pickup point (Settings › Shipping). To book the other one, choose it above.</Typography>
                             </Stack>
                           </Stack>
                         );
                       })() } : {}),
                     }}
                     shiprocket={viaShiprocket && (
-                    <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-                      <Button variant="contained" disabled={busy} startIcon={<LocalShippingOutlinedIcon />} onClick={() => setRatesRequest({ key: shipment.key })} data-choose-courier={shipment.key}>Choose courier</Button>
-                      {!shipment.shiprocket_shipment_id && <Button variant="outlined" disabled={busy} onClick={() => run(() => api.createShipment(shipment.key))} data-create-shipment={shipment.key}>Create shipment only</Button>}
-                      {shipment.shiprocket_shipment_id && <Button variant="outlined" disabled={busy} onClick={() => bookCourier(shipment)} data-book-courier={shipment.key}>{yourCouriers ? 'Book my usual courier' : 'Let Shiprocket choose'}</Button>}
+                    <Stack spacing={1.5}>
+                      {points.length > 1 && !shipment.shiprocket_shipment_id && api.chooseShipping && (
+                        <CollectFrom courier="shiprocket" name="Shiprocket" points={points} value={pointOf('shiprocket', shipment)} own={shipment.pickup_id} usual={courierPoints.shiprocket} busy={busy} parcel={shipment.key}
+                          onChange={(pickupId) => choose(shipment, { method: 'shiprocket', pickup_id: pickupId, courier_id: shipment.choice?.method === 'shiprocket' ? shipment.choice.courier_id : null, courier: shipment.choice?.courier || '' })} />
+                      )}
+                      {choosing ? (
+                        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ alignItems: { sm: 'center' } }}>
+                          <ApproveButton plan={planOf(order, rates).find((p) => p.key === shipment.key && p.method === 'shiprocket')} name={shipment.choice?.courier || 'Shiprocket'} busy={busy} onApprove={onApprove} parcel={shipment.key} />
+                          <Button variant="outlined" disabled={busy} onClick={() => setRatesRequest({ key: shipment.key })} data-choose-courier={shipment.key}>{shipment.choice?.courier_id ? 'Choose another courier' : 'Choose the courier'}</Button>
+                          {shipment.choice?.courier_id && <Button disabled={busy} onClick={() => choose(shipment, { method: 'shiprocket', pickup_id: chosenPoint('shiprocket', shipment) })} data-courier-rule={shipment.key}>{yourCouriers ? 'Use my usual courier' : 'Let Shiprocket choose'}</Button>}
+                        </Stack>
+                      ) : (
+                        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+                          <Button variant="contained" disabled={busy} startIcon={<LocalShippingOutlinedIcon />} onClick={() => setRatesRequest({ key: shipment.key })} data-choose-courier={shipment.key}>Choose courier</Button>
+                          {!shipment.shiprocket_shipment_id && <Button variant="outlined" disabled={busy} onClick={() => run(() => api.createShipment(shipment.key, chosenPoint('shiprocket', shipment)))} data-create-shipment={shipment.key}>Create shipment only</Button>}
+                          {shipment.shiprocket_shipment_id && <Button variant="outlined" disabled={busy} onClick={() => bookCourier(shipment)} data-book-courier={shipment.key}>{yourCouriers ? 'Book my usual courier' : 'Let Shiprocket choose'}</Button>}
+                        </Stack>
+                      )}
                     </Stack>
                   )} />
                 )}
@@ -555,6 +720,13 @@ export function OrderShipping({ order, api, canShip, shiprocket = true, calculat
                   </Box>
                 )}
                 {shipment.pickup_note && <Alert severity="warning" sx={{ mt: 1.5 }} data-pickup-note={shipment.key}>{shipment.pickup_note}</Alert>}
+                {/* When the courier collects it, and from where */}
+                {onItsWay(shipment) && !byHand(shipment) && !shipment.pickup_note && (shipment.pickup_at || shipment.collect_point || shipment.method === 'shadowfax') && (
+                  <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }} data-pickup-at={shipment.key}>
+                    {shipment.pickup_at ? <>Pickup booked for <b>{pickupTime(shipment.pickup_at)}</b></> : shipment.method === 'shadowfax' ? 'Shadowfax collects it without a pickup request' : 'Pickup asked for'}
+                    {shipment.collect_point ? <>, from <b>{shipment.collect_point}</b></> : ''}.
+                  </Typography>
+                )}
                 {onItsWay(shipment) && editing !== shipment.key && <Box sx={{ mt: 1.5 }}><Tracking order={shipment} load={() => api.track(shipment.awb)} /></Box>}
               </Box>
             ))}
@@ -590,8 +762,11 @@ export function OrderShipping({ order, api, canShip, shiprocket = true, calculat
       )}
       {/* The couriers' rates while something of the shop's is still to send: not once every parcel is on its way */}
       {shiprocket && order.status !== 'cancelled' && !['shipped', 'delivered'].includes(order.status) && !allOnItsWay && shipments.length > 0 && (
-        <OrderRates order={order} load={api.rates} auto={canShip && (order.status === 'processing' || order.status === 'ready')} onShipWith={toBook && viaShiprocket ? shipWith : null}
-          onShipDirect={toBook && direct.length ? (parcel, key) => shipDirect(parcel.key, key, parcel.from.point, parcel.direct?.[key]) : null} booking={busy} request={ratesRequest} calculator={calculator && viaShiprocket} onRates={setRates} />
+        <OrderRates order={order} load={api.rates} auto={canShip && (order.status === 'processing' || order.status === 'ready')} choosing={choosing}
+          onShipWith={viaShiprocket ? (choosing ? chooseCourier : toBook ? shipWith : null) : null}
+          onShipDirect={direct.length ? (choosing ? (parcel, key) => choose({ key: parcel.key }, { method: key }) : toBook ? (parcel, key) => shipDirect(parcel.key, key, parcel.from.point, parcel.direct?.[key]) : null) : null}
+          booking={busy} request={ratesRequest} calculator={calculator && viaShiprocket} onRates={(found) => { setRates(found); tellRates?.(found); }}
+          waiting={canShip && awaiting && !choosing ? 'Approve the order first (the “Approve order” button at the top): once it is Ready for shipment, you can book a courier here or under Shipment.' : null} />
       )}
     </>
   );

@@ -385,7 +385,8 @@ async function createOrder(ctx, order, items, parcel) {
 
 // Books a courier for the shipment and asks for the pickup. This is the step Shiprocket charges for.
 // `courierId` (a courier_company_id from rateCard) books that courier; without it Shiprocket chooses
-// by the account's courier priority. Answers { awb, courier }.
+// by the account's courier priority. Answers { awb, courier, pickup_at (when Shiprocket booked the
+// pickup for, "2026-12-24 11:00"), pickup_note (for the admin, when it did not take the request) }.
 async function assignAwb(ctx, shipmentId, courierId = null) {
   if (await isTest(ctx)) return testMode.assignAwb(shipmentId, courierId);
   const body = { shipment_id: shipmentId, ...(courierId ? { courier_id: Number(courierId) } : {}) };
@@ -393,8 +394,16 @@ async function assignAwb(ctx, shipmentId, courierId = null) {
   const data = (answer.body.response && answer.body.response.data) || {};
   if (answer.status >= 400 || !data.awb_code) throw failure({ status: answer.status, body: { message: data.awb_assign_error || answer.body.message } }, 'book a courier');
   // The pickup request can fail on its own (for example outside pickup hours); the AWB still stands
-  await api(ctx, '/courier/generate/pickup', { method: 'POST', body: { shipment_id: [shipmentId] } }).catch(() => {});
-  return { awb: String(data.awb_code), courier: String(data.courier_name || '') };
+  const pickup = { pickup_at: '', pickup_note: '' };
+  try {
+    const asked = await api(ctx, '/courier/generate/pickup', { method: 'POST', body: { shipment_id: [shipmentId] } });
+    const response = (asked.body && asked.body.response) || {};
+    if (asked.status < 300 && (asked.body.pickup_status === 1 || response.pickup_scheduled_date)) pickup.pickup_at = String(response.pickup_scheduled_date || '').slice(0, 16);
+    else pickup.pickup_note = `Shiprocket did not take the pickup request (${(asked.body && asked.body.message) || `answer ${asked.status}`}): ask for a pickup in Shiprocket`;
+  } catch (err) {
+    pickup.pickup_note = `Shiprocket did not take the pickup request (${err.message}): ask for a pickup in Shiprocket`;
+  }
+  return { awb: String(data.awb_code), courier: String(data.courier_name || ''), ...pickup };
 }
 
 // Where the parcel is now. Answers { status, url, events: [{ date, text, place }] }. A parcel booked

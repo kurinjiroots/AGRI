@@ -3,7 +3,7 @@
 // customer), or with a courier the shop booked itself ("Other courier": its name, the tracking
 // (AWB) number and maybe its tracking page). The customer is given these on their order page and
 // in the "order shipped" email and WhatsApp message.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Autocomplete from '@mui/material/Autocomplete';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -31,16 +31,26 @@ export const methodsWith = (partners, shiprocket = true, cheapestFirst = false) 
 // The choice of how a parcel not yet on its way is sent, with what that way needs below it.
 // `methods`: the ways offered (a seller's parcels: own delivery or another courier only; with
 // methodsWith(), delivery partners booked directly too, whose buttons are `partners`: { <key>: node },
-// 'cheapest' among them).
-export function SendChoice({ shipment, busy, shiprocket, partners = {}, onSave, methods = METHODS }) {
+// 'cheapest' among them). `initial`: the way to start on (the one chosen before the order is
+// approved); `onMethod(method)` hears each change of it.
+export function SendChoice({ shipment, busy, shiprocket, partners = {}, onSave, methods = METHODS, initial = null, onMethod = null }) {
   const offered = methods.map(([value]) => value);
   // Starts on the way already chosen, else the first courier booked from here (the cheapest partner
   // when the shop charges by it, Shiprocket, a delivery partner), else another courier
-  const [method, setMethod] = useState(offered.includes(shipment.method) ? shipment.method : offered.find((m) => m !== 'direct' && m !== 'other') || offered[offered.length - 1]);
+  const [method, setMethod] = useState(offered.includes(initial) ? initial : offered.includes(shipment.method) ? shipment.method : offered.find((m) => m !== 'direct' && m !== 'other') || offered[offered.length - 1]);
+  // …and follows the way chosen elsewhere (a courier picked from the courier rates)
+  useEffect(() => {
+    if (initial && offered.includes(initial)) setMethod(initial);
+  }, [initial]); // eslint-disable-line react-hooks/exhaustive-deps
+  const change = (value) => {
+    if (!value || value === method) return;
+    setMethod(value);
+    onMethod?.(value);
+  };
   return (
     <Box data-send-choice={shipment.key} sx={{ mt: 1.5, pt: 1.5, borderTop: '1px dashed', borderColor: 'divider' }}>
       <Typography variant="body2" sx={{ fontWeight: 600, mb: 1 }}>How is it sent?</Typography>
-      <ToggleButtonGroup exclusive size="small" color="primary" value={method} onChange={(event, value) => value && setMethod(value)} sx={{ mb: 1.5, flexWrap: 'wrap' }}>
+      <ToggleButtonGroup exclusive size="small" color="primary" value={method} onChange={(event, value) => change(value)} sx={{ mb: 1.5, flexWrap: 'wrap' }}>
         {methods.map(([value, label]) => <ToggleButton key={value} value={value} data-send-method={value} sx={{ px: 2, textTransform: 'none', fontWeight: 600 }}>{label}</ToggleButton>)}
       </ToggleButtonGroup>
       {method === 'shiprocket' ? shiprocket : partners[method] ? partners[method] : <ManualForm key={method} method={method} shipment={shipment} busy={busy} onSave={onSave} />}

@@ -410,10 +410,27 @@ function PartnerStatus({ partner, name }) {
   );
 }
 
+// The pickup point a courier collects the shop's parcels from (courier_points: { shiprocket,
+// delhivery, shadowfax }), else each product's own. Delivery charges and bookings with it are worked
+// out from there; an order's page can choose another for one parcel. `points`: the shop's pickup points.
+function CollectsFrom({ courier, name, form, setForm, errors, points, hint = '' }) {
+  if (!points || !points.length) return null;
+  const chosen = (form.courier_points || {})[courier] || '';
+  const set = (value) => setForm((before) => ({ ...before, courier_points: { ...(before.courier_points || {}), [courier]: value === '' ? '' : Number(value) } }));
+  return (
+    <TextField select label={`${name} collects from`} size="medium" value={points.some((p) => p.id === chosen) ? chosen : ''} onChange={(event) => set(event.target.value)}
+      error={!!errors.courier_points} helperText={errors.courier_points || `${name}’s prices and bookings are from this pickup point${hint}. An order’s page can choose another for a parcel.`}
+      slotProps={{ htmlInput: { 'data-courier-point': courier }, select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
+      <MenuItem value="">Each product&rsquo;s own pickup point</MenuItem>
+      {points.map((p) => <MenuItem key={p.id} value={p.id} data-courier-point-option={p.id}>{p.name}{[p.city, p.pincode].filter(Boolean).length ? ` · ${[p.city, p.pincode].filter(Boolean).join(' ')}` : ''}</MenuItem>)}
+    </TextField>
+  );
+}
+
 // Shadowfax booked directly, with the shop's own Shadowfax account (Shadowfax 360): its API token (on
 // the server). Shadowfax prices each parcel itself (a prepaid account's rate calculator) and collects
-// it from the pickup point's address, so there is nothing else to choose here.
-function ShadowfaxSettings({ form }) {
+// it from the pickup point's address (the one chosen for it, where Shadowfax offers pickup).
+function ShadowfaxSettings({ form, setForm, errors, points }) {
   const shadowfax = form.partners?.shadowfax;
   if (!shadowfax) return null;
   const byShadowfax = form.delivery_mode === 'shadowfax';
@@ -426,9 +443,14 @@ function ShadowfaxSettings({ form }) {
         {!shadowfax.own && <> For a Shadowfax account of this shop&rsquo;s own, use {names(shadowfax.ownLogin)} instead.</>} Restart the server after changing it.
         {' '}Shadowfax prices each parcel by your account (its rates need a prepaid account, paid from your Shadowfax wallet)
         {byShadowfax ? ': those prices are what customers pay for delivery.' : byCheapest ? ': customers pay whichever of Delhivery and Shadowfax asks less.' : '. Choose “Shadowfax rates” or “The cheaper of Delhivery and Shadowfax” above to charge customers by them; until then they show on an order’s page.'}
-        {' '}Shadowfax collects each parcel from its pickup point&rsquo;s address, without a pickup to ask for.
+        {' '}Shadowfax collects each parcel from its pickup point&rsquo;s address, without a pickup to ask for, and only from PIN codes where it offers pickup: a parcel from anywhere else is charged and booked with another courier.
       </Typography>
       <PartnerStatus partner="shadowfax" name="Shadowfax" />
+      {points && points.length > 0 && (
+        <Box sx={{ ...formGrid, mt: 2.5 }}>
+          <CollectsFrom courier="shadowfax" name="Shadowfax" form={form} setForm={setForm} errors={errors} points={points} hint=" (one where Shadowfax offers pickup)" />
+        </Box>
+      )}
     </Box>
   );
 }
@@ -436,7 +458,7 @@ function ShadowfaxSettings({ form }) {
 // Delhivery booked directly, with the shop's own Delhivery business account: its token (on the
 // server), how parcels go (delhivery_mode: surface or express) and the name of the pickup location
 // registered in Delhivery's panel chosen first on an order's page (delhivery_warehouse). Delhivery prices each parcel itself.
-function DelhiverySettings({ form, errors, update }) {
+function DelhiverySettings({ form, setForm, errors, update, points }) {
   const delhivery = form.partners?.delhivery || { modes: [] };
   const byDelhivery = form.delivery_mode === 'delhivery';
   const MODE_NAMES = { surface: 'Surface (by road, cheaper)', express: 'Express (by air, quicker)' };
@@ -456,6 +478,7 @@ function DelhiverySettings({ form, errors, update }) {
         </TextField>
         <TextField name="delhivery_warehouse" label="Usual pickup location in Delhivery" size="medium" value={form.delhivery_warehouse || ''} onChange={update}
           error={!!errors.delhivery_warehouse} helperText={errors.delhivery_warehouse || 'Chosen first when booking. Each order’s page lists your Delhivery pickup locations to choose another. Type it exactly as Delhivery One › Settings › Pickup locations lists it.'} />
+        <CollectsFrom courier="delhivery" name="Delhivery" form={form} setForm={setForm} errors={errors} points={points} />
       </Box>
     </Box>
   );
@@ -496,6 +519,14 @@ function StoreSettingsForm({ initial, section }) {
   const [errors, setErrors] = useState({});
   const [message, setMessage] = useState(null); // { type, text }
   const [busy, setBusy] = useState(false);
+  // The shop's pickup points, to choose the one each courier collects from (Shipping)
+  const [points, setPoints] = useState(null);
+  useEffect(() => {
+    if (section !== 'delivery') return;
+    let gone = false;
+    adminService.listPickups().then((list) => { if (!gone) setPoints(list || []); }, () => { if (!gone) setPoints([]); });
+    return () => { gone = true; };
+  }, [section]);
 
   const update = (event) => {
     const { name, type, checked, value } = event.target;
@@ -606,8 +637,8 @@ function StoreSettingsForm({ initial, section }) {
         {field('default_weight', 'Usual parcel weight (grams)', 'Used for products that have no weight of their own')}
       </Box>
       {errors.pickup && <Alert severity="warning" sx={{ mt: 2 }} data-settings-pickup-error>{errors.pickup}</Alert>}
-      <DelhiverySettings form={form} errors={errors} update={update} />
-      <ShadowfaxSettings form={form} />
+      <DelhiverySettings form={form} setForm={setForm} errors={errors} update={update} points={points} />
+      <ShadowfaxSettings form={form} setForm={setForm} errors={errors} points={points} />
       {/* Shiprocket, on or off for the shop: on, parcels can be booked with it even while another way charges delivery */}
       <Box data-shiprocket-settings={form.shiprocket ? 'on' : 'off'} sx={{ mt: 4 }}>
         <Stack direction="row" spacing={2} sx={{ alignItems: 'center', justifyContent: 'space-between', mb: 0.5 }}>
@@ -627,6 +658,11 @@ function StoreSettingsForm({ initial, section }) {
             Whether couriers are really booked (test or live) is chosen under <Link component={RouterLink} to="/settings/orders">Online orders</Link>.
           </Typography>
           <ShiprocketStatus />
+          {points && points.length > 0 && (
+            <Box sx={{ ...formGrid, mt: 2.5 }}>
+              <CollectsFrom courier="shiprocket" name="Shiprocket" form={form} setForm={setForm} errors={errors} points={points} />
+            </Box>
+          )}
           <CourierChoice form={form} setForm={setForm} errors={errors} live={byShiprocket} />
         </Box>
         )}

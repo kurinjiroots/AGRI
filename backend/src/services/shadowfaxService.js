@@ -23,7 +23,12 @@
 // Delhivery. In test nothing is booked: booking only pretends, with tracking numbers that start
 // with TEST, and without a token the PIN code checks and charges are made up too (priced unlike
 // Delhivery's made-up ones, so the cheaper of the two can be tried: PIN codes starting with 98 or 99
-// are not served).
+// are not delivered to, and nothing is collected from PIN codes starting with 68).
+//
+// Shadowfax collects only from the PIN codes it lists for picking up from sellers (its serviceability
+// for seller_pickup), whatever its rate calculator prices (asked for on 23 Dec 2026, after Shadowfax
+// refused to collect from Kodaikanal: "Invalid Pickup Pincode"). A PIN code it refuses a booking
+// from is not offered again for 6 hours either.
 const Setting = require('../models/settingModel');
 const { isStore } = require('../config/sites');
 const { zoneOf } = require('./delhiveryService');
@@ -95,6 +100,7 @@ function reasonOf(answer) {
 // [first 500 g, each 500 g more, days]: cheaper than Delhivery's made-up prices near by, dearer far away
 const MADE_UP = { local: [3000, 2500, 2], state: [4000, 3500, 3], zone: [6000, 5000, 4], metro: [5500, 4500, 3], national: [8000, 7000, 5], special: [12000, 10000, 7] };
 function madeUpRate(from, to, grams) {
+  if (/^68/.test(String(from))) return { serviceable: false, why: `Shadowfax does not collect from ${from}` };
   if (/^9[89]/.test(String(to))) return { serviceable: false, why: `Shadowfax does not deliver to ${to}` };
   const zone = zoneOf(String(from), String(to));
   const [first, extra, days] = MADE_UP[zone];
@@ -116,11 +122,12 @@ async function cached(key, work) {
   return answer;
 }
 
-// Does Shadowfax deliver to customers at this PIN code? It lists the PIN code with the services it
-// gives there (Regular, Surface…), or not at all
-async function delivers(ctx, pin) {
-  return cached(`${ctx.account}|pin|${pin}`, async () => {
-    const answer = await call(ctx, `/v1/clients/serviceability/?${new URLSearchParams({ service: 'customer_delivery', pincodes: pin })}`);
+// Does Shadowfax give `service` at this PIN code? It lists the PIN code with what it gives there
+// (Regular, Surface, Marketplace…), or not at all. `service`: customer_delivery (delivering to
+// customers) or seller_pickup (collecting from sellers).
+async function listed(ctx, service, pin) {
+  return cached(`${ctx.account}|${service}|${pin}`, async () => {
+    const answer = await call(ctx, `/v1/clients/serviceability/?${new URLSearchParams({ service, pincodes: pin })}`);
     mustBeLetIn(ctx, answer, 'check the PIN code');
     const body = answer.body;
     const list = Array.isArray(body) ? body : body && typeof body === 'object' ? [body.data, body.results].find(Array.isArray) : null;
@@ -129,6 +136,10 @@ async function delivers(ctx, pin) {
     return !!(found && Array.isArray(found.services) && found.services.length);
   });
 }
+const delivers = (ctx, pin) => listed(ctx, 'customer_delivery', pin);
+const collects = (ctx, pin) => listed(ctx, 'seller_pickup', pin);
+// Shadowfax refused a booking from this pickup PIN code: not offered from it again for a while
+const refusedFrom = (ctx, pin) => kept.set(`${ctx.account}|seller_pickup|${pin}`, { at: Date.now(), answer: false });
 
 // The weight a parcel is priced at: each started 500 g, as couriers charge
 const slabGrams = (grams) => Math.max(1, Math.ceil(Math.max(grams, 1) / 500)) * 500;
@@ -158,6 +169,7 @@ const etdIn = (days) => new Date(Date.now() + days * 24 * 60 * 60 * 1000).toLoca
 // Can a parcel go, and what does it cost? { serviceable, charge, days, zone, city, state }
 async function rate(ctx, from, to, grams) {
   if (await madeUp(ctx)) return madeUpRate(from, to, grams);
+  if (!(await collects(ctx, from))) return { serviceable: false, why: `Shadowfax does not collect from ${from}` };
   if (!(await delivers(ctx, to))) return { serviceable: false, why: `Shadowfax does not deliver to ${to}` };
   const price = await charges(ctx, from, to, grams);
   if (price.charge === null) return { serviceable: false, why: `Shadowfax has no rate from ${from} to ${to}` };
@@ -219,7 +231,9 @@ async function book(ctx, order, items, parcel) {
   mustBeLetIn(ctx, answer, 'book the parcel');
   const data = answer.body && answer.body.data;
   if (worked(answer) && data && data.awb_number) return { awb: String(data.awb_number), courier: NAME, pickup_note: '', location: '' };
-  throw failure('book the parcel', reasonOf(answer));
+  const why = reasonOf(answer);
+  if (/pickup pin ?code|return pin ?code/i.test(why)) refusedFrom(ctx, String(from.pincode));
+  throw failure('book the parcel', why);
 }
 
 // The parcel's shipping label: { type, data (a PDF) }. Shadowfax answers with a link to the PDF,
