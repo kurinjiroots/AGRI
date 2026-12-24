@@ -17,6 +17,7 @@ import Inventory2OutlinedIcon from '@mui/icons-material/Inventory2Outlined';
 import { sendEnquiry } from '../services/productService.js';
 import { brand } from '../brand.js';
 import { ErrorAlert } from './ui.jsx';
+import { enquired } from '../utils/metaPixel.js';
 
 const MESSAGE_MAX = 1000;
 
@@ -40,6 +41,8 @@ function EnquiryForm({ product, sizes, sizeId, onSent, onClose }) {
     setErrors({});
     try {
       await sendEnquiry({ ...form, product: product.slug });
+      // A bulk enquiry, for the shop's Meta Pixel
+      enquired();
       const size = sizes.find((s) => s.id === form.variant);
       onSent({ quantity: form.quantity.trim(), size: size ? size.label : product.unit, phone: form.phone.trim(), email: form.email.trim() });
     } catch (err) {

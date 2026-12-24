@@ -9,6 +9,7 @@ const shipping = require('../../services/shippingService');
 const { isGstin, isFssai } = require('../../services/invoiceService');
 const payments = require('../../services/paymentService');
 const seo = require('../../seo');
+const meta = require('../../services/metaService');
 
 // A tax rate in percent, "" counting as 0. Returns null for anything that is not 0 to 100.
 function readRate(value) {
@@ -36,7 +37,7 @@ function readRates(list, label) {
 // `payment` is how the shop's payment gateway is set up and `shipping` how its Shiprocket account
 // is (each shop can have its own: `own`, and `login` the names of the two settings its login is in,
 // `ownLogin` those a login of the shop's own goes in), shown beside the online orders switch and the
-// test or live choices; `partners` how its account with each delivery partner it can book directly
+// test or live choices; `meta` how purchases are sent to Meta from the server (metaService.state); `partners` how its account with each delivery partner it can book directly
 // is (partnerService: { delhivery, shadowfax }, with `tracking`: whether its tracking works too,
 // `locations`: whether it has pickup locations to choose, and Delhivery's `modes`); `shiprocket` (from the settings) whether the shop uses Shiprocket at all; `test_customers` one email per line.
 exports.show = async (req, res) => {
@@ -51,8 +52,11 @@ exports.show = async (req, res) => {
   }
   Object.assign(partnerState.delhivery, { modes: delhivery.MODES });
   const testCustomers = (await Setting.testCustomers(req.store)).join('\n');
-  res.json({ ...settings, store: req.store, perStore: Setting.PER_STORE, search: await seo.home(req.store, settings), payment, shipping, partners: partnerState, test_customers: testCustomers });
+  res.json({ ...settings, store: req.store, perStore: Setting.PER_STORE, search: await seo.home(req.store, settings), payment, shipping, partners: partnerState, meta: meta.state(req.store), test_customers: testCustomers });
 };
+
+// "Test connection" under Settings › Meta ads: whether the server can send the shop's pixel its purchases
+exports.metaStatus = async (req, res) => res.json(await meta.check(req.store));
 
 // Test or live, from the form: 'test', 'live', or undefined when not sent
 const readMode = (value) => (value === undefined ? undefined : value === 'live' ? 'live' : 'test');
@@ -219,6 +223,11 @@ exports.update = async (req, res) => {
   if (body.google_verification !== undefined) {
     values.google_verification = verificationCode(body.google_verification);
     if (values.google_verification === null) errors.google_verification = 'Paste the tag from Google Search Console\'s "HTML tag" option, or the code inside it';
+  }
+  // The Meta Pixel ID, or Meta's base code with it
+  if (body.meta_pixel_id !== undefined) {
+    values.meta_pixel_id = meta.pixelId(body.meta_pixel_id);
+    if (values.meta_pixel_id === null) errors.meta_pixel_id = 'Enter the Pixel ID: the number under the pixel’s name in Meta Events Manager (or paste its base code)';
   }
   // Contact details set in .env for this shop are not changed from here (they win anyway)
   for (const key of Setting.fromEnv(req.store)) {

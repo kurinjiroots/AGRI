@@ -26,6 +26,7 @@ import { discountOf, signInPath } from '../utils/format.js';
 import { Reveal } from './motion.jsx';
 import { brand } from '../brand.js';
 import { photoProps, tinyPhoto } from '../utils/photos.js';
+import { addedToCart } from '../utils/metaPixel.js';
 
 // A product without a photo shows on one of the shop's soft colours
 const TONES = brand.photoTones;
@@ -113,6 +114,7 @@ export function AddToCartButton({ product, move = false, ...props }) {
 
   function add() {
     dispatch(addItem({ id: product.id, qty: 1 }));
+    addedToCart(product, null, 1);
     if (move) dispatch(removeWish(product.id));
     else setAdded(true);
   }

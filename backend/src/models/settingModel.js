@@ -82,6 +82,9 @@ const DEFAULTS = {
   seo_title: '',
   seo_description: '',
   google_verification: '',
+  // Meta (Facebook and Instagram) ads (Settings › Meta ads): the shop's Meta Pixel ID, which its
+  // pages load to record visits, products viewed, carts and purchases (services/metaService.js)
+  meta_pixel_id: '',
   // Whether shoppers can place orders on the website (Settings › Online orders), each shop on its
   // own, as each can have its own payment gateway account. Off until it takes real payments:
   // meanwhile shoppers can browse and fill their carts, but checkout is closed and no order can be
@@ -137,6 +140,8 @@ const STORE_DEFAULTS = {
     seo_title: '',
     seo_description: '',
     google_verification: '',
+    // Each shop has a pixel of its own
+    meta_pixel_id: '',
     // Kurinji Roots charges delivery by Shiprocket's rates
     shiprocket: '1',
   },

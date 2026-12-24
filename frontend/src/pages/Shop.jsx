@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { searched } from '../utils/metaPixel.js';
 import { Link as RouterLink, useSearchParams } from 'react-router';
 import Badge from '@mui/material/Badge';
 import Box from '@mui/material/Box';
@@ -90,6 +91,8 @@ export default function Shop() {
   const q = params.get('q') || '';
   const brand = params.get('brand') || '';
   const sort = params.get('sort') || 'newest';
+  // A search, for the shop's Meta Pixel
+  useEffect(() => { searched(q); }, [q]);
 
   // The brands ticked in the panel: the server lists only their products
   const [picked, setPicked] = useState([]);

@@ -10,14 +10,16 @@ import { deliveryCharge } from './Policies.jsx';
 
 const Page = ({ to, children }) => <Link component={RouterLink} to={to}>{children}</Link>;
 
-// Each entry is one numbered section: a heading and its text
-function sections({ name, delivery, contact }) {
+// Each entry is one numbered section: a heading and its text. `pixel`: the shop has a Meta Pixel
+// (Settings › Meta ads), which Meta's terms ask shops to tell their visitors about.
+function sections({ name, delivery, contact, pixel }) {
   return [
     ['Orders and account', `By ordering from ${name} you agree to these terms. You need an account to order, and you are responsible for orders placed through it.`],
     ['Prices and payment', 'Prices are in Indian rupees (INR) and the price at checkout is the one that applies. An order is confirmed once payment is received. We do not store your card details.'],
     ['Delivery', <>{delivery} We deliver to the address you choose at checkout. Delivery times are estimates. See our <Page to="/delivery">Delivery policy</Page>.</>],
     ['Cancellations and returns', <>An order can be cancelled before it is shipped. A return is possible only once Customer support approves it: contact them within 7 days of delivery, before sending anything back. See <Page to="/returns">Returns and refunds</Page>.</>],
     ['Using products', "Always follow the label and the manufacturer's instructions. Results depend on soil, weather and use, so we cannot promise a particular yield."],
+    ...(pixel ? [['Cookies and ads', 'We use the Meta Pixel, which sets cookies, to see which of our Facebook and Instagram ads bring visitors and sales, and to show relevant ads. It tells Meta the pages you see and what you put in your cart or buy. When you buy, details of the order, with your email address and phone number in scrambled (hashed) form, are shared with Meta for this. You can choose which ads you see in your Facebook or Instagram ad settings.']] : []),
     ['Contact', contact],
   ];
 }
@@ -29,7 +31,7 @@ export default function Terms() {
   const delivery = deliveryCharge(settings, money);
   const reach = [settings.contact_phone && `call ${settings.contact_phone}`, settings.contact_email && `write to ${settings.contact_email}`].filter(Boolean).join(' or ');
   const contact = reach ? `Questions? You can ${reach}, or use Customer support in your account.` : 'Questions? Use Customer support in your account.';
-  const list = sections({ name: settings.store_name, delivery, contact });
+  const list = sections({ name: settings.store_name, delivery, contact, pixel: !!settings.meta_pixel_id });
 
   return (
     <>

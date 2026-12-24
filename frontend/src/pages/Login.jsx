@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { registered } from '../utils/metaPixel.js';
 import { useDispatch, useSelector } from 'react-redux';
 import { Link as RouterLink, Navigate, useSearchParams } from 'react-router';
 import Alert from '@mui/material/Alert';
@@ -98,6 +99,8 @@ export default function Login({ register = false }) {
     try {
       const action = register ? registerAccount(form) : login({ email: form.email, password: form.password });
       await dispatch(action).unwrap();
+      // A new account, for the shop's Meta Pixel
+      if (register) registered();
     } catch (err) {
       setErrors(err.data?.errors || {});
       setError(err.message);

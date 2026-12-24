@@ -7,6 +7,7 @@ const orderService = require('../services/orderService');
 const ordering = require('../services/orderingService');
 const shipments = require('../services/shipmentService');
 const { storeUrl } = require('../config/sites');
+const meta = require('../services/metaService');
 const { timeIn } = require('../config/db');
 const { text } = require('../utils/helpers');
 
@@ -57,12 +58,13 @@ exports.checkout = async (req, res) => {
 
   // Delivery is priced to the address the order is going to, whatever the browser showed
   const cart = await orderService.priceCart(body.items, delivery.pincode, req.store, { coupon: text(body.coupon, 40), customerId: req.customer.id });
-  if (!cart.lines.length) return res.status(409).json({ error: 'Your cart is empty', cart });
+  // (sent back without the shop's own business: orderService.forShoppers)
+  if (!cart.lines.length) return res.status(409).json({ error: 'Your cart is empty', cart: orderService.forShoppers(cart) });
   // A code that no longer applies (expired, used up, already used by this shopper) is not dropped
   // silently: the shopper sees why, and the total without it
-  if (cart.coupon && !cart.coupon.valid) return res.status(409).json({ error: cart.coupon.message, errors: { coupon: cart.coupon.message }, cart });
+  if (cart.coupon && !cart.coupon.valid) return res.status(409).json({ error: cart.coupon.message, errors: { coupon: cart.coupon.message }, cart: orderService.forShoppers(cart) });
   if (cart.adjusted) {
-    return res.status(409).json({ error: 'Some items in your cart are no longer available in the quantity you chose. Please review your cart.', cart });
+    return res.status(409).json({ error: 'Some items in your cart are no longer available in the quantity you chose. Please review your cart.', cart: orderService.forShoppers(cart) });
   }
 
   if (cart.delivery.pending) {
@@ -80,11 +82,14 @@ exports.checkout = async (req, res) => {
     return res.status(503).json({ error: 'Card payment is not available right now. Please try again later.' });
   }
 
+  const shop = await Setting.all(req.store);
   const order = await Order.create({
     store: req.store, customer: req.customer, delivery, billing, notes: text(body.notes, 500), cart: await orderService.addCommission(cart, req.store),
-    currency: (await Setting.all(req.store)).currency, provider: payments.PROVIDER, paymentMode: await payments.mode(req.store),
+    currency: shop.currency, provider: payments.PROVIDER, paymentMode: await payments.mode(req.store),
     // Order updates on WhatsApp too, unless they untick it at checkout
     whatsappUpdates: body.whatsapp_updates !== false,
+    // For its purchase event to Meta, when the shop has a Meta Pixel
+    browser: shop.meta_pixel_id ? meta.browserOf(req, storeUrl(req.store, req)) : null,
   });
   try {
     // The customer comes back to the shop the order was placed in

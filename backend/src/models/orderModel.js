@@ -56,7 +56,9 @@ const parcelsFor = (delivery) => ((delivery && delivery.parcels) || []).map((p) 
 // its own copy so later edits to the address book do not change past orders.
 // `cart` is a priced cart from orderService.priceCart. `store` is the shop it was placed in.
 // `whatsappUpdates`: the customer is happy to get this order's updates on WhatsApp (checkout).
-async function create({ store = 'agro', customer, delivery, billing, notes, cart, currency, provider, paymentMode = null, whatsappUpdates = true }) {
+// `browser`: what the browser said at checkout, for the order's purchase event to Meta, when the
+// shop has a Meta Pixel (metaService.browserOf).
+async function create({ store = 'agro', customer, delivery, billing, notes, cart, currency, provider, paymentMode = null, whatsappUpdates = true, browser = null }) {
   const id = await nextId('orders');
   const lines = [];
   const points = new Map();
@@ -85,7 +87,7 @@ async function create({ store = 'agro', customer, delivery, billing, notes, cart
     // The number shown to people. The running number at the end keeps it unique; the random
     // digits stop anyone working out one order's number from another's.
     order_no: `AR${crypto.randomInt(10000, 100000)}PM${String(id).padStart(3, '0')}`,
-    customer_id: customer.id, email: customer.email, notes, whatsapp_updates: !!whatsappUpdates,
+    customer_id: customer.id, email: customer.email, notes, whatsapp_updates: !!whatsappUpdates, ...(browser ? { meta_browser: browser } : {}),
     customer_name: delivery.name, phone: delivery.phone, address: delivery.address, city: delivery.city, state: delivery.state || '', pincode: delivery.pincode || '',
     billing_name: billing.name, billing_phone: billing.phone, billing_address: billing.address, billing_city: billing.city, billing_state: billing.state || '', billing_pincode: billing.pincode || '',
     subtotal: cart.subtotal, shipping: cart.shipping, total: cart.total, currency,
@@ -138,6 +140,8 @@ async function markPaid(orderId) {
   const order = await O().findOne({ id: orderId }, { projection: { coupon_code: 1 } });
   if (order && order.coupon_code) await col('coupons').updateOne({ code: order.coupon_code }, { $inc: { used: 1 } });
   notify().orderPaid(orderId);
+  // Told to Meta for its ads, when the shop has its pixel and a Conversions API token
+  require('../services/metaService').purchaseLater(orderId);
 }
 
 // The first time it is shipped (or marked delivered straight away) fixes the invoice date, and the

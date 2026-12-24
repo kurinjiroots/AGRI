@@ -97,6 +97,10 @@ async function priceCart(items, pincode, store = 'agro', { coupon = '', customer
   };
 }
 
+// The priced cart as shoppers are sent it: its products without the shop's own business
+// (productModel.forShoppers)
+const forShoppers = (cart) => ({ ...cart, lines: cart.lines.map((line) => ({ ...line, product: Product.forShoppers(line.product) })) });
+
 // Works out the store's commission on every line that belongs to a seller, at the seller's own
 // rate or the usual one of the shop the order is placed in. Done when the order is placed, not
 // while the cart is priced, so shoppers are never sent it.
@@ -193,4 +197,4 @@ function watchUnpaid(seconds = 60) {
   timer.unref();
 }
 
-module.exports = { PAY_WITHIN_MINUTES, priceCart, addCommission, refreshPayment, checkPayment, startPayment, closePayment, cancelLapsed, watchUnpaid };
+module.exports = { PAY_WITHIN_MINUTES, priceCart, forShoppers, addCommission, refreshPayment, checkPayment, startPayment, closePayment, cancelLapsed, watchUnpaid };

@@ -17,6 +17,8 @@ const ALLOWED = new Set([
   'SHIPROCKET_EMAIL', 'SHIPROCKET_PASSWORD', 'SHIPROCKET_MODE',
   // Delhivery and Shadowfax, booked directly (delhiveryService, shadowfaxService), and each shop's own account with them
   'DELHIVERY_TOKEN', 'SHADOWFAX_TOKEN', 'AGRO_DELHIVERY_TOKEN', 'HILLS_DELHIVERY_TOKEN', 'AGRO_SHADOWFAX_TOKEN', 'HILLS_SHADOWFAX_TOKEN',
+  // Meta ads: paid orders sent to the shop's Meta Pixel from the server (metaService), and each shop's own token
+  'META_CAPI_TOKEN', 'AGRO_META_CAPI_TOKEN', 'HILLS_META_CAPI_TOKEN',
   // "Continue with Google" for customers (googleService), the shared client and each shop's own
   'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'AGRO_GOOGLE_CLIENT_ID', 'AGRO_GOOGLE_CLIENT_SECRET', 'HILLS_GOOGLE_CLIENT_ID', 'HILLS_GOOGLE_CLIENT_SECRET',
   'RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET',

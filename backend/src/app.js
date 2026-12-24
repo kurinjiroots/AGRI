@@ -34,12 +34,20 @@ app.use((req, res, next) => {
   res.redirect(301, `${isProd ? 'https' : req.protocol}://${host.slice(4)}${req.originalUrl}`);
 });
 
-const shield = (images) => helmet({
+const shield = (images, more = {}) => helmet({
   contentSecurityPolicy: {
-    directives: { 'img-src': ["'self'", 'data:', 'blob:', ...images], 'upgrade-insecure-requests': null },
+    directives: { 'img-src': ["'self'", 'data:', 'blob:', ...images], 'upgrade-insecure-requests': null, ...more },
   },
 });
-const shopShield = shield([]);
+// The shops' pages load the Meta Pixel when the shop has one (Settings › Meta ads,
+// frontend/src/utils/metaPixel.js): Meta's script, and the address it sends what it records to
+const META_PIXEL = {
+  'script-src': ["'self'", 'https://connect.facebook.net'],
+  'connect-src': ["'self'", 'https://www.facebook.com', 'https://connect.facebook.net'],
+  'frame-src': ["'self'", 'https://www.facebook.com'],
+  'form-action': ["'self'", 'https://www.facebook.com'],
+};
+const shopShield = shield(['https://www.facebook.com'], META_PIXEL);
 // The admin panel's sales inbox shows emails' pictures from the web, once asked to (admin/Inbox.jsx)
 const adminShield = shield(['https:']);
 app.use((req, res, next) => (siteForHost(req.hostname) === 'admin' ? adminShield : shopShield)(req, res, next));

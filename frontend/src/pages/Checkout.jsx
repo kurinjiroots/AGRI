@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { addedPaymentInfo, startedCheckout } from '../utils/metaPixel.js';
 import { useDispatch, useSelector } from 'react-redux';
 import { Link as RouterLink, Navigate, useNavigate } from 'react-router';
 import Alert from '@mui/material/Alert';
@@ -77,6 +78,13 @@ function CheckoutForm({ account }) {
   const money = useMoney();
   const { paymentProvider, paymentTest, settings } = useSelector((state) => state.store);
   const { priced, error: cartError, changed, changes } = usePricedCart();
+  // The checkout opened, for the shop's Meta Pixel: once, with the cart as first priced
+  const told = useRef(false);
+  useEffect(() => {
+    if (told.current || !priced || !(priced.lines || []).length) return;
+    told.current = true;
+    startedCheckout(priced);
+  }, [priced]);
   const { data: addresses, error: addressError } = useLoad(fetchAddresses, (state) => state.account.addresses);
 
   const [addressId, setAddressId] = useState(null);
@@ -104,6 +112,7 @@ function CheckoutForm({ account }) {
     event.preventDefault();
     setBusy(true);
     setError(null);
+    if (priced) addedPaymentInfo(priced);
     try {
       const { token, url } = await dispatch(checkout({ address_id: addressId, notes, whatsapp_updates: whatsappUpdates })).unwrap();
       // The cart is emptied once the order page confirms this order was paid

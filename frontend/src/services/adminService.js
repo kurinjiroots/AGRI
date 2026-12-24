@@ -80,6 +80,8 @@ export const trackShipment = (id, awb) => get(`/admin/orders/${id}/shipment/trac
 export const orderRates = (id) => get(`/admin/orders/${id}/rates`);
 // { ok, message }: is Shiprocket set up and does its login work?
 export const getShippingStatus = () => get('/admin/shipping/status');
+// Whether the server sends the shop's paid orders to its Meta Pixel (Settings › Meta ads)
+export const getMetaStatus = () => get('/admin/meta/status');
 // { ok, test, message }: is a delivery partner ('delhivery') set up for the shop, and does its login work?
 export const getPartnerStatus = (partner) => get(`/admin/shipping/partner/${partner}/status`);
 // The pickup locations of the shop's account with a delivery partner: { locations: [{ name, pincode, city, active, saved }], listed, login }

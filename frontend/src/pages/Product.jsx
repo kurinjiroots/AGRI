@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { Link as RouterLink, useNavigate, useParams, useSearchParams } from 'react-router';
 import Accordion from '@mui/material/Accordion';
@@ -41,6 +41,7 @@ import Stars from '../components/Stars.jsx';
 import { chatProps, whatsappNumber } from '../components/WhatsAppButton.jsx';
 import { EmptyState, Loading } from '../components/ui.jsx';
 import { discountOf } from '../utils/format.js';
+import { addedToCart, viewedProduct } from '../utils/metaPixel.js';
 import { listProducts } from '../services/productService.js';
 import { SectionHeading } from '../components/boutique/parts.jsx';
 import { displayFont } from '../theme.js';
@@ -137,6 +138,13 @@ export default function Product() {
 
   const size = sizes.find((s) => s.id === sizeId) || null;
   const inCart = useSelector(selectInCart(product ? product.id : 0, size ? size.id : null));
+  // The product's page, for the shop's Meta Pixel: once for each product, in the size it opens with
+  const viewed = useRef(null);
+  useEffect(() => {
+    if (!product || product.slug !== slug || (sizes.length && !size) || viewed.current === product.slug) return;
+    viewed.current = product.slug;
+    viewedProduct(product, size);
+  }, [product, slug, sizes, size]);
 
   if (loading && !product) return <Loading />;
   if (error) {
@@ -158,13 +166,19 @@ export default function Product() {
   const chat = chatProps(settings, `Hi ${settings.store_name}, I have a question about ${product.name}${size ? ` (${size.label})` : ''}: ${window.location.origin}/product/${product.slug}`);
 
   function addToCart() {
-    if (!carted) dispatch(addItem({ id: product.id, variant: size ? size.id : undefined, qty: quantity }));
+    if (!carted) {
+      dispatch(addItem({ id: product.id, variant: size ? size.id : undefined, qty: quantity }));
+      addedToCart(product, size, quantity);
+    }
     setAdded(true);
     setQty(1);
   }
   // Straight to checkout, with this product added if it is not in the cart yet
   function buyNow() {
-    if (!carted) dispatch(addItem({ id: product.id, variant: size ? size.id : undefined, qty: quantity }));
+    if (!carted) {
+      dispatch(addItem({ id: product.id, variant: size ? size.id : undefined, qty: quantity }));
+      addedToCart(product, size, quantity);
+    }
     navigate('/checkout');
   }
 

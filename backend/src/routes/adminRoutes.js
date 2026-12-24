@@ -101,6 +101,7 @@ router.delete('/enquiries/:id', enquiries.remove);
 router.get('/settings', settings.show);
 router.put('/settings', settings.update);
 router.get('/shipping/status', settings.shippingStatus);
+router.get('/meta/status', settings.metaStatus);
 router.get('/shipping/partner/:partner/status', settings.partnerStatus);
 router.get('/shipping/partner/:partner/locations', settings.partnerLocations);
 router.get('/shipping/pickups', settings.pickupLocations);

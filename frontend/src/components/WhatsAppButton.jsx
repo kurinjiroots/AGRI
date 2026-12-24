@@ -4,6 +4,7 @@ import Fab from '@mui/material/Fab';
 import Tooltip from '@mui/material/Tooltip';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutlineOutlined';
 import WhatsAppIcon from '@mui/icons-material/WhatsApp';
+import { contacted } from '../utils/metaPixel.js';
 
 // The shop's WhatsApp number for wa.me links: the WhatsApp number from the settings, or else the
 // contact phone; a 10-digit Indian number gets its country code. Empty when there is neither.
@@ -23,8 +24,9 @@ export function whatsappLink(settings, message) {
 // customer support (messages from the account page). Props for a Button, Link or Fab.
 export function chatProps(settings, message = `Hi ${settings.store_name}, `) {
   const href = whatsappLink(settings, message);
+  // Opening the chat counts as getting in touch, for the shop's Meta Pixel
   return href
-    ? { component: 'a', href, target: '_blank', rel: 'noopener noreferrer', 'data-chat': 'whatsapp' }
+    ? { component: 'a', href, target: '_blank', rel: 'noopener noreferrer', 'data-chat': 'whatsapp', onClick: contacted }
     : { component: RouterLink, to: '/account?tab=support', 'data-chat': 'support' };
 }
 

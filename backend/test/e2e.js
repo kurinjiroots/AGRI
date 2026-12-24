@@ -166,6 +166,8 @@ async function startServer() {
       // "Continue with Google": the Agro shop's own client, against the stand-in; none shared
       AGRO_GOOGLE_CLIENT_ID: GOOGLE_CLIENT.id, AGRO_GOOGLE_CLIENT_SECRET: GOOGLE_CLIENT.secret, GOOGLE_TOKEN_URL: `http://127.0.0.1:${googleStand.port}/token`,
       GOOGLE_CLIENT_ID: '', GOOGLE_CLIENT_SECRET: '', HILLS_GOOGLE_CLIENT_ID: '', HILLS_GOOGLE_CLIENT_SECRET: '', GOOGLE_AUTH_URL: '',
+      // No Meta Conversions API token: purchases are sent to Meta only in checkMetaApi, against its stand-in
+      META_CAPI_TOKEN: '', AGRO_META_CAPI_TOKEN: '', HILLS_META_CAPI_TOKEN: '', META_API_URL: '',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -465,7 +467,28 @@ async function run() {
   check('saving other settings without the switch leaves it as it is', (await resaveSettings(HILLS, { orders_open: undefined })).status === 200
     && (await call('hills', 'GET', '/api/store')).json.settings.orders_open === true);
 
-  r = await call('hills', 'POST', '/api/checkout', { address_id: addressId, items: [{ id: honeyProduct.id, qty: 2 }] }, { Origin: URLS.hills });
+  // Meta ads (asked for on 24 Dec 2026: "meta pixel needed i have planned to implement meta ads"):
+  // each shop's Meta Pixel ID, loaded by its pages, and its paid orders sent to Meta from the server
+  // too (the Conversions API, against a stand-in for Meta), never those paid with test keys
+  const META_PIXEL = '123456789012345';
+  r = await resaveSettings(HILLS, { meta_pixel_id: 'my pixel' });
+  check('a Meta Pixel ID is digits', r.status === 422 && !!r.json.errors.meta_pixel_id, JSON.stringify(r.json.errors || r.json));
+  r = await resaveSettings(HILLS, { meta_pixel_id: `<!-- Meta Pixel Code --><script>!function(f,b,e,v,n,t,s){}(window, document,'script','https://connect.facebook.net/en_US/fbevents.js');fbq('init', '${META_PIXEL}');fbq('track', 'PageView');</script>` });
+  const metaSettings = (await call('admin', 'GET', '/api/admin/settings', undefined, HILLS)).json;
+  check('Meta’s base code pasted gives the pixel ID alone, and the admin is told where the Conversions API token goes', r.status === 200 && metaSettings.meta_pixel_id === META_PIXEL
+    && metaSettings.meta && metaSettings.meta.capi === false && metaSettings.meta.token === 'META_CAPI_TOKEN' && metaSettings.meta.ownToken === 'HILLS_META_CAPI_TOKEN', JSON.stringify([r.json, metaSettings.meta_pixel_id, metaSettings.meta]));
+  check('the shop’s pages get the pixel ID, and the other shop has none: each shop its own pixel', (await call('hills', 'GET', '/api/store')).json.settings.meta_pixel_id === META_PIXEL
+    && (await call('agro', 'GET', '/api/store')).json.settings.meta_pixel_id === '');
+  r = await call('hills', 'GET', '/');
+  const policy = String(r.headers['content-security-policy'] || '');
+  check('the shop’s pages may load Meta’s pixel script and send it what it records', /script-src 'self' https:\/\/connect\.facebook\.net/.test(policy) && /connect-src [^;]*https:\/\/www\.facebook\.com/.test(policy)
+    && /img-src [^;]*https:\/\/www\.facebook\.com/.test(policy), policy);
+  r = await call('admin', 'GET', '/api/admin/meta/status', undefined, HILLS);
+  check('without a token, testing the connection says purchases are not sent from the server', r.status === 200 && r.json.ok === true && r.json.capi === false && /META_CAPI_TOKEN/.test(r.json.message), JSON.stringify(r.json));
+  // The order placed next comes from a browser that came from a Meta ad (its _fbp and _fbc cookies)
+  jars[HOSTS.hills] = `${jars[HOSTS.hills]}; _fbp=fb.1.1766500000000.1234567890; _fbc=fb.1.1766500000000.IwAR-test-click`;
+  r = await call('hills', 'POST', '/api/checkout', { address_id: addressId, items: [{ id: honeyProduct.id, qty: 2 }] }, { Origin: URLS.hills, 'User-Agent': 'Mozilla/5.0 (meta test)' });
+  jars[HOSTS.hills] = jars[HOSTS.hills].split('; ').filter((part) => !/^_fb[pc]=/.test(part)).join('; ');
   check('checkout sends the shopper back to Kurinji Roots after paying', r.status === 200 && String(r.json.url).startsWith(`${URLS.hills}/pay/mock/`), `${r.status} ${r.json.url || JSON.stringify(r.json)}`);
   const token = r.json.token;
   const unpaid = ((await call('admin', 'GET', '/api/admin/orders?filter=all', undefined, HILLS)).json || []).find((o) => o.token === token);
@@ -511,6 +534,15 @@ async function run() {
   check('the order uses the Kurinji Roots delivery fee', r.json.shipping === 6000, r.json.shipping);
   // Razorpay and Stripe confirm a payment only when its currency is the order's
   check('the order is saved in the store\'s currency', r.json.currency === 'INR', String(r.json.currency));
+  let metaOrder = null;
+  await inDb(async () => { metaOrder = await require('../src/config/db').col('orders').findOne({ token }); });
+  check('an order keeps what the browser said for its purchase event to Meta (Meta’s cookies, the browser, the checkout page)', metaOrder && metaOrder.meta_browser
+    && metaOrder.meta_browser.fbp === 'fb.1.1766500000000.1234567890' && metaOrder.meta_browser.fbc === 'fb.1.1766500000000.IwAR-test-click' && metaOrder.meta_browser.ua === 'Mozilla/5.0 (meta test)'
+    && metaOrder.meta_browser.url === `${URLS.hills}/checkout`, JSON.stringify(metaOrder && metaOrder.meta_browser));
+  check('…and an order paid with test keys is not sent to Meta', metaOrder && !metaOrder.meta_sent);
+  await checkMetaApi(metaOrder, META_PIXEL);
+  r = await resaveSettings(HILLS, { meta_pixel_id: '' });
+  check('emptied, the shop has no pixel', r.status === 200 && (await call('hills', 'GET', '/api/store')).json.settings.meta_pixel_id === '');
 
   // Each shop has its own customers: the Kurinji Roots account does not sign in to Agro, and the
   // same email makes a separate Agro account there, with nothing of the first one's
@@ -1727,6 +1759,15 @@ async function run() {
     r = await call('admin', 'GET', `/api/admin/stock/moves?page=0&type=edit&item=${encodeURIComponent(SMALL)}`, undefined, HILLS);
     check('saving the product keeps each size\'s cost, and the stock typed is recorded', smallRow.cost === 3000 && largeRow.cost === largeCost && smallRow.stock === smallBefore + 6 && r.json.rows[0] && r.json.rows[0].qty === 6 && r.json.rows[0].value === 18000,
       JSON.stringify({ smallRow, moves: r.json.rows && r.json.rows.slice(0, 1) }));
+    // What the goods cost the shop is its own business: shoppers are never sent it (asked for on 24 Dec 2026)
+    const costIn = (value) => JSON.stringify(value).includes('"cost"');
+    r = await call('hills', 'GET', `/api/products/${sized.slug}`);
+    const shownList = (await call('hills', 'GET', `/api/products?ids=${sized.id}`)).json;
+    const pricedCart = (await call('hills', 'POST', '/api/cart', { items: [{ id: sized.id, variant: small.id, qty: 1 }] })).json;
+    check('shoppers are never sent what the goods cost the shop: not on the product’s page, in the shop’s lists or in the cart', r.status === 200 && r.json.variants.length === 2 && !costIn(r.json)
+      && Array.isArray(shownList) && shownList.length === 1 && shownList[0].variants.length === 2 && !costIn(shownList) && pricedCart.lines && pricedCart.lines.length === 1 && !costIn(pricedCart.lines),
+      JSON.stringify([r.json.variants, shownList[0] && shownList[0].variants, pricedCart.lines && pricedCart.lines[0] && pricedCart.lines[0].product.variants]));
+    check('…while the admin panel still has them', (await call('admin', 'GET', `/api/admin/products/${sized.id}`, undefined, HILLS)).json.variants.some((size) => size.cost === 3000));
 
     // Sold at the counter and wholesale
     r = await call('admin', 'POST', '/api/admin/sales', { kind: 'counter', lines: [{ ref: LARGE, qty: '1000', price: '110' }] }, HILLS);
@@ -3718,7 +3759,7 @@ async function checkSalesInbox() {
     odd.map((answer) => answer.status).join());
   const shopPolicy = (await call('hills', 'GET', '/api/store')).headers['content-security-policy'] || '';
   const adminPolicy = (await call('admin', 'GET', '/api/admin/me')).headers['content-security-policy'] || '';
-  check("pictures from the web are allowed in the admin panel (for emails), not in the shops", /img-src [^;]*https:/.test(adminPolicy) && !/img-src [^;]*https:/.test(shopPolicy), `${adminPolicy} | ${shopPolicy}`);
+  check("pictures from the web are allowed in the admin panel (for emails), not in the shops", /img-src [^;]*https:(?=[ ;]|$)/.test(adminPolicy) && !/img-src [^;]*https:(?=[ ;]|$)/.test(shopPolicy), `${adminPolicy} | ${shopPolicy}`);
 
   // Answering
   r = await call('admin', 'POST', '/api/admin/inbox/send', { to: 'ravi@example.com', subject: 'Re: x', text: 'Hi' }, { 'X-Requested-With': '' });
@@ -4213,6 +4254,95 @@ async function checkDelhiveryApi() {
       else process.env[key] = value;
     }
     stand.close();
+  }
+}
+
+// The Conversions API against a stand-in for Meta's Graph API: the connection test (it asks for the
+// pixel's name only) and the purchase of a paid order (`order`: one placed from a browser that came
+// from a Meta ad, paid with test keys), sent once, with the customer's details hashed
+async function checkMetaApi(order, pixel) {
+  const crypto = require('crypto');
+  const sha = (value) => crypto.createHash('sha256').update(value).digest('hex');
+  const seen = [];
+  let refuse = false;
+  const stand = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (chunk) => { raw += chunk; });
+    req.on('end', () => {
+      const url = new URL(req.url, 'http://stand-in');
+      let body = null;
+      try { body = raw ? JSON.parse(raw) : null; } catch { body = raw; }
+      seen.push({ method: req.method, path: url.pathname, token: url.searchParams.get('access_token'), body });
+      const json = (status, data) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); };
+      if (url.searchParams.get('access_token') !== 'meta-token') return json(400, { error: { message: 'Invalid OAuth access token - Cannot parse access token', type: 'OAuthException', code: 190 } });
+      if (req.method === 'GET' && url.pathname === `/v26.0/${pixel}`) return json(200, { id: pixel, name: 'Kurinji Roots Test pixel' });
+      if (req.method === 'POST' && url.pathname === `/v26.0/${pixel}/events`) {
+        if (refuse) return json(400, { error: { message: 'Invalid parameter', error_user_msg: 'The event time is too far in the past', code: 100 } });
+        return json(200, { events_received: body.data.length, fbtrace_id: 'stand-in' });
+      }
+      return json(404, { error: { message: 'Unknown path' } });
+    });
+  });
+  await new Promise((resolve) => { stand.listen(0, '127.0.0.1', resolve); });
+  const keys = ['META_CAPI_TOKEN', 'HILLS_META_CAPI_TOKEN', 'META_API_URL', 'META_API_VERSION'];
+  const saved = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  Object.assign(process.env, { META_CAPI_TOKEN: 'meta-token', HILLS_META_CAPI_TOKEN: '', META_API_URL: `http://127.0.0.1:${stand.address().port}`, META_API_VERSION: '' });
+  try {
+    await inDb(async () => {
+      const meta = require('../src/services/metaService');
+      const { col } = require('../src/config/db');
+      const posts = () => seen.filter((x) => x.method === 'POST');
+      let answer = await meta.check('hills');
+      check('with a token, testing the connection asks Meta for the pixel only, and says it is connected', answer.ok === true && answer.capi === true && /Kurinji Roots Test pixel/.test(answer.message)
+        && seen.length === 1 && seen[0].method === 'GET' && !posts().length, JSON.stringify([answer, seen]));
+      process.env.META_CAPI_TOKEN = 'wrong-token';
+      answer = await meta.check('hills');
+      check('…and a token Meta refuses is named, with Meta’s reason', answer.ok === false && /META_CAPI_TOKEN/.test(answer.message) && /Invalid OAuth access token/.test(answer.message), JSON.stringify(answer));
+      process.env.META_CAPI_TOKEN = 'meta-token';
+
+      answer = await meta.sendPurchase(order.id);
+      check('an order paid with test keys is never sent to Meta', answer.sent === false && answer.reason === 'a test order' && !posts().length, JSON.stringify(answer));
+      // The same order as if paid with live keys
+      await col('orders').updateOne({ id: order.id }, { $set: { payment_mode: 'live' } });
+      answer = await meta.sendPurchase(order.id);
+      const sent = posts()[0];
+      const event = sent && sent.body && sent.body.data && sent.body.data[0];
+      const items = await col('order_items').find({ order_id: order.id }).toArray().catch(() => []);
+      const lines = items.length ? items : (order.items || []);
+      const digits = String(order.phone).replace(/\D/g, '');
+      check('a paid order is sent to the shop’s pixel as a Purchase, with the same event id as the shop’s page gives it', answer.sent === true && posts().length === 1 && sent.token === 'meta-token'
+        && event && event.event_name === 'Purchase' && event.event_id === `purchase-${order.order_no}` && event.action_source === 'website' && event.event_source_url === order.meta_browser.url
+        && !('test_event_code' in sent.body), JSON.stringify([answer, sent && sent.path, event && { ...event, user_data: undefined }]));
+      check('…with the customer’s details hashed as Meta asks, and Meta’s cookies and the browser as they were', event && event.user_data.em[0] === sha(order.email.trim().toLowerCase())
+        && event.user_data.ph[0] === sha(digits.length === 10 ? `91${digits}` : digits) && event.user_data.zp[0] === sha(order.pincode) && event.user_data.country[0] === sha('in')
+        && event.user_data.fbp === 'fb.1.1766500000000.1234567890' && event.user_data.fbc === 'fb.1.1766500000000.IwAR-test-click' && event.user_data.client_user_agent === 'Mozilla/5.0 (meta test)'
+        && !JSON.stringify(event.user_data).includes(order.email), JSON.stringify(event && event.user_data));
+      check('…and the order’s value and products by their ids in the product feed', event && event.custom_data.value === order.total / 100 && event.custom_data.currency === 'INR'
+        && event.custom_data.order_id === order.order_no && event.custom_data.content_type === 'product' && event.custom_data.num_items === 2
+        && event.custom_data.content_ids.length === 1 && event.custom_data.content_ids[0] === (lines[0] && (lines[0].sku || String(lines[0].product_id))), JSON.stringify(event && event.custom_data));
+      answer = await meta.sendPurchase(order.id);
+      check('…once only', answer.sent === false && answer.reason === 'already sent' && posts().length === 1, JSON.stringify(answer));
+      // Meta refuses it: it is tried again the next time
+      await col('orders').updateOne({ id: order.id }, { $unset: { meta_sent: '' } });
+      refuse = true;
+      answer = await meta.sendPurchase(order.id);
+      const after = await col('orders').findOne({ id: order.id });
+      check('a purchase Meta refuses says why, and can be sent again', answer.sent === false && /too far in the past/.test(answer.reason) && !after.meta_sent, JSON.stringify(answer));
+      refuse = false;
+      answer = await meta.sendPurchase(order.id);
+      check('…and goes the next time', answer.sent === true && posts().length === 3, JSON.stringify(answer));
+      // Placed before the shop had its pixel: nothing of the browser was kept
+      await col('orders').updateOne({ id: order.id }, { $unset: { meta_sent: '', meta_browser: '' } });
+      answer = await meta.sendPurchase(order.id);
+      check('an order placed before the shop had its pixel is not sent', answer.sent === false && answer.reason === 'placed without the pixel' && posts().length === 3, JSON.stringify(answer));
+      await col('orders').updateOne({ id: order.id }, { $set: { payment_mode: 'test' } });
+    });
+  } finally {
+    for (const key of keys) {
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+    }
+    await new Promise((resolve) => { stand.close(resolve); });
   }
 }
 

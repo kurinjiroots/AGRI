@@ -48,6 +48,7 @@ import NotificationsActiveOutlinedIcon from '@mui/icons-material/NotificationsAc
 import MailOutlineIcon from '@mui/icons-material/MailOutlined';
 import RequestQuoteOutlinedIcon from '@mui/icons-material/RequestQuoteOutlined';
 import TravelExploreOutlinedIcon from '@mui/icons-material/TravelExploreOutlined';
+import AdsClickOutlinedIcon from '@mui/icons-material/AdsClickOutlined';
 import WarehouseOutlinedIcon from '@mui/icons-material/WarehouseOutlined';
 import LocalMallOutlinedIcon from '@mui/icons-material/LocalMallOutlined';
 import PointOfSaleOutlinedIcon from '@mui/icons-material/PointOfSaleOutlined';
@@ -136,6 +137,7 @@ const NAV = [
     { to: '/rate-calculator', label: 'Rate calculator', icon: <CalculateOutlinedIcon />, shiprocket: true },
     { to: '/settings/notifications', label: 'Notifications', icon: <NotificationsActiveOutlinedIcon /> },
     { to: '/settings/search', label: 'Google search', icon: <TravelExploreOutlinedIcon /> },
+    { to: '/settings/ads', label: 'Meta ads', icon: <AdsClickOutlinedIcon /> },
     { to: '/logins', label: 'Logins', icon: <ManageAccountsOutlinedIcon />, main: true },
   ] },
 ];
@@ -516,6 +518,7 @@ function Shell() {
               <Route path="settings/password" element={<ChangePassword />} />
               <Route path="settings/notifications" element={<Notifications />} />
               <Route path="settings/search" element={<Settings section="search" />} />
+              <Route path="settings/ads" element={<Settings section="ads" />} />
               <Route path="inbox" element={<Inbox />} />
               <Route path="enquiries" element={<Enquiries />} />
               <Route path="stock" element={<Stock />} />

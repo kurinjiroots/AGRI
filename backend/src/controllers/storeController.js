@@ -29,8 +29,9 @@ function readIds(value) {
   return [...new Set(String(value).split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 100);
 }
 
+// The products a shop page lists, each without the shop's own business (productModel.forShoppers)
 exports.products = async (req, res) => {
-  res.json(await Product.listPublic({
+  res.json((await Product.listPublic({
     store: req.store,
     ids: readIds(req.query.ids),
     category: req.query.category ? String(req.query.category) : '',
@@ -40,7 +41,7 @@ exports.products = async (req, res) => {
     featured: !!req.query.featured,
     sort: req.query.sort,
     limit: req.query.limit,
-  }));
+  })).map(Product.forShoppers));
 };
 
 // ?brands=Darmona|Hill Farm -> ['Darmona', 'Hill Farm'] (the brands ticked on the shop page)
@@ -61,7 +62,7 @@ exports.brands = async (req, res) => {
 exports.product = async (req, res) => {
   const product = await Product.findPublicBySlug(req.params.slug, req.store);
   if (!product) return res.status(404).json({ error: 'Product not found' });
-  res.json({ ...product, other_names: Names.namesOf(product).join(', ') });
+  res.json({ ...Product.forShoppers(product), other_names: Names.namesOf(product).join(', ') });
 };
 
 // `coupon` is a discount code typed in the cart; whether it applies comes back with the prices.
@@ -73,7 +74,7 @@ exports.priceCart = async (req, res) => {
     orderService.priceCart(body.items, text(body.pincode, 10), req.store, { coupon: text(body.coupon, 40), customerId }),
     Setting.all(req.store),
   ]);
-  res.json({ ...cart, offers: await coupons.offersFor(req.store, customerId, settings.currency, cart.subtotal) });
+  res.json({ ...orderService.forShoppers(cart), offers: await coupons.offersFor(req.store, customerId, settings.currency, cart.subtotal) });
 };
 
 // Where a PIN code is, for the address forms to fill in the town and state:

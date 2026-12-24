@@ -458,6 +458,15 @@ can charge by Shadowfax's prices, or by **the cheaper of Delhivery and Shadowfax
 the customer pays the lower price, and the order's page books that partner ("Cheapest"). Live
 delivery that way needs at least one of the two tokens; a partner without its token is left out.
 
+**Meta ads** (Facebook and Instagram): the shop's Meta Pixel ID goes in the admin panel under
+Settings › Meta ads, and the shop's pages then record visits, products viewed, carts, checkout and
+purchases for the pixel. For each paid order to be sent from the server too (the Conversions API,
+so purchases still count where a browser blocks the pixel), add `META_CAPI_TOKEN` the same way:
+Meta Events Manager › the pixel › Settings › Conversions API › Generate access token. "Test
+connection" on that settings page says whether it works. Orders paid with test keys are never sent.
+The catalogue for product ads is the shop's `/product-feed.xml` (Commerce Manager › Catalogue ›
+Data sources › Data feed › scheduled, from that address).
+
 **Continue with Google** (customers sign in or register with their Google account) the same way:
 the secrets `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Until both are set the button is not
 shown. To make them, signed in to Google with the shop's own Google account:

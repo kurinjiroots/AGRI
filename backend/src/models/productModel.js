@@ -120,6 +120,18 @@ const findPublicBySlug = async (slug, store = 'agro') => {
   const product = await P().findOne({ $and: [{ slug, store }, await onSale()] }, PUBLIC);
   return product ? (await decorateAll([product]))[0] : null;
 };
+// What shoppers are sent of a product: all but the shop's own business, that is what it and each of
+// its sizes cost the shop (stockModel), the store's note on a seller's product, the pickup point
+// it is sent from, and the copy of its photo for link previews (seo.js uses that one itself)
+const PRIVATE = ['cost', 'approval', 'approval_note', 'pickup_id', 'share_image', 'share_of'];
+function forShoppers(product) {
+  if (!product) return product;
+  const shown = { ...product };
+  for (const field of PRIVATE) delete shown[field];
+  if (Array.isArray(shown.variants)) shown.variants = shown.variants.map(({ cost, ...size }) => size);
+  return shown;
+}
+
 // A product on sale in that shop
 const findActiveById = async (id, store = 'agro') => P().findOne({ $and: [{ id, store }, await onSale()] }, PUBLIC);
 
@@ -520,6 +532,6 @@ const lowStock = (store) => P().find({ active: 1, stock: { $lte: 5 }, store }, {
   .sort({ stock: 1, name: 1 }).limit(10).toArray();
 
 module.exports = {
-  listPublic, brandsShown, findPublicBySlug, findActiveById, forSitemap, forFeed, anyWithPhoto, listAll, search, brands, setApproval, countPending, stockCounts, findById, findShown, create, update, remove, isOrdered, setActive, setFeatured, setFreeDelivery, usingCodes, fillMissingCodes, fillMissingHsn, isGtin, gtinCheckDigit, adjustStock, countActive, lowStock, stockOf,
+  listPublic, brandsShown, findPublicBySlug, findActiveById, forShoppers, forSitemap, forFeed, anyWithPhoto, listAll, search, brands, setApproval, countPending, stockCounts, findById, findShown, create, update, remove, isOrdered, setActive, setFeatured, setFreeDelivery, usingCodes, fillMissingCodes, fillMissingHsn, isGtin, gtinCheckDigit, adjustStock, countActive, lowStock, stockOf,
   inSize, withSizeTotals, setRating, onSale, sharePicture, needingSharePicture, setSharePicture,
 };

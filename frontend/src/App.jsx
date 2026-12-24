@@ -30,6 +30,7 @@ import Unsubscribe from './pages/Unsubscribe.jsx';
 import NotFound from './pages/NotFound.jsx';
 import PageMeta from './components/PageMeta.jsx';
 import WhatsAppButton from './components/WhatsAppButton.jsx';
+import MetaPixel from './components/MetaPixel.jsx';
 import { BUSINESS_NAME, isShop, SITE } from './site.js';
 
 // Both shops share the page frame and pages (the modern premium look); each brings its own
@@ -49,6 +50,7 @@ function ShopRoutes() {
   return (
     <>
       <PageMeta />
+      <MetaPixel />
       <WhatsAppButton />
       <Routes>
         <Route path="/order/:token/invoice" element={<Invoice />} />

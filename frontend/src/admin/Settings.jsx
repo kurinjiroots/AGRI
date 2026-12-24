@@ -43,6 +43,7 @@ const SCOPE = {
   delivery: <>Everything here is for the <b>{SHOP}</b> shop only: how delivery is charged, the fees, pickup points, parcel weight, its couriers, and its Shiprocket, Delhivery and Shadowfax accounts.</>,
   tax: <>Tax settings are for the <b>{SHOP}</b> shop only.</>,
   search: <>Everything here is for the <b>{SHOP}</b> shop only: to Google each shop is a site of its own.</>,
+  ads: <>Everything here is for the <b>{SHOP}</b> shop only: each shop has a Meta Pixel of its own, so its ads and sales are counted apart.</>,
   orders: <>Everything here is for the <b>{SHOP}</b> shop only, test customers included: each shop can take payments into its own Razorpay account and send parcels through its own Shiprocket account.</>,
 };
 
@@ -484,6 +485,28 @@ function DelhiverySettings({ form, setForm, errors, update, points }) {
   );
 }
 
+// Whether the server sends the shop's paid orders to its Meta Pixel too (Conversions API): asked of
+// the server, which asks Meta for the pixel's name (nothing is recorded), once the pixel ID is saved
+function MetaStatus({ pixel }) {
+  const [state, setState] = useState(null); // null while asking, then { ok, capi, message }
+  const check = async () => {
+    setState(null);
+    try {
+      setState(await adminService.getMetaStatus());
+    } catch (err) {
+      setState({ ok: false, message: err.message });
+    }
+  };
+  useEffect(() => { if (pixel) check(); }, [pixel]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!pixel) return <Alert severity="info" data-meta-status="none">Save the Pixel ID first: then whether purchases reach Meta from the server can be tested here.</Alert>;
+  return (
+    <Alert severity={!state ? 'info' : !state.ok ? 'warning' : state.capi ? 'success' : 'info'} data-meta-status={!state ? 'checking' : !state.ok ? 'error' : state.capi ? 'ok' : 'pixel-only'}
+      action={<Button color="inherit" size="small" disabled={!state} onClick={check} sx={{ whiteSpace: 'nowrap' }}>{state ? 'Test connection' : 'Checking…'}</Button>}>
+      {!state ? 'Asking Meta…' : state.message}
+    </Alert>
+  );
+}
+
 // `section` is the part of the settings to show: store, tax or delivery
 function StoreSettings({ section }) {
   const { data: settings, error, loading } = useLoad(fetchSettings, (state) => state.adminSettings.values);
@@ -493,7 +516,7 @@ function StoreSettings({ section }) {
 
   const initial = {
     legal_name: '', store_address: '', gstin: '', fssai: '', invoice_prefix: 'INV', store_state: '', tax_label: 'GST',
-    seo_title: '', seo_description: '', google_verification: '',
+    seo_title: '', seo_description: '', google_verification: '', meta_pixel_id: '',
     ...settings,
     tax_enabled: !!settings.tax_enabled,
     orders_open: !!settings.orders_open,
@@ -519,6 +542,8 @@ function StoreSettingsForm({ initial, section }) {
   const [errors, setErrors] = useState({});
   const [message, setMessage] = useState(null); // { type, text }
   const [busy, setBusy] = useState(false);
+  // The Meta Pixel ID as saved: its connection is tested again after each save (Meta ads)
+  const [savedPixel, setSavedPixel] = useState(initial.meta_pixel_id || '');
   // The shop's pickup points, to choose the one each courier collects from (Shipping)
   const [points, setPoints] = useState(null);
   useEffect(() => {
@@ -544,9 +569,11 @@ function StoreSettingsForm({ initial, section }) {
       // Where parcels are picked up from is the pickup points, saved on their own (below the form)
       for (const name of ['pickup_pincode', 'pickup_location', 'pickup_city', 'pickup_state']) delete values[name];
       await dispatch(saveSettings(values)).unwrap();
+      setSavedPixel(String(form.meta_pixel_id || '').trim());
       // The store reads these too (prices, tax lines), so it picks up the change at once
       dispatch(fetchStore());
       setMessage({ type: 'success', text: section === 'search' && form.google_verification.trim() ? 'Saved. The home page now carries Google’s code: press Verify in Search Console.'
+        : section === 'ads' ? (form.meta_pixel_id.trim() ? 'Saved. The shop’s pages now load the Meta Pixel.' : 'Saved. The shop’s pages no longer load a Meta Pixel.')
         : section === 'orders' ? (whoCanOrder(form).everyone ? `Saved. Everyone can now order and pay in the ${SHOP} shop.` : `Saved. Online ordering is closed to shoppers in the ${SHOP} shop.`) : 'Settings saved.' });
     } catch (err) {
       setErrors(err.data?.errors || {});
@@ -760,6 +787,38 @@ function StoreSettingsForm({ initial, section }) {
           </Box>
         </>
       )}
+      {section === 'ads' && (
+        <>
+          <Typography variant="h2" sx={{ mb: 0.5 }}>Meta Pixel</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+            For ads on Facebook and Instagram. With the pixel, the shop&rsquo;s pages tell Meta what visitors do there: pages seen, products viewed, searches, added to the cart, checkout,
+            purchases with their value, new accounts, bulk enquiries and WhatsApp chats. Meta uses it to show the ads to people likely to buy, to show visitors again the products they looked at, and to report what each ad sold.
+          </Typography>
+          <Box component="ol" data-pixel-steps sx={{ pl: 2.5, my: 0, '& li': { mb: 1 } }}>
+            <Typography component="li" variant="body2">Open <Link href="https://business.facebook.com/events_manager2" target="_blank" rel="noopener">Meta Events Manager</Link>, choose <b>Connect data › Web</b>, and make a pixel for this shop (each shop its own), with <b>{shopUrl}</b> as its website.</Typography>
+            <Typography component="li" variant="body2">Copy its <b>Pixel ID</b> (the number under its name), paste it below and save. Nothing needs adding to the website: the shop loads the pixel itself.</Typography>
+            <Typography component="li" variant="body2">To see it working, open the shop with the <Link href="https://chromewebstore.google.com/search/Meta%20Pixel%20Helper" target="_blank" rel="noopener">Meta Pixel Helper</Link> in Chrome, or under <b>Test events</b> in Events Manager, and look at a product.</Typography>
+          </Box>
+          <Box sx={{ ...formGrid, mt: 2 }}>
+            {field('meta_pixel_id', 'Meta Pixel ID', 'The number under the pixel’s name in Events Manager (or paste its whole base code). Empty: no pixel.', 'wide')}
+          </Box>
+
+          <Typography variant="h2" sx={{ mt: 4, mb: 0.5 }}>Purchases sent from the server</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+            Ad blockers and some browsers stop the pixel, so Meta misses some sales. With a Conversions API token, each paid order is also sent to Meta from the shop&rsquo;s server, with the customer&rsquo;s
+            details scrambled (hashed) as Meta asks; Meta counts a purchase once, whichever way it comes. Make the token in Events Manager › the pixel › <b>Settings › Conversions API › Generate access token</b>,
+            add it as the GitHub secret <b>{form.meta?.token || 'META_CAPI_TOKEN'}</b>, and deploy. Orders paid with the payment gateway&rsquo;s test keys are never sent to Meta.
+          </Typography>
+          <MetaStatus pixel={savedPixel} />
+
+          <Typography variant="h2" sx={{ mt: 4, mb: 0.5 }}>Product ads from the catalogue</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }} data-meta-catalogue>
+            For ads that show each person the products they looked at (catalogue ads), give Meta the shop&rsquo;s product feed: in <Link href="https://business.facebook.com/commerce" target="_blank" rel="noopener">Meta Commerce Manager</Link>,
+            make a catalogue, then <b>Data sources › Add items › Data feed › Scheduled feed</b> with <Link href={`${shopUrl}/product-feed.xml`} target="_blank" rel="noopener"><b>{shopUrl}/product-feed.xml</b></Link>, daily.
+            In the catalogue&rsquo;s settings, connect this pixel to it. The pixel names each product by its id in the feed, so Meta knows which product a visitor looked at or bought.
+          </Typography>
+        </>
+      )}
       {section === 'tax' && (
         <>
       <Typography variant="h2" sx={{ mb: 0.5 }}>Tax</Typography>
@@ -871,6 +930,7 @@ const TITLES = {
   tax: ['Taxes', 'Whether tax is charged, at what rate, and how it is shown'],
   delivery: ['Shipping', 'What customers pay for delivery, and booking parcels with Delhivery or Shiprocket'],
   search: ['Google search', 'How the shop shows in Google, and telling Google about it'],
+  ads: ['Meta ads', 'The Meta Pixel for Facebook and Instagram ads, and the purchases Meta is told of'],
   orders: ['Online orders', 'Who can order, and test or live payments and delivery'],
 };
 

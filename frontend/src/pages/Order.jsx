@@ -25,6 +25,7 @@ import { EmptyState, Loading, OrderItems, OrderProgress, Panel, StatusChip } fro
 import { PENDING_ORDER_KEY } from './Checkout.jsx';
 import { MY_REVIEWS } from './Review.jsx';
 import { brand } from '../brand.js';
+import { purchased } from '../utils/metaPixel.js';
 
 // Where a paid order is on its way to the customer (the same bar as the shop's panels: placed, approved
 // by the shop and ready for shipment, shipped, delivered), and what happens next
@@ -53,9 +54,12 @@ export default function Order() {
       if (localStorage.getItem(PENDING_ORDER_KEY) === token) {
         localStorage.removeItem(PENDING_ORDER_KEY);
         dispatch(clearCart());
+        // Bought, for the shop's Meta Pixel: in the browser it was placed from, once, and never an
+        // order paid with test keys (Meta would count it in its reports)
+        if (order && order.token === token && !order.test) purchased(order);
       }
     } catch { /* ignore */ }
-  }, [paid, token, dispatch]);
+  }, [paid, token, dispatch, order]);
 
   async function payAgain() {
     setBusy(true);
