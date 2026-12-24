@@ -53,26 +53,40 @@ async function call(path, { method = 'GET', token, json, wait = 15000 } = {}) {
   try { body = await res.json(); } catch { body = null; }
   return { status: res.status, body };
 }
-// Meta's reason for refusing a call, in words
-const reasonOf = (answer) => (answer.body && answer.body.error && (answer.body.error.error_user_msg || answer.body.error.message)) || `answer ${answer.status}`;
+// Meta's error in an answer ({} for none), and its reason for refusing a call, in words
+const errorOf = (answer) => (answer.body && answer.body.error) || {};
+const reasonOf = (answer) => errorOf(answer).error_user_msg || errorOf(answer).message || `answer ${answer.status}`;
 
-// "Test connection" in the admin panel: whether the token can send this shop's pixel its events.
-// Asks for the pixel's name only, so nothing is recorded. { ok, message }
+// "Test connection" in the admin panel: whether the token can send this shop's pixel its events,
+// without recording any. It asks Meta for the pixel's name. A token made in Events Manager may only
+// send events (Meta answers "Missing Permission" to that: seen 24 Dec 2026), so it then sends the
+// pixel an empty list of events: Meta first checks that the token may use the pixel, then says
+// the list is empty. { ok, message }
 async function check(store) {
   const { meta_pixel_id: pixel } = await Setting.all(store);
   const token = tokenFor(store);
   if (!PIXEL.test(pixel || '')) return { ok: false, message: 'Add the Meta Pixel ID first, and save.' };
   if (!token) return { ok: true, capi: false, message: `The pixel records visits in shoppers' browsers. Purchases are not sent from the server too: ${tokenName(store)} (or ${tokenName()}) is not set.` };
+  const refused = (answer) => ({ ok: false, capi: true, message: `Meta did not let the token use pixel ${pixel} (${reasonOf(answer)}). Make the token in Events Manager › this pixel › Settings › Conversions API, and put it in ${tokenName(accountOf(store))}.` });
   let answer;
   try {
     answer = await call(pixel, { token, wait: 10000 });
+    if (answer.status === 200 && answer.body && String(answer.body.id) === pixel) {
+      return { ok: true, capi: true, message: `Connected to the pixel “${answer.body.name || pixel}”: paid orders are sent to Meta from the server too.` };
+    }
+    // A token Meta does not know (mistyped, or expired)
+    if (errorOf(answer).code === 190) return refused(answer);
+    answer = await call(`${pixel}/events`, { method: 'POST', token, json: { data: [] }, wait: 10000 });
   } catch (err) {
     return { ok: false, capi: true, message: `Meta could not be reached: ${err.message}` };
   }
-  if (answer.status !== 200 || !answer.body || String(answer.body.id) !== pixel) {
-    return { ok: false, capi: true, message: `Meta did not let the token use pixel ${pixel} (${reasonOf(answer)}). Make the token in Events Manager › this pixel › Settings › Conversions API, and put it in ${tokenName(accountOf(store))}.` };
-  }
-  return { ok: true, capi: true, message: `Connected to the pixel “${answer.body.name || pixel}”: paid orders are sent to Meta from the server too.` };
+  // Taken, or refused only for the empty list. A token that may not use the pixel gets "Unsupported
+  // post request… missing permissions" (subcode 33), or a permission error.
+  const error = errorOf(answer);
+  const takesEvents = answer.status === 200
+    || (error.code === 100 && error.error_subcode !== 33 && !/permission/i.test(`${error.message || ''} ${error.error_user_msg || ''}`));
+  if (!takesEvents) return refused(answer);
+  return { ok: true, capi: true, message: `Connected to pixel ${pixel}: Meta takes its events from this token, so paid orders are sent to Meta from the server too.` };
 }
 
 // What the visitor's browser says at checkout, kept with the order for its purchase event: Meta's

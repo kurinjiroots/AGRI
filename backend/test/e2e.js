@@ -4258,7 +4258,7 @@ async function checkDelhiveryApi() {
 }
 
 // The Conversions API against a stand-in for Meta's Graph API: the connection test (it asks for the
-// pixel's name only) and the purchase of a paid order (`order`: one placed from a browser that came
+// pixel's name, else sends it an empty list of events, so nothing is recorded) and the purchase of a paid order (`order`: one placed from a browser that came
 // from a Meta ad, paid with test keys), sent once, with the customer's details hashed
 async function checkMetaApi(order, pixel) {
   const crypto = require('crypto');
@@ -4274,9 +4274,17 @@ async function checkMetaApi(order, pixel) {
       try { body = raw ? JSON.parse(raw) : null; } catch { body = raw; }
       seen.push({ method: req.method, path: url.pathname, token: url.searchParams.get('access_token'), body });
       const json = (status, data) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); };
-      if (url.searchParams.get('access_token') !== 'meta-token') return json(400, { error: { message: 'Invalid OAuth access token - Cannot parse access token', type: 'OAuthException', code: 190 } });
-      if (req.method === 'GET' && url.pathname === `/v26.0/${pixel}`) return json(200, { id: pixel, name: 'Kurinji Roots Test pixel' });
+      const token = url.searchParams.get('access_token');
+      // 'events-only': a token made in Events Manager, which may send the pixel events but not read it;
+      // 'other-pixel': one made for another pixel
+      if (!['meta-token', 'events-only', 'other-pixel'].includes(token)) return json(400, { error: { message: 'Invalid OAuth access token - Cannot parse access token', type: 'OAuthException', code: 190 } });
+      if (req.method === 'GET' && url.pathname === `/v26.0/${pixel}`) {
+        if (token !== 'meta-token') return json(400, { error: { message: '(#100) Missing Permission', type: 'OAuthException', code: 100 } });
+        return json(200, { id: pixel, name: 'Kurinji Roots Test pixel' });
+      }
       if (req.method === 'POST' && url.pathname === `/v26.0/${pixel}/events`) {
+        if (token === 'other-pixel') return json(400, { error: { message: `Unsupported post request. Object with ID '${pixel}' does not exist, cannot be loaded due to missing permissions, or does not support this operation.`, type: 'GraphMethodException', code: 100, error_subcode: 33 } });
+        if (!body || !Array.isArray(body.data) || !body.data.length) return json(400, { error: { message: '(#100) The parameter data is required', type: 'OAuthException', code: 100 } });
         if (refuse) return json(400, { error: { message: 'Invalid parameter', error_user_msg: 'The event time is too far in the past', code: 100 } });
         return json(200, { events_received: body.data.length, fbtrace_id: 'stand-in' });
       }
@@ -4291,13 +4299,26 @@ async function checkMetaApi(order, pixel) {
     await inDb(async () => {
       const meta = require('../src/services/metaService');
       const { col } = require('../src/config/db');
-      const posts = () => seen.filter((x) => x.method === 'POST');
+      // The events sent (an empty list sent by the connection test records nothing)
+      const posts = () => seen.filter((x) => x.method === 'POST' && x.body && Array.isArray(x.body.data) && x.body.data.length);
       let answer = await meta.check('hills');
       check('with a token, testing the connection asks Meta for the pixel only, and says it is connected', answer.ok === true && answer.capi === true && /Kurinji Roots Test pixel/.test(answer.message)
         && seen.length === 1 && seen[0].method === 'GET' && !posts().length, JSON.stringify([answer, seen]));
       process.env.META_CAPI_TOKEN = 'wrong-token';
       answer = await meta.check('hills');
       check('…and a token Meta refuses is named, with Meta’s reason', answer.ok === false && /META_CAPI_TOKEN/.test(answer.message) && /Invalid OAuth access token/.test(answer.message), JSON.stringify(answer));
+      check('…without sending the pixel anything', seen.filter((x) => x.method === 'POST').length === 0, JSON.stringify(seen.slice(1)));
+      seen.length = 0;
+      process.env.META_CAPI_TOKEN = 'events-only';
+      answer = await meta.check('hills');
+      const probe = seen.find((x) => x.method === 'POST');
+      check('a token made in Events Manager, which may send events but not read the pixel, is found connected: the pixel is sent an empty list, so nothing is recorded', answer.ok === true && answer.capi === true
+        && /Connected to pixel/.test(answer.message) && seen.length === 2 && seen[0].method === 'GET' && probe && probe.path === `/v26.0/${pixel}/events` && Array.isArray(probe.body.data) && probe.body.data.length === 0
+        && !('test_event_code' in probe.body), JSON.stringify([answer, seen]));
+      process.env.META_CAPI_TOKEN = 'other-pixel';
+      answer = await meta.check('hills');
+      check('…and one made for another pixel is refused, with Meta’s reason', answer.ok === false && /META_CAPI_TOKEN/.test(answer.message) && /missing permissions/.test(answer.message), JSON.stringify(answer));
+      seen.length = 0;
       process.env.META_CAPI_TOKEN = 'meta-token';
 
       answer = await meta.sendPurchase(order.id);
