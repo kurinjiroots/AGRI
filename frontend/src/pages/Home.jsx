@@ -228,7 +228,7 @@ function Hero({ banners, settings, photos }) {
 // ---- The shop's promises, one line under the banner ----
 function Promises({ settings, money }) {
   const items = [
-    [LocalShippingOutlinedIcon, 'Free delivery', settings.free_shipping_over > 0 ? `On orders over ${money(settings.free_shipping_over)}` : 'Packed and sent with care'],
+    [LocalShippingOutlinedIcon, 'Free delivery', settings.free_delivery_all ? 'On every order' : settings.free_shipping_over > 0 ? `On orders over ${money(settings.free_shipping_over)}` : 'Packed and sent with care'],
     [VerifiedOutlinedIcon, hills ? 'Pure & natural' : 'Genuine products', shopCopy.quality],
     [LockOutlinedIcon, 'Secure payment', 'UPI, cards & net banking'],
     [SupportAgentOutlinedIcon, 'Real support', 'Talk to us any time'],
@@ -307,7 +307,7 @@ function OfferBand({ settings, money }) {
         <Box>
           <Typography sx={{ color: brand.secondary.light, fontWeight: 700, fontSize: '.76rem', letterSpacing: '.22em', textTransform: 'uppercase', mb: 1 }}>{hills ? 'From our hills to your home' : 'For every season'}</Typography>
           <Typography sx={{ fontFamily: displayFont, fontWeight: hills ? 600 : 800, fontSize: { xs: '1.7rem', md: '2.3rem' }, lineHeight: 1.15 }}>
-            {settings.free_shipping_over > 0 ? `Free delivery on orders over ${money(settings.free_shipping_over)}` : 'Delivered to your door, across India'}
+            {settings.free_delivery_all ? 'Free delivery on every order' : settings.free_shipping_over > 0 ? `Free delivery on orders over ${money(settings.free_shipping_over)}` : 'Delivered to your door, across India'}
           </Typography>
         </Box>
         <Stack direction="row" spacing={1.5} sx={{ flexShrink: 0, flexWrap: 'wrap', rowGap: 1.5 }}>

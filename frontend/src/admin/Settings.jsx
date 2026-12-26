@@ -507,6 +507,37 @@ function MetaStatus({ pixel }) {
   );
 }
 
+// Free delivery on every order, for every customer (asked for on 26 Dec 2026: "For free delivery i
+// can set for all customers and particular customers also"), and the customers given it on their own
+// page (Customers › a customer › Free delivery). Products always charged are still charged.
+function FreeDeliveryAll({ form, update }) {
+  const on = !!form.free_delivery_all;
+  const chosen = form.free_delivery_customers || [];
+  return (
+    <Box data-free-delivery-all={on ? 'on' : 'off'} sx={{ mb: 3, p: 2, border: 1, borderColor: on ? 'success.main' : 'divider', borderRadius: 2, bgcolor: on ? 'rgba(46, 125, 50, 0.05)' : 'transparent' }}>
+      <Stack direction="row" spacing={2} sx={{ alignItems: 'center', justifyContent: 'space-between' }}>
+        <Box>
+          <Typography sx={{ fontWeight: 600 }}>Free delivery on every order</Typography>
+          <Typography variant="body2" color="text.secondary">
+            {on ? 'Every customer’s order is delivered free, whatever it comes to. The charges below come back once this is off.' : 'Turn on to deliver every order free, for every customer, whatever it comes to.'}
+            {' '}Products whose delivery is always charged are still charged.
+          </Typography>
+        </Box>
+        <Switch name="free_delivery_all" checked={on} onChange={update} slotProps={{ input: { 'aria-label': 'Free delivery on every order' } }} />
+      </Stack>
+      <Typography variant="body2" sx={{ mt: 1.5, pt: 1.5, borderTop: 1, borderColor: 'divider' }} data-free-delivery-customers={chosen.length}>
+        {chosen.length ? (
+          <>
+            <b>Chosen customers{on ? ' (also when this is off)' : ''}:</b>{' '}
+            {chosen.map((c, i) => <span key={c.id}>{i > 0 && ', '}<Link component={RouterLink} to={`/customers/${c.id}`}>{c.name || c.email}</Link></span>)}.
+            {' '}To add or remove one, open them under Customers.
+          </>
+        ) : <>To give free delivery to chosen customers only, open one under <Link component={RouterLink} to="/customers">Customers</Link> and turn on <b>Free delivery</b>.</>}
+      </Typography>
+    </Box>
+  );
+}
+
 // `section` is the part of the settings to show: store, tax or delivery
 function StoreSettings({ section }) {
   const { data: settings, error, loading } = useLoad(fetchSettings, (state) => state.adminSettings.values);
@@ -520,6 +551,7 @@ function StoreSettings({ section }) {
     ...settings,
     tax_enabled: !!settings.tax_enabled,
     orders_open: !!settings.orders_open,
+    free_delivery_all: !!settings.free_delivery_all,
     payment_mode: settings.payment_mode || 'test',
     shipping_mode: settings.shipping_mode || 'test',
     test_customers: settings.test_customers || '',
@@ -645,6 +677,7 @@ function StoreSettingsForm({ initial, section }) {
         <>
       <Typography variant="h2" sx={{ mb: 0.5 }}>Delivery charges</Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>What a customer pays to have an order delivered. The amounts are in {form.currency}.</Typography>
+      <FreeDeliveryAll form={form} update={update} />
       <Box sx={formGrid}>
         <TextField select name="delivery_mode" label="Delivery charge" size="medium" className="wide" value={form.delivery_mode} onChange={update}
           helperText={byShiprocket ? 'Shiprocket is asked for the courier rate to the customer\'s PIN code, from your couriers below. PIN codes they do not serve cannot be ordered to.'

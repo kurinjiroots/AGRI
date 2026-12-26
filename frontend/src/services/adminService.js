@@ -50,6 +50,8 @@ export const verifyOrderPayment = (id) => post(`/admin/orders/${id}/verify`);
 // Test orders only (paid with the gateway's test keys; the server refuses any other): the shop's
 // list, deleting those listed, or one
 export const listTestOrders = () => get('/admin/orders/tests');
+// Free delivery for one customer's orders (on: true or false)
+export const setFreeDelivery = (id, on) => put(`/admin/customers/${id}/free-delivery`, { on });
 export const deleteTestOrders = (ids) => post('/admin/orders/tests/delete', { ids });
 export const deleteTestOrder = (id) => del(`/admin/orders/${id}`);
 

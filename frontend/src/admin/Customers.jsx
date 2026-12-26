@@ -1,9 +1,11 @@
+import { useState } from 'react';
 import { Link as RouterLink, useParams } from 'react-router';
 import Avatar from '@mui/material/Avatar';
 import Box from '@mui/material/Box';
 import Chip from '@mui/material/Chip';
 import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
+import Switch from '@mui/material/Switch';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
@@ -15,6 +17,7 @@ import PaymentsOutlinedIcon from '@mui/icons-material/PaymentsOutlined';
 import PhoneOutlinedIcon from '@mui/icons-material/PhoneOutlined';
 import ReceiptLongOutlinedIcon from '@mui/icons-material/ReceiptLongOutlined';
 import ShoppingBagOutlinedIcon from '@mui/icons-material/ShoppingBagOutlined';
+import LocalShippingOutlinedIcon from '@mui/icons-material/LocalShippingOutlined';
 import { useLoad, useMoney } from '../hooks.js';
 import { fetchCustomer } from '../slices/adminCustomerSlice.js';
 import * as adminService from '../services/adminService.js';
@@ -29,6 +32,44 @@ import { CUSTOMER_COLUMNS, orderReport } from './exportColumns.js';
 import { brand } from '../brand.js';
 import { CustomerSaved } from './Carts.jsx';
 import { currentStore, storeLabel } from '../site.js';
+import { notifyError, notifySuccess } from '../utils/alerts.js';
+
+// Free delivery given to this one customer (asked for on 26 Dec 2026: "For free delivery i can set
+// for all customers and particular customers also"): their orders are delivered free whatever they
+// come to, but for products whose delivery is always charged. The whole shop can have it too
+// (Settings › Shipping), where the customers given it are listed.
+function FreeDelivery({ customer, onChanged }) {
+  const [on, setOn] = useState(!!customer.free_delivery);
+  const [busy, setBusy] = useState(false);
+  async function change(event) {
+    const wanted = event.target.checked;
+    setBusy(true);
+    try {
+      await adminService.setFreeDelivery(customer.id, wanted);
+      setOn(wanted);
+      notifySuccess(wanted ? `${customer.name} now gets free delivery` : `${customer.name} pays for delivery again`);
+      onChanged();
+    } catch (err) {
+      notifyError(err.message);
+    }
+    setBusy(false);
+  }
+  return (
+    <Panel data-free-delivery={on ? 'on' : 'off'}>
+      <Stack direction="row" spacing={2} sx={{ alignItems: 'center' }}>
+        <Avatar sx={{ bgcolor: on ? 'success.light' : 'action.hover', color: on ? 'success.dark' : 'text.secondary', flexShrink: 0 }}><LocalShippingOutlinedIcon /></Avatar>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Typography sx={{ fontWeight: 600 }}>Free delivery {on ? 'for this customer' : ''}</Typography>
+          <Typography variant="body2" color="text.secondary">
+            {on ? 'Every order they place is delivered free, whatever it comes to.' : 'Turn on to deliver every order they place free, whatever it comes to.'}
+            {' '}Products whose delivery is always charged are still charged. For every customer at once, use <Link component={RouterLink} to="/settings/delivery">Settings › Shipping</Link>.
+          </Typography>
+        </Box>
+        <Switch checked={on} disabled={busy} onChange={change} slotProps={{ input: { 'aria-label': 'Free delivery for this customer', 'data-free-delivery-switch': true } }} />
+      </Stack>
+    </Panel>
+  );
+}
 
 const initial = (name) => name.trim().charAt(0).toUpperCase();
 const dash = <Typography component="span" color="text.secondary">—</Typography>;
@@ -67,6 +108,7 @@ export function CustomerList() {
                       <Avatar sx={{ bgcolor: 'primary.main', width: 38, height: 38 }}>{initial(c.name)}</Avatar>
                       <Box sx={{ minWidth: 0 }}>
                         <Link component={RouterLink} to={`/customers/${c.id}`} underline="hover" sx={{ fontWeight: 600 }}>{c.name}</Link>
+                        {c.free_delivery && <Chip size="small" color="success" variant="outlined" label="Free delivery" data-free-delivery-chip sx={{ ml: 1, height: 20, fontSize: 11 }} />}
                         <Typography variant="body2" color="text.secondary" sx={{ wordBreak: 'break-all' }}>{c.email}</Typography>
                       </Box>
                     </Stack>
@@ -151,6 +193,8 @@ export function CustomerDetail() {
           </Box>
         )}
       </Box>
+
+      <FreeDelivery customer={customer} onChanged={reload} />
 
       <CustomerSaved customer={customer} onSent={reload} />
 

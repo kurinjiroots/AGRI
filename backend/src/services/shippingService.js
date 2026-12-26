@@ -149,6 +149,11 @@ async function partRate(from, to, grams, settings, pins = {}) {
 // What one parcel holds, for showing: "2 × Wild Hill Honey (500 g)"
 const contents = (lines) => lines.map((line) => ({ name: line.product.name, unit: line.product.unit || '', qty: line.qty, weight: (line.product.weight || 0) * line.qty }));
 
+// Why a customer's orders are delivered free whatever they come to: 'everyone' (the shop's free
+// delivery on every order, Settings › Shipping) or 'customer' (given to them on their page in the
+// admin, customerModel.setFreeDelivery); null when neither. Products always charged still are.
+const freeFor = (settings, customer) => (settings.free_delivery_all ? 'everyone' : customer && customer.free_delivery ? 'customer' : null);
+
 // Quotes delivery for a cart. Answers:
 //   { charge, serviceable: true, … }             the price (0 when free), with courier and etd when live
 //   { charge: null, pending: true }               live rates are on, but there is no pincode yet
@@ -166,12 +171,14 @@ const contents = (lines) => lines.map((line) => ({ name: line.product.name, unit
 // PIN code: `local`) is charged only for the products in it that are never delivered free.
 // If the courier cannot be reached the fixed fee is used, so the store keeps selling.
 // `settings` are the shop's (Setting.all(store)): its delivery charges, and its Shiprocket account.
-async function quote({ subtotal, lines, pincode }, settings) {
+// `freeFor` (freeFor below): the order is delivered free whatever it comes to, as over the
+// free-delivery amount; the answer says why (`free_for`).
+async function quote({ subtotal, lines, pincode, freeFor: given = null }, settings) {
   const out = lines.filter((line) => excludedFrom(line.product));
   const freeGoods = Math.max(0, subtotal - out.reduce((sum, line) => sum + valueOf(line), 0));
-  const free = subtotal === 0 || (settings.free_shipping_over > 0 && freeGoods >= settings.free_shipping_over);
+  const free = subtotal === 0 || !!given || (settings.free_shipping_over > 0 && freeGoods >= settings.free_shipping_over);
   const weight = weightOf(lines, settings);
-  const rule = { free, free_over: settings.free_shipping_over || 0, free_goods: freeGoods, weight, ...(out.length ? { excluded: namesOf(out) } : {}) };
+  const rule = { free, free_over: settings.free_shipping_over || 0, free_goods: freeGoods, weight, ...(given ? { free_for: given } : {}), ...(out.length ? { excluded: namesOf(out) } : {}) };
   const to = String(pincode || '').trim();
   // The fixed fee: one per order, unless it is free (over the free-delivery amount, or everything
   // sent from the customer's own PIN code) and nothing in it is excluded from free delivery
@@ -249,4 +256,4 @@ async function quote({ subtotal, lines, pincode }, settings) {
   }
 }
 
-module.exports = { quote, weightOf, usesLiveRates, carrierOf, courierPoints, parcelsOf, fromOf, excludedFrom, PINCODE };
+module.exports = { quote, freeFor, weightOf, usesLiveRates, carrierOf, courierPoints, parcelsOf, fromOf, excludedFrom, PINCODE };

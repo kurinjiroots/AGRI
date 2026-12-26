@@ -170,8 +170,8 @@ async function withFigures(customers) {
     } },
   ]).toArray();
   const byCustomer = new Map(figures.map((f) => [f._id, f]));
-  return customers.map(({ id, store, name, email, phone, created_at: createdAt, marketing_opt_in: offers, email_confirmed_at: confirmedAt, google_sub: google }) => ({
-    id, store, name, email, phone, created_at: createdAt, offers: !!offers, email_confirmed: !!confirmedAt, google: !!google, city: city.get(id) ?? null,
+  return customers.map(({ id, store, name, email, phone, created_at: createdAt, marketing_opt_in: offers, email_confirmed_at: confirmedAt, google_sub: google, free_delivery: freeDelivery }) => ({
+    id, store, name, email, phone, created_at: createdAt, offers: !!offers, email_confirmed: !!confirmedAt, google: !!google, free_delivery: !!freeDelivery, city: city.get(id) ?? null,
     order_count: byCustomer.get(id)?.order_count || 0, total_spent: byCustomer.get(id)?.total_spent || 0,
   }));
 }
@@ -200,9 +200,18 @@ async function findForAdmin(id) {
 // The fields that are safe to send to the browser. `google`: signs in with Google; `has_password`:
 // can also sign in with a password (one made with Google has none until they set one); `reminders`:
 // gets reminders of what they left in their cart or wishlist.
-const toPublic = ({ id, store, name, email, phone, marketing_opt_in: offers, email_confirmed_at: confirmedAt, google_sub: google, password_hash: passwordHash, reminders_off: remindersOff }) => ({
-  id, store, name, email, phone, offers: !!offers, email_confirmed: !!confirmedAt, google: !!google, has_password: !!passwordHash, reminders: !remindersOff,
+// `free_delivery`: the shop delivers their orders free (setFreeDelivery).
+const toPublic = ({ id, store, name, email, phone, marketing_opt_in: offers, email_confirmed_at: confirmedAt, google_sub: google, password_hash: passwordHash, reminders_off: remindersOff, free_delivery: freeDelivery }) => ({
+  id, store, name, email, phone, offers: !!offers, email_confirmed: !!confirmedAt, google: !!google, has_password: !!passwordHash, reminders: !remindersOff, free_delivery: !!freeDelivery,
 });
+
+// Free delivery given to one customer by the shop (admin › Customers › the customer; asked for on
+// 26 Dec 2026: "For free delivery i can set for all customers and particular customers also"):
+// their orders in their shop are delivered free, but for products always charged
+// (shippingService.freeFor). The whole shop can have it too (Settings › Shipping).
+const setFreeDelivery = (id, on) => C().updateOne({ id }, { $set: { free_delivery: !!on } });
+// The customers of a shop given free delivery: [{ id, name, email }]
+const withFreeDelivery = (store) => C().find({ store, free_delivery: true }, { projection: { _id: 0, id: 1, name: 1, email: 1 } }).sort({ name: 1 }).toArray();
 
 // Accounts from before each shop had its own customers belong to the shop they ordered in last,
 // else to Agro, the first shop. Runs at every start; finds nothing once all have a shop.
@@ -218,4 +227,4 @@ async function giveEachAShop() {
 // A few customers by id, as the admin picks them (e.g. for a discount code): { id, store, name, email, phone, offers }
 const briefs = async (ids) => (ids.length ? (await C().find({ id: { $in: ids } }, PUBLIC).sort({ name: 1 }).toArray()).map(toPublic) : []);
 
-module.exports = { briefs, findById, findByEmail, findByGoogle, linkGoogle, create, updateProfile, setOffers, setReminders, dateSavedParts, setPassword, newEmailToken, confirmEmail, CONFIRM_MINUTES, RESET_MINUTES, newResetToken, findByResetToken, resetPassword, saved, keepSaved, count, countNew, listForAdmin, search, findForAdmin, toPublic, giveEachAShop };
+module.exports = { setFreeDelivery, withFreeDelivery, briefs, findById, findByEmail, findByGoogle, linkGoogle, create, updateProfile, setOffers, setReminders, dateSavedParts, setPassword, newEmailToken, confirmEmail, CONFIRM_MINUTES, RESET_MINUTES, newResetToken, findByResetToken, resetPassword, saved, keepSaved, count, countNew, listForAdmin, search, findForAdmin, toPublic, giveEachAShop };

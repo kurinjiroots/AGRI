@@ -187,7 +187,7 @@ export default function Layout() {
         <Container maxWidth="lg" sx={{ display: 'flex', alignItems: 'center', justifyContent: { xs: 'center', md: 'space-between' }, gap: 2, minHeight: 36 }}>
           <Stack direction="row" spacing={1} sx={{ alignItems: 'center', '& svg': { fontSize: 18, color: 'secondary.light' } }}>
             <LocalShippingOutlinedIcon />
-            <span>{settings.free_shipping_over > 0 ? `Free delivery on orders over ${money(settings.free_shipping_over)}` : 'Delivered to your door'}</span>
+            <span>{settings.free_delivery_all ? 'Free delivery on every order' : settings.free_shipping_over > 0 ? `Free delivery on orders over ${money(settings.free_shipping_over)}` : 'Delivered to your door'}</span>
           </Stack>
           <Stack direction="row" spacing={2.5} sx={{ display: { xs: 'none', md: 'flex' }, alignItems: 'center', '& a': { color: 'inherit', '&:hover': { color: '#fff' } }, '& svg': { fontSize: 16, mr: 0.5, verticalAlign: '-3px', color: 'secondary.light' } }}>
             {settings.contact_phone && <Link href={`tel:${settings.contact_phone}`} underline="hover"><PhoneOutlinedIcon />{settings.contact_phone}</Link>}

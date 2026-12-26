@@ -33,7 +33,7 @@ export default function About() {
   const { story } = shopCopy;
   const named = (text) => text.replaceAll('{name}', name);
 
-  const delivery = settings.shipping_fee > 0
+  const delivery = settings.shipping_fee > 0 && !settings.free_delivery_all
     ? `Delivery is ${money(settings.shipping_fee)} per order${settings.free_shipping_over > 0 ? `, and free on orders over ${money(settings.free_shipping_over)}` : ''}.`
     : 'Delivery is free on every order.';
 

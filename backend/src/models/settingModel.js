@@ -10,6 +10,11 @@ const DEFAULTS = {
   currency: 'INR',
   shipping_fee: '2500',
   free_shipping_over: '50000',
+  // Free delivery on every order ('1' or '0', Settings › Shipping), whatever it comes to and however
+  // delivery is charged; products always charged still are (asked for on 26 Dec 2026: "For free
+  // delivery i can set for all customers and particular customers also"). One customer can be given
+  // it on their page instead (customerModel.setFreeDelivery).
+  free_delivery_all: '0',
   contact_email: '',
   contact_phone: '',
   // The number shoppers chat with on WhatsApp (the chat button); empty uses contact_phone
@@ -221,6 +226,7 @@ async function all(store = SHOP || 'agro') {
   }
   out.shipping_fee = Number(out.shipping_fee) || 0;
   out.free_shipping_over = Number(out.free_shipping_over) || 0;
+  out.free_delivery_all = out.free_delivery_all === '1';
   out.tax_enabled = out.tax_enabled === '1';
   out.orders_open = out.orders_open === '1';
   out.payment_mode = out.payment_mode === 'live' ? 'live' : 'test';

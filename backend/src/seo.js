@@ -97,7 +97,9 @@ const returnPolicy = (base) => ({
 // (Settings › Shipping), unless the product is never delivered free; below it, the shop's fixed
 // fee when delivery is charged that way. Null with live courier rates, which depend on the weight
 // and the PIN code.
+// With free delivery on every order (Settings › Shipping), nothing for a product that can be delivered free.
 function knownDelivery(settings, product) {
+  if (!product.no_free_delivery && settings.free_delivery_all) return 0;
   if (!product.no_free_delivery && settings.free_shipping_over > 0 && product.price >= settings.free_shipping_over) return 0;
   return settings.delivery_mode === 'flat' ? settings.shipping_fee : null;
 }
@@ -571,7 +573,8 @@ async function productFeed(req, store) {
   // live courier rates it depends on the PIN code: set on each platform instead.
   const delivery = (product) => { const paise = knownDelivery(settings, product); return paise === null ? null : amount(paise); };
   // The free-delivery amount the admin sets, for the products that can be delivered free
-  const freeFrom = settings.free_shipping_over > 0 ? amount(settings.free_shipping_over) : null;
+  // (none with free delivery on every order: each item says its delivery is free)
+  const freeFrom = settings.free_shipping_over > 0 && !settings.free_delivery_all ? amount(settings.free_shipping_over) : null;
   const field = (key, value) => (value === null || value === undefined || value === '' ? null : `      <g:${key}>${xml(value)}</g:${key}>`);
   const items = [];
   for (const p of await Product.forFeed(store)) {

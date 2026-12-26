@@ -105,7 +105,13 @@ function Calculation({ result }) {
           Free delivery: it is sent from your own PIN code.
         </Typography>
       )}
-      {result.free_over > 0 && !result.local && !result.excluded && (
+      {/* Free whatever the order comes to: for everyone, or given to this customer */}
+      {result.free_for && !result.local && !result.excluded && (
+        <Typography variant="caption" component="p" data-free-for={result.free_for} sx={{ py: 0.75, borderTop: 1, borderColor: 'divider', color: 'success.dark' }}>
+          {result.free_for === 'customer' ? 'Free delivery: you get free delivery on every order.' : 'Free delivery on every order.'}
+        </Typography>
+      )}
+      {result.free_over > 0 && !result.free_for && !result.local && !result.excluded && (
         <Typography variant="caption" component="p" data-free-left sx={{ py: 0.75, borderTop: 1, borderColor: 'divider', color: result.free_left > 0 ? 'text.secondary' : 'success.dark' }}>
           {result.free_left > 0
             ? <>Free delivery on orders over {money(result.free_over)}: add <b>{money(result.free_left)}</b> more.</>

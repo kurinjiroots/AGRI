@@ -51,6 +51,21 @@ export function FreeDelivery({ priced }) {
       </Stack>
     );
   }
+  // Free whatever the order comes to: for every order in the shop, or given to this customer
+  // (only the products always charged are not)
+  if (delivery.free_for && !(excluded.length && (delivery.free_goods ?? 1) <= 0)) {
+    return (
+      <Box data-free-delivery={delivery.free_for} sx={{ mb: 2.5, p: 2, borderRadius: 3, bgcolor: '#eaf6ee' }}>
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+          <LocalShippingOutlinedIcon sx={{ color: '#2f8f4e', fontSize: 20 }} />
+          <Typography variant="body2" sx={{ fontWeight: 600 }}>
+            {delivery.free_for === 'customer' ? 'You get free delivery on every order' : 'Free delivery on every order'}{excluded.length ? ', for the rest' : ''}
+          </Typography>
+        </Stack>
+        {charged}
+      </Box>
+    );
+  }
   const goods = delivery.free_goods ?? priced.subtotal - (priced.discount || 0);
   // Nothing in the cart can go free: no bar to fill
   if (!threshold || (excluded.length && goods <= 0)) {

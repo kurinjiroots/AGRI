@@ -93,6 +93,7 @@ router.get('/orders/:id/rates', orders.rates);
 router.get('/customers', customers.list);
 router.get('/customers/:id', customers.show);
 router.post('/customers/:id/remind', customers.remind);
+router.put('/customers/:id/free-delivery', customers.freeDelivery);
 router.get('/carts', customers.carts);
 
 router.get('/support', support.list);

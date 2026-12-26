@@ -5,6 +5,7 @@ const Setting = require('../models/settingModel');
 const payments = require('./paymentService');
 const tax = require('./taxService');
 const Seller = require('../models/sellerModel');
+const Customer = require('../models/customerModel');
 const shipping = require('./shippingService');
 const coupons = require('./couponService');
 const { timeIn } = require('../config/db');
@@ -87,7 +88,9 @@ async function priceCart(items, pincode, store = 'agro', { coupon = '', customer
   });
 
   const goods = subtotal - discount;
-  const delivery = await shipping.quote({ subtotal: goods, lines, pincode }, settings);
+  // Free whatever it comes to for everyone, or for this customer (shippingService.freeFor)
+  const customer = customerId ? await Customer.findById(customerId) : null;
+  const delivery = await shipping.quote({ subtotal: goods, lines, pincode, freeFor: shipping.freeFor(settings, customer) }, settings);
   const taxTotal = lines.reduce((sum, l) => sum + l.tax, 0);
   return {
     lines, subtotal, discount, coupon: couponResult, adjusted, changes, delivery,

@@ -1,6 +1,7 @@
 const { col } = require('../../config/db');
 const Setting = require('../../models/settingModel');
 const Pickup = require('../../models/pickupModel');
+const Customer = require('../../models/customerModel');
 const { toMinor, text, EMAIL } = require('../../utils/helpers');
 const shiprocket = require('../../services/shiprocketService');
 const delhivery = require('../../services/delhiveryService');
@@ -52,7 +53,9 @@ exports.show = async (req, res) => {
   }
   Object.assign(partnerState.delhivery, { modes: delhivery.MODES });
   const testCustomers = (await Setting.testCustomers(req.store)).join('\n');
-  res.json({ ...settings, store: req.store, perStore: Setting.PER_STORE, search: await seo.home(req.store, settings), payment, shipping, partners: partnerState, meta: meta.state(req.store), test_customers: testCustomers });
+  // `free_delivery_customers`: those given free delivery on their page ([{ id, name, email }])
+  res.json({ ...settings, store: req.store, perStore: Setting.PER_STORE, search: await seo.home(req.store, settings), payment, shipping, partners: partnerState, meta: meta.state(req.store), test_customers: testCustomers,
+    free_delivery_customers: await Customer.withFreeDelivery(req.store) });
 };
 
 // "Test connection" under Settings › Meta ads: whether the server can send the shop's pixel its purchases
@@ -209,6 +212,8 @@ exports.update = async (req, res) => {
       if (!ship.hasLogin()) errors.shipping_mode = `Live delivery needs the Shiprocket API login: ${ship.login.join(' and ')}`;
     }
   }
+  // Free delivery on every order (Settings › Shipping)
+  if (body.free_delivery_all !== undefined) values.free_delivery_all = body.free_delivery_all === true || body.free_delivery_all === '1' ? '1' : '0';
   // The shop's test customers' emails, kept one per line
   if (body.test_customers !== undefined) {
     const emails = Setting.emailsIn(body.test_customers);

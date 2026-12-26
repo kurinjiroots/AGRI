@@ -1971,6 +1971,7 @@ async function run() {
   check('…and only when they make sense', refused.every((x) => x.status === 422), refused.map((x) => x.status).join());
   check("…kept for that shop's account only", (await call('agro', 'GET', '/api/account/saved')).json.cart === null);
   await checkReminders(honeyProduct);
+  await checkFreeDelivery(honeyProduct, HILLS);
   await call('hills', 'PUT', '/api/account/saved', { cart: {}, wishlist: [] });
   const firstOrder = ((await call('admin', 'GET', '/api/admin/orders?filter=all', undefined, HILLS)).json || []).find((o) => o.token === token);
   const told = await messagesWhere({ order_id: firstOrder.id });
@@ -4138,6 +4139,48 @@ function checkModes() {
   check('a shop with a Shiprocket login of its own uses that account, and says when half of it is missing', got.ship.agro === 'agro' && got.ship.agroHas === false
     && JSON.stringify(got.ship.agroLogin) === '["AGRO_SHIPROCKET_EMAIL","AGRO_SHIPROCKET_PASSWORD"]' && got.ship.hills === 'shared' && got.ship.hillsHas === true, JSON.stringify(got.ship));
   check('a parcel entered in the shared account is still booked and tracked with it', got.ship.entered === 'shared', JSON.stringify(got.ship));
+}
+
+// Free delivery ("For free delivery i can set for all customers and particular customers also"):
+// given to one customer on their page, or to every order in Settings › Shipping; the cart, the
+// product page's PIN code check and the product feed charge nothing, and say why.
+async function checkFreeDelivery(honey, HILLS) {
+  const resave = async (change) => {
+    const now = (await call('admin', 'GET', '/api/admin/settings', undefined, HILLS)).json;
+    return call('admin', 'PUT', '/api/admin/settings', { ...now, shipping_fee: (now.shipping_fee / 100).toFixed(2), free_shipping_over: (now.free_shipping_over / 100).toFixed(2), ...change }, HILLS);
+  };
+  const cart = () => call('hills', 'POST', '/api/cart', { items: [{ id: honey.id, qty: 1 }], pincode: '643004' });
+  const me = (await call('hills', 'GET', '/api/account')).json.customer;
+  let r = await cart();
+  const charged = r.json.shipping;
+  check('free delivery is off at first: one jar pays for its delivery', r.status === 200 && charged > 0 && !r.json.delivery.free_for && me.free_delivery === false, JSON.stringify({ shipping: charged, me: me.free_delivery }));
+  r = await call('admin', 'PUT', `/api/admin/customers/${me.id}/free-delivery`, { on: true }, HILLS);
+  check('the admin gives one customer free delivery', r.status === 200 && r.json.free_delivery === true && (await call('hills', 'GET', '/api/account')).json.customer.free_delivery === true
+    && (await call('admin', 'GET', `/api/admin/customers/${me.id}`, undefined, HILLS)).json.free_delivery === true, JSON.stringify(r.json));
+  r = await cart();
+  check('…whose cart then pays nothing for delivery, saying why', r.json.shipping === 0 && r.json.delivery.free_for === 'customer' && r.json.delivery.free === true && r.json.total === r.json.subtotal - (r.json.discount || 0),
+    JSON.stringify({ shipping: r.json.shipping, free_for: r.json.delivery.free_for }));
+  r = await call('hills', 'GET', `/api/shipping/check?pincode=643004&product=${honey.id}&qty=1`);
+  check('…nor on the product page\'s PIN code check', r.json.free_for === 'customer' && r.json.free_left === 0 && (r.json.charge === 0 || r.json.charge === null), JSON.stringify({ status: r.status, charge: r.json.charge, free_for: r.json.free_for, left: r.json.free_left }));
+  const listed = (await call('admin', 'GET', '/api/admin/settings', undefined, HILLS)).json.free_delivery_customers || [];
+  check('…and Settings › Shipping lists them', listed.length === 1 && listed[0].id === me.id && listed[0].email === me.email && !('password_hash' in listed[0]), JSON.stringify(listed));
+  check('…while the other shop lists nobody', ((await call('admin', 'GET', '/api/admin/settings', undefined, { 'X-Store': 'agro' })).json.free_delivery_customers || []).length === 0);
+  const wrong = await call('admin', 'PUT', `/api/admin/customers/${me.id}/free-delivery`, { on: 'yes' }, HILLS);
+  const unknown = await call('admin', 'PUT', '/api/admin/customers/999999/free-delivery', { on: true }, HILLS);
+  check('…and only on or off, for a customer that exists', wrong.status === 422 && unknown.status === 404, JSON.stringify([wrong.status, unknown.status]));
+  await call('admin', 'PUT', `/api/admin/customers/${me.id}/free-delivery`, { on: false }, HILLS);
+  r = await cart();
+  check('taken away, delivery is charged again', r.json.shipping === charged && !r.json.delivery.free_for, String(r.json.shipping));
+  r = await resave({ free_delivery_all: true });
+  const store = (await call('hills', 'GET', '/api/store')).json.settings;
+  check('the admin turns on free delivery on every order', r.status === 200 && store.free_delivery_all === true && (await call('agro', 'GET', '/api/store')).json.settings.free_delivery_all === false, JSON.stringify(r.json).slice(0, 300));
+  r = await cart();
+  check('…and every cart pays nothing for delivery', r.json.shipping === 0 && r.json.delivery.free_for === 'everyone', JSON.stringify({ shipping: r.json.shipping, free_for: r.json.delivery.free_for }));
+  const feed = (await call('hills', 'GET', '/product-feed.xml')).text;
+  const item = feed.split('<item>').find((part) => part.includes(`<g:title>${honey.name}`)) || '';
+  check('…which the product feed tells Google', /<g:shipping>\s*<g:country>IN<\/g:country>\s*<g:price>0\.00 INR<\/g:price>/.test(item) && !feed.includes('free_shipping_threshold'), item.slice(0, 600));
+  r = await resave({ free_delivery_all: false });
+  check('…until it is turned off again', r.status === 200 && (await cart()).json.shipping === charged);
 }
 
 // Test orders deleted from the admin panel ("I want to remove test orders", "It need to come only for

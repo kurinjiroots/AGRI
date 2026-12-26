@@ -308,8 +308,10 @@ export default function Product() {
                 <Typography color="text.secondary" sx={{ lineHeight: 1.8 }}>
                   {/* Taken out of free delivery by the store: its delivery is always charged */}
                   {product.no_free_delivery ? <span data-no-free-delivery>Free delivery does not apply to this product: its delivery is always charged. </span> : <>
-                    {settings.free_shipping_over > 0 ? `Free delivery on orders over ${money(settings.free_shipping_over)}. ` : ''}
-                    {settings.shipping_fee > 0 ? `Otherwise delivery is ${money(settings.shipping_fee)}. ` : 'Delivery is free. '}
+                    {settings.free_delivery_all ? 'Free delivery on every order. ' : <>
+                      {settings.free_shipping_over > 0 ? `Free delivery on orders over ${money(settings.free_shipping_over)}. ` : ''}
+                      {settings.shipping_fee > 0 ? `Otherwise delivery is ${money(settings.shipping_fee)}. ` : 'Delivery is free. '}
+                    </>}
                   </>}
                   Orders are packed and sent once paid, and you can follow yours from your account.
                 </Typography>

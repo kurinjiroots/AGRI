@@ -18,6 +18,16 @@ exports.show = async (req, res) => {
   res.json({ ...customer, addresses: await Address.listAllByCustomer(customer.id), orders, saved: await reminders.savedOf(customer) });
 };
 
+// { on: true or false }: free delivery for this customer's orders (customerModel.setFreeDelivery)
+exports.freeDelivery = async (req, res) => {
+  const on = (req.body || {}).on;
+  if (typeof on !== 'boolean') return res.status(422).json({ error: 'Say whether free delivery is on or off' });
+  const customer = await Customer.findById(Number(req.params.id));
+  if (!adminMay(req, customer)) return res.status(404).json({ error: 'Customer not found' });
+  await Customer.setFreeDelivery(customer.id, on);
+  res.json({ ok: true, free_delivery: on });
+};
+
 // Admin › Carts & wishlists: the shop's customers with something in their cart or wishlist
 exports.carts = async (req, res) => res.json(await reminders.listSaved(req.store));
 

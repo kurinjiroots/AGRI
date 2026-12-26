@@ -104,7 +104,8 @@ exports.checkPincode = async (req, res) => {
   const qty = Math.max(1, Math.min(parseInt(req.query.qty, 10) || 1, 100));
   const lines = [{ product, qty }];
   const subtotal = product.price * qty;
-  const quote = await shipping.quote({ subtotal, lines, pincode }, settings);
+  // Free for everyone, or for the signed-in customer (shippingService.freeFor)
+  const quote = await shipping.quote({ subtotal, lines, pincode, freeFor: shipping.freeFor(settings, req.customer) }, settings);
   // Where this product is sent from, its weight, and how far the order is from free delivery
   const [{ from }] = await shipping.parcelsOf(lines, settings);
   res.json({
@@ -112,6 +113,6 @@ exports.checkPincode = async (req, res) => {
     from: { name: from.name, pincode: from.pincode, city: from.city, state: from.state, seller: !!from.seller_id },
     item_weight: product.weight || settings.default_weight, weight_known: !!product.weight,
     // Nothing to add for a product that is never delivered free (`excluded`)
-    free_left: quote.free_over > 0 && !quote.free && !quote.local && !quote.excluded ? quote.free_over - subtotal : 0,
+    free_left: quote.free_over > 0 && !quote.free && !quote.free_for && !quote.local && !quote.excluded ? quote.free_over - subtotal : 0,
   });
 };
