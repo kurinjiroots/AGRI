@@ -74,6 +74,10 @@ router.put('/categories/:id/active', categories.setActive);
 
 router.get('/orders', orders.list);
 router.get('/orders/counts', orders.counts);
+// Test orders only (paid with the gateway's test keys): listed, then deleted, all or one by one
+router.get('/orders/tests', orders.testOrders);
+router.post('/orders/tests/delete', orders.removeTests);
+router.delete('/orders/:id', orders.removeTest);
 router.get('/orders/:id', orders.show);
 router.put('/orders/:id/status', orders.setStatus);
 router.post('/orders/:id/verify', orders.verifyPayment);

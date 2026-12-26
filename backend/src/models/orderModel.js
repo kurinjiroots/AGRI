@@ -354,8 +354,9 @@ const matches = (order, filter) => Object.entries(FILTERS[filter]).every(([field
 // How many orders each filter holds, and the value of those waiting to be approved, those ready
 // to ship and those unpaid
 async function filterCounts(store) {
-  const orders = await O().find(inStore(store), { projection: { _id: 0, status: 1, payment_status: 1, total: 1 } }).toArray();
-  const out = { processingValue: 0, readyValue: 0, unpaidValue: 0 };
+  const orders = await O().find(inStore(store), { projection: { _id: 0, status: 1, payment_status: 1, total: 1, payment_mode: 1 } }).toArray();
+  // `test`: how many are test orders (paid with the gateway's test keys), which the admin may delete
+  const out = { processingValue: 0, readyValue: 0, unpaidValue: 0, test: orders.filter((o) => o.payment_mode === 'test').length };
   for (const name of Object.keys(FILTERS)) out[name === 'all' ? 'total' : name] = orders.filter((o) => matches(o, name)).length;
   for (const o of orders) {
     if (matches(o, 'processing')) out.processingValue += o.total;

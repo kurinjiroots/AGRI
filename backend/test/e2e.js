@@ -3122,6 +3122,7 @@ async function run() {
   checkModes();
   checkInvoiceSheets();
   await checkHouseGstin();
+  await checkDeleteTestOrders(HILLS);
   // Last: it clears the orders the checks above made
   await checkClearOrders();
   await checkGoogleSignIn();
@@ -4137,6 +4138,58 @@ function checkModes() {
   check('a shop with a Shiprocket login of its own uses that account, and says when half of it is missing', got.ship.agro === 'agro' && got.ship.agroHas === false
     && JSON.stringify(got.ship.agroLogin) === '["AGRO_SHIPROCKET_EMAIL","AGRO_SHIPROCKET_PASSWORD"]' && got.ship.hills === 'shared' && got.ship.hillsHas === true, JSON.stringify(got.ship));
   check('a parcel entered in the shared account is still booked and tracked with it', got.ship.entered === 'shared', JSON.stringify(got.ship));
+}
+
+// Test orders deleted from the admin panel ("I want to remove test orders", "It need to come only for
+// test orders"): only orders paid with the gateway's test keys, listed first with any parcel booked
+// for real, each saved before it goes; an order with real money is refused, and so is one from
+// before orders said which keys they were paid with, and another shop's.
+async function checkDeleteTestOrders(HILLS) {
+  const AGRO = { 'X-Store': 'agro' };
+  const made = {};
+  const left = async () => {
+    let ids = [];
+    await inDb(async () => { ids = (await require('../src/config/db').col('orders').find({ id: { $in: Object.values(made) } }, { projection: { id: 1 } }).toArray()).map((o) => o.id); });
+    return Object.keys(made).filter((key) => ids.includes(made[key])).join();
+  };
+  await inDb(async () => {
+    const { col, nextId } = require('../src/config/db');
+    const add = async (key, fields) => {
+      made[key] = await nextId('orders');
+      await col('orders').insertOne({ id: made[key], order_no: `DEL-${key.toUpperCase()}`, token: `delete-test-${key}`, store: 'hills', items: [], customer_name: 'Tester', total: 1000, currency: 'INR',
+        status: 'processing', payment_status: 'paid', created_at: '2026-12-26 09:00:00', ...fields });
+    };
+    await add('one', { payment_mode: 'test' });
+    await add('booked', { payment_mode: 'test', awb: '90012345678', shipments: [{ key: 'a', awb: '90012345678' }, { key: 'b', awb: 'TEST123' }] });
+    await add('real', { payment_mode: 'live' });
+    await add('older', {});
+    await add('agro', { payment_mode: 'test', store: 'agro' });
+  });
+  let r = await call('admin', 'GET', '/api/admin/orders/tests', undefined, HILLS);
+  const listed = (r.json || []).filter((o) => String(o.order_no).startsWith('DEL-'));
+  check('the admin lists the shop\'s test orders only, with the parcels booked for real', r.status === 200 && listed.map((o) => o.order_no).join() === 'DEL-BOOKED,DEL-ONE'
+    && JSON.stringify(listed[0].parcels) === '["90012345678"]' && listed[1].parcels.length === 0, JSON.stringify(listed));
+  const counts = (await call('admin', 'GET', '/api/admin/orders/counts', undefined, HILLS)).json;
+  check('…and the orders page counts them', counts.test === r.json.length && counts.test >= 2, JSON.stringify({ counts: counts.test, listed: r.json.length }));
+  r = await call('admin', 'DELETE', `/api/admin/orders/${made.real}`, undefined, HILLS);
+  const older = await call('admin', 'DELETE', `/api/admin/orders/${made.older}`, undefined, HILLS);
+  check('an order with real money cannot be deleted, nor one that does not say which keys paid it', r.status === 422 && /Only test orders/.test(r.json.error) && older.status === 422
+    && (await left()) === 'one,booked,real,older,agro', JSON.stringify([r.status, older.status]));
+  check('…nor one that does not exist', (await call('admin', 'DELETE', '/api/admin/orders/999999', undefined, HILLS)).status === 404);
+  r = await call('admin', 'DELETE', `/api/admin/orders/${made.one}`, undefined, HILLS);
+  const saved = fs.readdirSync(path.join(DATA_DIR, 'order-backups')).filter((name) => name.startsWith('test-orders-hills-'));
+  const backup = saved.length ? JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'order-backups', saved[0]), 'utf8')) : { orders: [] };
+  check('a test order is deleted from its page, saved first', r.status === 200 && JSON.stringify(r.json.removed) === '["DEL-ONE"]' && (await left()) === 'booked,real,older,agro'
+    && backup.orders.length === 1 && backup.orders[0].order_no === 'DEL-ONE' && backup.from === 'admin panel', JSON.stringify({ r: r.json, saved, backup: backup.orders.map((o) => o.order_no) }));
+  r = await call('admin', 'POST', '/api/admin/orders/tests/delete', { ids: [made.booked, made.real, made.older, made.agro] }, HILLS);
+  check('deleting the listed test orders leaves every other order, and the other shop\'s', r.status === 200 && JSON.stringify(r.json.removed) === '["DEL-BOOKED"]' && (await left()) === 'real,older,agro'
+    && fs.readdirSync(path.join(DATA_DIR, 'order-backups')).filter((name) => name.startsWith('test-orders-hills-')).length === 2, JSON.stringify(r.json));
+  r = await call('admin', 'POST', '/api/admin/orders/tests/delete', { ids: [made.real] }, HILLS);
+  const none = await call('admin', 'POST', '/api/admin/orders/tests/delete', { ids: [] }, HILLS);
+  check('…and says so when none of them is a test order, or none was chosen', r.status === 404 && none.status === 422 && (await left()) === 'real,older,agro', JSON.stringify([r.status, none.status]));
+  r = await call('admin', 'POST', '/api/admin/orders/tests/delete', { ids: [made.agro] }, AGRO);
+  check('…while the other shop deletes its own', r.status === 200 && JSON.stringify(r.json.removed) === '["DEL-AGRO"]' && (await left()) === 'real,older', JSON.stringify(r.json));
+  await inDb(async () => { await require('../src/config/db').col('orders').deleteMany({ id: { $in: Object.values(made) } }); });
 }
 
 // Clearing a shop's orders on the server (scripts/clear-orders.js, "Clear all orders in both

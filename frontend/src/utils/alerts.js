@@ -13,14 +13,20 @@ const base = {
   heightAuto: false,
 };
 
+// A popup's words with a list under them (`lines`: one item of text each), as HTML with every text escaped
+const plain = (value) => String(value).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const listHtml = (text, lines) => `${text ? `<p style="margin:0 0 .7em">${plain(text)}</p>` : ''}`
+  + (lines.length ? `<ul style="text-align:left;margin:0 auto;padding-left:1.2em;max-width:30em">${lines.map((line) => `<li style="margin:.25em 0">${plain(line)}</li>`).join('')}</ul>` : '');
+
 // Asks before something that cannot be undone. Resolves to true only when the person agrees.
+// `lines`: a list shown under the text, such as what is deleted.
 //   if (await confirmAction({ title: 'Delete this product?', text: '…', confirmText: 'Delete' })) …
-export async function confirmAction({ title, text = '', confirmText = 'Delete', cancelText = 'Cancel', icon = 'warning', danger = true }) {
+export async function confirmAction({ title, text = '', lines = [], confirmText = 'Delete', cancelText = 'Cancel', icon = 'warning', danger = true }) {
   const result = await Swal.fire({
     ...base,
     icon,
     title,
-    text,
+    ...(lines.length ? { html: listHtml(text, lines) } : { text }),
     showCancelButton: true,
     confirmButtonText: confirmText,
     cancelButtonText: cancelText,
@@ -33,13 +39,11 @@ export async function confirmAction({ title, text = '', confirmText = 'Delete', 
 // Asks how to approve an order: approving and booking its parcels (`lines`: one line of text for
 // each, what is booked), or approving only. Resolves to 'book', 'only', or null when cancelled.
 export async function askApproval({ title, text = '', lines = [], bookText = 'Approve and book', onlyText = 'Approve only', cancelText = 'Cancel' }) {
-  const plain = (value) => String(value).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   const result = await Swal.fire({
     ...base,
     icon: 'question',
     title,
-    html: `${text ? `<p style="margin:0 0 .7em">${plain(text)}</p>` : ''}`
-      + (lines.length ? `<ul style="text-align:left;margin:0 auto;padding-left:1.2em;max-width:30em">${lines.map((line) => `<li style="margin:.25em 0">${plain(line)}</li>`).join('')}</ul>` : ''),
+    html: listHtml(text, lines),
     showCancelButton: true,
     showDenyButton: true,
     confirmButtonText: bookText,

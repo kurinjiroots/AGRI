@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useDispatch } from 'react-redux';
-import { Link as RouterLink, useParams, useSearchParams } from 'react-router';
+import { Link as RouterLink, useNavigate, useParams, useSearchParams } from 'react-router';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -28,6 +28,7 @@ import LocalShippingOutlinedIcon from '@mui/icons-material/LocalShippingOutlined
 import TaskAltOutlinedIcon from '@mui/icons-material/TaskAltOutlined';
 import ReceiptLongOutlinedIcon from '@mui/icons-material/ReceiptLongOutlined';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
+import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
 import { useLoad } from '../hooks.js';
 import { fetchDashboard } from '../slices/adminDashboardSlice.js';
 import { assignAwb, bookDirect, chooseShipping, createShipment, fetchAdminOrder, sendManually, setOrderStatus, verifyOrderPayment } from '../slices/adminOrderSlice.js';
@@ -128,14 +129,87 @@ function useOrderStatus() {
   };
 }
 
+// Deleting test orders (asked for on 26 Dec 2026: "I want to remove test orders", "It need to come
+// only for test orders"): only orders marked Test, paid with the gateway's test keys, offer it, and
+// the server refuses any other. Each goes from both panels and the customer's orders, its goods back
+// in stock if it was paid, with a copy kept on the server. A parcel booked for real with a courier
+// (not a TEST tracking number) is still booked there, so the question says so.
+const TEST_GOES = 'No real money was taken for it. It goes from the admin and seller panels and from the customer’s orders; if it was paid, its items go back into stock. A copy is kept on the server.';
+const realParcels = (order) => [...new Set([order.awb, ...(order.shipments || []).map((s) => s.awb)].filter((awb) => awb && !/^TEST/i.test(String(awb))))];
+const courierNote = (parcels) => (parcels.length ? ` Its parcel was booked with a courier (tracking number ${parcels.join(', ')}): cancel that booking with the courier too.` : '');
+
+// Asks, then deletes one test order. Resolves to true once it is deleted.
+function useDeleteTestOrder() {
+  const dispatch = useDispatch();
+  return async (order) => {
+    const agreed = await confirmAction({
+      title: `Delete test order ${order.order_no}?`, text: TEST_GOES + courierNote(realParcels(order)),
+      confirmText: 'Delete test order', cancelText: 'Keep it',
+    });
+    if (!agreed) return false;
+    try {
+      const done = await adminService.deleteTestOrder(order.id);
+      notifySuccess(`Test order ${order.order_no} deleted`, done.note);
+      dispatch(fetchDashboard());
+      return true;
+    } catch (err) {
+      notifyError(err.message);
+      return false;
+    }
+  };
+}
+
+// Above the orders list while the shop has test orders: says how many, and deletes them all
+// (listed first, each with its customer, total and date)
+function TestOrdersBar({ count, onDeleted }) {
+  const dispatch = useDispatch();
+  const [busy, setBusy] = useState(false);
+  async function deleteAll() {
+    setBusy(true);
+    try {
+      const list = await adminService.listTestOrders();
+      if (!list.length) {
+        notifyInfo('There are no test orders left');
+        onDeleted();
+        return;
+      }
+      const shown = list.slice(0, 12).map((o) => `${o.order_no} · ${o.customer_name || 'No name'} · ${formatMoney(o.total, o.currency)} · ${formatDate(o.created_at)}${o.parcels.length ? ` · courier booked (${o.parcels.join(', ')}): cancel it with the courier` : ''}`);
+      if (list.length > shown.length) shown.push(`…and ${list.length - shown.length} more`);
+      const many = list.length === 1 ? 'test order' : `${list.length} test orders`;
+      const agreed = await confirmAction({
+        title: `Delete ${list.length === 1 ? 'the' : 'all'} ${many}?`,
+        text: 'They were paid with the payment gateway’s test keys, so no real money was taken. They go from the admin and seller panels and from the customers’ orders; the items of paid ones go back into stock. A copy is kept on the server. Orders with real money are never deleted.',
+        lines: shown, confirmText: `Delete ${many}`, cancelText: 'Keep them',
+      });
+      if (!agreed) return;
+      const done = await adminService.deleteTestOrders(list.map((o) => o.id));
+      notifySuccess(`${done.removed.length === 1 ? 'Test order' : `${done.removed.length} test orders`} deleted`, done.note);
+      dispatch(fetchDashboard());
+      onDeleted();
+    } catch (err) {
+      notifyError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Alert severity="warning" sx={{ mb: 2.5, alignItems: 'center' }} data-test-orders={count}
+      action={<Button color="error" variant="outlined" size="small" startIcon={<DeleteOutlinedIcon />} disabled={busy} onClick={deleteAll} sx={{ whiteSpace: 'nowrap', bgcolor: 'background.paper' }} data-delete-test-orders>Delete test orders</Button>}>
+      {count === 1 ? 'One order is a test order' : `${count} orders are test orders`}, marked <b>Test</b>: paid with the payment gateway’s test keys, so no real money was taken.
+    </Alert>
+  );
+}
+
 // The buttons at the end of an order's row: the next step, plus a menu with everything else
 function OrderActions({ order, onChanged }) {
   const dispatch = useDispatch();
   const changeStatus = useOrderStatus();
+  const deleteTestOrder = useDeleteTestOrder();
   const [anchor, setAnchor] = useState(null);
   const [busy, setBusy] = useState(false);
   const paid = order.payment_status === 'paid';
   const cancelled = order.status === 'cancelled';
+  const test = order.payment_mode === 'test';
   // Delivered is marked on the order's own page only
   const next = paid && NEXT_STEP[order.status]?.[0] !== 'delivered' ? NEXT_STEP[order.status] : null;
 
@@ -162,6 +236,14 @@ function OrderActions({ order, onChanged }) {
     setBusy(false);
   }
 
+  async function removeTest() {
+    setAnchor(null);
+    setBusy(true);
+    const gone = await deleteTestOrder(order);
+    setBusy(false);
+    if (gone) onChanged();
+  }
+
   // The other steps a paid order can be moved to, e.g. back to shipped after a mistake
   const others = paid ? (MOVES[order.status] || []).filter(([status]) => status !== next?.[0] && status !== 'delivered') : [];
 
@@ -175,8 +257,9 @@ function OrderActions({ order, onChanged }) {
       <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }}>
         <MenuItem component={RouterLink} to={`/orders/${order.id}`}>View order</MenuItem>
         {others.map(([status, label]) => <MenuItem key={status} onClick={() => change(status)}>{label}</MenuItem>)}
-        {!cancelled && <Divider />}
+        {(!cancelled || test) && <Divider />}
         {!cancelled && <MenuItem onClick={() => change('cancelled')} sx={{ color: 'error.main' }}>Cancel order</MenuItem>}
+        {test && <MenuItem onClick={removeTest} sx={{ color: 'error.main' }} data-delete-test={order.id}>Delete test order</MenuItem>}
       </Menu>
     </Stack>
   );
@@ -330,6 +413,8 @@ export function OrderList() {
           count={countOf('unpaid')} note={counts ? (counts.unpaid ? `${money(counts.unpaidValue)} not paid yet` : 'No payment is pending') : ' '} />
       </Box>
 
+      {counts?.test > 0 && <TestOrdersBar count={counts.test} onDeleted={changed} />}
+
       <Tabs value={filter} variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile sx={{ mb: 2.5, borderBottom: 1, borderColor: 'divider' }}>
         {FILTERS.map(([value, label]) => (
           <Tab key={value} value={value} component={RouterLink} to={`/orders?filter=${value}`} data-order-tab={value}
@@ -373,6 +458,8 @@ export function OrderDetail() {
   // What the payment provider said when the payment was last checked from this page
   const [paymentNote, setPaymentNote] = useState(null);
   const changeStatus = useOrderStatus();
+  const deleteTestOrder = useDeleteTestOrder();
+  const navigate = useNavigate();
   // The courier rates, once the Courier rates panel has worked them out: the prices of what approving books
   const [rates, setRates] = useState(null);
 
@@ -423,6 +510,12 @@ export function OrderDetail() {
     setBusy(false);
   }
 
+  async function removeTest() {
+    setBusy(true);
+    if (await deleteTestOrder(order)) navigate('/orders?filter=all');
+    else setBusy(false);
+  }
+
   if (error) return <ErrorAlert>{error.message}</ErrorAlert>;
   if (!order) return <Loading />;
 
@@ -434,7 +527,8 @@ export function OrderDetail() {
       <BackLink to="/orders">Orders</BackLink>
       <PageHeader title={<>Order {order.order_no}{order.payment_mode === 'test' && <TestChip />}</>} subtitle={`Placed ${formatDate(order.created_at)} in the ${storeLabel(order.store)} shop`} action={<StatusChip status={order.status} />} />
       {order.payment_mode === 'test' && (
-        <Alert severity="warning" sx={{ mb: 2 }} data-test-order>
+        <Alert severity="warning" sx={{ mb: 2, alignItems: 'center' }} data-test-order
+          action={<Button color="error" variant="outlined" size="small" startIcon={<DeleteOutlinedIcon />} disabled={busy} onClick={removeTest} sx={{ whiteSpace: 'nowrap', bgcolor: 'background.paper' }} data-delete-test-order>Delete test order</Button>}>
           A test order: {order.payment_status === 'paid' ? 'it was paid' : 'it is paid'} with the payment gateway&rsquo;s test keys, so no real money was taken. Do not send real goods for it.
         </Alert>
       )}

@@ -47,6 +47,11 @@ export const setOrderStatus = (id, status, book = false) => put(`/admin/orders/$
 // pickup_id, location }, or { key } alone for the shop's usual way
 export const chooseShipping = (id, body) => put(`/admin/orders/${id}/shipment/choice`, body);
 export const verifyOrderPayment = (id) => post(`/admin/orders/${id}/verify`);
+// Test orders only (paid with the gateway's test keys; the server refuses any other): the shop's
+// list, deleting those listed, or one
+export const listTestOrders = () => get('/admin/orders/tests');
+export const deleteTestOrders = (ids) => post('/admin/orders/tests/delete', { ids });
+export const deleteTestOrder = (id) => del(`/admin/orders/${id}`);
 
 // Shipment with Shiprocket: enter the order there, then book a courier (which gives the tracking number)
 // An order with products from several pickup points travels as one parcel per point (the order's

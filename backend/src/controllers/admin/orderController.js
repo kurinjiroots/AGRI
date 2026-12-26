@@ -5,6 +5,7 @@ const { readList } = require('../../utils/listQuery');
 const Setting = require('../../models/settingModel');
 const Shipments = require('../../services/shipmentService');
 const { adminMay } = require('../../middleware/auth');
+const clearing = require('../../services/orderClearService');
 
 // The order :id, when this login may open it (a shop's own login: its shop's only), else null
 const orderFor = async (req) => {
@@ -35,6 +36,35 @@ exports.list = async (req, res) => {
 
 // { total, paid, processing, ready, shipped, delivered, cancelled, unpaid, processingValue, readyValue, unpaidValue, currency }
 exports.counts = async (req, res) => res.json({ ...await Order.filterCounts(req.store), currency: (await Setting.all(req.store)).currency });
+
+// The test orders of the shop being managed (orderClearService.isTest), newest first, as listed before
+// deleting them: [{ id, order_no, customer_name, total, currency, status, payment_status, created_at,
+// parcels: tracking numbers of parcels booked for real }]
+exports.testOrders = async (req, res) => res.json((await clearing.testOrders(req.store)).reverse().map((order) => ({
+  id: order.id, order_no: order.order_no, customer_name: order.customer_name, total: order.total, currency: order.currency,
+  status: order.status, payment_status: order.payment_status, created_at: order.created_at, parcels: clearing.realParcels(order),
+})));
+
+const ONLY_TEST = 'Only test orders can be deleted. This one was not paid with the payment gateway’s test keys, so it stays, with its invoice.';
+// What deleting answers: the order numbers deleted, and a note when order numbers start again from 1
+const deleted = (done) => ({ ok: true, removed: done.removed, ...(done.restarted ? { note: 'No order is left, so order numbers start again from 1.' } : {}) });
+
+// Deletes one test order (from its page or its row in the list); any other order is refused
+exports.removeTest = async (req, res) => {
+  const order = await orderFor(req);
+  if (!order) return res.status(404).json({ error: 'Order not found' });
+  if (!clearing.isTest(order)) return res.status(422).json({ error: ONLY_TEST });
+  res.json(deleted(await clearing.removeTests(order.store, [order.id])));
+};
+
+// Deletes the shop's test orders that were listed (`ids`, from testOrders); others are left
+exports.removeTests = async (req, res) => {
+  const ids = Array.isArray((req.body || {}).ids) ? req.body.ids.map(Number).filter(Number.isInteger) : [];
+  if (!ids.length) return res.status(422).json({ error: 'Choose the test orders to delete' });
+  const done = await clearing.removeTests(req.store, ids);
+  if (!done.removed.length) return res.status(404).json({ error: 'None of these is a test order of this shop any more' });
+  res.json(deleted(done));
+};
 
 exports.show = async (req, res) => {
   const order = await orderFor(req);

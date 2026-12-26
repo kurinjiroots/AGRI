@@ -9,10 +9,8 @@
 // Before anything is deleted, every order going is saved in the data folder's order-backups/ (kept
 // by deploys, never served to the web), so what was there can still be read.
 require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
-const fs = require('fs');
-const path = require('path');
 const readline = require('readline');
-const { connect, close, col, DATA_DIR } = require('../src/config/db');
+const { connect, close, col } = require('../src/config/db');
 const { SHOPS } = require('../src/config/sites');
 const clearing = require('../src/services/orderClearService');
 
@@ -52,11 +50,7 @@ async function main() {
       console.log('Not cleared: nothing was changed.');
       return;
     }
-    const folder = path.join(DATA_DIR, 'order-backups');
-    fs.mkdirSync(folder, { recursive: true });
-    const at = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
-    const file = path.join(folder, `orders-${SHOPS.join('-')}-${at}.json`);
-    fs.writeFileSync(file, JSON.stringify({ at: new Date().toISOString(), shops: SHOPS, test_only: TEST_ONLY, orders }, null, 1), { mode: 0o600 });
+    const file = clearing.saveBackup(orders, `orders-${SHOPS.join('-')}`, { shops: SHOPS, test_only: TEST_ONLY });
     console.log(`Saved the orders in ${file}`);
     const done = await clearing.clear(orders);
     console.log(`Cleared ${done.orders} order${done.orders === 1 ? '' : 's'}.${done.restarted ? ' Order numbers start again from 1.' : ''}`);

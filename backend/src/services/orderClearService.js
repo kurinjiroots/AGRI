@@ -8,7 +8,9 @@
 // without the order. Customers, products, sellers and their payouts stay. Once the database holds no
 // order at all, order numbers (and so invoice numbers) start again from 1, as at the store's fresh
 // start (config/freshStart.js).
-const { col } = require('../config/db');
+const fs = require('fs');
+const path = require('path');
+const { col, DATA_DIR, now } = require('../config/db');
 const Order = require('../models/orderModel');
 const payments = require('./paymentService');
 
@@ -55,4 +57,41 @@ async function clear(orders) {
   return { orders: deleted, restarted };
 }
 
-module.exports = { chosen, summary, clear };
+// Test orders deleted from the admin panel (asked for on 26 Dec 2026: "I want to remove test
+// orders", then "It need to come only for test orders"): only orders marked Test there, paid (or to
+// be paid) with the payment gateway's test keys, can be; an order with real money never, nor one
+// from before orders said which keys they were paid with. Each goes as clear() takes it, saved first.
+const isTest = (order) => !!order && order.payment_mode === 'test';
+
+// The test orders of a shop, oldest first, whole
+const testOrders = (store) => col('orders').find({ store, payment_mode: 'test' }, { projection: { _id: 0 } }).sort({ id: 1 }).toArray();
+
+// The tracking numbers of a test order's parcels booked for real with a courier (with test
+// delivery they start with TEST): deleting the order leaves those bookings to cancel with the courier
+const realParcels = (order) => [...new Set([order.awb, ...(order.shipments || []).map((s) => s.awb)].filter((awb) => awb && !/^TEST/i.test(String(awb))))];
+
+// Saves `orders` in the data folder's order-backups/ (kept by deploys, never served to the web), so
+// what was there can still be read. Answers the file's path.
+function saveBackup(orders, name, extra = {}) {
+  const folder = path.join(DATA_DIR, 'order-backups');
+  fs.mkdirSync(folder, { recursive: true });
+  // To the millisecond, and never over an earlier one
+  const at = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 19);
+  let file = path.join(folder, `${name}-${at}.json`);
+  for (let n = 2; fs.existsSync(file); n++) file = path.join(folder, `${name}-${at}-${n}.json`);
+  fs.writeFileSync(file, JSON.stringify({ at: new Date().toISOString(), ...extra, orders }, null, 1), { mode: 0o600 });
+  return file;
+}
+
+// Deletes the test orders of `store` among `ids`; any other order is left as it is. Answers
+// { removed: their order numbers, restarted }.
+async function removeTests(store, ids) {
+  const wanted = new Set(ids.map(Number));
+  const orders = (await testOrders(store)).filter((order) => wanted.has(order.id));
+  if (!orders.length) return { removed: [], restarted: false };
+  saveBackup(orders, `test-orders-${store}`, { shops: [store], test_only: true, from: 'admin panel', deleted_at: now() });
+  const done = await clear(orders);
+  return { removed: orders.map((order) => order.order_no), restarted: done.restarted };
+}
+
+module.exports = { chosen, summary, clear, isTest, testOrders, realParcels, saveBackup, removeTests };
