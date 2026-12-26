@@ -167,6 +167,41 @@ function OffersSwitch({ customer }) {
   );
 }
 
+// Whether they get an email about what they left in their cart or wishlist: saved as soon as it is
+// switched. On until they turn it off (here, or with the link in such an email).
+function RemindersSwitch({ customer }) {
+  const dispatch = useDispatch();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  async function change(event) {
+    const reminders = event.target.checked;
+    setBusy(true);
+    setError(null);
+    try {
+      await dispatch(updateProfile({ name: customer.name, phone: customer.phone || '', reminders })).unwrap();
+      notifySuccess(reminders ? 'We will remind you of what you leave in your cart' : 'No more reminders of your cart and wishlist');
+    } catch (err) {
+      setError(err.message);
+    }
+    setBusy(false);
+  }
+  return (
+    <Box data-reminders sx={{ mt: 2, p: 2, borderRadius: 3, border: `1px solid ${brand.tintLine}` }}>
+      <FormControlLabel sx={{ m: 0, alignItems: 'flex-start', gap: 1 }}
+        control={<Switch checked={customer.reminders !== false} onChange={change} disabled={busy} inputProps={{ 'aria-label': 'Reminders of my cart and wishlist' }} />}
+        label={(
+          <Box sx={{ pt: 0.75 }}>
+            <Typography sx={{ fontWeight: 600 }}>Reminders of my cart and wishlist</Typography>
+            <Typography variant="body2" color="text.secondary">
+              An email now and then when you leave something in your cart or wishlist.
+            </Typography>
+          </Box>
+        )} />
+      {error && <ErrorAlert sx={{ mt: 1.5, mb: 0 }}>{error}</ErrorAlert>}
+    </Box>
+  );
+}
+
 // Until they confirm their email address: a reminder, with a button that sends the link again.
 // Ordering never waits for it.
 function ConfirmEmailNotice({ customer }) {
@@ -248,6 +283,7 @@ function ProfileForm({ customer }) {
           <Detail icon={<PhoneOutlinedIcon />} label="Phone">{customer.phone || <Box component="span" sx={{ color: 'text.secondary', fontWeight: 400 }}>Not added yet</Box>}</Detail>
         </Box>
         <OffersSwitch customer={customer} />
+        <RemindersSwitch customer={customer} />
       </Panel>
     );
   }

@@ -106,6 +106,10 @@ export const calculateShipping = (params) => get(`/admin/shipping/calculator${qu
 // { q, page, limit } -> { rows, total, all, page, limit }
 export const listCustomers = (params) => get(`/admin/customers${queryOf(params)}`);
 export const getCustomer = (id) => get(`/admin/customers/${id}`);
+// Signed-in customers' carts and wishlists (admin › Carts & wishlists), and a reminder of one
+// (`what`: cart or wishlist) emailed to a customer now: { ok, logged, message, saved }
+export const listCarts = () => get('/admin/carts');
+export const remindCustomer = (id, what) => post(`/admin/customers/${id}/remind`, { what });
 
 // Sellers. values: { name, contact_name, email, phone, address, gstin, commission_rate, active, password }
 // { q, page, limit } -> { sellers: { rows, total, all, page, limit }, commission }

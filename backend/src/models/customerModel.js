@@ -35,17 +35,24 @@ async function linkGoogle(id, sub) {
   return findById(id);
 }
 
-// Addresses are kept separately, in the address book (addressModel). `offers` is left as it is
-// unless given (true or false).
-async function updateProfile(id, { name, phone, offers }) {
+// Addresses are kept separately, in the address book (addressModel). `offers` and `reminders` are
+// left as they are unless given (true or false).
+async function updateProfile(id, { name, phone, offers, reminders }) {
   await C().updateOne({ id }, { $set: { name, phone } });
   if (typeof offers === 'boolean') await setOffers(id, offers);
+  if (typeof reminders === 'boolean') await setReminders(id, reminders);
   return findById(id);
 }
 
 // Whether they get offers and sales news (from their account, or the unsubscribe link)
 async function setOffers(id, on) {
   await C().updateOne({ id, marketing_opt_in: { $ne: !!on } }, { $set: { marketing_opt_in: !!on, marketing_opt_in_at: now() } });
+}
+
+// Whether they get reminders of what they left in their cart or wishlist (services/reminderService.js).
+// Everyone does until they stop them, with the link in a reminder or in their account.
+async function setReminders(id, on) {
+  await C().updateOne({ id, reminders_off: { $ne: !on } }, { $set: { reminders_off: !on, reminders_off_at: now() } });
 }
 
 // A new password (from their account): a forgotten-password link sent before stops working
@@ -112,7 +119,8 @@ async function resetPassword(token, store, passwordHash) {
 // ---- Their cart and wishlist, kept with the account ----
 // So they come back when the customer signs in again, on this device or another (the browser
 // empties them when they sign out). `cart`: { "<product id>" or "<id>:<size id>": quantity };
-// `wishlist`: product ids, newest first. Each is null until it is first kept.
+// `wishlist`: product ids, newest first. Each is null until it is first kept. When each last
+// changed is kept too (`cart_saved_at`, `wishlist_saved_at`), for the reminders (reminderService).
 async function saved(id) {
   const customer = await C().findOne({ id }, { projection: { _id: 0, saved_cart: 1, saved_wishlist: 1 } });
   return { cart: (customer && customer.saved_cart) ?? null, wishlist: (customer && customer.saved_wishlist) ?? null };
@@ -124,8 +132,22 @@ async function keepSaved(id, { cart, wishlist }) {
     ...(cart !== undefined ? { saved_cart: cart } : {}),
     ...(wishlist !== undefined ? { saved_wishlist: wishlist } : {}),
   };
-  if (Object.keys(values).length) await C().updateOne({ id }, { $set: { ...values, saved_at: now() } });
+  if (Object.keys(values).length) {
+    const at = now();
+    await C().updateOne({ id }, { $set: { ...values, saved_at: at, ...(cart !== undefined ? { cart_saved_at: at } : {}), ...(wishlist !== undefined ? { wishlist_saved_at: at } : {}) } });
+  }
   return saved(id);
+}
+
+// Carts and wishlists kept before each had its own time of change take the time either last
+// changed (saved_at). Runs at every start; finds nothing once all have theirs.
+async function dateSavedParts() {
+  let dated = 0;
+  for (const [part, field] of [['saved_cart', 'cart_saved_at'], ['saved_wishlist', 'wishlist_saved_at']]) {
+    const result = await C().updateMany({ [part]: { $exists: true }, [field]: { $exists: false }, saved_at: { $exists: true } }, [{ $set: { [field]: '$saved_at' } }]);
+    dated += result.modifiedCount;
+  }
+  return dated;
 }
 
 // ---- Admin ----
@@ -176,9 +198,10 @@ async function findForAdmin(id) {
 }
 
 // The fields that are safe to send to the browser. `google`: signs in with Google; `has_password`:
-// can also sign in with a password (one made with Google has none until they set one).
-const toPublic = ({ id, store, name, email, phone, marketing_opt_in: offers, email_confirmed_at: confirmedAt, google_sub: google, password_hash: passwordHash }) => ({
-  id, store, name, email, phone, offers: !!offers, email_confirmed: !!confirmedAt, google: !!google, has_password: !!passwordHash,
+// can also sign in with a password (one made with Google has none until they set one); `reminders`:
+// gets reminders of what they left in their cart or wishlist.
+const toPublic = ({ id, store, name, email, phone, marketing_opt_in: offers, email_confirmed_at: confirmedAt, google_sub: google, password_hash: passwordHash, reminders_off: remindersOff }) => ({
+  id, store, name, email, phone, offers: !!offers, email_confirmed: !!confirmedAt, google: !!google, has_password: !!passwordHash, reminders: !remindersOff,
 });
 
 // Accounts from before each shop had its own customers belong to the shop they ordered in last,
@@ -195,4 +218,4 @@ async function giveEachAShop() {
 // A few customers by id, as the admin picks them (e.g. for a discount code): { id, store, name, email, phone, offers }
 const briefs = async (ids) => (ids.length ? (await C().find({ id: { $in: ids } }, PUBLIC).sort({ name: 1 }).toArray()).map(toPublic) : []);
 
-module.exports = { briefs, findById, findByEmail, findByGoogle, linkGoogle, create, updateProfile, setOffers, setPassword, newEmailToken, confirmEmail, CONFIRM_MINUTES, RESET_MINUTES, newResetToken, findByResetToken, resetPassword, saved, keepSaved, count, countNew, listForAdmin, search, findForAdmin, toPublic, giveEachAShop };
+module.exports = { briefs, findById, findByEmail, findByGoogle, linkGoogle, create, updateProfile, setOffers, setReminders, dateSavedParts, setPassword, newEmailToken, confirmEmail, CONFIRM_MINUTES, RESET_MINUTES, newResetToken, findByResetToken, resetPassword, saved, keepSaved, count, countNew, listForAdmin, search, findForAdmin, toPublic, giveEachAShop };

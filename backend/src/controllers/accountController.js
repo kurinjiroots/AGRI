@@ -200,7 +200,7 @@ exports.logout = async (req, res) => {
 exports.updateProfile = async (req, res) => {
   if (!req.customer) return res.status(401).json(SIGN_IN);
   const body = req.body || {};
-  const values = { name: text(body.name, 120), phone: text(body.phone, 40), ...(typeof body.offers === 'boolean' ? { offers: body.offers } : {}) };
+  const values = { name: text(body.name, 120), phone: text(body.phone, 40), ...(typeof body.offers === 'boolean' ? { offers: body.offers } : {}), ...(typeof body.reminders === 'boolean' ? { reminders: body.reminders } : {}) };
 
   const errors = {};
   if (values.name.length < 2) errors.name = 'Enter your full name';
@@ -338,24 +338,33 @@ exports.orders = async (req, res) => {
   res.json(await Order.listByCustomer(req.customer.id, req.store));
 };
 
-// ---- Offers: the unsubscribe link in offer emails (services/notifyService.js) ----
+// ---- The unsubscribe links in offer emails and in reminders (services/notifyService.js) ----
 
-// The page the link opens asks first, then sends { c, t } here: no sign-in needed, the token
+// `what` the link stops: "reminders" (of a cart or wishlist left behind), else offers. Each is
+// signed for its own (a link from an offer cannot stop reminders, nor the other way round).
+const stopping = (what) => (what === 'reminders' ? 'reminders' : 'offers');
+const stop = (id, what) => (what === 'reminders' ? Customer.setReminders(id, false) : Customer.setOffers(id, false));
+
+// The page the link opens asks first, then sends { c, t, what } here: no sign-in needed, the token
 // proves the link was ours for that customer
 exports.unsubscribe = async (req, res) => {
   const body = req.body || {};
   const id = Number(body.c);
-  if (!Number.isInteger(id) || !notify.checkUnsubscribe(id, body.t)) return res.status(400).json({ error: 'This unsubscribe link is not valid. You can turn offers off in your account instead.' });
+  const what = stopping(body.what);
+  if (!Number.isInteger(id) || !notify.checkUnsubscribe(id, body.t, what)) {
+    return res.status(400).json({ error: `This unsubscribe link is not valid. You can turn ${what === 'reminders' ? 'reminders' : 'offers'} off in your account instead.` });
+  }
   const customer = await Customer.findById(id);
   if (!customer) return res.status(404).json({ error: 'That account no longer exists.' });
-  await Customer.setOffers(id, false);
+  await stop(id, what);
   res.json({ ok: true });
 };
 
 // Email programs' own "Unsubscribe" button (List-Unsubscribe-Post): a POST to the link itself
 exports.unsubscribeOneClick = async (req, res) => {
   const id = Number(req.query.c);
-  if (!Number.isInteger(id) || !notify.checkUnsubscribe(id, req.query.t)) return res.status(400).json({ error: 'Not a valid unsubscribe link' });
-  await Customer.setOffers(id, false);
+  const what = stopping(req.query.what);
+  if (!Number.isInteger(id) || !notify.checkUnsubscribe(id, req.query.t, what)) return res.status(400).json({ error: 'Not a valid unsubscribe link' });
+  await stop(id, what);
   res.json({ ok: true });
 };

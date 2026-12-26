@@ -28,6 +28,7 @@ import PercentOutlinedIcon from '@mui/icons-material/PercentOutlined';
 import StoreMallDirectoryOutlinedIcon from '@mui/icons-material/StoreMallDirectoryOutlined';
 import StorefrontOutlinedIcon from '@mui/icons-material/StorefrontOutlined';
 import ShoppingCartCheckoutOutlinedIcon from '@mui/icons-material/ShoppingCartCheckoutOutlined';
+import RemoveShoppingCartOutlinedIcon from '@mui/icons-material/RemoveShoppingCartOutlined';
 import LogoutIcon from '@mui/icons-material/Logout';
 import MenuIcon from '@mui/icons-material/Menu';
 import MenuOpenIcon from '@mui/icons-material/MenuOpen';
@@ -79,6 +80,7 @@ import Reviews from './Reviews.jsx';
 import Settings, { ChangePassword } from './Settings.jsx';
 import RateCalculator from './RateCalculator.jsx';
 import Offers from './Offers.jsx';
+import Carts from './Carts.jsx';
 import Notifications from './Notifications.jsx';
 import Inbox from './Inbox.jsx';
 import Enquiries from './Enquiries.jsx';
@@ -127,6 +129,7 @@ const NAV = [
     { to: '/banner', label: 'Home banners', icon: <ImageOutlinedIcon /> },
     { to: '/coupons', label: 'Discount codes', icon: <LocalOfferOutlinedIcon /> },
     { to: '/offers', label: 'Offers', icon: <CampaignOutlinedIcon /> },
+    { to: '/carts', label: 'Carts & wishlists', icon: <RemoveShoppingCartOutlinedIcon /> },
   ] },
   { group: 'Settings', items: [
     { to: '/settings/store', label: 'Store details', icon: <StorefrontOutlinedIcon /> },
@@ -509,6 +512,7 @@ function Shell() {
               <Route path="banner" element={<Banner />} />
               <Route path="coupons" element={<Coupons />} />
               <Route path="offers" element={<Offers />} />
+              <Route path="carts" element={<Carts />} />
               <Route path="reviews" element={<Reviews />} />
               <Route path="settings" element={<Navigate to="/settings/store" replace />} />
               <Route path="settings/store" element={<Settings section="store" />} />

@@ -51,6 +51,12 @@ const SETUP = {
   whatsapp: 'In backend/.env on the server (or as GitHub secrets, see DEPLOY.md): WHATSAPP_TOKEN (a permanent System User token from Meta Business settings) and WHATSAPP_PHONE_NUMBER_ID (WhatsApp Manager › API setup). Then create the templates below in WhatsApp Manager.',
 };
 
+// The reminders' timing: which number each one's row asks for (`unit`: after how many)
+const TIMING_FIELDS = {
+  cart_reminder: { key: 'cart_hours', unit: 'hours after the cart last changed' },
+  wishlist_reminder: { key: 'wishlist_days', unit: 'days after the wishlist last changed' },
+};
+
 // The two mailboxes emails come from (backend/src/services/mailService.js)
 const MAILBOXES = [
   { key: 'orders', label: 'Order emails', text: 'Order confirmed, shipped, delivered and cancelled; new order and new customer alerts' },
@@ -240,6 +246,7 @@ export default function Notifications() {
   const [data, setData] = useState(null);
   const [on, setOn] = useState({});
   const [alertTo, setAlertTo] = useState('');
+  const [timing, setTiming] = useState({});
   const [errors, setErrors] = useState({});
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -249,6 +256,7 @@ export default function Notifications() {
     setData(answer);
     setOn(Object.fromEntries(answer.events.map((e) => [e.key, e.on])));
     setAlertTo(answer.alert || '');
+    setTiming(Object.fromEntries(Object.entries(answer.timing || {}).map(([key, value]) => [key, String(value)])));
   }, []);
   useEffect(() => { adminService.getNotifications().then(show).catch((err) => setError(err.message)); }, [show]);
 
@@ -256,7 +264,7 @@ export default function Notifications() {
     setBusy(true);
     setErrors({});
     try {
-      show(await adminService.saveNotifications({ on, alert: alertTo }));
+      show(await adminService.saveNotifications({ on, alert: alertTo, timing: Object.fromEntries(Object.entries(timing).map(([key, value]) => [key, Number(value)])) }));
       notifySuccess('Notifications saved');
     } catch (err) {
       setErrors(err.data?.errors || {});
@@ -280,7 +288,8 @@ export default function Notifications() {
         <Typography variant="h2" sx={{ mb: 0.5 }}>Messages</Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
           Turn off any you do not want. Each goes once per order, however often its status is changed. WhatsApp order messages go only to
-          customers who left “updates on WhatsApp” ticked at checkout; offers are sent from Offers.
+          customers who left “updates on WhatsApp” ticked at checkout; offers are sent from Offers. Cart and wishlist reminders are off
+          until you turn them on; you can see every cart and wishlist, and send a reminder by hand, in Carts &amp; wishlists.
         </Typography>
         <Box sx={{ overflowX: 'auto' }}>
           <Table size="small">
@@ -292,6 +301,19 @@ export default function Notifications() {
                     <Typography sx={{ fontWeight: 600 }}>{event.label}</Typography>
                     <Typography variant="body2" color="text.secondary">{event.when}</Typography>
                     <Typography variant="caption" color="text.secondary" data-mailbox-of={event.key}>Email from {fromText(data.email.senders, event.mailbox)}</Typography>
+                    {TIMING_FIELDS[event.key] && (() => {
+                      const field = TIMING_FIELDS[event.key];
+                      const [low, high] = (data.timing_limits || {})[field.key] || [1, 60];
+                      return (
+                        <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mt: 1 }}>
+                          <Typography variant="body2">Send</Typography>
+                          <TextField size="small" type="number" value={timing[field.key] ?? ''} onChange={(e) => setTiming({ ...timing, [field.key]: e.target.value })}
+                            error={!!errors[field.key]} helperText={errors[field.key]} sx={{ width: 96 }}
+                            inputProps={{ min: low, max: high, step: 1, 'aria-label': `${event.label}: ${field.unit}`, 'data-timing': field.key }} />
+                          <Typography variant="body2">{field.unit}</Typography>
+                        </Stack>
+                      );
+                    })()}
                   </TableCell>
                   <TableCell>{event.to}</TableCell>
                   {CHANNELS.map((c) => (

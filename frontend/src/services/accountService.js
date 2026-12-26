@@ -29,8 +29,9 @@ export const confirmEmail = (token) => post('/account/confirm-email', { token })
 export const getSaved = () => quietly('/account/saved');
 export const keepSaved = (saved, closing = false) => quietly('/account/saved', { method: 'PUT', body: saved, keepalive: closing });
 export const getMyOrders = () => get('/account/orders');
-// The unsubscribe link of an offer email: c is the customer, t the token that signs the link
-export const unsubscribe = (c, t) => post('/unsubscribe', { c, t });
+// The unsubscribe link of an offer email: c is the customer, t the token that signs the link;
+// `what`: "reminders" for the link in a cart or wishlist reminder
+export const unsubscribe = (c, t, what) => post('/unsubscribe', { c, t, ...(what ? { what } : {}) });
 
 // Customer support. request: { topic, subject, body, order_id }
 export const getSupportTickets = () => get('/account/support');

@@ -33,6 +33,10 @@ const EVENTS = [
   { key: 'order_shipped', label: 'Order shipped', when: 'The order is on its way, with its tracking numbers', to: 'Customer', channels: ['email', 'whatsapp'], mailbox: 'orders' },
   { key: 'order_delivered', label: 'Order delivered', when: 'The order is marked delivered', to: 'Customer', channels: ['email', 'whatsapp'], mailbox: 'orders' },
   { key: 'order_cancelled', label: 'Order cancelled', when: 'A paid order is cancelled', to: 'Customer', channels: ['email', 'whatsapp'], mailbox: 'orders' },
+  // Reminders of a cart or wishlist left behind (reminderService), to customers who did not stop them.
+  // `startsOff`: off in each shop until the admin turns it on.
+  { key: 'cart_reminder', label: 'Cart reminder', when: 'A signed-in customer left items in their cart without ordering: sent once, the hours set below after the cart last changed, and again only after it changes', to: 'Customer', channels: ['email'], mailbox: 'offers', startsOff: true },
+  { key: 'wishlist_reminder', label: 'Wishlist reminder', when: 'A signed-in customer has items in their wishlist: sent once, the days set below after it last changed, and again only after it changes', to: 'Customer', channels: ['email'], mailbox: 'offers', startsOff: true },
   { key: 'store_new_order', label: 'New order', when: 'An order is paid: sent to the alert address below', to: 'Store', channels: ['email'], mailbox: 'orders' },
   { key: 'store_new_customer', label: 'New customer', when: 'A customer creates an account, with their email or with Google: sent to the alert address below', to: 'Store', channels: ['email'], mailbox: 'orders' },
   { key: 'store_new_enquiry', label: 'New bulk enquiry', when: 'A shopper asks for a price on a larger quantity from a product’s page: sent to the alert address below', to: 'Store', channels: ['email'], mailbox: 'orders' },
@@ -66,11 +70,32 @@ const templateFor = (event) => TEMPLATES.find((t) => t.event === event).name;
 const OFF_KEY = 'notify_off';
 const offKey = (store) => (store === 'agro' ? OFF_KEY : `${OFF_KEY}:${store}`);
 const alertKey = (store) => `notify_alert_email:${store}`;
+// The messages that start off (`startsOff`) and that the admin turned on, kept the same way
+const ON_KEY = 'notify_on';
+const onKey = (store) => (store === 'agro' ? ON_KEY : `${ON_KEY}:${store}`);
+// When reminders go: hours after a cart last changed, days after a wishlist last changed
+const timingKey = (store) => `reminder_timing:${store}`;
+const TIMING = { cart_hours: 24, wishlist_days: 7 };
+const TIMING_LIMITS = { cart_hours: [1, 168], wishlist_days: [1, 60] };
+// The timing as kept (JSON), each value within its limits, else its default
+function timingOf(saved) {
+  let value = {};
+  try {
+    value = JSON.parse(saved || '{}') || {};
+  } catch {
+    value = {};
+  }
+  return Object.fromEntries(Object.entries(TIMING).map(([key, fallback]) => {
+    const n = Number(value[key]);
+    const [low, high] = TIMING_LIMITS[key];
+    return [key, Number.isInteger(n) && n >= low && n <= high ? n : fallback];
+  }));
+}
 const shopKey = (store) => (STORES.includes(store) ? store : 'agro');
 
-// A shop's choices: { store, off: ['order_delivered:whatsapp', …] (the messages turned off), alert
-// (where its new order, new customer and bulk enquiry alerts go; empty: its sales email, else its
-// contact email: alertTo) }
+// A shop's choices: { store, off: ['order_delivered:whatsapp', …] (the messages turned off), on: the
+// ones that start off and were turned on, alert (where its new order, new customer and bulk enquiry
+// alerts go; empty: its sales email, else its contact email: alertTo), timing (of the reminders) }
 async function preferences(store) {
   const shop = shopKey(store);
   let off = [];
@@ -80,17 +105,31 @@ async function preferences(store) {
   } catch {
     off = [];
   }
-  return { store: shop, off: Array.isArray(off) ? off.filter((entry) => typeof entry === 'string') : [], alert: String((await Setting.get(alertKey(shop))) || '') };
+  let on = [];
+  try {
+    on = JSON.parse((await Setting.get(onKey(shop))) || '[]');
+  } catch {
+    on = [];
+  }
+  return {
+    store: shop, off: Array.isArray(off) ? off.filter((entry) => typeof entry === 'string') : [], on: Array.isArray(on) ? on.filter((entry) => typeof entry === 'string') : [],
+    alert: String((await Setting.get(alertKey(shop))) || ''), timing: timingOf(await Setting.get(timingKey(shop))),
+  };
 }
 
-async function savePreferences(store, { off, alert }) {
+// `off`: the messages turned off; `on`: those that start off and are turned on; `timing`: of the
+// reminders. Each is left as it is unless given.
+async function savePreferences(store, { off, on, alert, timing }) {
   const shop = shopKey(store);
   const names = new Set(EVENTS.flatMap((e) => e.channels.map((channel) => `${e.key}:${channel}`)));
   if (off) await Setting.set(offKey(shop), JSON.stringify([...new Set(off)].filter((entry) => names.has(entry))));
+  if (on) await Setting.set(onKey(shop), JSON.stringify([...new Set(on)].filter((entry) => names.has(entry))));
   if (alert !== undefined) await Setting.set(alertKey(shop), String(alert).trim().toLowerCase());
+  if (timing) await Setting.set(timingKey(shop), JSON.stringify(timingOf(JSON.stringify(timing))));
 }
 
-const isOn = (prefs, event, channel) => !prefs.off.includes(`${event}:${channel}`);
+const STARTS_OFF = new Set(EVENTS.filter((e) => e.startsOff).map((e) => e.key));
+const isOn = (prefs, event, channel) => (STARTS_OFF.has(event) ? prefs.on.includes(`${event}:${channel}`) : !prefs.off.includes(`${event}:${channel}`));
 // Where the shop's own alerts go: the address the admin chose, else its sales email, else its
 // contact email
 const alertTo = (prefs, shop) => prefs.alert || shop.settings.sales_email || shop.settings.contact_email;
@@ -598,15 +637,17 @@ function passwordReset(customer, token, minutes) {
 
 // Who has asked for offers is stored on the customer (customerModel.setOffers). A link in every
 // offer email stops them, signed so it only works for that customer.
+// Reminders of a cart or wishlist left behind have a link of their own (`what`: "reminders"), which
+// stops only them.
 const secret = () => String(process.env.SESSION_SECRET || 'offers');
-const unsubscribeToken = (customerId) => crypto.createHmac('sha256', secret()).update(`unsubscribe:${customerId}`).digest('hex').slice(0, 32);
-function checkUnsubscribe(customerId, token) {
-  const want = Buffer.from(unsubscribeToken(Number(customerId)));
+const unsubscribeToken = (customerId, what = 'offers') => crypto.createHmac('sha256', secret()).update(`${what === 'reminders' ? 'reminders' : 'unsubscribe'}:${customerId}`).digest('hex').slice(0, 32);
+function checkUnsubscribe(customerId, token, what = 'offers') {
+  const want = Buffer.from(unsubscribeToken(Number(customerId), what));
   const given = Buffer.from(String(token || ''));
   return want.length === given.length && crypto.timingSafeEqual(want, given);
 }
-const unsubscribeLinks = (customer) => {
-  const query = `c=${customer.id}&t=${unsubscribeToken(customer.id)}`;
+const unsubscribeLinks = (customer, what = 'offers') => {
+  const query = `c=${customer.id}&t=${unsubscribeToken(customer.id, what)}${what === 'reminders' ? '&what=reminders' : ''}`;
   const site = URLS[customer.store] || URLS.agro;
   return { page: `${site}/unsubscribe?${query}`, oneClick: `${site}/api/unsubscribe/one-click?${query}` };
 };
@@ -655,6 +696,55 @@ function offerEmail(offer, person, shop) {
   };
 }
 const offerChat = (offer, person, shop) => ({ to: person.phone, template: templateFor('offer'), params: [firstName(person.name), offer.title, shop.name, offerText(offer), offerLink(offer, shop)] });
+
+// ---- Reminders: a cart or wishlist left behind (reminderService) ----
+
+// A reminder email (`what`: cart or wishlist) to a customer, of `items` still for sale: { name, unit,
+// price, image, quantity (in the cart) }. Sent from the offers mailbox, with a link that stops reminders.
+const REMINDER_ROWS = { cart: 20, wishlist: 6 };
+function reminderEmail(what, customer, items, shop) {
+  const cart = what === 'cart';
+  const links = unsubscribeLinks(customer, 'reminders');
+  const currency = shop.settings.currency || 'INR';
+  const shown = items.slice(0, REMINDER_ROWS[cart ? 'cart' : 'wishlist']);
+  const more = items.length - shown.length;
+  // The photo's small copy (services/photoSizes.js): the email shows it small
+  const photo = (image) => (image ? `${shop.url}/uploads/w/160/${encodeURIComponent(image)}` : null);
+  const first = firstName(customer.name);
+  const { html, text } = L.render({
+    store: shop.store, shop: shop.name, contact: shop.contact,
+    preheader: cart ? `Your cart at ${shop.name} is saved: pick up where you left off.` : `The things you saved at ${shop.name} are still there.`,
+    parts: [
+      L.heading(cart ? 'You left something in your cart' : 'Still thinking about these?'),
+      L.para(cart
+        ? `Hi ${first}, the items below are still in your cart at ${shop.name}. Your cart is saved, so you can finish your order whenever you are ready.`
+        : `Hi ${first}, you saved these to your wishlist at ${shop.name}. Here they are again, in case you are ready.`),
+      L.rows(shown.map((item) => ({
+        image: photo(item.image), left: item.name,
+        sub: cart ? [item.unit, `Qty ${item.quantity}`].filter(Boolean).join(' · ') : item.unit || '',
+        right: money(cart ? item.price * item.quantity : item.price, currency),
+      })), { title: cart ? 'In your cart' : 'In your wishlist' }),
+      ...(more > 0 ? [L.small(`And ${more} more in your ${cart ? 'cart' : 'wishlist'}.`)] : []),
+      ...(cart ? [L.rows([{ left: 'Items total', right: money(items.reduce((sum, item) => sum + item.price * item.quantity, 0), currency), strong: true }])] : []),
+      // Through signing in, which brings back the cart kept with their account (straight to it when
+      // they are signed in already); the wishlist page asks them to sign in itself
+      L.button(cart ? 'Go to my cart' : 'See my wishlist', cart ? `${shop.url}/login?next=%2Fcart` : `${shop.url}/wishlist`, shop.colours.primary),
+      L.small('Prices and stock can change until you order. Questions? Just reply to this email.'),
+    ],
+    footer: [{ text: `You get this because you have an account at ${shop.name} and left items in your ${cart ? 'cart' : 'wishlist'}.`, url: links.page, link: 'Stop these reminders' }],
+  });
+  return {
+    to: customer.email, subject: cart ? `You left something in your cart at ${shop.name}` : `Still thinking about these? Your wishlist at ${shop.name}`,
+    html, text, ...fromShop(shop), sender: 'offers',
+    headers: { 'List-Unsubscribe': `<${links.oneClick}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' },
+  };
+}
+
+// Sends one reminder and logs it (email()): { ok, logged, error, skipped (its mailbox is not set up) }
+async function sendReminder(what, customer, items) {
+  const shop = await shopOf(customer.store);
+  return email({ store: shop.store, event: `${what}_reminder`, customer_id: customer.id }, reminderEmail(what, customer, items, shop));
+}
 
 // Sends an offer to the admin only, to see how it looks: { email, phone } say where.
 // Answers [{ channel, to, ok, logged, error }].
@@ -751,5 +841,6 @@ async function tidy() {
 
 module.exports = {
   EVENTS, TEMPLATES, preferences, savePreferences, orderPaid, orderStatus, bulkEnquiry, customerJoined, emailConfirmation, passwordReset, sellerWelcome, sellerPasswordReset,
+  isOn, reminderEmail, sendReminder, shopOf, TIMING_LIMITS,
   checkUnsubscribe, unsubscribeToken, audienceCounts, offerTest, offerEmail, offerChat, sendOffer, sendCoupon, testEmail, testWhatsApp, tidy, money,
 };

@@ -31,6 +31,8 @@ module.exports = async function bootstrap() {
   // Each shop has its own customers (customerModel): an account from before then gets its shop
   const placed = await require('../models/customerModel').giveEachAShop();
   if (placed) console.log(`Customers: ${placed} account(s) from before each shop had its own customers given their shop`);
+  // Carts and wishlists kept before each had its own time of change (for the reminders)
+  await require('../models/customerModel').dateSavedParts();
 
   // Emails and WhatsApp messages: offers a restart cut short are marked stopped, old log entries go
   await require('../services/notifyService').tidy();

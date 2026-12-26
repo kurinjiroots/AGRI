@@ -27,6 +27,7 @@ import { BackLink } from './Products.jsx';
 import { AdminEmpty, NoMatches, Pager, TableToolbar, useServerTable } from './tableTools.jsx';
 import { CUSTOMER_COLUMNS, orderReport } from './exportColumns.js';
 import { brand } from '../brand.js';
+import { CustomerSaved } from './Carts.jsx';
 import { currentStore, storeLabel } from '../site.js';
 
 const initial = (name) => name.trim().charAt(0).toUpperCase();
@@ -89,7 +90,7 @@ export function CustomerList() {
 export function CustomerDetail() {
   const { id } = useParams();
   const money = useMoney();
-  const { data: customer, error } = useLoad(fetchCustomer, (state) => state.adminCustomers.detail, id);
+  const { data: customer, error, reload } = useLoad(fetchCustomer, (state) => state.adminCustomers.detail, id);
   // Their orders (in their own shop), searched and paged by the server
   const orderTable = useServerTable(adminService.listOrders, { filters: { filter: 'all', customer: id } });
 
@@ -150,6 +151,8 @@ export function CustomerDetail() {
           </Box>
         )}
       </Box>
+
+      <CustomerSaved customer={customer} onSent={reload} />
 
       <Box>
         <Typography variant="h2" sx={{ mb: 1.5 }}>Orders {orderTable.all > 0 && <Box component="span" sx={{ color: 'text.secondary', fontWeight: 400 }}>({orderTable.all})</Box>}</Typography>

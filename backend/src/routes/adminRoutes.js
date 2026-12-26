@@ -88,6 +88,8 @@ router.get('/orders/:id/rates', orders.rates);
 
 router.get('/customers', customers.list);
 router.get('/customers/:id', customers.show);
+router.post('/customers/:id/remind', customers.remind);
+router.get('/carts', customers.carts);
 
 router.get('/support', support.list);
 router.get('/support/:id', support.show);

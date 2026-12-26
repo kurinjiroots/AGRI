@@ -12,14 +12,14 @@ const { readList } = require('../../utils/listQuery');
 
 // ---- Settings › Notifications ----
 
-// The shop being managed: its mailboxes, WhatsApp number, which messages it sends and where its
-// alerts go
+// The shop being managed: its mailboxes, WhatsApp number, which messages it sends, where its
+// alerts go, and when its reminders go (`timing`, each within `timing_limits`)
 exports.show = async (req, res) => {
   const prefs = await notify.preferences(req.store);
   res.json({
     store: req.store, email: mail.status(req.store), whatsapp: whatsapp.status(req.store),
-    events: notify.EVENTS.map((event) => ({ ...event, on: Object.fromEntries(event.channels.map((channel) => [channel, !prefs.off.includes(`${event.key}:${channel}`)])) })),
-    alert: prefs.alert, templates: notify.TEMPLATES,
+    events: notify.EVENTS.map((event) => ({ ...event, on: Object.fromEntries(event.channels.map((channel) => [channel, notify.isOn(prefs, event.key, channel)])) })),
+    alert: prefs.alert, templates: notify.TEMPLATES, timing: prefs.timing, timing_limits: notify.TIMING_LIMITS,
   });
 };
 
@@ -28,14 +28,29 @@ exports.log = async (req, res) => {
   res.json(await Log.page(readList(req.query), { status: req.query.status, channel: req.query.channel, store: req.store }));
 };
 
-// { on: { order_shipped: { email: true, whatsapp: false }, … }, alert } for the shop being managed
+// { on: { order_shipped: { email: true, whatsapp: false }, … }, alert, timing: { cart_hours,
+// wishlist_days } } for the shop being managed. A message that starts off stays off unless it is
+// turned on here.
 exports.save = async (req, res) => {
   const body = req.body || {};
+  const errors = {};
   const alert = text(body.alert, 160).toLowerCase();
-  if (alert && !EMAIL.test(alert)) return res.status(422).json({ error: 'Please check the form', errors: { alert: 'Enter an email address, or leave it empty' } });
+  if (alert && !EMAIL.test(alert)) errors.alert = 'Enter an email address, or leave it empty';
+  let timing;
+  if (body.timing && typeof body.timing === 'object') {
+    timing = {};
+    for (const [key, [low, high]] of Object.entries(notify.TIMING_LIMITS)) {
+      const n = Number(body.timing[key]);
+      if (Number.isInteger(n) && n >= low && n <= high) timing[key] = n;
+      else errors[key] = `Enter a whole number from ${low} to ${high}`;
+    }
+  }
+  if (Object.keys(errors).length) return res.status(422).json({ error: 'Please check the form', errors });
   const on = body.on || {};
-  const off = notify.EVENTS.flatMap((event) => event.channels.filter((channel) => on[event.key] && on[event.key][channel] === false).map((channel) => `${event.key}:${channel}`));
-  await notify.savePreferences(req.store, { off, alert });
+  const chosen = (event, channel, value) => on[event.key] && on[event.key][channel] === value;
+  const off = notify.EVENTS.filter((event) => !event.startsOff).flatMap((event) => event.channels.filter((channel) => chosen(event, channel, false)).map((channel) => `${event.key}:${channel}`));
+  const turnedOn = notify.EVENTS.filter((event) => event.startsOff).flatMap((event) => event.channels.filter((channel) => chosen(event, channel, true)).map((channel) => `${event.key}:${channel}`));
+  await notify.savePreferences(req.store, { off, on: turnedOn, alert, timing });
   return exports.show(req, res);
 };
 

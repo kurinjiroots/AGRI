@@ -15,6 +15,7 @@ const Page = ({ to, children }) => <Link component={RouterLink} to={to}>{childre
 function sections({ name, delivery, contact, pixel }) {
   return [
     ['Orders and account', `By ordering from ${name} you agree to these terms. You need an account to order, and you are responsible for orders placed through it.`],
+    ['Emails', <>We email you about your orders. If you have an account, we may also remind you now and then of what you left in your cart or wishlist: each reminder has a link that stops them, or you can turn them off in <Page to="/account">your account</Page>. Offers and sale news come only if you asked for them.</>],
     ['Prices and payment', 'Prices are in Indian rupees (INR) and the price at checkout is the one that applies. An order is confirmed once payment is received. We do not store your card details.'],
     ['Delivery', <>{delivery} We deliver to the address you choose at checkout. Delivery times are estimates. See our <Page to="/delivery">Delivery policy</Page>.</>],
     ['Cancellations and returns', <>An order can be cancelled before it is shipped. A return is possible only once Customer support approves it: contact them within 7 days of delivery, before sending anything back. See <Page to="/returns">Returns and refunds</Page>.</>],

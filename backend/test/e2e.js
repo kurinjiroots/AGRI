@@ -153,6 +153,8 @@ async function startServer() {
       ADMIN_EMAIL: ADMIN.email, ADMIN_PASSWORD: ADMIN.password, PAYMENT_PROVIDER: 'mock', SHIPROCKET_MODE: 'test',
       // Orders not paid in time are looked for every second, not every minute
       UNPAID_CHECK_SECONDS: '1',
+      // Cart and wishlist reminders too
+      REMINDER_CHECK_SECONDS: '1',
       // No Shiprocket login, whatever the developer's .env holds, and no shop with accounts of its own
       SHIPROCKET_EMAIL: '', SHIPROCKET_PASSWORD: '',
       AGRO_RAZORPAY_TEST_KEY_ID: '', AGRO_RAZORPAY_TEST_KEY_SECRET: '', AGRO_RAZORPAY_LIVE_KEY_ID: '', AGRO_RAZORPAY_LIVE_KEY_SECRET: '', AGRO_SHIPROCKET_EMAIL: '', AGRO_SHIPROCKET_PASSWORD: '', HILLS_RAZORPAY_TEST_KEY_ID: '', HILLS_RAZORPAY_TEST_KEY_SECRET: '', HILLS_RAZORPAY_LIVE_KEY_ID: '', HILLS_RAZORPAY_LIVE_KEY_SECRET: '', HILLS_SHIPROCKET_EMAIL: '', HILLS_SHIPROCKET_PASSWORD: '',
@@ -1968,6 +1970,7 @@ async function run() {
     .map((body) => call('hills', 'PUT', '/api/account/saved', body)));
   check('…and only when they make sense', refused.every((x) => x.status === 422), refused.map((x) => x.status).join());
   check("…kept for that shop's account only", (await call('agro', 'GET', '/api/account/saved')).json.cart === null);
+  await checkReminders(honeyProduct);
   await call('hills', 'PUT', '/api/account/saved', { cart: {}, wishlist: [] });
   const firstOrder = ((await call('admin', 'GET', '/api/admin/orders?filter=all', undefined, HILLS)).json || []).find((o) => o.token === token);
   const told = await messagesWhere({ order_id: firstOrder.id });
@@ -1984,7 +1987,7 @@ async function run() {
   r = await call('admin', 'GET', '/api/admin/notifications', undefined, HILLS);
   check('the admin sees which mailbox sends which emails', r.json.email.senders.orders.from === 'orders@example.test' && r.json.email.senders.offers.from === 'hello@example.test' && r.json.email.senders.offers.own === true
     && r.json.events.find((e) => e.key === 'customer_welcome').mailbox === 'offers' && r.json.events.find((e) => e.key === 'order_shipped').mailbox === 'orders', JSON.stringify(r.json.email.senders));
-  check('the admin sees what the store sends and the templates', r.status === 200 && r.json.events.length === 12 && r.json.email.mode === 'log' && r.json.whatsapp.mode === 'log'
+  check('the admin sees what the store sends and the templates', r.status === 200 && r.json.events.length === 14 && r.json.email.mode === 'log' && r.json.whatsapp.mode === 'log'
     && r.json.templates.some((t) => t.name === 'offer_message'), JSON.stringify({ events: (r.json.events || []).length, email: r.json.email }));
 
   // Settings › Notifications › Recent messages: a page at a time, searched and filtered by the server
@@ -3126,6 +3129,154 @@ async function run() {
 
 // "Continue with Google" (services/googleService.js, accountController): the browser goes to Google
 // and comes back to the shop's callback with a code, which the server swaps for the Google account
+// Reminders of a cart or wishlist left behind (services/reminderService.js), with the server looking
+// for them every second (REMINDER_CHECK_SECONDS), with a new customer of the hills shop who has not
+// ordered yet (a paid order after the cart last changed stops its reminder). `honey`: a product of that
+// shop on sale.
+async function checkReminders(honey) {
+  const BUYER = 'hills.localhost';
+  const email = 'keeper@example.test';
+  const HILLS = { 'X-Store': 'hills' };
+  const AGRO = { 'X-Store': 'agro' };
+  const crypto = require('crypto');
+  const ago = (hours) => new Date(Date.now() - hours * 3600000).toISOString().slice(0, 19).replace('T', ' ');
+  const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+  const setCustomer = (id, values) => inDb(async () => { await require('../src/config/db').col('customers').updateOne({ id }, values); });
+  const reminders = async (event, id) => (await messagesWhere({ event, customer_id: id })).length;
+  // Turns the two reminders on or off in the hills shop, keeping its other choices as they are
+  const switchReminders = async (cart, wishlist, timing = { cart_hours: 24, wishlist_days: 7 }) => {
+    const notes = (await call('admin', 'GET', '/api/admin/notifications', undefined, HILLS)).json;
+    const on = Object.fromEntries(notes.events.map((e) => [e.key, { ...e.on }]));
+    on.cart_reminder = { email: cart };
+    on.wishlist_reminder = { email: wishlist };
+    return call('admin', 'PUT', '/api/admin/notifications', { on, alert: notes.alert, timing }, HILLS);
+  };
+
+  let r = await call(BUYER, 'POST', '/api/account/register', { name: 'Cart Keeper', email, password: 'keeper-password' });
+  const me = r.json.customer || {};
+  check('a customer gets reminders of their cart and wishlist until they stop them', r.status === 201 && me.reminders === true, JSON.stringify(r.json));
+  // The honey twice, a product the shop does not have, and the honey in the wishlist
+  r = await call(BUYER, 'PUT', '/api/account/saved', { cart: { [honey.id]: 2, '987654:1': 1 }, wishlist: [honey.id] });
+  check('…who keeps a cart and a wishlist', r.status === 200, JSON.stringify(r.json));
+  r = await call('admin', 'GET', `/api/admin/customers/${me.id}`, undefined, HILLS);
+  const saved = r.json.saved || {};
+  const honeyLine = saved.cart && saved.cart.lines.find((line) => line.product_id === honey.id);
+  const gone = saved.cart && saved.cart.lines.find((line) => line.key === '987654:1');
+  check("the customer's page in the admin shows their cart line by line, what is not for sale too, and their wishlist", r.status === 200 && saved.cart.lines.length === 2
+    && honeyLine && honeyLine.available === true && honeyLine.wanted === 2 && gone && gone.available === false && gone.why === 'not_sold'
+    && saved.cart.value === honeyLine.price * honeyLine.quantity && saved.cart.value > 0 && saved.wishlist.items.length === 1 && saved.wishlist.items[0].product_id === honey.id
+    && saved.cart.reminded_at === null && saved.reminders === true && !!saved.cart.saved_at, JSON.stringify(saved));
+  r = await call('admin', 'GET', '/api/admin/carts', undefined, HILLS);
+  const row = (r.json || []).find((x) => x.id === me.id);
+  check('admin › Carts & wishlists lists them, with what the cart comes to', r.status === 200 && row && row.cart.lines === 2 && row.cart.available === 1 && row.cart.items === 3
+    && row.cart.value === saved.cart.value && row.wishlist.count === 1 && row.wishlist.available === 1 && row.reminders === true && row.changed_at === saved.cart.saved_at, JSON.stringify(row));
+  check("…each shop's own customers only", r.status === 200 && !((await call('admin', 'GET', '/api/admin/carts', undefined, AGRO)).json || []).some((x) => x.id === me.id));
+
+  // ---- Sent by themselves, once turned on ----
+  await setCustomer(me.id, { $set: { cart_saved_at: ago(30) } });
+  await pause(2500);
+  let notes = (await call('admin', 'GET', '/api/admin/notifications', undefined, HILLS)).json;
+  check('cart and wishlist reminders are off until the admin turns them on', (await reminders('cart_reminder', me.id)) === 0
+    && notes.events.find((e) => e.key === 'cart_reminder').on.email === false && notes.events.find((e) => e.key === 'wishlist_reminder').on.email === false, JSON.stringify(notes.events.filter((e) => /reminder/.test(e.key))));
+  check('…and go 24 hours after a cart last changed, 7 days after a wishlist did, unless the admin says otherwise', notes.timing.cart_hours === 24 && notes.timing.wishlist_days === 7
+    && notes.timing_limits.cart_hours[1] === 168, JSON.stringify(notes.timing));
+  r = await switchReminders(true, false, { cart_hours: 0, wishlist_days: 7.5 });
+  check('…in whole hours and days within their limits', r.status === 422 && !!r.json.errors.cart_hours && !!r.json.errors.wishlist_days, JSON.stringify(r.json));
+  r = await switchReminders(true, false);
+  check('the admin turns cart reminders on, and the other messages stay as they were', r.status === 200 && r.json.events.find((e) => e.key === 'cart_reminder').on.email === true
+    && r.json.events.find((e) => e.key === 'wishlist_reminder').on.email === false && r.json.alert === notes.alert
+    && JSON.stringify(r.json.events.filter((e) => !/reminder/.test(e.key)).map((e) => e.on)) === JSON.stringify(notes.events.filter((e) => !/reminder/.test(e.key)).map((e) => e.on)), JSON.stringify(r.json.events.map((e) => [e.key, e.on])));
+  const first = await waitForMessages({ event: 'cart_reminder', customer_id: me.id });
+  check('a cart left 30 hours is reminded of by itself, from the registration and offers mailbox', first.length === 1 && first[0].to === email && first[0].sender === 'offers'
+    && /^You left something in your cart at /.test(first[0].subject) && first[0].status === 'logged' && first[0].store === 'hills', JSON.stringify(first));
+  await pause(2500);
+  check('…once', (await reminders('cart_reminder', me.id)) === 1);
+  await call(BUYER, 'PUT', '/api/account/saved', { cart: { [honey.id]: 1, '987654:1': 1 } });
+  await pause(2000);
+  check('a cart that changed is not reminded of again straight away', (await reminders('cart_reminder', me.id)) === 1);
+  await setCustomer(me.id, { $set: { cart_saved_at: ago(25), cart_reminded_at: ago(26) } });
+  check('…but again once it has waited the hours set', (await waitForMessages({ event: 'cart_reminder', customer_id: me.id }, 2)).length === 2);
+  await setCustomer(me.id, { $set: { cart_saved_at: ago(24 * 8), cart_reminded_at: ago(24 * 9) } });
+  await pause(2500);
+  check('a cart that changed more than 7 days ago is not reminded of (turning reminders on does not write to everyone who ever left one)', (await reminders('cart_reminder', me.id)) === 2);
+  await inDb(async () => { await require('../src/config/db').col('orders').insertOne({ id: 990001, store: 'hills', customer_id: me.id, payment_status: 'paid', status: 'processing', order_no: 'REMIND-TEST', created_at: ago(1), total: 0 }); });
+  await setCustomer(me.id, { $set: { cart_saved_at: ago(25), cart_reminded_at: ago(26) } });
+  await pause(2500);
+  check('nor one the customer has ordered and paid since it changed', (await reminders('cart_reminder', me.id)) === 2);
+  await setCustomer(me.id, { $set: { cart_saved_at: ago(40), cart_reminded_at: ago(30) } });
+  await inDb(async () => { await require('../src/config/db').col('orders').deleteOne({ id: 990001 }); });
+
+  r = await switchReminders(true, true);
+  await setCustomer(me.id, { $set: { wishlist_saved_at: ago(24 * 8), cart_reminded_at: ago(2) } });
+  await pause(2500);
+  check('no wishlist reminder within a day of another reminder', r.status === 200 && (await reminders('wishlist_reminder', me.id)) === 0);
+  await setCustomer(me.id, { $set: { cart_reminded_at: ago(30) } });
+  const wished = await waitForMessages({ event: 'wishlist_reminder', customer_id: me.id });
+  check('a wishlist left 8 days is reminded of by itself', wished.length === 1 && /^Still thinking about these\? Your wishlist at /.test(wished[0].subject) && wished[0].sender === 'offers', JSON.stringify(wished));
+  await pause(2000);
+  check('…once', (await reminders('wishlist_reminder', me.id)) === 1 && (await reminders('cart_reminder', me.id)) === 2);
+  r = await switchReminders(false, false);
+  check('the admin turns them off again', r.status === 200 && r.json.events.filter((e) => /reminder/.test(e.key)).every((e) => e.on.email === false));
+
+  // ---- What a reminder says ----
+  let message;
+  await inDb(async () => {
+    const before = process.env.SESSION_SECRET;
+    process.env.SESSION_SECRET = 'test-only-secret';
+    try {
+      const notify = require('../src/services/notifyService');
+      const shop = await notify.shopOf('hills');
+      message = notify.reminderEmail('cart', { ...me, store: 'hills' }, [{ name: 'Wild Hill Honey', unit: '250 g', price: 45000, quantity: 2, image: 'honey jar.jpg' }], shop);
+    } finally {
+      process.env.SESSION_SECRET = before;
+    }
+  });
+  const remindToken = crypto.createHmac('sha256', 'test-only-secret').update(`reminders:${me.id}`).digest('hex').slice(0, 32);
+  const offersToken = crypto.createHmac('sha256', 'test-only-secret').update(`unsubscribe:${me.id}`).digest('hex').slice(0, 32);
+  check('a cart reminder lists what is in the cart with its small photo, and its total', message.html.includes('Wild Hill Honey') && message.html.includes('/uploads/w/160/honey%20jar.jpg')
+    && message.html.includes('₹900.00') && message.text.includes('Items total'), message.text);
+  check('…its button goes through signing in, which brings back the cart kept with the account', message.html.includes('/login?next=%2Fcart'), message.text);
+  check('…and it has a link of its own that stops reminders, also for the email program’s own button', message.html.includes(`c=${me.id}&amp;t=${remindToken}&amp;what=reminders`) && message.html.includes('Stop these reminders')
+    && message.headers['List-Unsubscribe'].includes(`t=${remindToken}&what=reminders`) && message.headers['List-Unsubscribe-Post'] === 'List-Unsubscribe=One-Click' && message.sender === 'offers', message.headers['List-Unsubscribe']);
+
+  // ---- Stopped by the customer ----
+  r = await call(BUYER, 'POST', '/api/unsubscribe', { c: me.id, t: offersToken, what: 'reminders' });
+  check('the unsubscribe link of an offer cannot stop reminders', r.status === 400 && (await call(BUYER, 'GET', '/api/account')).json.customer.reminders === true, r.status);
+  const offersBefore = (await call(BUYER, 'GET', '/api/account')).json.customer.offers;
+  r = await call(BUYER, 'POST', '/api/unsubscribe', { c: me.id, t: remindToken });
+  check('…nor the reminders’ link offers', r.status === 400 && (await call(BUYER, 'GET', '/api/account')).json.customer.offers === offersBefore, r.status);
+  r = await call(BUYER, 'POST', '/api/unsubscribe', { c: me.id, t: remindToken, what: 'reminders' });
+  let account = (await call(BUYER, 'GET', '/api/account')).json.customer;
+  check('the link in a reminder stops reminders, and leaves offers as they were', r.status === 200 && account.reminders === false && account.offers === offersBefore, JSON.stringify(account));
+  r = await call('admin', 'POST', `/api/admin/customers/${me.id}/remind`, { what: 'cart' }, HILLS);
+  check('…so the admin cannot send them one either, and is told why', r.status === 409 && /asked not to get these reminders/.test(r.json.error)
+    && ((await call('admin', 'GET', '/api/admin/carts', undefined, HILLS)).json || []).find((x) => x.id === me.id).reminders === false, JSON.stringify(r.json));
+  r = await call(BUYER, 'PUT', '/api/account', { name: me.name, phone: me.phone || '', reminders: true });
+  check('the customer turns them back on in their account', r.status === 200 && r.json.customer.reminders === true, JSON.stringify(r.json));
+  r = await call(BUYER, 'POST', `/api/unsubscribe/one-click?c=${me.id}&t=${remindToken}&what=reminders`, undefined, { 'X-Requested-With': '' });
+  check("…and the email program's own unsubscribe button stops them too", r.status === 200 && (await call(BUYER, 'GET', '/api/account')).json.customer.reminders === false, `${r.status} ${JSON.stringify(r.json)}`);
+  await call(BUYER, 'PUT', '/api/account', { name: me.name, phone: me.phone || '', reminders: true });
+
+  // ---- Sent by hand ----
+  const before = await reminders('cart_reminder', me.id);
+  r = await call('admin', 'POST', `/api/admin/customers/${me.id}/remind`, { what: 'cart' }, HILLS);
+  check('the admin sends a cart reminder by hand, whatever the switches say', r.status === 200 && r.json.ok === true && r.json.logged === true && /Logged only/.test(r.json.message)
+    && !!r.json.saved.cart.reminded_at && (await waitForMessages({ event: 'cart_reminder', customer_id: me.id }, before + 1)).length === before + 1, JSON.stringify(r.json));
+  r = await call('admin', 'POST', `/api/admin/customers/${me.id}/remind`, { what: 'wishlist' }, HILLS);
+  check('…and a wishlist reminder', r.status === 200 && (await waitForMessages({ event: 'wishlist_reminder', customer_id: me.id }, 2)).length === 2, JSON.stringify(r.json));
+  r = await call('admin', 'POST', `/api/admin/customers/${me.id}/remind`, { what: 'everything' }, HILLS);
+  check('…naming which', r.status === 422, r.status);
+  r = await call('admin', 'POST', '/api/admin/customers/999999/remind', { what: 'cart' }, HILLS);
+  check('…to a customer who exists', r.status === 404, r.status);
+  await call(BUYER, 'PUT', '/api/account/saved', { cart: { '987654:1': 1 }, wishlist: [] });
+  r = await call('admin', 'POST', `/api/admin/customers/${me.id}/remind`, { what: 'cart' }, HILLS);
+  const r2 = await call('admin', 'POST', `/api/admin/customers/${me.id}/remind`, { what: 'wishlist' }, HILLS);
+  check('…and only with something that is for sale now', r.status === 409 && /Nothing in their cart/.test(r.json.error) && r2.status === 409 && /Nothing in their wishlist/.test(r2.json.error), JSON.stringify([r.json, r2.json]));
+  r = await call('admin', 'GET', '/api/admin/carts', undefined, HILLS);
+  const after = (r.json || []).find((x) => x.id === me.id);
+  check('a cart with nothing for sale is still listed, and an empty wishlist is not counted', after && after.cart.available === 0 && after.wishlist.count === 0 && after.cart.value === 0, JSON.stringify(after));
+}
+
 async function checkGoogleSignIn() {
   const G = 'agro.localhost'; // a browser of its own, on the Agro shop
   const me = async () => (await call(G, 'GET', '/api/account')).json.customer;

@@ -53,6 +53,9 @@ async function start() {
   // Orders not paid within 15 minutes are checked with the payment gateway and cancelled, every
   // minute (UNPAID_CHECK_SECONDS: more often, for the tests)
   require('./src/services/orderService').watchUnpaid(Number(process.env.UNPAID_CHECK_SECONDS) || 60);
+  // Reminders of carts and wishlists left behind, looked for every 10 minutes (REMINDER_CHECK_SECONDS:
+  // more often, for the tests)
+  require('./src/services/reminderService').watch(Number(process.env.REMINDER_CHECK_SECONDS) || 600);
   const port = Number(process.env.PORT) || 3000;
   app.listen(port, () => {
     console.log(`Server running on port ${port}  (payments: ${payments.PROVIDER}, database: MongoDB${SHOP ? `, the ${SHOP} shop only` : ''})`);
