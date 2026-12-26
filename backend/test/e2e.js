@@ -1969,6 +1969,10 @@ async function run() {
   const refused = await Promise.all([{ cart: { abc: 1 } }, { cart: { 1: 0 } }, { cart: { 1: 1.5 } }, { cart: [1] }, { wishlist: ['x'] }, { wishlist: 5 }, { wishlist: [0] }]
     .map((body) => call('hills', 'PUT', '/api/account/saved', body)));
   check('…and only when they make sense', refused.every((x) => x.status === 422), refused.map((x) => x.status).join());
+  // A pack size's id is picked at random below 2^31, so it can have 10 digits
+  r = await call('hills', 'PUT', '/api/account/saved', { cart: { [honeyProduct.id]: 2, '12:4': 1, [`${honeyProduct.id}:2147483000`]: 1 } });
+  check('…a pack size with a 10-digit id included', r.status === 200 && r.json.cart[`${honeyProduct.id}:2147483000`] === 1, `${r.status} ${JSON.stringify(r.json)}`);
+  await call('hills', 'PUT', '/api/account/saved', { cart: { [honeyProduct.id]: 2, '12:4': 1 } });
   check("…kept for that shop's account only", (await call('agro', 'GET', '/api/account/saved')).json.cart === null);
   await checkReminders(honeyProduct);
   await checkFreeDelivery(honeyProduct, HILLS);

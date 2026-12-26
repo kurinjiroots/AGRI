@@ -212,8 +212,9 @@ exports.updateProfile = async (req, res) => {
 
 // ---- The cart and wishlist, kept with the account (Customer.saved) ----
 
-// A cart line's key: the product's id, or "<id>:<size id>"
-const CART_LINE = /^\d{1,9}(:\d{1,9})?$/;
+// A cart line's key: the product's id, or "<id>:<size id>". A size's id can have 10 digits (it is
+// picked at random below 2^31, admin/productController.readSizes), so up to 12 are taken.
+const CART_LINE = /^\d{1,12}(:\d{1,12})?$/;
 
 exports.saved = async (req, res) => {
   if (!req.customer) return res.status(401).json(SIGN_IN);
