@@ -727,6 +727,12 @@ export function OrderShipping({ order, api, canShip, shiprocket = true, calculat
                     {shipment.collect_point ? <>, from <b>{shipment.collect_point}</b></> : ''}.
                   </Typography>
                 )}
+                {/* Delivered, as the courier said when it was last asked (trackingService) */}
+                {shipment.delivered_at && (
+                  <Typography variant="body2" sx={{ mt: 1, color: 'success.dark', fontWeight: 600 }} data-delivered-at={shipment.key}>
+                    {shipment.courier || 'The courier'} delivered it on {pickupTime(shipment.delivered_at)}.
+                  </Typography>
+                )}
                 {onItsWay(shipment) && editing !== shipment.key && <Box sx={{ mt: 1.5 }}><Tracking order={shipment} load={() => api.track(shipment.awb)} /></Box>}
               </Box>
             ))}

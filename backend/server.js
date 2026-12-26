@@ -56,6 +56,9 @@ async function start() {
   // Reminders of carts and wishlists left behind, looked for every 10 minutes (REMINDER_CHECK_SECONDS:
   // more often, for the tests)
   require('./src/services/reminderService').watch(Number(process.env.REMINDER_CHECK_SECONDS) || 600);
+  // Parcels sent with Delhivery or Shadowfax asked about every 30 minutes: an order they have
+  // delivered is marked delivered (TRACKING_CHECK_SECONDS: more or less often)
+  require('./src/services/trackingService').watch(Number(process.env.TRACKING_CHECK_SECONDS) || 1800);
   const port = Number(process.env.PORT) || 3000;
   app.listen(port, () => {
     console.log(`Server running on port ${port}  (payments: ${payments.PROVIDER}, database: MongoDB${SHOP ? `, the ${SHOP} shop only` : ''})`);

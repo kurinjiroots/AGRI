@@ -4339,6 +4339,58 @@ run()
     process.exit(failures ? 1 : 0);
   });
 
+// Orders the courier delivered marked delivered here too (trackingService: "If delivery and
+// shadowfox deliverd marked by them it need to reflect my site and that order also need to mark as
+// delivered in our system"), against the Delhivery stand-in: only orders every parcel of which went
+// with a partner and was delivered to the customer, each once, and never one the admin moved back.
+async function checkDeliveredByPartners() {
+  const { col, nextId, now } = require('../src/config/db');
+  const tracking = require('../src/services/trackingService');
+  const keys = ['MAIL_MODE', 'WHATSAPP_MODE'];
+  const kept = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  Object.assign(process.env, { MAIL_MODE: 'log', WHATSAPP_MODE: 'log' });
+  const made = {};
+  const add = async (key, shipments, extra = {}) => {
+    made[key] = await nextId('orders');
+    await col('orders').insertOne({ id: made[key], order_no: `TRK-${key}`, token: `tracking-${key}`, store: 'hills', customer_id: null, customer_name: 'Tracked', email: '', phone: '',
+      status: 'shipped', payment_status: 'paid', total: 1000, currency: 'INR', created_at: now(), paid_at: now(), shipped_at: now(), approved_at: now(),
+      items: [{ product_id: null, name: 'Parcel goods', quantity: 1, price: 1000, status: 'shipped' }, ...(extra.seller ? [{ product_id: null, name: 'Seller goods', quantity: 1, price: 500, status: 'shipped', seller_id: 1 }] : [])],
+      shipments: shipments.map((s, i) => ({ key: `p${i}`, partner_account: '', courier: 'Delhivery', ...s })), ...(extra.set || {}) });
+  };
+  try {
+    await add('done', [{ method: 'delhivery', awb: '3132110000099' }]);
+    await add('rto', [{ method: 'delhivery', awb: '3132110000098' }]);
+    await add('mixed', [{ method: 'delhivery', awb: '3132110000099' }, { method: 'other', awb: 'XYZ1', courier: 'Local courier' }]);
+    await add('seller', [{ method: 'delhivery', awb: '3132110000099' }], { seller: true });
+    await add('test', [{ method: 'delhivery', awb: `TEST${Date.now()}` }]);
+    await add('undone', [{ method: 'delhivery', awb: '3132110000099' }], { set: { auto_delivered_at: '2026-12-20 10:00:00' } });
+    const look = async () => Object.fromEntries(await Promise.all(Object.entries(made).map(async ([key, id]) => [key, await col('orders').findOne({ id })])));
+    let result = await tracking.checkStore('hills', { gap: 0 });
+    let got = await look();
+    check('an order Delhivery delivered is marked delivered, its lines too, saying by whom, and the parcel keeps when', JSON.stringify(result.delivered) === '["TRK-done"]'
+      && got.done.status === 'delivered' && got.done.items.every((i) => i.status === 'delivered') && got.done.delivered_by === 'Delhivery' && !!got.done.auto_delivered_at
+      && got.done.shipments[0].delivered_at === '2026-12-26 15:42' && got.done.shipments[0].courier_status === 'Delivered' && !!got.done.shipments[0].tracked_at, JSON.stringify({ result, done: got.done.shipments }));
+    check('…but not one returned to the shop', got.rto.status === 'shipped' && !got.rto.shipments[0].delivered_at && got.rto.shipments[0].courier_status === 'RTO', JSON.stringify(got.rto.shipments));
+    check('…nor one with a parcel sent another way, or lines a seller sends, though the parcel says it was delivered', got.mixed.status === 'shipped' && got.mixed.shipments[0].delivered_at === '2026-12-26 15:42'
+      && !got.mixed.shipments[1].delivered_at && got.seller.status === 'shipped' && got.seller.shipments[0].delivered_at === '2026-12-26 15:42', JSON.stringify([got.mixed.status, got.seller.status]));
+    check('…nor one booked while delivery was in test, or moved back from delivered by the admin, which are not asked about', got.test.status === 'shipped' && !got.test.shipments[0].tracked_at
+      && got.undone.status === 'shipped' && !got.undone.shipments[0].tracked_at && result.asked === 4, JSON.stringify({ asked: result.asked }));
+    result = await tracking.checkStore('hills', { gap: 0 });
+    got = await look();
+    check('…and the next round asks only about parcels not yet delivered, marking nothing twice', result.asked === 1 && result.delivered.length === 0 && got.done.status === 'delivered', JSON.stringify(result));
+    const told = await col('notifications').find({ order_id: made.done }).toArray();
+    check('…the delivery is told as when marked by hand (to a customer with no email or phone, nothing goes)', told.every((m) => m.event === 'order_delivered' || /delivered/.test(m.event)), JSON.stringify(told.map((m) => [m.event, m.channel, m.status])));
+  } finally {
+    await col('orders').deleteMany({ id: { $in: Object.values(made) } });
+    await col('notifications').deleteMany({ order_id: { $in: Object.values(made) } });
+    await new Promise((resolve) => { setTimeout(resolve, 300); });
+    for (const [key, value] of Object.entries(kept)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
 // Delhivery's API as the service calls it once the shop has its token, against a stand-in for
 // Delhivery that answers as its developer portal documents
 async function checkDelhiveryApi() {
@@ -4393,6 +4445,13 @@ async function checkDelhiveryApi() {
       }
       if (url.pathname === '/api/v1/packages/json/') {
         if (!signedIn) return plain(401, 'Login or API Key Required');
+        // Delivered to the customer, and one returned to the shop (RTO), for the delivery check
+        const done = { 3132110000099: ['Delivered', 'DL'], 3132110000098: ['RTO', 'DL'] }[url.searchParams.get('waybill')];
+        if (done) {
+          return json(200, { ShipmentData: [{ Shipment: { AWB: url.searchParams.get('waybill'), Status: { Status: done[0], StatusType: done[1], StatusDateTime: '2026-12-26T15:42:10.000' }, Scans: [
+            { ScanDetail: { Scan: done[0], ScanType: done[1], ScanDateTime: '2026-12-26T15:42:10.000', ScannedLocation: 'Chennai_Hub', Instructions: done[0] === 'RTO' ? 'Returned to shipper' : 'Delivered to consignee' } },
+          ] } }] });
+        }
         return json(200, { ShipmentData: [{ Shipment: { AWB: url.searchParams.get('waybill'), Status: { Status: 'In Transit', StatusType: 'UD', StatusDateTime: '2026-12-12T18:30:00' }, Scans: [
           { ScanDetail: { Scan: 'Manifested', ScanType: 'UD', ScanDateTime: '2026-12-12T10:01:22.123', ScannedLocation: 'Ooty_Central (Tamil Nadu)', Instructions: 'Shipment details manifested' } },
           { ScanDetail: { Scan: 'In Transit', ScanType: 'UD', ScanDateTime: '2026-12-12 18:30:00', ScannedLocation: 'Coimbatore_Hub', Instructions: 'Shipment picked up' } },
@@ -4486,6 +4545,7 @@ async function checkDelhiveryApi() {
         check("tracking lists Delhivery's scans, newest first, with its page", tracked.status === 'In Transit' && tracked.events.length === 2 && tracked.events[0].text === 'Shipment picked up'
           && tracked.events[0].date === '2026-12-12 18:30' && tracked.events[0].place === 'Coimbatore_Hub' && tracked.events[1].date === '2026-12-12 10:01'
           && tracked.url === 'https://www.delhivery.com/track-v2/package/3132110000070', JSON.stringify(tracked));
+        await checkDeliveredByPartners();
         let ok = true;
         try { await service.check(); } catch { ok = false; }
         process.env.DELHIVERY_TOKEN = 'wrong';
@@ -4656,6 +4716,14 @@ async function checkShadowfaxApi() {
         if (body.awb_number !== 'SF1234567890') return json(400, { message: 'Failure', errors: 'AWB not found' });
         return json(200, { message: 'Success', data: { label_url: `${base}/s3/sfx-label.pdf` } });
       }
+      // Delivered to the customer, and one returned to the shop ("rts_d"), for the delivery check
+      if (url.pathname === '/v4/clients/orders/SF2000000001/track/' || url.pathname === '/v4/clients/orders/SF2000000002/track/') {
+        const back = url.pathname.includes('SF2000000002');
+        return json(200, { order_details: { status: back ? 'rts_d' : 'delivered', status_display: back ? 'RTS Delivered' : 'Delivered' }, tracking_details: [
+          { created: '2026-12-25T04:30:00Z', location: 'Chennai Hub', status: 'Out For Delivery', remarks: '' },
+          { created: '2026-12-25T09:12:00Z', location: 'Chennai', status: back ? 'RTS Delivered' : 'Delivered', remarks: back ? 'Returned to seller' : 'Delivered to customer' },
+        ] });
+      }
       if (url.pathname === '/v4/clients/orders/SF1234567890/track/') {
         return json(200, { order_details: { status: 'in_transit', status_display: 'In Transit' }, tracking_details: [
           { created: '2026-12-23T04:30:00Z', location: 'Ooty', status: 'Picked up', remarks: '' },
@@ -4738,6 +4806,10 @@ async function checkShadowfaxApi() {
         const tracked = await service.track('SF1234567890');
         check("tracking lists Shadowfax's updates, newest first, in India's time", tracked.status === 'In Transit' && tracked.events.length === 2 && tracked.events[0].text === 'In Transit: Reached the hub'
           && tracked.events[0].date === '2026-12-23 17:45' && tracked.events[0].place === 'Coimbatore Hub' && tracked.events[1].date === '2026-12-23 10:00' && tracked.url === '', JSON.stringify(tracked));
+        const done = await service.track('SF2000000001');
+        const back = await service.track('SF2000000002');
+        check('Shadowfax saying it delivered the parcel is understood, with when (for marking the order delivered), but not a parcel returned to the shop',
+          tracked.delivered === false && done.delivered === true && done.delivered_at === '2026-12-25 14:42' && back.delivered === false && !back.delivered_at, JSON.stringify([done, back]));
         let ok = true;
         try { await service.check(); } catch { ok = false; }
         process.env.SHADOWFAX_TOKEN = 'wrong';

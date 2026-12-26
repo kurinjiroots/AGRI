@@ -49,6 +49,9 @@ const saved = (shipment = {}) => ({
   shiprocket_order_id: shipment.shiprocket_order_id || '', shiprocket_shipment_id: shipment.shiprocket_shipment_id || '', awb: shipment.awb || '', courier: shipment.courier || '',
   method: shipment.method || (shipment.shiprocket_shipment_id ? 'shiprocket' : null),
   tracking_url: shipment.tracking_url || '', note: shipment.note || '', sent_at: shipment.sent_at || null,
+  // What the courier last said of it, when asked (trackingService), and when it delivered it
+  // (India's time as the courier gives it), for a parcel booked with a delivery partner directly
+  courier_status: shipment.courier_status || '', tracked_at: shipment.tracked_at || null, delivered_at: shipment.delivered_at || null,
   // The courier chosen on the order's page and what Shiprocket quoted for it (none when Shiprocket chose)
   courier_id: shipment.courier_id || null, charge: shipment.charge ?? null,
 });

@@ -543,7 +543,11 @@ export function OrderDetail() {
                 ? <Typography variant="body2" sx={{ color: 'text.secondary', flexShrink: 0, textAlign: 'center', maxWidth: { md: 260 } }} data-ship-hint>
                   {(order.shipments || []).length ? 'Marked shipped once its parcels are sent: see Shipment below.' : 'Marked shipped once the sellers send their parcels.'}
                 </Typography>
-                : <Typography color="success.main" sx={{ fontWeight: 600, flexShrink: 0, textAlign: 'center' }}>Order complete</Typography>}
+                : <Box sx={{ flexShrink: 0, textAlign: 'center', maxWidth: { md: 260 } }}>
+                  <Typography color="success.main" sx={{ fontWeight: 600 }}>Order complete</Typography>
+                  {/* Marked delivered by itself once the courier said so (trackingService) */}
+                  {order.auto_delivered_at && <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }} data-auto-delivered>Marked delivered automatically: {order.delivered_by || 'the courier'} delivered it</Typography>}
+                </Box>}
           </OrderProgress>
         </Panel>
       )}

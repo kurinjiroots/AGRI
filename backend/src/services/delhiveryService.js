@@ -315,7 +315,9 @@ async function label(ctx, awb) {
 // "2026-12-12T14:05:33.000" as Delhivery gives it: "2026-12-12 14:05"
 const when = (value) => String(value || '').replace('T', ' ').slice(0, 16);
 
-// Where the parcel is now: { status, url, events: [{ date, text, place }] }
+// Where the parcel is now: { status, url, events: [{ date, text, place }], delivered, delivered_at }.
+// `delivered`: Delhivery delivered it to the customer (its status "Delivered", of type DL; a parcel
+// returned to the shop says RTO), `delivered_at` when ("2026-12-26 15:42", as Delhivery gives it).
 async function track(ctx, awb) {
   const url = trackingPage(awb);
   if (isTestAwb(awb)) {
@@ -326,9 +328,12 @@ async function track(ctx, awb) {
   const shipment = (answer.body && ([].concat(answer.body.ShipmentData || [])[0] || {}).Shipment) || null;
   if (answer.status >= 400 || !shipment) throw failure('track the parcel', (answer.body && answer.body.Error) || `answer ${answer.status}`);
   const scans = [].concat(shipment.Scans || []).map((scan) => scan.ScanDetail || scan).reverse().slice(0, 20);
+  const state = shipment.Status || {};
+  const delivered = /^delivered$/i.test(String(state.Status || '').trim()) && (!state.StatusType || String(state.StatusType).trim().toUpperCase() === 'DL');
   return {
-    status: String((shipment.Status && shipment.Status.Status) || 'Booked'), url,
+    status: String(state.Status || 'Booked'), url,
     events: scans.map((scan) => ({ date: when(scan.ScanDateTime || scan.StatusDateTime), text: String(scan.Instructions || scan.Scan || ''), place: String(scan.ScannedLocation || '') })),
+    delivered, ...(delivered ? { delivered_at: when(state.StatusDateTime) || (scans[0] ? when(scans[0].ScanDateTime || scans[0].StatusDateTime) : '') } : {}),
   };
 }
 

@@ -256,7 +256,9 @@ function indiaTime(value) {
   return new Date(at + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 16).replace('T', ' ');
 }
 
-// Where the parcel is now: { status, url, events: [{ date, text, place }] }, the latest first
+// Where the parcel is now: { status, url, events: [{ date, text, place }] (the latest first),
+// delivered, delivered_at }. `delivered`: Shadowfax delivered it to the customer (its status
+// "delivered"; one returned to the shop is "rts_d"), `delivered_at` when, in India's time.
 async function track(ctx, awb) {
   if (isTestAwb(awb)) {
     return { status: 'Booked (test)', url: '', events: [{ date: new Date().toISOString().slice(0, 16).replace('T', ' '), text: 'Booked with Shadowfax (made-up test tracking)', place: 'Pickup point' }] };
@@ -267,9 +269,13 @@ async function track(ctx, awb) {
   if (answer.status >= 400 || !body || !(body.order_details || body.tracking_details)) throw failure('track the parcel', reasonOf(answer));
   const details = body.order_details || {};
   const events = [].concat(body.tracking_details || []).filter((event) => event && typeof event === 'object').reverse().slice(0, 20);
+  const code = String(details.status || '').trim().toLowerCase();
+  const delivered = code ? code === 'delivered' : /^delivered$/i.test(String(details.status_display || '').trim());
+  const when = events.find((event) => /^delivered$/i.test(String(event.status || '').trim())) || events[0];
   return {
     status: String(details.status_display || details.status || (events[0] && events[0].status) || 'Booked'), url: '',
     events: events.map((event) => ({ date: indiaTime(event.created), text: [event.status, event.remarks].filter(Boolean).join(': '), place: String(event.location || '') })),
+    delivered, ...(delivered ? { delivered_at: when ? indiaTime(when.created) : '' } : {}),
   };
 }
 
