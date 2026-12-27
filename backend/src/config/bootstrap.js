@@ -114,6 +114,17 @@ module.exports = async function bootstrap() {
     await Setting.set('agro_named_kurinji', '1');
   }
 
+  // Other names (the keywords people search for a product by) for the products that had none, or
+  // had sentences in their box (asked for on 27 Dec 2026: "IN Both shops Google keyword missing for
+  // some products need to add"): those found for each one (productKeywords.js) go into its own Other
+  // names box, after any names already typed, its approval left as it is. Runs once, so names
+  // changed or emptied in the product form afterwards stay as the shop leaves them.
+  if (!(await Setting.get('product_keywords_added'))) {
+    const changed = await require('./productKeywords').fillNames(SHOPS);
+    if (changed.length) console.log(`Other names added to ${changed.length} product(s): ${changed.join(', ')}`);
+    await Setting.set('product_keywords_added', '1');
+  }
+
   // Orders placed while checkout saved no currency (a bug, fixed 2 Dec 2026) get the store's. Their
   // payment can then be confirmed: the check compares the paid currency with the order's.
   for (const store of SHOPS) {

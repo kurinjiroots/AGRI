@@ -2725,6 +2725,39 @@ async function run() {
       JSON.stringify([page.other_names, r.json.title, form.other_names]));
   }
 
+  // ---- Keywords found for the shops' products, put into their Other names once (config/productKeywords.js) ----
+  {
+    const products = () => require('../src/config/db').col('products');
+    const { fillNames, KEYWORDS } = require('../src/config/productKeywords');
+    let before, done, again, flag;
+    await inDb(async () => {
+      flag = await require('../src/models/settingModel').get('product_keywords_added');
+      before = await products().findOne({ id: honeyProduct.id }, { projection: { _id: 0, slug: 1, other_names: 1, approval: 1 } });
+      // Sentences typed in the box instead of names, as on Kurinji Roots' cloves
+      await products().updateOne({ id: honeyProduct.id }, { $set: { slug: 'whole-cloves', other_names: 'Discover the rich aroma of Whole Cloves from KURINJI ROOTS. Carefully selected dried cloves, ideal for biryani, tea' } });
+      done = await fillNames(['hills']);
+      again = await fillNames(['hills']);
+    });
+    const cloves = await call('hills', 'GET', '/api/products/whole-cloves');
+    check('the keywords found for a product go into its Other names once the server starts, in place of sentences typed there, and it stays on sale',
+      flag === '1' && done.includes(`hills: ${honeyProduct.name}`) && cloves.status === 200 && cloves.json.other_names === KEYWORDS.hills['whole-cloves'].names,
+      JSON.stringify([flag, done, cloves.status, cloves.json.other_names]));
+    check('…and done again, they change nothing', !again.includes(`hills: ${honeyProduct.name}`), JSON.stringify(again));
+    let kept;
+    await inDb(async () => {
+      // Names typed that are names stay first, the keywords added after them, each once
+      await products().updateOne({ id: honeyProduct.id }, { $set: { slug: 'whole-cinnamon', other_names: 'Pattai, Cinnamon Online' } });
+      await fillNames(['agro']);
+      kept = (await products().findOne({ id: honeyProduct.id })).other_names;
+      await fillNames(['hills']);
+    });
+    const cinnamon = (await call('hills', 'GET', '/api/products/whole-cinnamon')).json.other_names;
+    check('…names already typed stay first, with the keywords after them, each once; another shop\'s keywords are not given to it',
+      kept === 'Pattai, Cinnamon Online' && cinnamon === 'Pattai, Cinnamon Online, பட்டை, லவங்கப்பட்டை, Lavanga pattai, Dalchini, Cinnamon sticks, Whole cinnamon', JSON.stringify([kept, cinnamon]));
+    check('…each shop\'s keywords fit the Other names box (200 characters)', Object.values(KEYWORDS).every((list) => Object.values(list).every((k) => k.names && k.names.length <= 200)));
+    await inDb(() => products().updateOne({ id: honeyProduct.id }, { $set: { slug: before.slug, other_names: before.other_names || '' } }));
+  }
+
   // ---- A description typed with marks of formatting (### heading, **bold**, - bullet points) ----
   {
     const marked = '### Wild Hill Honey – Raw and Unheated\r\n\r\nGathered from hill forests.\r\n\r\n**Key Benefits:**\r\n- Raw and unheated\r\n- No sugar added.\r\n\r\n**Origin:** Nilgiris  \r\n1. Warm the jar\r\n2. Stir *gently*';
