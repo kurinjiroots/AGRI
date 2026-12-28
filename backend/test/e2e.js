@@ -4413,6 +4413,53 @@ async function checkDeliveredByPartners() {
     check('…and the next round asks only about parcels not yet delivered, marking nothing twice', result.asked === 1 && result.delivered.length === 0 && got.done.status === 'delivered', JSON.stringify(result));
     const told = await col('notifications').find({ order_id: made.done }).toArray();
     check('…the delivery is told as when marked by hand (to a customer with no email or phone, nothing goes)', told.every((m) => m.event === 'order_delivered' || /delivered/.test(m.event)), JSON.stringify(told.map((m) => [m.event, m.channel, m.status])));
+
+    // Parcels booked through Shiprocket, asked about Shiprocket's tracking (a stand-in answering as it does)
+    const http = require('http');
+    const asked = [];
+    const stand = http.createServer((req, res) => {
+      let raw = '';
+      req.on('data', (chunk) => { raw += chunk; });
+      req.on('end', () => {
+        const json = (status, body) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
+        if (req.url === '/auth/login') return json(200, { token: 'stand-in-token' });
+        const awb = (req.url.match(/^\/courier\/track\/awb\/(\w+)$/) || [])[1];
+        if (!awb) return json(404, { message: 'Not found' });
+        asked.push({ awb, authorization: req.headers.authorization });
+        const track = (status, code, extra = {}) => json(200, { tracking_data: { track_status: 1, shipment_status: code, track_url: `https://shiprocket.co/tracking/${awb}`,
+          shipment_track: [{ awb_code: awb, courier_name: 'Delhivery Air', current_status: status, ...extra }],
+          shipment_track_activities: [{ date: '2026-12-27 17:53:04', status: 'DL', activity: `${status} - Code Verified delivery`, location: 'Tirupur_Vijayapuram_D (Tamil Nadu)', 'sr-status': String(code) },
+            { date: '2026-12-27 17:51:38', status: 'OFD', activity: 'Dispatched - Call placed to consignee', location: 'Tirupur_Vijayapuram_D (Tamil Nadu)', 'sr-status': '17' }] } });
+        if (awb === '1091414011775') return track('Delivered', 7, { delivered_date: '2026-12-27 17:53:04' });
+        if (awb === '1091414011776') return track('RTO Delivered', 10);
+        return track('In Transit', 18);
+      });
+    });
+    await new Promise((resolve) => { stand.listen(0, '127.0.0.1', resolve); });
+    const srKeys = ['SHIPROCKET_API_URL', 'SHIPROCKET_EMAIL', 'SHIPROCKET_PASSWORD'];
+    const srKept = Object.fromEntries(srKeys.map((key) => [key, process.env[key]]));
+    Object.assign(process.env, { SHIPROCKET_API_URL: `http://127.0.0.1:${stand.address().port}`, SHIPROCKET_EMAIL: 'api@example.test', SHIPROCKET_PASSWORD: 'stand-in' });
+    try {
+      const viaShiprocket = (awb) => [{ method: 'shiprocket', shiprocket_account: '', awb, courier: 'Delhivery Air' }];
+      await add('sr-done', viaShiprocket('1091414011775'));
+      await add('sr-rto', viaShiprocket('1091414011776'));
+      await add('sr-way', viaShiprocket('1091414011777'));
+      await add('sr-test', viaShiprocket(`TEST${Date.now()}`));
+      result = await tracking.checkStore('hills', { gap: 0 });
+      got = await look();
+      check('an order sent through Shiprocket that the courier delivered is marked delivered too, saying by whom, and the parcel keeps when', result.delivered.includes('TRK-sr-done')
+        && got['sr-done'].status === 'delivered' && got['sr-done'].delivered_by === 'Delhivery Air via Shiprocket' && got['sr-done'].shipments[0].delivered_at === '2026-12-27 17:53'
+        && got['sr-done'].shipments[0].courier_status === 'Delivered' && asked.every((a) => a.authorization === 'Bearer stand-in-token'), JSON.stringify({ result, done: got['sr-done'].shipments, asked }));
+      check('…but not one Shiprocket says went back to the shop, or one still on its way, and one booked in test is not asked about', got['sr-rto'].status === 'shipped' && !got['sr-rto'].shipments[0].delivered_at
+        && got['sr-rto'].shipments[0].courier_status === 'RTO Delivered' && got['sr-way'].status === 'shipped' && got['sr-way'].shipments[0].courier_status === 'In Transit'
+        && got['sr-test'].status === 'shipped' && !got['sr-test'].shipments[0].tracked_at && !asked.some((a) => a.awb.startsWith('TEST')), JSON.stringify(asked.map((a) => a.awb)));
+    } finally {
+      await new Promise((resolve) => { stand.close(resolve); });
+      for (const [key, value] of Object.entries(srKept)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
   } finally {
     await col('orders').deleteMany({ id: { $in: Object.values(made) } });
     await col('notifications').deleteMany({ order_id: { $in: Object.values(made) } });

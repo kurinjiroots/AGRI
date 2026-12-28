@@ -25,7 +25,7 @@
 const Setting = require('../models/settingModel');
 const { isStore } = require('../config/sites');
 
-const BASE = (process.env.SHIPROCKET_API_URL || 'https://apiv2.shiprocket.in/v1/external').replace(/\/+$/, '');
+const BASE = () => (process.env.SHIPROCKET_API_URL || 'https://apiv2.shiprocket.in/v1/external').replace(/\/+$/, '');
 
 // Whose login: 'shared' (SHIPROCKET_EMAIL, SHIPROCKET_PASSWORD) or a shop's own (AGRO_SHIPROCKET_…)
 const SHARED = 'shared';
@@ -91,7 +91,7 @@ const sessions = new Map(); // account -> { token, until, email }
 
 async function signIn(ctx) {
   const login = loginOf(ctx.account);
-  const res = await fetch(`${BASE}/auth/login`, {
+  const res = await fetch(`${BASE()}/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(login),
@@ -108,7 +108,7 @@ async function api(ctx, path, { method = 'GET', body } = {}, retried = false) {
   if (!hasLogin(ctx)) throw new Error(noLogin(ctx));
   const session = sessions.get(ctx.account);
   const token = session && session.until > Date.now() && session.email === loginOf(ctx.account).email ? session.token : await signIn(ctx);
-  const res = await fetch(BASE + path, {
+  const res = await fetch(BASE() + path, {
     method,
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -406,18 +406,28 @@ async function assignAwb(ctx, shipmentId, courierId = null) {
   return { awb: String(data.awb_code), courier: String(data.courier_name || ''), ...pickup };
 }
 
-// Where the parcel is now. Answers { status, url, events: [{ date, text, place }] }. A parcel booked
-// in test mode has made-up tracking, and a real one is tracked for real, whatever the mode is now.
+// Where the parcel is now. Answers { status, url, events: [{ date, text, place }], delivered,
+// delivered_at }: `delivered` once the courier has handed it to the customer (Shiprocket's status 7,
+// "Delivered"; not "RTO Delivered", back at the shop), with when, India's time as Shiprocket gives it
+// ("2026-12-27 17:53"). A parcel booked in test mode has made-up tracking, and a real one is tracked
+// for real, whatever the mode is now.
 async function track(ctx, awb) {
   if (isTestAwb(awb)) return testMode.track(awb);
   const answer = await api(ctx, `/courier/track/awb/${encodeURIComponent(awb)}`);
   const data = answer.body.tracking_data;
   if (answer.status >= 400 || !data) throw failure(answer, 'track the parcel');
   const latest = (data.shipment_track && data.shipment_track[0]) || {};
+  const activities = data.shipment_track_activities || [];
+  const status = String(latest.current_status || '').trim();
+  const delivered = status ? /^delivered$/i.test(status) : Number(data.shipment_status) === 7;
+  const minute = (value) => (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(String(value || '')) ? String(value).slice(0, 16) : '');
+  const handedOver = activities.find((event) => String(event['sr-status']) === '7' || /^delivered\b/i.test(String(event.activity || '')));
   return {
-    status: String(latest.current_status || 'Booked'),
+    status: status || 'Booked',
     url: String(data.track_url || ''),
-    events: (data.shipment_track_activities || []).slice(0, 20).map((event) => ({ date: String(event.date || ''), text: String(event.activity || ''), place: String(event.location || '') })),
+    events: activities.slice(0, 20).map((event) => ({ date: String(event.date || ''), text: String(event.activity || ''), place: String(event.location || '') })),
+    delivered,
+    delivered_at: delivered ? minute(latest.delivered_date) || minute(handedOver && handedOver.date) || minute(activities[0] && activities[0].date) : '',
   };
 }
 
