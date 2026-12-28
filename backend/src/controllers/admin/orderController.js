@@ -135,6 +135,10 @@ exports.chooseShipping = act((order, body) => Shipments.choose(order, body));
 // height (cm) }), entered before it is booked: its courier rates and its booking use them
 exports.packParcel = act((order, body) => Shipments.pack(order, body));
 
+// The courier booking of one of the shop's parcels cancelled ({ key, here_only: cancelled in the
+// courier's own panel already }), so it can be booked again
+exports.cancelBooking = act((order, body) => Shipments.cancelBooking(order, body));
+
 // Step 2: book a courier for one of the shop's parcels ({ key, courier_id }), charged to the
 // shop's Shiprocket wallet
 exports.assignAwb = act((order, body) => Shipments.bookCourier(order, body));

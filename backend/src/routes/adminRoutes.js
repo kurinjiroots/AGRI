@@ -87,6 +87,7 @@ router.post('/orders/:id/shipment/manual', orders.sendManually);
 router.post('/orders/:id/shipment/direct', orders.bookDirect);
 router.put('/orders/:id/shipment/choice', orders.chooseShipping);
 router.put('/orders/:id/shipment/packing', orders.packParcel);
+router.post('/orders/:id/shipment/cancel', orders.cancelBooking);
 router.get('/orders/:id/shipment/label', orders.partnerLabel);
 router.get('/orders/:id/shipment/track', orders.trackShipment);
 router.get('/orders/:id/rates', orders.rates);

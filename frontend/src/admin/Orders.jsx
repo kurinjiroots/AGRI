@@ -31,7 +31,7 @@ import MoreVertIcon from '@mui/icons-material/MoreVert';
 import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
 import { useLoad } from '../hooks.js';
 import { fetchDashboard } from '../slices/adminDashboardSlice.js';
-import { assignAwb, bookDirect, chooseShipping, createShipment, fetchAdminOrder, packParcel, sendManually, setOrderStatus, verifyOrderPayment } from '../slices/adminOrderSlice.js';
+import { assignAwb, bookDirect, cancelBooking, chooseShipping, createShipment, fetchAdminOrder, packParcel, sendManually, setOrderStatus, verifyOrderPayment } from '../slices/adminOrderSlice.js';
 import { OrderShipping, pickupTime, planOf } from './OrderShipping.jsx';
 import { formatDate, formatMoney, STATUS_LABELS } from '../utils/format.js';
 import { AddressLines, billingOf, deliveryOf } from '../components/Address.jsx';
@@ -485,6 +485,7 @@ export function OrderDetail() {
     assignAwb: (key, courierId, pickupId) => dispatch(assignAwb({ id, key, courierId, pickupId })).unwrap(),
     chooseShipping: (body) => dispatch(chooseShipping({ id, ...body })).unwrap(),
     pack: (key, body) => dispatch(packParcel({ id, key, ...body })).unwrap(),
+    cancelBooking: (key, hereOnly) => dispatch(cancelBooking({ id, key, hereOnly })).unwrap(),
     sendManually: (key, body) => dispatch(sendManually({ id, key, ...body })).unwrap(),
     bookDirect: (key, partner, location, pickupId) => dispatch(bookDirect({ id, key, partner, location, pickupId })).unwrap(),
     partnerLocations: (partner) => adminService.getPartnerLocations(partner),

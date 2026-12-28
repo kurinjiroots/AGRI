@@ -318,6 +318,22 @@ async function label(ctx, awb) {
 // "2026-12-12T14:05:33.000" as Delhivery gives it: "2026-12-12 14:05"
 const when = (value) => String(value || '').replace('T', ' ').slice(0, 16);
 
+// Cancels a parcel booked with Delhivery, before it is collected (Delhivery's shipment cancellation:
+// /api/p/edit with cancellation "true"); one Delhivery says is cancelled already counts as
+// cancelled. A test booking only pretends.
+async function cancel(ctx, awb) {
+  if (isTestAwb(awb)) return;
+  const answer = await call(ctx, '/api/p/edit', { method: 'POST', json: { waybill: String(awb), cancellation: 'true' }, wait: 20000 });
+  mustBeLetIn(answer, 'cancel the parcel');
+  const body = answer.body && typeof answer.body === 'object' ? answer.body : {};
+  const said = String(body.remark || body.error || body.message || body.detail || '').trim();
+  if (answer.status < 300 && (body.status === true || String(body.status).toLowerCase() === 'true')) return;
+  if (/already\s+(been\s+)?cancel/i.test(said)) return;
+  throw failure('cancel the parcel', said || `answer ${answer.status}`);
+}
+// Delhivery can be asked to cancel a booking from here (partnerService.cancels)
+const CANCELS = true;
+
 // Where the parcel is now: { status, url, events: [{ date, text, place }], delivered, delivered_at }.
 // `delivered`: Delhivery delivered it to the customer (its status "Delivered", of type DL; a parcel
 // returned to the shop says RTO), `delivered_at` when ("2026-12-26 15:42", as Delhivery gives it).
@@ -359,6 +375,7 @@ function of(store, account) {
     serviceability: (...args) => serviceability(ctx, ...args),
     quote: (parcel) => quote(ctx, parcel),
     book: (...args) => book(ctx, ...args),
+    cancel: (awb) => cancel(ctx, awb),
     locations: () => locations(ctx),
     label: (awb) => label(ctx, awb),
     track: (awb) => track(ctx, awb),
@@ -366,4 +383,4 @@ function of(store, account) {
   };
 }
 
-module.exports = { KEY, NAME, SHARED, MODES, of, accountOf, namesOf, loginNames, isTestAwb, trackingPage, zoneOf };
+module.exports = { KEY, NAME, SHARED, MODES, CANCELS, of, accountOf, namesOf, loginNames, isTestAwb, trackingPage, zoneOf };

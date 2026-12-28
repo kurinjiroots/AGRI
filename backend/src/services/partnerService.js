@@ -27,6 +27,9 @@ const nameOf = (key) => (PARTNERS[key] ? PARTNERS[key].NAME : '');
 const of = (key, store, account) => PARTNERS[key].of(store, account);
 // Does the partner have pickup locations to choose from (Delhivery), or collect from the pickup point's address?
 const hasLocations = (key) => !!PARTNERS[key] && PARTNERS[key].LOCATIONS !== false;
+// Can the partner be asked to cancel a booking from here (Delhivery)? Otherwise (Shadowfax) it is
+// cancelled in the partner's own panel, and the parcel only freed here
+const cancels = (key) => !!PARTNERS[key] && PARTNERS[key].CANCELS === true;
 
 // The way of charging delivery by whichever partner asks less for each parcel
 const CHEAPEST = 'cheapest';
@@ -93,4 +96,4 @@ function cheapest(store, pins = {}) {
   };
 }
 
-module.exports = { PARTNERS, KEYS, CHEAPEST, isPartner, isMode, nameOf, allNames, of, hasLocations, ready, readyFor, compare, cheapest };
+module.exports = { PARTNERS, KEYS, CHEAPEST, isPartner, isMode, nameOf, allNames, of, hasLocations, cancels, ready, readyFor, compare, cheapest };

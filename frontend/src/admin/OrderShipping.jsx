@@ -650,6 +650,46 @@ export function OrderShipping({ order, api, canShip, shiprocket = true, calculat
     }
   }
 
+  // A courier booked by mistake: cancelled with the courier (or, cancelled in its own panel already,
+  // freed here only), so the parcel can be booked again
+  async function cancelBooked(shipment) {
+    const name = shipment.courier || nameOf(shipment.method);
+    const who = shipment.method === 'shiprocket' ? 'Shiprocket' : nameOf(shipment.method);
+    const withCourier = shipment.cancel === 'courier';
+    const after = order.status === 'shipped' ? ' The order goes back to Ready for shipment, and the customer is told the new tracking number once it is booked again.' : '';
+    const agreed = await confirmAction({
+      title: `Cancel the ${name} booking?`,
+      text: withCourier
+        ? `${who} is asked to cancel tracking number ${shipment.awb}${shipment.method === 'shiprocket' ? ' (the charge goes back to your Shiprocket wallet)' : ''}, and the parcel can then be booked again here.${after}`
+        : `${who} cannot be asked from here: cancel tracking number ${shipment.awb} in ${who}’s own panel first. This frees the parcel here, to be booked again.${after}`,
+      confirmText: withCourier ? 'Cancel booking' : 'Free it here', cancelText: 'Keep it',
+    });
+    if (!agreed) return;
+    const done = () => notifySuccess(`The ${name} booking is cancelled: the parcel can be booked again`);
+    setBusy(true);
+    setError(null);
+    try {
+      onChanged?.(await api.cancelBooking(shipment.key, !withCourier));
+      setBusy(false);
+      done();
+      return;
+    } catch (err) {
+      setBusy(false);
+      // Not cancelled by the courier: maybe it was cancelled in the courier's own panel already
+      const hereOnly = withCourier && await confirmAction({
+        title: `${who} did not cancel it`,
+        text: `${err.message}. If you have cancelled tracking number ${shipment.awb} in ${who}’s own panel already, free the parcel here only.`,
+        confirmText: 'Free it here only', cancelText: 'Keep it',
+      });
+      if (!hereOnly) {
+        setError(err.message);
+        if (!withCourier) notifyError(err.message);
+        return;
+      }
+    }
+    if (await run(() => api.cancelBooking(shipment.key, true))) done();
+  }
+
   async function label(awb) {
     try {
       await api.partnerLabel(awb);
@@ -695,6 +735,11 @@ export function OrderShipping({ order, api, canShip, shiprocket = true, calculat
             <Typography variant="body2" color="text.secondary" data-shipment-state>{state}</Typography>
           </Box>
           {error && <Alert severity="error" sx={{ mb: 2 }} data-shipment-error>{error}</Alert>}
+          {(order.cancelled_bookings || []).length > 0 && (
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }} data-cancelled-bookings={order.cancelled_bookings.length}>
+              Cancelled: {order.cancelled_bookings.map((x) => `${x.courier} ${x.awb}${x.with_courier ? '' : ' (in its own panel)'}`).join(', ')}.
+            </Typography>
+          )}
           <Stack spacing={1.5}>
             {shipments.map((shipment, index) => (
               <Box key={shipment.key} data-shipment={shipment.key} data-shipment-method={shipment.method || ''} sx={{ p: 2, borderRadius: 2.5, border: 1, borderColor: onItsWay(shipment) ? '#cfe0f7' : 'divider' }}>
@@ -715,6 +760,9 @@ export function OrderShipping({ order, api, canShip, shiprocket = true, calculat
                   {/* Own delivery or another courier: their details can be corrected */}
                   {shipment.partner && shipment.awb && !shipment.awb.startsWith('TEST') && api.partnerLabel && (
                     <Button variant="outlined" size="small" onClick={() => label(shipment.awb)} startIcon={<DownloadOutlinedIcon />} sx={{ flexShrink: 0 }} data-partner-label={shipment.key}>{shipment.courier || 'Print'} label</Button>
+                  )}
+                  {shipment.cancel && api.cancelBooking && (
+                    <Button variant="outlined" color="error" size="small" disabled={busy} onClick={() => cancelBooked(shipment)} sx={{ flexShrink: 0 }} data-cancel-booking={shipment.key}>Cancel booking</Button>
                   )}
                   {onItsWay(shipment) && byHand(shipment) && editing !== shipment.key && (
                     <Button variant="outlined" size="small" disabled={busy} onClick={() => setEditing(shipment.key)} sx={{ flexShrink: 0 }} data-edit-shipment={shipment.key}>Edit details</Button>

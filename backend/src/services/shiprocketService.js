@@ -410,6 +410,15 @@ async function assignAwb(ctx, shipmentId, courierId = null) {
   return { awb: String(data.awb_code), courier: String(data.courier_name || ''), ...pickup };
 }
 
+// Cancels a parcel's courier booking (its AWB) in Shiprocket, which gives the charge back to the
+// wallet; the shipment stays in Shiprocket, for a courier to be booked again. A test booking only
+// pretends.
+async function cancelAwb(ctx, awb) {
+  if (isTestAwb(awb)) return;
+  const answer = await api(ctx, '/orders/cancel/shipment/awbs', { method: 'POST', body: { awbs: [String(awb)] } });
+  if (answer.status >= 400) throw failure(answer, 'cancel the courier booking');
+}
+
 // Where the parcel is now. Answers { status, url, events: [{ date, text, place }], delivered,
 // delivered_at }: `delivered` once the courier has handed it to the customer (Shiprocket's status 7,
 // "Delivered"; not "RTO Delivered", back at the shop), with when, India's time as Shiprocket gives it
@@ -453,6 +462,7 @@ function of(store, account) {
     check: () => check(ctx),
     createOrder: (...args) => createOrder(ctx, ...args),
     assignAwb: (...args) => assignAwb(ctx, ...args),
+    cancelAwb: (awb) => cancelAwb(ctx, awb),
     track: (awb) => track(ctx, awb),
   };
 }

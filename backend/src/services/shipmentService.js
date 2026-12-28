@@ -745,6 +745,53 @@ async function bookChosen(order) {
   return done;
 }
 
+// ---- A courier booking cancelled (asked for on 28 Dec 2026: "I have mistakely created this
+// booking i have canceled again i need to book") ----
+
+// How the courier booking of one of the shop's parcels can be cancelled from here: 'courier' (the
+// courier is asked to cancel it: Shiprocket, Delhivery), 'here' (cancelled in the courier's own
+// panel, then freed here: Shadowfax), or null (not booked with a courier from here, or delivered)
+function cancelWay(group) {
+  if (!group.awb || group.delivered_at || group.seller_id) return null;
+  if (group.method === 'shiprocket') return 'courier';
+  if (partners.isPartner(group.method)) return partners.cancels(group.method) ? 'courier' : 'here';
+  return null;
+}
+
+// Cancels the courier booking of one of the shop's parcels ({ key, here_only }), so it can be booked
+// again. The courier is asked to cancel it (Shiprocket gives the charge back to the wallet; Delhivery
+// charges only for a parcel it collects), unless `here_only`: it was cancelled in the courier's own
+// panel already. The parcel is then freed here: its tracking number and charge go (kept in
+// order.cancelled_bookings, and no longer counted in the accounts' courier charges); one in
+// Shiprocket stays there, for a courier to be booked again. An order marked shipped goes back to
+// ready for shipment, and the customer is told the new tracking number once it is booked again.
+async function cancelBooking(order, { key, here_only: hereOnly = false } = {}) {
+  if (order.status === 'delivered') throw new Refused(422, 'This order is delivered already');
+  const settings = await Setting.all(order.store);
+  const groups = await shopShipments(order, await Order.items(order.id), settings);
+  const group = groups.find((g) => g.key === key);
+  if (!group) throw new Refused(404, 'Nothing in this order is sent from that pickup point');
+  const way = cancelWay(group);
+  if (!way) throw new Refused(422, group.delivered_at ? 'This parcel is delivered already' : 'This parcel has no courier booking to cancel');
+  const name = group.method === 'shiprocket' ? 'Shiprocket' : partners.nameOf(group.method);
+  if (!hereOnly) {
+    if (way === 'here') throw new Refused(422, `${name} cannot be asked to cancel it from here: cancel the booking in ${name}'s own panel, then free the parcel here`);
+    if (group.method === 'shiprocket') await viaShiprocket(() => shiprocketFor(order, group).cancelAwb(group.awb));
+    else await viaPartner(name, () => partners.of(group.method, order.store, group.partner_account || 'shared').cancel(group.awb));
+  }
+  await Order.keepCancelledBooking(order.id, {
+    key: group.key, method: group.method, courier: group.courier || name, awb: group.awb, charge: group.charge ?? null, sent_at: group.sent_at || null, cancelled_at: now(), with_courier: !hereOnly,
+  });
+  Object.assign(group, { awb: '', courier: '', courier_id: null, charge: null, tracking_url: '', pickup_at: '', pickup_note: '', note: '', sent_at: null },
+    group.method === 'shiprocket' ? {} : { method: null, partner_account: '', partner_location: '', collect_point: '' });
+  await saveShipment(order, groups, group.key, {});
+  // Back to ready for shipment, the customer to be told again once it is booked again
+  if (order.status === 'shipped') {
+    await Order.forgetNotified(order.id, 'order_shipped');
+    await Order.setSellerItemsStatus(order.id, null, 'ready');
+  }
+}
+
 // The partner service a parcel of the order was booked with, by its tracking number: { key, service }, or null
 function partnerFor(order, awb) {
   const shipment = ((order && order.shipments) || []).find((x) => x.awb === awb && partners.isPartner(x.method));
@@ -792,10 +839,11 @@ async function sellersParcels(order, items) {
   return list;
 }
 
-// A parcel as the panels show it, its items as name, unit and quantity; `partner`: booked directly with a delivery partner (its label can be printed)
-const shown = ({ items: held, ...group }) => ({ ...group, partner: partners.isPartner(group.method), items: held.map((item) => ({ name: item.name, unit: item.unit || '', qty: item.quantity })) });
+// A parcel as the panels show it, its items as name, unit and quantity; `partner`: booked directly
+// with a delivery partner (its label can be printed); `cancel`: how its booking can be cancelled (cancelWay)
+const shown = ({ items: held, ...group }) => ({ ...group, partner: partners.isPartner(group.method), cancel: cancelWay(group), items: held.map((item) => ({ name: item.name, unit: item.unit || '', qty: item.quantity })) });
 
 module.exports = {
   Refused, shopShipments, sellerShipments, sellersParcels, parcelsOf, shown, sent, manual,
-  createShipment, rates, bookCourier, sendManually, track, trackerFor, bookDirect, partnerLabel, sendingFor, choose, pack, bookChosen, withChoices,
+  createShipment, rates, bookCourier, sendManually, track, trackerFor, bookDirect, partnerLabel, sendingFor, choose, pack, cancelBooking, bookChosen, withChoices,
 };

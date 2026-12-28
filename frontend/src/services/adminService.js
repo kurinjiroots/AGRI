@@ -48,6 +48,8 @@ export const setOrderStatus = (id, status, book = false) => put(`/admin/orders/$
 export const chooseShipping = (id, body) => put(`/admin/orders/${id}/shipment/choice`, body);
 // The packed weight and box of one of the order's parcels: { key, weight (grams), length, breadth, height (cm) }
 export const packParcel = (id, body) => put(`/admin/orders/${id}/shipment/packing`, body);
+// Cancels the courier booking of one of the order's parcels (`hereOnly`: cancelled in the courier's own panel already, only freed here)
+export const cancelBooking = (id, key, hereOnly = false) => post(`/admin/orders/${id}/shipment/cancel`, { key, ...(hereOnly ? { here_only: true } : {}) });
 export const verifyOrderPayment = (id) => post(`/admin/orders/${id}/verify`);
 // Test orders only (paid with the gateway's test keys; the server refuses any other): the shop's
 // list, deleting those listed, or one

@@ -298,6 +298,17 @@ async function setPacking(id, key, packing) {
   await O().updateOne({ id }, packing ? { $set: { [field]: packing } } : { $unset: { [field]: '' } });
 }
 
+// A courier booking cancelled from the order's page (shipmentService.cancelBooking), kept for the record
+async function keepCancelledBooking(id, booking) {
+  await O().updateOne({ id }, { $push: { cancelled_bookings: booking } });
+}
+
+// The customer is to be told of this again (notifyService's notified.<event>): an order shipped
+// again after its courier booking was cancelled is told its new tracking number
+async function forgetNotified(id, event) {
+  await O().updateOne({ id }, { $unset: { [`notified.${event}`]: '' } });
+}
+
 // What tracking says for a parcel sent with a courier the shop booked itself (Shiprocket cannot
 // track it): the courier's own tracking page, when the shop gave one. Null for any other parcel.
 function manualShipment(order, awb) {
@@ -585,7 +596,7 @@ const countToApprove = (store) => O().countDocuments({ status: 'processing', ...
 const countToFulfil = (store) => O().countDocuments({ status: 'ready', ...inStore(store) });
 
 module.exports = {
-  findById, findByToken, items, invoiceFor, adjustStock, approved, refusedMove, setSellerItemsStatus, listForSeller, findForSeller, setShipment, setShipments, setShipChoice, setPacking, awbsOf, manualShipment, create, markPaid, setStatus, setPaymentRef, setMockPaid, listByCustomer,
+  findById, findByToken, items, invoiceFor, adjustStock, approved, refusedMove, setSellerItemsStatus, listForSeller, findForSeller, setShipment, setShipments, setShipChoice, setPacking, keepCancelledBooking, forgetNotified, awbsOf, manualShipment, create, markPaid, setStatus, setPaymentRef, setMockPaid, listByCustomer,
   lapsedUnpaid, cancelUnpaid,
   list, search, filterCounts, listAllByCustomer, recentPaid, paidTotals, countToApprove, countToFulfil, todayTotals, moneySplit, salesByCategory, topCustomers, dailySales, sellerDailySales, sellerSales, sellerStatusCounts, sellerTopProducts, statusCounts, topProducts,
 };

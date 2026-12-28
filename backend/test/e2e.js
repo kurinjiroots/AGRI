@@ -3002,6 +3002,30 @@ async function run() {
       && /^TEST/.test(delhiveryShipment.awb) && delhiveryShipment.charge === delhiveryQuote.charge && delhiveryShipment.partner === true && delhiveryShipment.tracking_url === '' && r.json.status === 'shipped', JSON.stringify(r.json).slice(0, 300));
     r = await call('admin', 'POST', `/api/admin/orders/${byDelhivery.id}/shipment/direct`, { key: delhiveryParcel.key, partner: 'delhivery' }, HILLS);
     check('…and is not booked twice', r.status === 422, JSON.stringify(r.json));
+    // A booking made by mistake is cancelled, and the parcel booked again
+    const toldShipped = async (want) => {
+      for (let i = 0; i < 50; i++) {
+        const seen = !!((await call('admin', 'GET', `/api/admin/orders/${byDelhivery.id}`, undefined, HILLS)).json.notified || {}).order_shipped;
+        if (seen === want) return true;
+        await new Promise((done) => setTimeout(done, 100));
+      }
+      return false;
+    };
+    check('the customer is told the order shipped', await toldShipped(true));
+    r = await call('admin', 'GET', `/api/admin/orders/${byDelhivery.id}`, undefined, HILLS);
+    check('…and its Delhivery booking can be cancelled from the order’s page', r.json.shipments[0].cancel === 'courier', JSON.stringify(r.json.shipments[0]).slice(0, 200));
+    r = await call('admin', 'POST', `/api/admin/orders/${byDelhivery.id}/shipment/cancel`, { key: delhiveryParcel.key }, HILLS);
+    const freed = (r.json.shipments || [])[0] || {};
+    check('a Delhivery booking made by mistake is cancelled (in test it only pretends): the parcel is free to book again, the order back to ready for shipment', r.status === 200 && r.json.status === 'ready'
+      && !freed.awb && !freed.method && freed.charge === null && !freed.cancel && (r.json.items || []).filter((line) => !line.seller_id && line.status !== 'cancelled').every((line) => line.status === 'ready'),
+    JSON.stringify(r.json.shipments || r.json).slice(0, 300));
+    check('…kept for the record, and the customer is to be told the new tracking number', (r.json.cancelled_bookings || []).length === 1 && r.json.cancelled_bookings[0].awb === delhiveryShipment.awb
+      && r.json.cancelled_bookings[0].with_courier === true && !(r.json.notified || {}).order_shipped, JSON.stringify([r.json.cancelled_bookings, r.json.notified]));
+    r = await call('admin', 'POST', `/api/admin/orders/${byDelhivery.id}/shipment/cancel`, { key: delhiveryParcel.key }, HILLS);
+    check('…and is not cancelled twice', r.status === 422 && /no courier booking/.test(r.json.error || ''), JSON.stringify(r.json));
+    r = await call('admin', 'POST', `/api/admin/orders/${byDelhivery.id}/shipment/direct`, { key: delhiveryParcel.key, partner: 'delhivery', location: { name: 'Main Pickup One' } }, HILLS);
+    check('the parcel is booked again, and the order ships again', r.status === 200 && r.json.status === 'shipped' && r.json.shipments[0].awb === delhiveryShipment.awb, JSON.stringify(r.json.shipments || r.json).slice(0, 200));
+    check('…the customer being told its tracking number again', await toldShipped(true));
     r = await call('admin', 'GET', `/api/admin/orders/${byDelhivery.id}/shipment/track?awb=${delhiveryShipment.awb}`, undefined, HILLS);
     check('its tracking is made up in test', r.status === 200 && /test/i.test(r.json.status) && r.json.events.length === 1 && /Delhivery/.test(r.json.events[0].text), JSON.stringify(r.json));
     check('a Delhivery test booking has no label to print', (await call('admin', 'GET', `/api/admin/orders/${byDelhivery.id}/shipment/label?awb=${delhiveryShipment.awb}`, undefined, HILLS)).status === 422);
@@ -3127,6 +3151,14 @@ async function run() {
     check('choosing again clears it', r.status === 200 && r.json.shipments[0].choice.error === '' && r.json.shipments[0].choice.pickup_id === null, JSON.stringify(r.json.shipments && r.json.shipments[0].choice));
     r = await call('admin', 'POST', `/api/admin/orders/${toChoose.id}/shipment/direct`, { key: chooseKey, partner: 'shadowfax' }, HILLS);
     check('booking Shadowfax then collects from its own pickup point', r.status === 200 && r.json.shipments[0].method === 'shadowfax' && r.json.shipments[0].collect_point === 'Main' && r.json.shipments[0].charge === 3000, JSON.stringify(r.json.shipments || r.json).slice(0, 300));
+    check('a Shadowfax booking is cancelled in Shadowfax 360, then freed here', r.json.shipments[0].cancel === 'here', JSON.stringify(r.json.shipments[0]).slice(0, 200));
+    r = await call('admin', 'POST', `/api/admin/orders/${toChoose.id}/shipment/cancel`, { key: chooseKey }, HILLS);
+    check('…so it is not cancelled from here without saying it was cancelled there', r.status === 422 && /own panel/.test(r.json.error || ''), JSON.stringify(r.json));
+    r = await call('admin', 'POST', `/api/admin/orders/${toChoose.id}/shipment/cancel`, { key: chooseKey, here_only: true }, HILLS);
+    check('…and once it was, the parcel is freed here', r.status === 200 && !r.json.shipments[0].awb && r.json.shipments[0].method === null && r.json.cancelled_bookings.length === 1 && r.json.cancelled_bookings[0].with_courier === false,
+      JSON.stringify([r.json.shipments && r.json.shipments[0], r.json.cancelled_bookings]).slice(0, 300));
+    check('…a parcel no longer booked has nothing to cancel, nor has a parcel the order does not have', (await call('admin', 'POST', `/api/admin/orders/${toChoose.id}/shipment/cancel`, { key: chooseKey, here_only: true }, HILLS)).status === 422
+      && (await call('admin', 'POST', `/api/admin/orders/${toChoose.id}/shipment/cancel`, { key: 'pickup-999999' }, HILLS)).status === 404);
 
     const approveBooks = await placeUnapproved();
     r = await call('admin', 'PUT', `/api/admin/orders/${approveBooks.id}/status`, { status: 'ready', book: true }, HILLS);
