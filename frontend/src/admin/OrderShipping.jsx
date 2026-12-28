@@ -14,7 +14,9 @@ import Alert from '@mui/material/Alert';
 import Autocomplete from '@mui/material/Autocomplete';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import Checkbox from '@mui/material/Checkbox';
 import Chip from '@mui/material/Chip';
+import FormControlLabel from '@mui/material/FormControlLabel';
 import Link from '@mui/material/Link';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
@@ -310,6 +312,40 @@ function PackedSize({ parcel, money, busy, onSave }) {
   );
 }
 
+// A parcel booked with a delivery partner given the tracking number of a booking made in the
+// partner's own panel instead: `onSave({ awb, tell })` (throws the server's error, with its field
+// errors); `shipped`: the order is marked shipped, so the customer can be emailed the new number
+function NewTracking({ shipment, name, shipped, busy, onSave, onClose }) {
+  const [awb, setAwb] = useState('');
+  const [tell, setTell] = useState(true);
+  const [error, setError] = useState('');
+  async function save(event) {
+    event.preventDefault();
+    setError('');
+    try {
+      await onSave({ awb, tell: shipped && tell });
+    } catch (err) {
+      setError(err.data?.errors?.awb || err.message);
+    }
+  }
+  return (
+    <Box component="form" onSubmit={save} sx={{ mt: 1.5, p: 1.5, border: 1, borderColor: 'divider', borderRadius: 2 }} data-new-tracking={shipment.key}>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+        Booked this parcel again in {name}&rsquo;s own panel? Enter its new tracking number: the parcel is tracked, and its label printed, with it. {shipment.awb} is kept as cancelled.
+      </Typography>
+      <Stack direction={{ xs: 'column', sm: 'row' }} sx={{ gap: 1, alignItems: { sm: 'flex-start' } }}>
+        <TextField size="small" label="New tracking number" value={awb} onChange={(event) => setAwb(event.target.value)} error={!!error} helperText={error || ' '} autoFocus
+          slotProps={{ htmlInput: { maxLength: 48, 'data-new-awb': true } }} sx={{ minWidth: 260 }} />
+        <Button type="submit" variant="contained" size="small" disabled={busy || !awb.trim()} sx={{ mt: { sm: 0.5 } }} data-new-tracking-save>Save</Button>
+        <Button size="small" disabled={busy} onClick={onClose} sx={{ mt: { sm: 0.5 } }}>Cancel</Button>
+      </Stack>
+      {shipped && (
+        <FormControlLabel control={<Checkbox size="small" checked={tell} onChange={(event) => setTell(event.target.checked)} />} label="Email the customer the new tracking number" data-new-tracking-tell />
+      )}
+    </Box>
+  );
+}
+
 // The parcels sellers send of an order, for the admin: who sends each, and how far it has got
 function SellerParcels({ shipments, api }) {
   if (!shipments || !shipments.length) return null;
@@ -463,6 +499,7 @@ export function OrderShipping({ order, api, canShip, shiprocket = true, calculat
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [editing, setEditing] = useState(null); // the key of the parcel whose details are being corrected
+  const [retracking, setRetracking] = useState(null); // the key of the parcel being given a new tracking number
   const [ratesRequest, setRatesRequest] = useState(null);
   // Each partner's pickup locations ({ [partner]: { locations, listed } }) and the one chosen for
   // each parcel ({ 'partner:parcel key': { name, pincode } })
@@ -666,10 +703,14 @@ export function OrderShipping({ order, api, canShip, shiprocket = true, calculat
     });
     if (!agreed) return;
     const done = () => notifySuccess(`The ${name} booking is cancelled: the parcel can be booked again`);
+    // The order sent back still has the booking: not done, whatever the answer said
+    const stillBooked = (updated) => !updated || !updated.id || (updated.shipments || []).some((x) => x.key === shipment.key && x.awb === shipment.awb);
     setBusy(true);
     setError(null);
     try {
-      onChanged?.(await api.cancelBooking(shipment.key, !withCourier));
+      const updated = await api.cancelBooking(shipment.key, !withCourier);
+      onChanged?.(updated);
+      if (stillBooked(updated)) throw new Error(`${who} did not cancel it`);
       setBusy(false);
       done();
       return;
@@ -687,7 +728,32 @@ export function OrderShipping({ order, api, canShip, shiprocket = true, calculat
         return;
       }
     }
-    if (await run(() => api.cancelBooking(shipment.key, true))) done();
+    const freed = await run(() => api.cancelBooking(shipment.key, true));
+    if (freed && !stillBooked(freed)) done();
+    else if (freed) {
+      setError('The parcel was not freed. Please reload the page and try again.');
+      notifyError('The parcel was not freed. Please reload the page and try again.');
+    }
+  }
+
+  // A parcel booked again in the delivery partner's own panel given its new tracking number (the
+  // customer emailed it, when `tell` and the order is shipped). Throws, so the form shows why.
+  async function saveTracking(shipment, body) {
+    setBusy(true);
+    try {
+      const updated = await api.changeTracking(shipment.key, body);
+      onChanged?.(updated);
+      const wanted = body.awb.replace(/\s+/g, '').toUpperCase();
+      const now = ((updated && updated.shipments) || []).find((x) => x.key === shipment.key);
+      if (!now || now.awb !== wanted) throw new Error('The new tracking number was not saved. Please reload the page and try again.');
+      notifySuccess(`Tracking number changed to ${now.awb}${body.tell && order.status === 'shipped' ? ': the customer is emailed it' : ''}`);
+      setRetracking(null);
+    } catch (err) {
+      notifyError(err.message);
+      throw err;
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function label(awb) {
@@ -760,6 +826,9 @@ export function OrderShipping({ order, api, canShip, shiprocket = true, calculat
                   {/* Own delivery or another courier: their details can be corrected */}
                   {shipment.partner && shipment.awb && !shipment.awb.startsWith('TEST') && api.partnerLabel && (
                     <Button variant="outlined" size="small" onClick={() => label(shipment.awb)} startIcon={<DownloadOutlinedIcon />} sx={{ flexShrink: 0 }} data-partner-label={shipment.key}>{shipment.courier || 'Print'} label</Button>
+                  )}
+                  {shipment.partner && shipment.awb && api.changeTracking && retracking !== shipment.key && (
+                    <Button variant="outlined" size="small" disabled={busy} onClick={() => setRetracking(shipment.key)} sx={{ flexShrink: 0 }} data-change-tracking={shipment.key}>Change tracking number</Button>
                   )}
                   {shipment.cancel && api.cancelBooking && (
                     <Button variant="outlined" color="error" size="small" disabled={busy} onClick={() => cancelBooked(shipment)} sx={{ flexShrink: 0 }} data-cancel-booking={shipment.key}>Cancel booking</Button>
@@ -877,6 +946,10 @@ export function OrderShipping({ order, api, canShip, shiprocket = true, calculat
                   <Typography variant="body2" sx={{ mt: 1, color: 'success.dark', fontWeight: 600 }} data-delivered-at={shipment.key}>
                     {shipment.courier || 'The courier'} delivered it on {pickupTime(shipment.delivered_at)}.
                   </Typography>
+                )}
+                {retracking === shipment.key && (
+                  <NewTracking shipment={shipment} name={nameOf(shipment.method)} shipped={order.status === 'shipped'} busy={busy}
+                    onSave={(body) => saveTracking(shipment, body)} onClose={() => setRetracking(null)} />
                 )}
                 {onItsWay(shipment) && editing !== shipment.key && <Box sx={{ mt: 1.5 }}><Tracking order={shipment} load={() => api.track(shipment.awb)} /></Box>}
               </Box>

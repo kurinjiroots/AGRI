@@ -46,6 +46,14 @@ async function send(path, { method = 'GET', body, store = currentStore(), keepal
     throw new Error('Could not reach the server. Check your connection and try again.');
   }
   const data = await res.json().catch(() => ({}));
+  // The server always answers with JSON: a web page instead comes from something in front of it (a
+  // web server's own error page), so it is not taken as done
+  if (res.ok && /text\/html/i.test(res.headers.get('content-type') || '')) {
+    const error = new Error('The server did not answer as expected. Please reload the page and check whether it was done.');
+    error.status = 502;
+    error.data = {};
+    throw error;
+  }
   if (!res.ok) {
     const error = new Error(data.error || 'Something went wrong. Please try again.');
     error.status = res.status;

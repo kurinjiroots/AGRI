@@ -3036,6 +3036,16 @@ async function run() {
     check('…and follows it from the order page, with Delhivery (made up in test), not Shiprocket', r.status === 200 && /Delhivery/.test((r.json.events || [])[0]?.text || ''), JSON.stringify(r.json));
     r = await call('admin', 'GET', '/api/admin/shipping/partner/delhivery/status', undefined, HILLS);
     check('Delhivery’s connection check says the token is still to be added', r.status === 200 && r.json.test === true && /DELHIVERY_TOKEN/.test(r.json.message), JSON.stringify(r.json));
+    // A parcel booked again in Delhivery's own panel is given its new tracking number, and the customer emailed it
+    const shippedMails = { order_id: byDelhivery.id, event: 'order_shipped', channel: 'email' };
+    const mailsBefore = (await waitForMessages(shippedMails)).length;
+    r = await call('admin', 'PUT', `/api/admin/orders/${byDelhivery.id}/shipment/tracking`, { key: delhiveryParcel.key, awb: ' test0001 9999 ' }, HILLS);
+    check('a parcel booked again in Delhivery’s own panel is given its new tracking number, the old one kept as cancelled', r.status === 200 && (r.json.shipments || [])[0].awb === 'TEST00019999' && r.json.shipments[0].method === 'delhivery'
+      && r.json.status === 'shipped' && r.json.cancelled_bookings.at(-1).awb === delhiveryShipment.awb && r.json.cancelled_bookings.at(-1).replaced_by === 'TEST00019999', JSON.stringify([r.json.shipments && r.json.shipments[0], r.json.cancelled_bookings]).slice(0, 400));
+    const mailsAfter = await waitForMessages(shippedMails, mailsBefore + 1);
+    check('…and the customer is emailed it', mailsBefore > 0 && mailsAfter.length === mailsBefore + 1 && /New tracking number/.test(mailsAfter.at(-1).subject), JSON.stringify(mailsAfter.map((m) => m.subject)));
+    const badTracking = await Promise.all([{ awb: '' }, { awb: 'x!' }, { awb: 'TEST00019999' }].map((body) => call('admin', 'PUT', `/api/admin/orders/${byDelhivery.id}/shipment/tracking`, { key: delhiveryParcel.key, ...body }, HILLS)));
+    check('…a tracking number that cannot be right, or the same again, is refused', badTracking.every((x) => x.status === 422 && !!(x.json.errors || {}).awb), badTracking.map((x) => `${x.status} ${JSON.stringify(x.json)}`).join(' | '));
     r = await call(HOUSE, 'GET', `/api/seller/orders/${byDelhivery.id}`);
     check('the seller panel never offers booking a partner directly', r.status === 200 && Array.isArray(r.json.sending && r.json.sending.partners) && !r.json.sending.partners.length, JSON.stringify(r.json.sending || r.status));
 

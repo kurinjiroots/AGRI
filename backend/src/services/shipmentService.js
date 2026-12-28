@@ -776,8 +776,16 @@ async function cancelBooking(order, { key, here_only: hereOnly = false } = {}) {
   const name = group.method === 'shiprocket' ? 'Shiprocket' : partners.nameOf(group.method);
   if (!hereOnly) {
     if (way === 'here') throw new Refused(422, `${name} cannot be asked to cancel it from here: cancel the booking in ${name}'s own panel, then free the parcel here`);
-    if (group.method === 'shiprocket') await viaShiprocket(() => shiprocketFor(order, group).cancelAwb(group.awb));
-    else await viaPartner(name, () => partners.of(group.method, order.store, group.partner_account || 'shared').cancel(group.awb));
+    try {
+      if (group.method === 'shiprocket') await shiprocketFor(order, group).cancelAwb(group.awb);
+      else await partners.of(group.method, order.store, group.partner_account || 'shared').cancel(group.awb);
+    } catch (err) {
+      if (err instanceof Refused) throw err;
+      console.error(`${name}:`, err.message);
+      // A refusal (422, not 502: a web server in front may put its own page in place of a 5xx
+      // answer), for the order's page to offer freeing it here only
+      throw new Refused(422, err.message);
+    }
   }
   await Order.keepCancelledBooking(order.id, {
     key: group.key, method: group.method, courier: group.courier || name, awb: group.awb, charge: group.charge ?? null, sent_at: group.sent_at || null, cancelled_at: now(), with_courier: !hereOnly,
@@ -790,6 +798,32 @@ async function cancelBooking(order, { key, here_only: hereOnly = false } = {}) {
     await Order.forgetNotified(order.id, 'order_shipped');
     await Order.setSellerItemsStatus(order.id, null, 'ready');
   }
+}
+
+// The tracking number of one of the shop's parcels booked with a delivery partner from here, changed
+// to that of a booking made in the partner's own panel instead (asked for on 28 Dec 2026: "For this
+// order tracking number need to change AWB 79496910000136 delivery courier", "need to sent email
+// with updated awb"): { key, awb, tell }. The old one is kept in order.cancelled_bookings; the
+// parcel is tracked, and its label printed, with the new one. `tell`: the customer is emailed the
+// new tracking number, once the order is marked shipped.
+async function changeTracking(order, { key, awb, tell = true } = {}) {
+  if (order.status === 'delivered') throw new Refused(422, 'This order is delivered already');
+  const settings = await Setting.all(order.store);
+  const groups = await shopShipments(order, await Order.items(order.id), settings);
+  const group = groups.find((g) => g.key === key);
+  if (!group) throw new Refused(404, 'Nothing in this order is sent from that pickup point');
+  if (!group.awb || !partners.isPartner(group.method)) throw new Refused(422, `Only a parcel booked with ${partners.allNames().replace(' and ', ' or ')} from here can be given a new tracking number`);
+  const next = String(awb ?? '').replace(/\s+/g, '').toUpperCase();
+  if (!AWB.test(next)) throw new Refused(422, 'Please check the tracking number', { awb: 'Enter the tracking (AWB) number: letters and digits, 4 to 40' });
+  if (next === group.awb) throw new Refused(422, 'That is its tracking number already', { awb: 'That is its tracking number already' });
+  const name = partners.nameOf(group.method);
+  const module = partners.PARTNERS[group.method];
+  await Order.keepCancelledBooking(order.id, {
+    key: group.key, method: group.method, courier: group.courier || name, awb: group.awb, charge: group.charge ?? null, sent_at: group.sent_at || null, cancelled_at: now(), with_courier: false, replaced_by: next,
+  });
+  Object.assign(group, { awb: next, tracking_url: module.isTestAwb(next) ? '' : module.trackingPage(next), pickup_at: '', pickup_note: `Booked in ${name}'s own panel: collected as asked there` });
+  await saveShipment(order, groups, group.key, {});
+  if (tell !== false && order.status === 'shipped') require('./notifyService').trackingChanged(order.id);
 }
 
 // The partner service a parcel of the order was booked with, by its tracking number: { key, service }, or null
@@ -845,5 +879,5 @@ const shown = ({ items: held, ...group }) => ({ ...group, partner: partners.isPa
 
 module.exports = {
   Refused, shopShipments, sellerShipments, sellersParcels, parcelsOf, shown, sent, manual,
-  createShipment, rates, bookCourier, sendManually, track, trackerFor, bookDirect, partnerLabel, sendingFor, choose, pack, cancelBooking, bookChosen, withChoices,
+  createShipment, rates, bookCourier, sendManually, track, trackerFor, bookDirect, partnerLabel, sendingFor, choose, pack, cancelBooking, changeTracking, bookChosen, withChoices,
 };

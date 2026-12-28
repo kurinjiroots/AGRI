@@ -9,6 +9,8 @@ export const chooseShipping = thunk('adminOrders/chooseShipping', ({ id, ...body
 // A parcel's packed weight and box, entered before it is booked
 export const packParcel = thunk('adminOrders/packParcel', ({ id, ...body }) => adminService.packParcel(id, body));
 // A parcel's courier booking cancelled, so it can be booked again
+// A parcel given the tracking number of a booking made in the partner's own panel
+export const changeTracking = thunk('adminOrders/changeTracking', ({ id, ...body }) => adminService.changeTracking(id, body));
 export const cancelBooking = thunk('adminOrders/cancelBooking', ({ id, key, hereOnly }) => adminService.cancelBooking(id, key, hereOnly));
 // Asks the payment provider again whether the order has been paid
 export const verifyOrderPayment = thunk('adminOrders/verifyPayment', (id) => adminService.verifyOrderPayment(id));
@@ -38,7 +40,8 @@ const adminOrderSlice = createSlice({
       .addCase(createShipment.fulfilled, orderUpdated).addCase(assignAwb.fulfilled, orderUpdated).addCase(sendManually.fulfilled, orderUpdated).addCase(bookDirect.fulfilled, orderUpdated)
       .addCase(chooseShipping.fulfilled, orderUpdated)
       .addCase(packParcel.fulfilled, orderUpdated)
-      .addCase(cancelBooking.fulfilled, orderUpdated);
+      .addCase(cancelBooking.fulfilled, orderUpdated)
+      .addCase(changeTracking.fulfilled, orderUpdated);
   },
 });
 

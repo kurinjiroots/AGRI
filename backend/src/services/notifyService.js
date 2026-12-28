@@ -376,7 +376,9 @@ function orderPaid(orderId) {
 
 const STATUS_EVENTS = { shipped: 'order_shipped', delivered: 'order_delivered', cancelled: 'order_cancelled' };
 
-async function tellStatus(order, event, lines, shop, prefs) {
+// `changed`: the order shipped already, and the tracking number of a parcel changed
+// (trackingChanged): the shipped email says so, and no WhatsApp message goes
+async function tellStatus(order, event, lines, shop, prefs, { changed = false } = {}) {
   const entry = { store: shop.store, event, order_id: order.id, customer_id: order.customer_id || null };
   const first = firstName(order.customer_name);
   const link = orderUrl(order, shop);
@@ -388,11 +390,11 @@ async function tellStatus(order, event, lines, shop, prefs) {
   const phone = shop.settings.whatsapp || shop.contact.phone;
   const write = {
     order_shipped: () => ({
-      subject: `Your order ${order.order_no} is on its way`,
+      subject: changed ? `New tracking number for your order ${order.order_no}` : `Your order ${order.order_no} is on its way`,
       preheader: awbs.length ? `Tracking number ${awbs.join(', ')}` : direct ? 'We are bringing it to you ourselves.' : 'It has left us.',
       parts: [
-        L.heading('Your order is on its way'),
-        L.para(`Good news, ${first}: order ${order.order_no} has left us${travelsWith(sent)}.${awbs.length > 1 ? ' It travels in several parcels, each with its own tracking number.' : ''}`),
+        L.heading(changed ? 'Your tracking number has changed' : 'Your order is on its way'),
+        changed ? L.para(`Hi ${first}, order ${order.order_no} has a new tracking number${travelsWith(sent)}. Please use the one below: the earlier one no longer works.`) : L.para(`Good news, ${first}: order ${order.order_no} has left us${travelsWith(sent)}.${awbs.length > 1 ? ' It travels in several parcels, each with its own tracking number.' : ''}`),
         ...sent.labelled.map((x) => L.box(manyCouriers && x.courier ? `Tracking number · ${x.courier}` : 'Tracking number', x.awb, shop.colours)),
         ...(sent.notes.length ? [L.block('From our delivery team', sent.notes)] : []),
         ...sent.links.map((x) => L.button(`Track with ${x.courier}`, x.url, shop.colours.primary)),
@@ -430,7 +432,7 @@ async function tellStatus(order, event, lines, shop, prefs) {
     const { html, text } = L.render({ store: shop.store, shop: shop.name, contact: shop.contact, preheader: write.preheader, parts: write.parts });
     await email(entry, { to: order.email, subject: write.subject, html, text, ...fromShop(shop) });
   }
-  if (isOn(prefs, event, 'whatsapp') && wantsWhatsApp(order)) {
+  if (!changed && isOn(prefs, event, 'whatsapp') && wantsWhatsApp(order)) {
     const params = {
       order_shipped: [first, order.order_no, shop.name, travelsWith(sent).replace(/^ with /, '') || 'our courier', awbs.join(', ') || (direct ? 'none needed, we bring it to you' : 'on your order page'), link],
       order_delivered: [first, order.order_no, shop.name, link],
@@ -451,6 +453,18 @@ function orderStatus(orderId, status) {
     if (!(await claim(orderId, event))) return;
     const [items, prefs, shop] = await Promise.all([Order.items(orderId), preferences(order.store), shopOf(order.store)]);
     await tellStatus(order, event, await withPhotos(items, shop), shop, prefs);
+  });
+}
+
+// The tracking number of a parcel of an order already told it shipped changed (booked again in the
+// courier's own panel: shipmentService.changeTracking): the customer is emailed the new one, as the
+// "Order shipped" email goes (Settings › Notifications)
+function trackingChanged(orderId) {
+  later('tracking changed', async () => {
+    const order = await Order.findById(orderId);
+    if (!order || order.payment_status !== 'paid' || order.status !== 'shipped') return;
+    const [items, prefs, shop] = await Promise.all([Order.items(orderId), preferences(order.store), shopOf(order.store)]);
+    await tellStatus(order, 'order_shipped', await withPhotos(items, shop), shop, prefs, { changed: true });
   });
 }
 
@@ -892,7 +906,7 @@ async function tidy() {
 }
 
 module.exports = {
-  EVENTS, TEMPLATES, preferences, savePreferences, orderPaid, orderStatus, bulkEnquiry, customerJoined, emailConfirmation, passwordReset, sellerWelcome, sellerPasswordReset,
+  EVENTS, TEMPLATES, preferences, savePreferences, orderPaid, orderStatus, trackingChanged, bulkEnquiry, customerJoined, emailConfirmation, passwordReset, sellerWelcome, sellerPasswordReset,
   isOn, reminderEmail, sendReminder, reviewEmail, sendReviewRequest, shopOf, TIMING_LIMITS,
   checkUnsubscribe, unsubscribeToken, audienceCounts, offerTest, offerEmail, offerChat, sendOffer, sendCoupon, testEmail, testWhatsApp, tidy, money,
 };

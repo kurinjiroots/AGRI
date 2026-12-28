@@ -139,6 +139,10 @@ exports.packParcel = act((order, body) => Shipments.pack(order, body));
 // courier's own panel already }), so it can be booked again
 exports.cancelBooking = act((order, body) => Shipments.cancelBooking(order, body));
 
+// A parcel booked with a delivery partner given the tracking number of a booking made in the
+// partner's own panel instead ({ key, awb, tell: email the customer the new one })
+exports.changeTracking = act((order, body) => Shipments.changeTracking(order, body));
+
 // Step 2: book a courier for one of the shop's parcels ({ key, courier_id }), charged to the
 // shop's Shiprocket wallet
 exports.assignAwb = act((order, body) => Shipments.bookCourier(order, body));
