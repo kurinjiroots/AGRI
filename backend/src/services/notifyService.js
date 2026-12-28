@@ -37,6 +37,8 @@ const EVENTS = [
   // `startsOff`: off in each shop until the admin turns it on.
   { key: 'cart_reminder', label: 'Cart reminder', when: 'A signed-in customer left items in their cart without ordering: sent once, the hours set below after the cart last changed, and again only after it changes', to: 'Customer', channels: ['email'], mailbox: 'offers', startsOff: true },
   { key: 'wishlist_reminder', label: 'Wishlist reminder', when: 'A signed-in customer has items in their wishlist: sent once, the days set below after it last changed, and again only after it changes', to: 'Customer', channels: ['email'], mailbox: 'offers', startsOff: true },
+  // A request to rate what was bought, the days set below after an order is delivered (reminderService.askForReviews)
+  { key: 'review_request', label: 'Review request', when: 'The days set below after an order is delivered: asks the customer to rate what they bought and have not reviewed yet, once per order (not to customers who stopped reminders)', to: 'Customer', channels: ['email', 'whatsapp'], mailbox: 'orders', startsOff: true },
   { key: 'store_new_order', label: 'New order', when: 'An order is paid: sent to the alert address below', to: 'Store', channels: ['email'], mailbox: 'orders' },
   { key: 'store_new_customer', label: 'New customer', when: 'A customer creates an account, with their email or with Google: sent to the alert address below', to: 'Store', channels: ['email'], mailbox: 'orders' },
   { key: 'store_new_enquiry', label: 'New bulk enquiry', when: 'A shopper asks for a price on a larger quantity from a product’s page: sent to the alert address below', to: 'Store', channels: ['email'], mailbox: 'orders' },
@@ -56,6 +58,8 @@ const TEMPLATES = [
     body: 'Hi {{1}}, good news! Your order {{2}} from {{3}} is on its way with {{4}}. Tracking number: {{5}}. Follow it here: {{6}} Thank you for shopping with us.' },
   { event: 'order_delivered', name: 'order_delivered', category: 'Utility', sample: ['Ravi', 'AR12345PM001', 'Kurinji Roots', 'https://kurinjiroots.com/order/abc'],
     body: 'Hi {{1}}, your order {{2}} from {{3}} has been delivered. We hope you enjoy it. Tell us what you think here: {{4}} Thank you for shopping with us.' },
+  { event: 'review_request', name: 'review_request', category: 'Utility', sample: ['Ravi', 'AR12345PM001', 'Kurinji Roots', 'https://kurinjiroots.com/account?tab=reviews'],
+    body: 'Hi {{1}}, how did you like your order {{2}} from {{3}}? Please take a minute to rate what you bought: {{4}} Your review helps other customers choose. Thank you!' },
   { event: 'order_cancelled', name: 'order_cancelled', category: 'Utility', sample: ['Ravi', 'AR12345PM001', 'Kurinji Roots', '8682995445'],
     body: 'Hi {{1}}, your order {{2}} from {{3}} has been cancelled. If you have any questions, call or WhatsApp us on {{4}}. We hope to see you again soon.' },
   { event: 'offer', name: 'offer_message', category: 'Marketing', sample: ['Ravi', 'Our Diwali sale is on', 'Kurinji Roots', 'Get 20% off all spices this week. Use code DIWALI20 at checkout.', 'https://kurinjiroots.com'],
@@ -73,10 +77,11 @@ const alertKey = (store) => `notify_alert_email:${store}`;
 // The messages that start off (`startsOff`) and that the admin turned on, kept the same way
 const ON_KEY = 'notify_on';
 const onKey = (store) => (store === 'agro' ? ON_KEY : `${ON_KEY}:${store}`);
-// When reminders go: hours after a cart last changed, days after a wishlist last changed
+// When reminders go: hours after a cart last changed, days after a wishlist last changed, days
+// after an order is delivered (its review request)
 const timingKey = (store) => `reminder_timing:${store}`;
-const TIMING = { cart_hours: 24, wishlist_days: 7 };
-const TIMING_LIMITS = { cart_hours: [1, 168], wishlist_days: [1, 60] };
+const TIMING = { cart_hours: 24, wishlist_days: 7, review_days: 1 };
+const TIMING_LIMITS = { cart_hours: [1, 168], wishlist_days: [1, 60], review_days: [1, 30] };
 // The timing as kept (JSON), each value within its limits, else its default
 function timingOf(saved) {
   let value = {};
@@ -118,14 +123,14 @@ async function preferences(store) {
 }
 
 // `off`: the messages turned off; `on`: those that start off and are turned on; `timing`: of the
-// reminders. Each is left as it is unless given.
+// reminders (those not given stay as they are). Each is left as it is unless given.
 async function savePreferences(store, { off, on, alert, timing }) {
   const shop = shopKey(store);
   const names = new Set(EVENTS.flatMap((e) => e.channels.map((channel) => `${e.key}:${channel}`)));
   if (off) await Setting.set(offKey(shop), JSON.stringify([...new Set(off)].filter((entry) => names.has(entry))));
   if (on) await Setting.set(onKey(shop), JSON.stringify([...new Set(on)].filter((entry) => names.has(entry))));
   if (alert !== undefined) await Setting.set(alertKey(shop), String(alert).trim().toLowerCase());
-  if (timing) await Setting.set(timingKey(shop), JSON.stringify(timingOf(JSON.stringify(timing))));
+  if (timing) await Setting.set(timingKey(shop), JSON.stringify(timingOf(JSON.stringify({ ...timingOf(await Setting.get(timingKey(shop))), ...timing }))));
 }
 
 const STARTS_OFF = new Set(EVENTS.filter((e) => e.startsOff).map((e) => e.key));
@@ -746,6 +751,53 @@ async function sendReminder(what, customer, items) {
   return email({ store: shop.store, event: `${what}_reminder`, customer_id: customer.id }, reminderEmail(what, customer, items, shop));
 }
 
+// ---- Review requests: rate what you bought (reminderService.askForReviews) ----
+
+// Where the customer reviews what they bought: the product's review page when there is one, else
+// their reviews in their account, which lists everything they bought (both ask them to sign in)
+const reviewUrl = (product, shop) => `${shop.url}/review/${encodeURIComponent(product.slug)}`;
+const reviewsUrl = (products, shop) => (products.length === 1 ? reviewUrl(products[0], shop) : `${shop.url}/account?tab=reviews`);
+
+// The email asking the customer of a delivered order to rate `products` (what in it they have not
+// reviewed yet: { name, slug, image }), each with its own link. From the orders mailbox, with the
+// link that stops reminders.
+function reviewEmail(order, customer, products, shop) {
+  const links = unsubscribeLinks(customer, 'reminders');
+  const photo = (image) => (image ? `${shop.url}/uploads/w/160/${encodeURIComponent(image)}` : null);
+  const first = firstName(customer.name || order.customer_name);
+  const { html, text } = L.render({
+    store: shop.store, shop: shop.name, contact: shop.contact,
+    preheader: `How did you like your order ${order.order_no}? A few stars help other customers choose.`,
+    parts: [
+      L.heading('How was your order?'),
+      L.para(`Hi ${first}, we hope you are happy with your order ${order.order_no} from ${shop.name}. Could you take a minute to rate what you bought? Your review helps other customers choose, and helps us do better.`),
+      L.rows(products.map((product) => ({ image: photo(product.image), left: product.name, right: 'Rate it', url: reviewUrl(product, shop) })), { title: 'Rate what you bought', colour: shop.colours.primary }),
+      L.button(products.length === 1 ? 'Write a review' : 'Rate what you bought', reviewsUrl(products, shop), shop.colours.primary),
+      L.small('Something not right with your order? Just reply to this email and we will help.'),
+    ],
+    footer: [{ text: `You get this because you ordered from ${shop.name}.`, url: links.page, link: 'Stop these reminders' }],
+  });
+  return {
+    to: customer.email || order.email, subject: `How was your order from ${shop.name}? Rate what you bought`,
+    html, text, ...fromShop(shop),
+    headers: { 'List-Unsubscribe': `<${links.oneClick}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' },
+  };
+}
+
+// Asks the customer of a delivered order to rate `products`, by each channel turned on (`prefs`),
+// and logs it: { ok (sent or logged by one at least), skipped (no channel set up to try) }
+async function sendReviewRequest(order, customer, products, prefs) {
+  const shop = await shopOf(order.store);
+  const entry = { store: shop.store, event: 'review_request', order_id: order.id, customer_id: customer.id };
+  const results = [];
+  const to = customer.email || order.email;
+  if (isOn(prefs, 'review_request', 'email') && mail.EMAIL.test(to || '')) results.push(await email(entry, reviewEmail(order, customer, products, shop)));
+  if (isOn(prefs, 'review_request', 'whatsapp') && wantsWhatsApp(order)) {
+    results.push(await chat(entry, { to: order.phone, template: templateFor('review_request'), params: [firstName(customer.name || order.customer_name), order.order_no, shop.name, reviewsUrl(products, shop)] }));
+  }
+  return { ok: results.some((result) => result.ok), skipped: results.length > 0 && results.every((result) => result.skipped) };
+}
+
 // Sends an offer to the admin only, to see how it looks: { email, phone } say where.
 // Answers [{ channel, to, ok, logged, error }].
 async function offerTest(offer, store, { email: to, phone, name }) {
@@ -841,6 +893,6 @@ async function tidy() {
 
 module.exports = {
   EVENTS, TEMPLATES, preferences, savePreferences, orderPaid, orderStatus, bulkEnquiry, customerJoined, emailConfirmation, passwordReset, sellerWelcome, sellerPasswordReset,
-  isOn, reminderEmail, sendReminder, shopOf, TIMING_LIMITS,
+  isOn, reminderEmail, sendReminder, reviewEmail, sendReviewRequest, shopOf, TIMING_LIMITS,
   checkUnsubscribe, unsubscribeToken, audienceCounts, offerTest, offerEmail, offerChat, sendOffer, sendCoupon, testEmail, testWhatsApp, tidy, money,
 };

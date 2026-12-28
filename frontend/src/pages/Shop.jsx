@@ -263,6 +263,10 @@ export default function Shop() {
               {list ? `${visible.length} product${visible.length === 1 ? '' : 's'}${narrowing ? ` of ${list.length}` : ''}` : 'Loading…'}
               {path.length > 1 ? ` in ${path.slice(0, -1).map((c) => c.name).join(' › ')}` : ''}
             </Typography>
+            {/* The category's own words (Admin › Categories: "Description in Google"), on its own page */}
+            {current && !q && !brand && current.seo_description && (
+              <Typography variant="body2" color="text.secondary" data-category-intro sx={{ mt: 0.75, maxWidth: 720 }}>{current.seo_description}</Typography>
+            )}
             {brand && <Chip size="small" color="primary" variant="outlined" label={`Brand: ${brand}`} data-brand-chip component={RouterLink} to={withoutBrand} clickable onDelete={() => {}} deleteIcon={<CloseIcon />} sx={{ mt: 0.75 }} />}
           </Box>
           <Stack direction="row" spacing={1.25} sx={{ alignItems: 'center' }}>

@@ -191,6 +191,16 @@ module.exports = async function bootstrap() {
     await Setting.set('agro_sample_refreshed', '1');
   }
 
+  // Each category page's title and description in Google (config/categoryWords.js), into the
+  // category's own boxes where the shop has typed nothing; after the sample shops are made, so a
+  // fresh install's categories get them too. Runs once, so words changed or emptied in Admin ›
+  // Categories afterwards stay as the shop leaves them.
+  if (!(await Setting.get('category_words_added'))) {
+    const changed = await require('./categoryWords').fillCategories(SHOPS);
+    if (changed.length) console.log(`Google words added to ${changed.length} categor${changed.length === 1 ? 'y' : 'ies'}: ${changed.join(', ')}`);
+    await Setting.set('category_words_added', '1');
+  }
+
   // The store's own login to the seller panel: the "house" seller (sellerModel), with which the shop's
   // own products (those of no seller) are added and edited. The admin panel only approves products
   // and switches them on and off. Made once, signing in with the admin's email and password when no

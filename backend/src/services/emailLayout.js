@@ -46,15 +46,17 @@ const photoCell = (image, alt) => `<td width="${PHOTO + 12}" valign="top" style=
 
 // Rows of [left, right], e.g. the items of an order; `strong` rows (totals) in bold. Rows with an
 // `image` key (a full https address, or null when there is none) start with the product's photo.
-function rows(list, { title = '' } = {}) {
+function rows(list, { title = '', colour = COLOURS.agro.primary } = {}) {
   const pictures = list.some((row) => 'image' in row);
-  const cells = list.map(({ left, sub = '', right = '', strong = false, image = null }) => `<tr>`
+  // `url`: the right-hand words are a link there (in `colour`)
+  const right = (row) => (row.url ? `<a href="${esc(row.url)}" style="color:${colour};font-weight:bold;text-decoration:none">${esc(row.right)}</a>` : esc(row.right || ''));
+  const cells = list.map(({ left, sub = '', strong = false, image = null, ...row }) => `<tr>`
     + (pictures ? photoCell(image, left) : '')
     + `<td valign="${pictures ? 'top' : 'middle'}" style="padding:9px 0;border-bottom:1px solid #eef0f3;font-size:14px;color:#1f2430;${strong ? 'font-weight:bold;' : ''}">${esc(left)}${sub ? `<div style="font-size:12px;color:#6b7280;margin-top:2px">${esc(sub)}</div>` : ''}</td>`
-    + `<td align="right" valign="${pictures ? 'top' : 'middle'}" style="padding:9px 0 9px 12px;border-bottom:1px solid #eef0f3;font-size:14px;color:#1f2430;white-space:nowrap;${strong ? 'font-weight:bold;' : ''}">${esc(right)}</td></tr>`).join('');
+    + `<td align="right" valign="${pictures ? 'top' : 'middle'}" style="padding:9px 0 9px 12px;border-bottom:1px solid #eef0f3;font-size:14px;color:#1f2430;white-space:nowrap;${strong ? 'font-weight:bold;' : ''}">${right(row)}</td></tr>`).join('');
   return {
     html: `${title ? `<div style="margin:6px 0 4px;font-size:13px;font-weight:bold;color:#6b7280;text-transform:uppercase;letter-spacing:.05em">${esc(title)}</div>` : ''}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 18px">${cells}</table>`,
-    text: `${title ? `${title}\n` : ''}${list.map(({ left, sub, right }) => `- ${left}${sub ? ` (${sub})` : ''}${right ? `: ${right}` : ''}`).join('\n')}`,
+    text: `${title ? `${title}\n` : ''}${list.map(({ left, sub, right: words, url }) => `- ${left}${sub ? ` (${sub})` : ''}${words ? `: ${words}` : ''}${url ? ` ${url}` : ''}`).join('\n')}`,
   };
 }
 

@@ -55,11 +55,12 @@ const SETUP = {
 const TIMING_FIELDS = {
   cart_reminder: { key: 'cart_hours', unit: 'hours after the cart last changed' },
   wishlist_reminder: { key: 'wishlist_days', unit: 'days after the wishlist last changed' },
+  review_request: { key: 'review_days', unit: 'days after the order is delivered' },
 };
 
 // The two mailboxes emails come from (backend/src/services/mailService.js)
 const MAILBOXES = [
-  { key: 'orders', label: 'Order emails', text: 'Order confirmed, shipped, delivered and cancelled; new order and new customer alerts' },
+  { key: 'orders', label: 'Order emails', text: 'Order confirmed, shipped, delivered and cancelled; review requests; new order and new customer alerts' },
   { key: 'offers', label: 'Registration and offers', text: 'Welcomes to new customers and sellers; offers' },
 ];
 // Where one mailbox's emails come from, in words

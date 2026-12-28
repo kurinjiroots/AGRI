@@ -1992,7 +1992,7 @@ async function run() {
   r = await call('admin', 'GET', '/api/admin/notifications', undefined, HILLS);
   check('the admin sees which mailbox sends which emails', r.json.email.senders.orders.from === 'orders@example.test' && r.json.email.senders.offers.from === 'hello@example.test' && r.json.email.senders.offers.own === true
     && r.json.events.find((e) => e.key === 'customer_welcome').mailbox === 'offers' && r.json.events.find((e) => e.key === 'order_shipped').mailbox === 'orders', JSON.stringify(r.json.email.senders));
-  check('the admin sees what the store sends and the templates', r.status === 200 && r.json.events.length === 14 && r.json.email.mode === 'log' && r.json.whatsapp.mode === 'log'
+  check('the admin sees what the store sends and the templates', r.status === 200 && r.json.events.length === 15 && r.json.email.mode === 'log' && r.json.whatsapp.mode === 'log'
     && r.json.templates.some((t) => t.name === 'offer_message'), JSON.stringify({ events: (r.json.events || []).length, email: r.json.email }));
 
   // Settings › Notifications › Recent messages: a page at a time, searched and filtered by the server
@@ -2758,6 +2758,40 @@ async function run() {
     await inDb(() => products().updateOne({ id: honeyProduct.id }, { $set: { slug: before.slug, other_names: before.other_names || '' } }));
   }
 
+  // ---- Each category page's own title and description in Google, put into the category once (config/categoryWords.js) ----
+  {
+    const categories = () => require('../src/config/db').col('categories');
+    const { fillCategories, WORDS } = require('../src/config/categoryWords');
+    const seedsPage = async () => {
+      const page = (await call('agro', 'GET', `/api/meta?path=${encodeURIComponent('/shop?category=seeds')}`)).json;
+      return { title: page.title, description: ((page.tags || []).find(([, attrs]) => attrs.name === 'description') || [])[1]?.content };
+    };
+    let flag;
+    let seeds;
+    await inDb(async () => {
+      flag = await require('../src/models/settingModel').get('category_words_added');
+      seeds = await categories().findOne({ store: 'agro', slug: 'seeds' }, { projection: { _id: 0 } });
+    });
+    let page = await seedsPage();
+    const shown = ((await call('agro', 'GET', '/api/store')).json.categories || []).find((c) => c.slug === 'seeds');
+    check('a category is given its own title and description in Google once the server starts, and the shop has the description to show on its page',
+      flag === '1' && seeds && seeds.seo_title === WORDS.agro.seeds.seo_title && page.title === WORDS.agro.seeds.seo_title && page.description === WORDS.agro.seeds.seo_description
+      && shown && shown.seo_description === WORDS.agro.seeds.seo_description, JSON.stringify([flag, page, shown && shown.seo_description]));
+    let changed;
+    await inDb(async () => {
+      await categories().updateOne({ id: seeds.id }, { $set: { seo_title: 'Seeds the shop named itself', seo_description: '' } });
+      changed = await fillCategories(['agro', 'hills']);
+    });
+    page = await seedsPage();
+    check('…words the shop typed itself stay, and only an empty box is filled again', changed.includes(`agro: ${seeds.name}`) && page.title === 'Seeds the shop named itself'
+      && page.description === WORDS.agro.seeds.seo_description, JSON.stringify([changed, page]));
+    await inDb(async () => { changed = await fillCategories(['agro', 'hills']); });
+    check('…and done again, nothing changes', !changed.includes(`agro: ${seeds.name}`), JSON.stringify(changed));
+    check('…every title and description fits its box in Admin › Categories (120 and 320 characters)', Object.values(WORDS).every((shop) => Object.values(shop)
+      .every((w) => w.seo_title && w.seo_title.length <= 120 && w.seo_description && w.seo_description.length <= 320)));
+    await inDb(() => categories().updateOne({ id: seeds.id }, { $set: { seo_title: seeds.seo_title || '', seo_description: seeds.seo_description || '' } }));
+  }
+
   // ---- A description typed with marks of formatting (### heading, **bold**, - bullet points) ----
   {
     const marked = '### Wild Hill Honey – Raw and Unheated\r\n\r\nGathered from hill forests.\r\n\r\n**Key Benefits:**\r\n- Raw and unheated\r\n- No sugar added.\r\n\r\n**Origin:** Nilgiris  \r\n1. Warm the jar\r\n2. Stir *gently*';
@@ -3314,6 +3348,84 @@ async function checkReminders(honey) {
   r = await call('admin', 'GET', '/api/admin/carts', undefined, HILLS);
   const after = (r.json || []).find((x) => x.id === me.id);
   check('a cart with nothing for sale is still listed, and an empty wishlist is not counted', after && after.cart.available === 0 && after.wishlist.count === 0 && after.cart.value === 0, JSON.stringify(after));
+
+  // ---- Asked to rate what they bought, the days set after an order is delivered ----
+  const orders = () => require('../src/config/db').col('orders');
+  const deliveredOrder = (id, deliveredHoursAgo, extra = {}) => inDb(() => orders().insertOne({
+    id, store: 'hills', customer_id: me.id, customer_name: me.name, email, phone: '', payment_status: 'paid', status: 'delivered', order_no: `REVIEW-${id}`, token: `review-${id}`,
+    created_at: ago(deliveredHoursAgo + 48), total: honey.price, currency: 'INR',
+    items: [{ product_id: honey.id, name: honey.name, quantity: 1, price: honey.price, status: 'delivered' }], notified: { order_delivered: ago(deliveredHoursAgo) }, ...extra,
+  }));
+  const asked = async (orderId) => (await messagesWhere({ event: 'review_request', order_id: orderId })).length;
+  const switchReviews = async (on, timing) => {
+    const now = (await call('admin', 'GET', '/api/admin/notifications', undefined, HILLS)).json;
+    const choices = Object.fromEntries(now.events.map((e) => [e.key, { ...e.on }]));
+    choices.review_request = { email: on, whatsapp: false };
+    return call('admin', 'PUT', '/api/admin/notifications', { on: choices, alert: now.alert, ...(timing ? { timing } : {}) }, HILLS);
+  };
+  await deliveredOrder(990002, 30);
+  await pause(2500);
+  notes = (await call('admin', 'GET', '/api/admin/notifications', undefined, HILLS)).json;
+  const reviewEvent = notes.events.find((e) => e.key === 'review_request');
+  check('review requests are off until the admin turns them on, by email and WhatsApp, and go a day after delivery unless the admin says otherwise', (await asked(990002)) === 0
+    && reviewEvent && reviewEvent.on.email === false && reviewEvent.on.whatsapp === false && reviewEvent.mailbox === 'orders' && notes.timing.review_days === 1
+    && notes.timing_limits.review_days[1] === 30 && notes.templates.some((t) => t.name === 'review_request' && !/\{\{\d\}\}$/.test(t.body)), JSON.stringify([reviewEvent, notes.timing]));
+  r = await switchReviews(true, { review_days: 31 });
+  check('…in whole days up to 30', r.status === 422 && !!r.json.errors.review_days, JSON.stringify(r.json));
+  r = await switchReviews(true, { review_days: 1 });
+  check('the admin turns them on; the other reminders keep their timing when only this one is given', r.status === 200 && r.json.events.find((e) => e.key === 'review_request').on.email === true
+    && r.json.timing.review_days === 1 && r.json.timing.cart_hours === 24 && r.json.timing.wishlist_days === 7, JSON.stringify([r.json.timing, r.json.events.find((e) => e.key === 'review_request')]));
+  const request = await waitForMessages({ event: 'review_request', order_id: 990002 });
+  check('an order delivered 30 hours ago gets its review request by itself, from the orders mailbox', request.length === 1 && request[0].to === email && request[0].sender === 'orders'
+    && /^How was your order from .+\? Rate what you bought$/.test(request[0].subject) && request[0].status === 'logged' && request[0].customer_id === me.id, JSON.stringify(request));
+  await pause(2500);
+  check('…once', (await asked(990002)) === 1);
+  await deliveredOrder(990003, 2);
+  await deliveredOrder(990004, 24 * 20);
+  await deliveredOrder(990005, 30, { status: 'shipped' });
+  await pause(2500);
+  check('not an order delivered only hours ago, nor one delivered weeks before (turning it on does not write to everyone who ever ordered), nor one not delivered',
+    (await asked(990003)) === 0 && (await asked(990004)) === 0 && (await asked(990005)) === 0);
+  await setCustomer(me.id, { $set: { reminders_off: true } });
+  await inDb(() => orders().updateOne({ id: 990003 }, { $set: { 'notified.order_delivered': ago(30) } }));
+  await pause(2500);
+  check('nor a customer who stopped reminders', (await asked(990003)) === 0);
+  await setCustomer(me.id, { $set: { reminders_off: false } });
+  let toRate;
+  let ratedAlready;
+  await inDb(async () => {
+    const { toReview } = require('../src/services/reminderService');
+    const order = await orders().findOne({ id: 990003 });
+    toRate = await toReview(order);
+    await require('../src/config/db').col('reviews').insertOne({ id: 990001, product_id: honey.id, store: 'hills', customer_id: me.id, name: 'Cart K.', rating: 5, title: '', body: '', status: 'pending', created_at: ago(1) });
+    ratedAlready = await toReview(order);
+    await require('../src/config/db').col('reviews').deleteOne({ id: 990001 });
+  });
+  check('a request asks about what the customer has not reviewed yet: nothing, once they have', toRate.length === 1 && toRate[0].id === honey.id && ratedAlready.length === 0, JSON.stringify([toRate, ratedAlready]));
+  let one;
+  let two;
+  await inDb(async () => {
+    const before = process.env.SESSION_SECRET;
+    process.env.SESSION_SECRET = 'test-only-secret';
+    try {
+      const notify = require('../src/services/notifyService');
+      const shop = await notify.shopOf('hills');
+      const order = { id: 1, store: 'hills', order_no: 'AR1PM001', customer_name: 'Cart Keeper', email };
+      one = notify.reviewEmail(order, { ...me, store: 'hills' }, [{ name: 'Wild Hill Honey', slug: 'wild-hill-honey', image: 'honey jar.jpg' }], shop);
+      two = notify.reviewEmail(order, { ...me, store: 'hills' }, [{ name: 'Wild Hill Honey', slug: 'wild-hill-honey', image: null }, { name: 'Green Tea', slug: 'green-tea', image: null }], shop);
+    } finally {
+      process.env.SESSION_SECRET = before;
+    }
+  });
+  check('a review request links each product to its review page, with its small photo', one.html.includes('/review/wild-hill-honey') && one.html.includes('Rate it') && one.html.includes('/uploads/w/160/honey%20jar.jpg')
+    && one.text.includes('/review/wild-hill-honey') && /AR1PM001/.test(one.text), one.text);
+  check('…its button to the one product\'s review page, or for more than one to the reviews in their account', /href="[^"]*\/review\/wild-hill-honey"[^>]*>Write a review/.test(one.html)
+    && two.html.includes('/account?tab=reviews') && two.html.includes('/review/green-tea'), two.text);
+  check('…with the link that stops reminders, also for the email program\'s own button', one.html.includes(`c=${me.id}&amp;t=${remindToken}&amp;what=reminders`) && one.html.includes('Stop these reminders')
+    && one.headers['List-Unsubscribe'].includes(`t=${remindToken}&what=reminders`), one.headers['List-Unsubscribe']);
+  r = await switchReviews(false);
+  check('the admin turns review requests off again', r.status === 200 && r.json.events.find((e) => e.key === 'review_request').on.email === false);
+  await inDb(() => orders().deleteMany({ id: { $in: [990002, 990003, 990004, 990005] } }));
 }
 
 async function checkGoogleSignIn() {

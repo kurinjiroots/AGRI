@@ -179,7 +179,7 @@ function RemindersSwitch({ customer }) {
     setError(null);
     try {
       await dispatch(updateProfile({ name: customer.name, phone: customer.phone || '', reminders })).unwrap();
-      notifySuccess(reminders ? 'We will remind you of what you leave in your cart' : 'No more reminders of your cart and wishlist');
+      notifySuccess(reminders ? 'We will remind you of your cart and wishlist, and ask you to rate what you buy' : 'No more reminders of your cart and wishlist, nor requests for reviews');
     } catch (err) {
       setError(err.message);
     }
@@ -188,12 +188,12 @@ function RemindersSwitch({ customer }) {
   return (
     <Box data-reminders sx={{ mt: 2, p: 2, borderRadius: 3, border: `1px solid ${brand.tintLine}` }}>
       <FormControlLabel sx={{ m: 0, alignItems: 'flex-start', gap: 1 }}
-        control={<Switch checked={customer.reminders !== false} onChange={change} disabled={busy} inputProps={{ 'aria-label': 'Reminders of my cart and wishlist' }} />}
+        control={<Switch checked={customer.reminders !== false} onChange={change} disabled={busy} inputProps={{ 'aria-label': 'Reminders of my cart and wishlist, and requests for reviews' }} />}
         label={(
           <Box sx={{ pt: 0.75 }}>
-            <Typography sx={{ fontWeight: 600 }}>Reminders of my cart and wishlist</Typography>
+            <Typography sx={{ fontWeight: 600 }}>Reminders of my cart and wishlist, and requests for reviews</Typography>
             <Typography variant="body2" color="text.secondary">
-              An email now and then when you leave something in your cart or wishlist.
+              An email now and then when you leave something in your cart or wishlist, and one after a delivery asking you to rate what you bought.
             </Typography>
           </Box>
         )} />

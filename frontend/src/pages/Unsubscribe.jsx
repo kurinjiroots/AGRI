@@ -39,7 +39,7 @@ export default function Unsubscribe() {
   }
   if (done) {
     return reminders
-      ? <EmptyState icon={<MarkEmailReadOutlinedIcon />} title="No more reminders" text="We will not email you about your cart or wishlist any more. Messages about your orders still come." to="/" action="Back to the shop" />
+      ? <EmptyState icon={<MarkEmailReadOutlinedIcon />} title="No more reminders" text="We will not email you about your cart or wishlist, nor ask you for reviews, any more. Messages about your orders still come." to="/" action="Back to the shop" />
       : <EmptyState icon={<MarkEmailReadOutlinedIcon />} title="You are unsubscribed" text="You will not get offers and sale news from us any more. Messages about your orders still come." to="/" action="Back to the shop" />;
   }
   return (
@@ -49,7 +49,7 @@ export default function Unsubscribe() {
         <Typography variant="h1" sx={{ fontSize: { xs: '1.6rem', md: '1.9rem' } }}>{reminders ? `Stop reminders from ${storeName}?` : `Stop offers from ${storeName}?`}</Typography>
         <Typography color="text.secondary">
           {reminders
-            ? 'You will no longer get emails about what you left in your cart or wishlist. Messages about your orders still come.'
+            ? 'You will no longer get emails about what you left in your cart or wishlist, nor requests to review what you bought. Messages about your orders still come.'
             : 'You will no longer get offers and sale news by email or WhatsApp. Messages about your orders still come.'}
         </Typography>
         {error && <ErrorAlert sx={{ mb: 0, width: '100%' }}>{error}</ErrorAlert>}

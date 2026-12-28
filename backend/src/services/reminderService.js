@@ -5,6 +5,8 @@
 // only after the cart or wishlist changes; never to a customer who stopped them (the link in each
 // reminder, or their account), and only with what is still for sale. The admin also sees every
 // cart and wishlist (admin › Carts & wishlists, and each customer's page) and can send one by hand.
+// Also the request to rate what was bought, the days set after an order is delivered ("Review
+// request"), so that reviews, and the stars Google shows by the shop's products, keep coming.
 const { col, now } = require('../config/db');
 const Product = require('../models/productModel');
 const notify = require('./notifyService');
@@ -184,6 +186,59 @@ async function remindDue(store) {
   return sent;
 }
 
+// ---- Review requests ----
+
+// An order delivered longer ago than this before its request was due is not asked about (so turning
+// review requests on does not write to everyone who ever ordered)
+const REVIEW_EXTRA_DAYS = 14;
+
+// What in a delivered order its customer can rate: each product in it (not cancelled) still on sale
+// that they have not reviewed yet, in the order's own order: [{ id, name, slug, image }]
+async function toReview(order) {
+  const ids = [...new Set((order.items || []).filter((line) => line.status !== 'cancelled').map((line) => line.product_id).filter(Number.isInteger))];
+  if (!ids.length || !order.customer_id) return [];
+  const [products, reviewed] = await Promise.all([
+    col('products').find({ $and: [{ id: { $in: ids }, store: order.store }, await Product.onSale()] }, { projection: { _id: 0, id: 1, name: 1, slug: 1, image: 1 } }).toArray(),
+    col('reviews').find({ customer_id: order.customer_id, product_id: { $in: ids } }, { projection: { _id: 0, product_id: 1 } }).toArray(),
+  ]);
+  const done = new Set(reviewed.map((review) => review.product_id));
+  const byId = new Map(products.map((product) => [product.id, product]));
+  return ids.filter((id) => byId.has(id) && !done.has(id)).map((id) => byId.get(id));
+}
+
+// Asks the customers of one shop's orders delivered the days set ago (`notified.order_delivered`:
+// when the order was told delivered) to rate what they bought, once per order, while the request
+// is turned on there; never a customer who stopped reminders. Answers how many were asked.
+async function askForReviews(store) {
+  const prefs = await notify.preferences(store);
+  if (!['email', 'whatsapp'].some((channel) => notify.isOn(prefs, 'review_request', channel))) return 0;
+  const days = prefs.timing.review_days;
+  const due = await col('orders').find({
+    store, status: 'delivered', payment_status: 'paid', 'notified.review_request': { $exists: false },
+    'notified.order_delivered': { $gte: hoursAgo((days + REVIEW_EXTRA_DAYS) * 24), $lte: hoursAgo(days * 24) },
+  }, { projection: { _id: 0 } }).toArray();
+  const gap = mail.status(store).mode === 'log' ? 0 : 400;
+  let asked = 0;
+  for (const order of due) {
+    const customer = order.customer_id ? await col('customers').findOne({ id: order.customer_id }, { projection: FIELDS }) : null;
+    if (!customer || customer.reminders_off) continue;
+    const products = await toReview(order);
+    if (!products.length) continue;
+    // Claimed first, so it goes once even if two rounds overlap
+    const claimed = await col('orders').updateOne({ id: order.id, 'notified.review_request': { $exists: false } }, { $set: { 'notified.review_request': now() } });
+    if (!claimed.modifiedCount) continue;
+    const result = await notify.sendReviewRequest(order, customer, products, prefs);
+    // Nothing set up to send it with (no mailbox, no WhatsApp): tried again in a later round
+    if (result.skipped) {
+      await col('orders').updateOne({ id: order.id }, { $unset: { 'notified.review_request': '' } });
+      continue;
+    }
+    if (result.ok) asked += 1;
+    if (gap) await new Promise((resolve) => { setTimeout(resolve, gap); });
+  }
+  return asked;
+}
+
 // Every shop this server runs, every `seconds` while it runs (one round at a time)
 function watch(seconds = 600) {
   let running = false;
@@ -194,6 +249,8 @@ function watch(seconds = 600) {
       try {
         const sent = await remindDue(store);
         if (sent.cart || sent.wishlist) console.log(`Reminders (${store}): ${sent.cart} cart, ${sent.wishlist} wishlist`);
+        const asked = await askForReviews(store);
+        if (asked) console.log(`Review requests (${store}): ${asked}`);
       } catch (err) {
         console.error(`Could not send the ${store} shop's reminders:`, err.message);
       }
@@ -203,4 +260,4 @@ function watch(seconds = 600) {
   timer.unref();
 }
 
-module.exports = { savedOf, listSaved, sendNow, remindDue, watch, cartOf, wishlistOf, CART_DAYS };
+module.exports = { savedOf, listSaved, sendNow, remindDue, askForReviews, toReview, watch, cartOf, wishlistOf, CART_DAYS, REVIEW_EXTRA_DAYS };

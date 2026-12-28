@@ -39,7 +39,9 @@ exports.save = async (req, res) => {
   let timing;
   if (body.timing && typeof body.timing === 'object') {
     timing = {};
+    // Those not given stay as they are
     for (const [key, [low, high]] of Object.entries(notify.TIMING_LIMITS)) {
+      if (body.timing[key] === undefined) continue;
       const n = Number(body.timing[key]);
       if (Number.isInteger(n) && n >= low && n <= high) timing[key] = n;
       else errors[key] = `Enter a whole number from ${low} to ${high}`;
