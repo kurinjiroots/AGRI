@@ -46,6 +46,8 @@ export const setOrderStatus = (id, status, book = false) => put(`/admin/orders/$
 // How one of the order's parcels is booked once it is approved: { key, method, courier_id, courier,
 // pickup_id, location }, or { key } alone for the shop's usual way
 export const chooseShipping = (id, body) => put(`/admin/orders/${id}/shipment/choice`, body);
+// The packed weight and box of one of the order's parcels: { key, weight (grams), length, breadth, height (cm) }
+export const packParcel = (id, body) => put(`/admin/orders/${id}/shipment/packing`, body);
 export const verifyOrderPayment = (id) => post(`/admin/orders/${id}/verify`);
 // Test orders only (paid with the gateway's test keys; the server refuses any other): the shop's
 // list, deleting those listed, or one

@@ -86,6 +86,7 @@ router.post('/orders/:id/shipment/awb', orders.assignAwb);
 router.post('/orders/:id/shipment/manual', orders.sendManually);
 router.post('/orders/:id/shipment/direct', orders.bookDirect);
 router.put('/orders/:id/shipment/choice', orders.chooseShipping);
+router.put('/orders/:id/shipment/packing', orders.packParcel);
 router.get('/orders/:id/shipment/label', orders.partnerLabel);
 router.get('/orders/:id/shipment/track', orders.trackShipment);
 router.get('/orders/:id/rates', orders.rates);

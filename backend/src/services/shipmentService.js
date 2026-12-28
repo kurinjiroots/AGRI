@@ -56,9 +56,56 @@ const saved = (shipment = {}) => ({
   courier_id: shipment.courier_id || null, charge: shipment.charge ?? null,
 });
 
+// The packed weight and box of one of the shop's parcels, entered on the order's page before it is
+// booked (asked for on 28 Dec 2026: "Befor creating booking for parcel i need to adjust weight of
+// courier because packing weight is different from product weight and box dimension also need to
+// add", and "calcuate delivery price based on that size and corrected weight"). Kept on the order
+// as packing.<key>: { weight (grams; null: its products' weight), length, breadth, height (cm; all
+// three or none) }. The courier rates are worked out from it, and the courier is booked with it.
+const MAX_PACKED = 100000; // grams: 100 kg
+const MAX_SIDE = 300; // cm
+const SIDES = ['length', 'breadth', 'height'];
+// One parcel's packing as kept: { weight, dims ({ length, breadth, height } or null), saved (as the
+// order's page shows it) }, or null when none was entered
+function packingOf(order, key) {
+  const kept = (order.packing || {})[key];
+  if (!kept || typeof kept !== 'object') return null;
+  const dims = SIDES.every((side) => Number(kept[side]) > 0) ? Object.fromEntries(SIDES.map((side) => [side, Number(kept[side])])) : null;
+  const weight = Number(kept.weight) > 0 ? Math.round(Number(kept.weight)) : null;
+  if (!weight && !dims) return null;
+  return { weight, dims, saved: { weight, length: dims ? dims.length : null, breadth: dims ? dims.breadth : null, height: dims ? dims.height : null } };
+}
+// What a parcel weighs for a courier's price: the heavier of its weight and its box's volumetric
+// weight (shiprocket.chargeableWeight: L × B × H ÷ 5000), in grams. Delhivery and Shadowfax round it
+// up to their own 500 g slabs.
+const billedGrams = (grams, dims) => Math.max(grams, shiprocket.chargeableWeight(grams, dims).volumetric);
+// The packing typed on the order's page ({ weight (grams), length, breadth, height (cm) }), checked:
+// null when nothing is given (its products' weight again)
+function readPacking(body) {
+  const blank = (value) => value === undefined || value === null || String(value).trim() === '';
+  const errors = {};
+  let weight = null;
+  if (!blank(body.weight)) {
+    weight = Number(body.weight);
+    if (!Number.isFinite(weight) || weight < 10 || weight > MAX_PACKED) errors.weight = 'Enter the packed weight, from 0.01 to 100 kg';
+    else weight = Math.round(weight);
+  }
+  const given = SIDES.filter((side) => !blank(body[side]));
+  const box = { length: null, breadth: null, height: null };
+  if (given.length && given.length < SIDES.length) errors.box = 'Enter all three sides of the box (length, breadth and height in cm), or none';
+  for (const side of given.length === SIDES.length ? given : []) {
+    const cm = Number(body[side]);
+    if (!Number.isFinite(cm) || cm < 1 || cm > MAX_SIDE) errors.box = `Each side of the box is from 1 to ${MAX_SIDE} cm`;
+    else box[side] = Math.round(cm * 10) / 10;
+  }
+  if (Object.keys(errors).length) throw new Refused(422, 'Please check the packed weight and box', errors);
+  return weight === null && !given.length ? null : { weight, ...box };
+}
+
 // The shop's own items of an order (sellers send theirs), one group per pickup point they are sent
 // from (each item's point as it was when ordered; one deleted since goes to the main point), each
-// with its shipment so far: [{ key, pickup_id, point, location, pincode, city, items, weight,
+// with its shipment so far: [{ key, pickup_id, point, location, pincode, city, items, weight (as
+// packed, when that was entered: packingOf), product_weight (its products'), dims (its box), packed,
 // method, shiprocket_order_id, shiprocket_shipment_id, awb, courier, tracking_url, note, sent_at }].
 // `method` is how the parcel goes (null until chosen): 'shiprocket' (booked through Shiprocket),
 // a delivery partner's key, 'delhivery' (booked with it directly, on the shop's own
@@ -91,7 +138,9 @@ async function shopShipments(order, items, settings) {
     const quoted = (order.parcels || []).find((parcel) => parcel.from && !parcel.from.seller_id && (parcel.from.pickup_id ?? null) === group.pickup_id);
     let weight = quoted ? quoted.weight : list.length === 1 && !sellerItems ? order.weight : 0;
     if (!weight) weight = await weightOf(group.items, settings);
-    Object.assign(group, { weight }, saved(before.find((x) => x.key === group.key)));
+    // As packed, when its weight or box was entered on the order's page
+    const packed = packingOf(order, group.key);
+    Object.assign(group, { weight: (packed && packed.weight) || weight, product_weight: weight, dims: packed ? packed.dims : null, packed: packed ? packed.saved : null }, saved(before.find((x) => x.key === group.key)));
   }
   return list;
 }
@@ -208,7 +257,7 @@ const shiprocketFor = (order, group) => shiprocket.of(order.store, group && grou
 async function enter(order, groups, group, settings, at = null) {
   const index = groups.indexOf(group);
   const ship = shiprocket.of(order.store);
-  const made = await ship.createOrder(order, group.items, { weightGrams: group.weight || settings.default_weight, pickupLocation: at ? at.location : group.location, ref: index ? `-${index + 1}` : '' });
+  const made = await ship.createOrder(order, group.items, { weightGrams: group.weight || settings.default_weight, dims: group.dims || null, pickupLocation: at ? at.location : group.location, ref: index ? `-${index + 1}` : '' });
   Object.assign(group, { shiprocket_account: ship.account, shiprocket_order_id: made.orderId, shiprocket_shipment_id: made.shipmentId, awb: '', courier: '', collect_point: at && at.elsewhere ? at.point : '' });
   await saveShipment(order, groups, group.key, {});
 }
@@ -252,6 +301,10 @@ async function createShipment(order, key, pickupId = null) {
 // value from what was paid for the goods, prepaid, to the order's PIN code. Answers { test, to,
 // charged (what the customer paid for delivery), partners (the delivery partners that can be booked
 // from here: { <key>: { name, test, made_up } }), parcels: [{ from, items, weight, value, card, direct }] },
+// one of the shop's parcels as packed when that was entered on the order's page (packingOf): its
+// `weight` the packed one, with `product_weight`, `dims` (its box), `packed` and `volumetric`,
+// priced at the heavier of its weight and its box's volumetric weight; `in_shiprocket` once it is
+// entered there (its weight and box are then changed in Shiprocket);
 // `card` as the rate calculator's (shiprocket.rateCard), or `error` when that parcel cannot be
 // priced; `direct` what each of those partners charges for one of the shop's parcels: { <key>: quote }.
 async function rates(order) {
@@ -299,8 +352,14 @@ async function rates(order) {
       if (group) {
         parcel.key = group.key;
         parcel.booked = sent(group) ? { method: group.method, awb: group.awb, courier: group.courier, courier_id: group.courier_id, charge: group.charge } : null;
+        parcel.in_shiprocket = !!group.shiprocket_shipment_id && !sent(group);
+        // As packed, when entered on the order's page: priced at the packed weight and box
+        if (group.packed) Object.assign(parcel, { weight: group.packed.weight || grams, product_weight: grams, dims: group.dims, packed: group.packed });
       }
     }
+    // What the couriers weigh it at: the heavier of its weight and its box's volumetric weight
+    const dims = parcel.dims || null;
+    if (dims) parcel.volumetric = shiprocket.chargeableWeight(parcel.weight, dims).volumetric;
     // Where a courier collects one of the shop's parcels: { pickup_id, point, pincode, elsewhere }, null for a seller's
     const at = (key) => {
       if (from.seller_id || !group) return null;
@@ -314,7 +373,7 @@ async function rates(order) {
         const viaPoint = at('shiprocket');
         if (missing) parcel.error = `Shiprocket: ${missing}`;
         else if (useShiprocket) {
-          parcel.card = await ship.rateCard({ from: viaPoint ? viaPoint.pincode : from.pincode, to: order.pincode, grams, cod: false, value });
+          parcel.card = await ship.rateCard({ from: viaPoint ? viaPoint.pincode : from.pincode, to: order.pincode, grams: parcel.weight, dims, cod: false, value });
           if (viaPoint && viaPoint.elsewhere) parcel.card_from = collected(viaPoint).from;
         }
       } catch (err) {
@@ -325,7 +384,7 @@ async function rates(order) {
         for (const [key, service] of direct) {
           const point = at(key);
           try {
-            parcel.direct[key] = { ...(await service.quote({ from: point ? point.pincode : from.pincode, to: order.pincode, grams, value })), ...collected(point) };
+            parcel.direct[key] = { ...(await service.quote({ from: point ? point.pincode : from.pincode, to: order.pincode, grams: billedGrams(parcel.weight, dims), value })), ...collected(point) };
           } catch (err) {
             parcel.direct[key] = { error: err.message, ...collected(point) };
           }
@@ -374,7 +433,7 @@ async function bookCourier(order, { key, courier_id: chosen, pickup_id: pickupId
     const choice = await Setting.courierChoice(order.store);
     if (choice.ids.length || choice.rule !== 'cheapest') {
       if (!shipping.PINCODE.test(origin || '') || !shipping.PINCODE.test(order.pincode || '')) throw new Refused(422, 'This parcel needs its pickup and delivery PIN codes to choose your courier');
-      const card = await viaShiprocket(() => shiprocketFor(order, group).rateCard({ from: origin, to: order.pincode, grams: group.weight || settings.default_weight, cod: false, value: valueOf(group.items) }));
+      const card = await viaShiprocket(() => shiprocketFor(order, group).rateCard({ from: origin, to: order.pincode, grams: group.weight || settings.default_weight, dims: group.dims || null, cod: false, value: valueOf(group.items) }));
       if (!card.chosen) throw new Refused(422, card.serviceable ? 'None of your couriers (Settings › Shipping) serves this route. Choose one from the courier rates.' : 'No courier serves this route');
       courierId = card.chosen;
     }
@@ -391,7 +450,7 @@ async function bookCourier(order, { key, courier_id: chosen, pickup_id: pickupId
     if (courierId !== null) {
       if (!shipping.PINCODE.test(origin || '')) throw new Refused(422, 'This parcel\'s pickup point has no PIN code');
       if (!shipping.PINCODE.test(order.pincode || '')) throw new Refused(422, 'This order\'s delivery address has no 6-digit PIN code');
-      const card = await ship.rateCard({ from: origin, to: order.pincode, grams: group.weight || settings.default_weight, cod: false, value: valueOf(group.items) });
+      const card = await ship.rateCard({ from: origin, to: order.pincode, grams: group.weight || settings.default_weight, dims: group.dims || null, cod: false, value: valueOf(group.items) });
       quote = (card.couriers || []).find((c) => c.id === courierId);
       if (!quote) throw new Refused(422, 'That courier does not serve this route now. Check the rates again and choose another.');
       if (!group.shiprocket_shipment_id) await enter(order, groups, group, settings, at);
@@ -536,10 +595,10 @@ async function bookDirect(order, { key, partner, location = null, pickup_id: pic
   await viaPartner(name, async () => {
     // Collected from the chosen location: the charge is from its PIN code, when known
     const origin = (chosen && chosen.pincode) || at.pincode;
-    const quote = await service.quote({ from: origin, to: order.pincode, grams, value });
+    const quote = await service.quote({ from: origin, to: order.pincode, grams: billedGrams(grams, group.dims), value });
     if (!quote.serviceable) throw new Refused(422, `${name} does not deliver from ${origin} to ${order.pincode}`);
     const index = groups.indexOf(group);
-    const booked = await service.book(order, group.items, { ref: index ? `-${index + 1}` : '', weightGrams: grams, from, location: chosen ? chosen.name : '', locationPincode: chosen ? chosen.pincode : '' });
+    const booked = await service.book(order, group.items, { ref: index ? `-${index + 1}` : '', weightGrams: grams, dims: group.dims || null, from, location: chosen ? chosen.name : '', locationPincode: chosen ? chosen.pincode : '' });
     const module = partners.PARTNERS[partner];
     Object.assign(group, {
       method: partner, partner_account: service.account, partner_location: booked.location || (chosen && chosen.name) || '', pickup_note: booked.pickup_note || '', pickup_at: booked.pickup_at || '', collect_point: at.elsewhere ? at.point : '', awb: booked.awb, courier: booked.courier || name, courier_id: null, charge: quote.charge ?? null, note: '',
@@ -564,7 +623,7 @@ async function cheapestFor(order, key) {
   const grams = group.weight || settings.default_weight;
   // Each partner from its own pickup point (Settings › Shipping), else the parcel's
   const points = await shopPoints(order);
-  const answers = await partners.compare(order.store, (service) => service.quote({ from: collectFrom(points, settings, service.key, group).pincode, to: order.pincode, grams, value: valueOf(group.items) }));
+  const answers = await partners.compare(order.store, (service) => service.quote({ from: collectFrom(points, settings, service.key, group).pincode, to: order.pincode, grams: billedGrams(grams, group.dims), value: valueOf(group.items) }));
   if (!answers.length) throw new Refused(422, `No delivery partner (${partners.allNames()}) is set up for this shop (Settings › Shipping)`);
   if (!answers[0].serviceable) {
     const why = answers.map((answer) => answer.error || answer.message || `${answer.name} does not deliver from ${group.pincode} to ${order.pincode}`).join('; ');
@@ -638,6 +697,20 @@ async function choose(order, body = {}) {
   const pickupId = method === partners.CHEAPEST ? null : await chosenPoint(order, body.pickup_id);
   const location = partners.isPartner(method) && partners.hasLocations(method) ? readLocation(body.location) : null;
   return Order.setShipChoice(order.id, group.key, { method, courier_id: courierId, courier: courierId ? text(body.courier, 80) : '', pickup_id: pickupId, location, error: '' });
+}
+
+// The packed weight and box of one of the shop's parcels ({ key, weight (grams), length, breadth,
+// height (cm) }; none of them: its products' weight again), entered before it is booked: the
+// courier rates are worked out from it, and the courier is booked with it (packingOf)
+async function pack(order, body = {}) {
+  if (!shippable(order)) throw new Refused(422, 'Only a paid order that is not cancelled can be shipped');
+  const settings = await Setting.all(order.store);
+  const groups = await shopShipments(order, await Order.items(order.id), settings);
+  const group = groups.find((g) => g.key === body.key);
+  if (!group) throw new Refused(404, 'Nothing in this order is sent from that pickup point');
+  if (sent(group)) throw new Refused(422, 'This parcel is already on its way: it was booked with the weight it had then');
+  if (group.shiprocket_shipment_id) throw new Refused(422, 'This parcel is already in Shiprocket with its weight and box: change them in Shiprocket before booking the courier');
+  await Order.setPacking(order.id, group.key, readPacking(body));
 }
 
 // Books the shop's parcels of an order just approved as chosen (choiceOf), each with its pickup asked
@@ -724,5 +797,5 @@ const shown = ({ items: held, ...group }) => ({ ...group, partner: partners.isPa
 
 module.exports = {
   Refused, shopShipments, sellerShipments, sellersParcels, parcelsOf, shown, sent, manual,
-  createShipment, rates, bookCourier, sendManually, track, trackerFor, bookDirect, partnerLabel, sendingFor, choose, bookChosen, withChoices,
+  createShipment, rates, bookCourier, sendManually, track, trackerFor, bookDirect, partnerLabel, sendingFor, choose, pack, bookChosen, withChoices,
 };

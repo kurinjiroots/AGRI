@@ -131,6 +131,10 @@ exports.createShipment = act((order, body) => Shipments.createShipment(order, bo
 // courier, pickup_id, location }; no method: the shop's way), chosen before approving it
 exports.chooseShipping = act((order, body) => Shipments.choose(order, body));
 
+// The packed weight and box of one of the shop's parcels ({ key, weight (grams), length, breadth,
+// height (cm) }), entered before it is booked: its courier rates and its booking use them
+exports.packParcel = act((order, body) => Shipments.pack(order, body));
+
 // Step 2: book a courier for one of the shop's parcels ({ key, courier_id }), charged to the
 // shop's Shiprocket wallet
 exports.assignAwb = act((order, body) => Shipments.bookCourier(order, body));

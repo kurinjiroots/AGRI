@@ -151,8 +151,9 @@ export function CourierList({ card, cod = false, onPick = null, busy = false, bo
 
 // The calculator's address for a parcel: /rate-calculator?from=…&to=…&weight=…&value=… fills the
 // form and works the rates out at once (an order's "Open in rate calculator")
-export const calculatorLink = ({ from, to, grams, value }) => `/rate-calculator?${new URLSearchParams({
+export const calculatorLink = ({ from, to, grams, value, dims = null }) => `/rate-calculator?${new URLSearchParams({
   from, to, weight: String(Math.max(grams, 1) / 1000), ...(value ? { value: (value / 100).toFixed(2) } : {}),
+  ...(dims ? { length: String(dims.length), breadth: String(dims.breadth), height: String(dims.height) } : {}),
 })}`;
 
 export default function RateCalculator() {

@@ -291,6 +291,13 @@ async function setShipChoice(id, key, choice) {
   await O().updateOne({ id }, choice ? { $set: { [field]: choice } } : { $unset: { [field]: '' } });
 }
 
+// The packed weight and box of one of the shop's parcels (`key`), entered on the order's page
+// (shipmentService.pack): `packing.<key>`, or (null) its products' weight again
+async function setPacking(id, key, packing) {
+  const field = `packing.${String(key).replace(/[.$]/g, '')}`;
+  await O().updateOne({ id }, packing ? { $set: { [field]: packing } } : { $unset: { [field]: '' } });
+}
+
 // What tracking says for a parcel sent with a courier the shop booked itself (Shiprocket cannot
 // track it): the courier's own tracking page, when the shop gave one. Null for any other parcel.
 function manualShipment(order, awb) {
@@ -578,7 +585,7 @@ const countToApprove = (store) => O().countDocuments({ status: 'processing', ...
 const countToFulfil = (store) => O().countDocuments({ status: 'ready', ...inStore(store) });
 
 module.exports = {
-  findById, findByToken, items, invoiceFor, adjustStock, approved, refusedMove, setSellerItemsStatus, listForSeller, findForSeller, setShipment, setShipments, setShipChoice, awbsOf, manualShipment, create, markPaid, setStatus, setPaymentRef, setMockPaid, listByCustomer,
+  findById, findByToken, items, invoiceFor, adjustStock, approved, refusedMove, setSellerItemsStatus, listForSeller, findForSeller, setShipment, setShipments, setShipChoice, setPacking, awbsOf, manualShipment, create, markPaid, setStatus, setPaymentRef, setMockPaid, listByCustomer,
   lapsedUnpaid, cancelUnpaid,
   list, search, filterCounts, listAllByCustomer, recentPaid, paidTotals, countToApprove, countToFulfil, todayTotals, moneySplit, salesByCategory, topCustomers, dailySales, sellerDailySales, sellerSales, sellerStatusCounts, sellerTopProducts, statusCounts, topProducts,
 };

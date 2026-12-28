@@ -36,8 +36,9 @@ const onItsWay = (x) => !!x.awb || x.method === 'direct';
 const byHand = (x) => x.method === 'direct' || x.method === 'other';
 
 // What each courier would charge to send this order, worked out on the server from the order
-// itself: its products' weights, the pickup PIN code (the shop's, or a seller's) and the delivery
-// PIN code. One rate card per parcel. `auto`: work it out as soon as the page opens.
+// itself: its products' weights (or as packed, with its box, when that was entered: `onPack(parcel,
+// body)` saves it, throwing the server's error), the pickup PIN code (the shop's, or a seller's) and
+// the delivery PIN code. One rate card per parcel. `auto`: work it out as soon as the page opens.
 // `onShipWith(parcel, courier)` books one of the shop's parcels with a courier chosen from its card
 // (when the order can be shipped); `booking` while it does. `request` ({ key }) is a parcel's
 // "Choose courier": the rates are worked out if they are not yet and the page goes to that parcel.
@@ -46,7 +47,7 @@ const byHand = (x) => x.method === 'direct' || x.method === 'other';
 // marked, booked with `onShipDirect(parcel, key)`. `onRates(rates)` hears the rates each time they
 // are worked out. `waiting`: why nothing can be booked yet (the order is still to be approved).
 // `choosing`: the order is still to be approved, so picking a courier chooses it (booked on approval).
-export function OrderRates({ order, load: fetchRates, auto, onShipWith = null, onShipDirect = null, booking = false, request = null, calculator = false, onRates = null, waiting = null, choosing = false }) {
+export function OrderRates({ order, load: fetchRates, auto, onShipWith = null, onShipDirect = null, onPack = null, booking = false, request = null, calculator = false, onRates = null, waiting = null, choosing = false }) {
   const money = (minor) => formatMoney(minor, order.currency);
   const [rates, setRates] = useState(null);
   const [error, setError] = useState(null);
@@ -66,8 +67,10 @@ export function OrderRates({ order, load: fetchRates, auto, onShipWith = null, o
     setBusy(false);
   }, [fetchRates]);
   // Worked out again when a parcel is booked, so its card says with whom
-  // …and when a courier or pickup point is chosen, as the prices are from where each courier collects
-  const bookedNow = (order.shipments || []).map((x) => `${x.awb}:${x.choice ? `${x.choice.method}:${x.choice.pickup_id}` : ''}`).join();
+  // …and when a courier or pickup point is chosen, as the prices are from where each courier collects,
+  // and when a parcel's packed weight or box is saved
+  const packedAs = (x) => (x.packed ? [x.packed.weight, x.packed.length, x.packed.breadth, x.packed.height].join('x') : '');
+  const bookedNow = (order.shipments || []).map((x) => `${x.awb}:${x.choice ? `${x.choice.method}:${x.choice.pickup_id}` : ''}:${packedAs(x)}`).join();
   const choiceAt = (key) => ((order.shipments || []).find((x) => x.key === key) || {}).choice || null;
   const shown = rates !== null;
   useEffect(() => { if (auto || shown) load(); }, [auto, order.id, bookedNow]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -97,7 +100,7 @@ export function OrderRates({ order, load: fetchRates, auto, onShipWith = null, o
         <Box>
           <Typography variant="h2">Courier rates</Typography>
           <Typography variant="body2" color="text.secondary">
-            What each courier charges to send this order, from its products' weights and the pickup and delivery PIN codes. Prepaid.
+            What each courier charges to send this order, from each parcel's weight (as packed, once entered), its box and the pickup and delivery PIN codes. Prepaid.
           </Typography>
         </Box>
         <Button variant={rates ? 'text' : 'outlined'} disabled={busy} onClick={load} startIcon={<CalculateOutlinedIcon />} sx={{ flexShrink: 0 }} data-order-rates-load>
@@ -143,14 +146,15 @@ export function OrderRates({ order, load: fetchRates, auto, onShipWith = null, o
                       </li>
                     ))}
                   </Box>
-                  <Typography variant="body2" sx={{ mt: 1 }}>
-                    Parcel weight <b>{formatWeight(parcel.weight)}</b>
-                    {parcel.card ? <> · charged as <b>{(parcel.card.weight.applicable / 1000).toFixed(2)} kg</b></> : null}
-                    {' '}· value <b>{money(parcel.value)}</b>
-                  </Typography>
+                  <PackedSize parcel={parcel} money={money} busy={booking} onSave={!parcel.booked && !parcel.in_shiprocket && parcel.key && onPack ? (body) => onPack(parcel, body) : null} />
+                  {parcel.in_shiprocket && onPack && (
+                    <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }} data-packed-in-shiprocket>
+                      It is in Shiprocket already, with this weight: change its weight and box in Shiprocket before booking the courier.
+                    </Typography>
+                  )}
                 </Box>
                 {calculator && /^\d{6}$/.test(parcel.from.pincode || '') && (
-                  <Button component={RouterLink} to={calculatorLink({ from: parcel.from.pincode, to: rates.to.pincode, grams: parcel.weight, value: parcel.value })}
+                  <Button component={RouterLink} to={calculatorLink({ from: parcel.from.pincode, to: rates.to.pincode, grams: parcel.weight, value: parcel.value, dims: parcel.dims })}
                     size="small" variant="outlined" sx={{ flexShrink: 0 }} data-open-calculator>Open in rate calculator</Button>
                 )}
               </Stack>
@@ -190,7 +194,8 @@ export function OrderRates({ order, load: fetchRates, auto, onShipWith = null, o
             </Box>
           ))}
           <Typography variant="body2" color="text.secondary">
-            The weights are the products' weights as they are now. Packing in a bigger box? {calculator ? 'Open the rate calculator and add the box size' : 'Add the box size in the admin panel’s rate calculator'}: couriers charge for the volumetric weight when it is more.
+            {onPack ? <>The weights are the products&rsquo; weights until a parcel&rsquo;s packed weight and box are entered (&ldquo;Enter packed weight &amp; box&rdquo;): its rates are then worked out again from them, and the courier is booked with them. Couriers charge for the heavier of the weight and the box&rsquo;s volumetric weight (L × B × H ÷ 5000).</>
+              : <>The weights are the products&rsquo; weights, or as packed when the admin panel has them. Packing in a bigger box? {calculator ? 'Open the rate calculator and add the box size' : 'Add the box size in the admin panel’s rate calculator'}: couriers charge for the volumetric weight when it is more.</>}
           </Typography>
         </Stack>
       )}
@@ -224,6 +229,84 @@ function PartnerQuote({ partner, name, quote, parcel, to, money, busy, onShip, c
         </Stack>
       )}
     </Stack>
+  );
+}
+
+// A parcel's weight, as its products weigh or as packed, with its box: entered here before it is
+// booked (`onSave(body)`: { weight (grams), length, breadth, height (cm) }, all empty for its
+// products' weight again; it throws the server's error, with its field errors). Its rates are then
+// worked out again. Couriers charge for the heavier of the weight and the box's volumetric weight.
+const kgOf = (grams) => String(Number((grams / 1000).toFixed(3)));
+const volumetricOf = (sides) => (sides.every((side) => side > 0) ? Math.round(((sides[0] * sides[1] * sides[2]) / 5000) * 1000) : 0);
+// What the form sends: the weight in grams (as typed when it is not a number, for the server to refuse), the sides in cm
+function packingBody(form) {
+  const weight = form.weight.trim();
+  return { weight: weight === '' ? '' : Number.isFinite(Number(weight)) ? Math.round(Number(weight) * 1000) : weight, length: form.length.trim(), breadth: form.breadth.trim(), height: form.height.trim() };
+}
+function PackedSize({ parcel, money, busy, onSave }) {
+  const packed = parcel.packed || null;
+  const [form, setForm] = useState(null);
+  const [errors, setErrors] = useState({});
+  const [saving, setSaving] = useState(false);
+  const side = (name) => (packed && packed[name] ? String(packed[name]) : '');
+  const open = () => {
+    setErrors({});
+    setForm({ weight: kgOf(packed && packed.weight ? packed.weight : parcel.weight), length: side('length'), breadth: side('breadth'), height: side('height') });
+  };
+  async function save(body) {
+    setSaving(true);
+    setErrors({});
+    try {
+      await onSave(body);
+      setForm(null);
+    } catch (err) {
+      setErrors(err.data?.errors || {});
+    }
+    setSaving(false);
+  }
+  const volumetric = form ? volumetricOf([form.length, form.breadth, form.height].map((value) => Number(value) || 0)) : 0;
+  const typed = form ? (Number(form.weight) || 0) * 1000 : 0;
+  const box = parcel.dims ? `${parcel.dims.length} × ${parcel.dims.breadth} × ${parcel.dims.height} cm` : '';
+  const field = (name, label, width) => (
+    <TextField size="small" label={label} value={form[name]} onChange={(event) => setForm((all) => ({ ...all, [name]: event.target.value }))}
+      error={name === 'weight' ? !!errors.weight : !!errors.box} sx={{ width }} slotProps={{ htmlInput: { inputMode: 'decimal', 'data-packed-field': name } }} />
+  );
+  return (
+    <Box sx={{ mt: 1 }} data-packed={packed ? 'yes' : 'no'}>
+      <Typography variant="body2" data-packed-line>
+        {packed ? <>Products <b>{formatWeight(parcel.product_weight)}</b> · packed <b>{formatWeight(parcel.weight)}</b></> : <>Parcel weight <b>{formatWeight(parcel.weight)}</b></>}
+        {box ? <> · box <b>{box}</b> (volumetric {formatWeight(parcel.volumetric || 0)})</> : null}
+        {parcel.card ? <> · charged as <b>{(parcel.card.weight.applicable / 1000).toFixed(2)} kg</b></> : null}
+        {' '}· value <b>{money(parcel.value)}</b>
+        {onSave && !form && (
+          <Button size="small" onClick={open} sx={{ ml: 1, py: 0 }} data-packed-edit={parcel.key}>{packed ? 'Change packed weight & box' : 'Enter packed weight & box'}</Button>
+        )}
+      </Typography>
+      {form && (
+        <Box component="form" onSubmit={(event) => { event.preventDefault(); save(packingBody(form)); }} data-packed-form={parcel.key}
+          sx={{ mt: 1.5, p: 1.5, border: 1, borderColor: 'divider', borderRadius: 2, bgcolor: 'background.paper' }}>
+          <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 1, alignItems: 'center' }}>
+            {field('weight', 'Packed weight (kg)', 150)}
+            <Typography variant="body2" color="text.secondary" sx={{ ml: 1 }}>Box (cm)</Typography>
+            {field('length', 'Length', 90)}
+            <Typography color="text.secondary">×</Typography>
+            {field('breadth', 'Breadth', 90)}
+            <Typography color="text.secondary">×</Typography>
+            {field('height', 'Height', 90)}
+          </Stack>
+          <Typography variant="body2" color={errors.weight || errors.box ? 'error' : 'text.secondary'} sx={{ mt: 1 }} data-packed-help>
+            {errors.weight || errors.box || (volumetric
+              ? `The box's volumetric weight is ${formatWeight(volumetric)}: couriers charge for ${typed > volumetric ? 'the packed weight, as it is more' : 'the volumetric weight, as it is more'}.`
+              : 'The weight with the box and packing. Add the box size too: couriers charge for its volumetric weight (L × B × H ÷ 5000) when that is more.')}
+          </Typography>
+          <Stack direction="row" sx={{ mt: 1.5, flexWrap: 'wrap', gap: 1 }}>
+            <Button type="submit" size="small" variant="contained" disabled={saving || busy} data-packed-save>{saving ? 'Saving…' : 'Save and check the rates'}</Button>
+            <Button size="small" disabled={saving} onClick={() => setForm(null)}>Cancel</Button>
+            {packed && <Button size="small" color="inherit" disabled={saving || busy} onClick={() => save({ weight: '', length: '', breadth: '', height: '' })} data-packed-clear>Use the products&rsquo; weight</Button>}
+          </Stack>
+        </Box>
+      )}
+    </Box>
   );
 }
 
@@ -553,6 +636,20 @@ export function OrderShipping({ order, api, canShip, shiprocket = true, calculat
     if (updated) notifySuccess(`Booked with ${name}${now?.awb ? `. Tracking number ${now.awb}` : ''}`);
   }
 
+  // A parcel's packed weight and box, saved before it is booked: its rates are then worked out again
+  // from them. Throws the server's error, so the form shows its field errors.
+  async function savePacking(parcel, body) {
+    try {
+      const updated = await api.pack(parcel.key, body);
+      onChanged?.(updated);
+      const now = (updated.shipments || []).find((x) => x.key === parcel.key);
+      notifySuccess(now && now.packed ? 'Packed weight and box saved: the rates are worked out again from them' : 'The products’ weight is used again');
+    } catch (err) {
+      notifyError(err.message);
+      throw err;
+    }
+  }
+
   async function label(awb) {
     try {
       await api.partnerLabel(awb);
@@ -610,7 +707,7 @@ export function OrderShipping({ order, api, canShip, shiprocket = true, calculat
                       {shipment.items.map((item) => `${item.qty} × ${item.name}${item.unit ? ` (${item.unit})` : ''}`).join(', ')}
                     </Typography>
                     <Typography variant="caption" color="text.secondary" data-shipment-detail>
-                      {[formatWeight(shipment.weight || 0), shipment.partner && shipment.partner_location && `${shipment.courier || nameOf(shipment.method)} pickup “${shipment.partner_location}”`, (viaShiprocket || shipment.method === 'shiprocket') && shipment.location && !byHand(shipment) && (!shipment.method || shipment.method === 'shiprocket') && `Shiprocket pickup “${shipment.location}”`,
+                      {[`${formatWeight(shipment.weight || 0)}${shipment.packed && shipment.packed.weight ? ' packed' : ''}${shipment.dims ? `, box ${shipment.dims.length} × ${shipment.dims.breadth} × ${shipment.dims.height} cm` : ''}`, shipment.partner && shipment.partner_location && `${shipment.courier || nameOf(shipment.method)} pickup “${shipment.partner_location}”`, (viaShiprocket || shipment.method === 'shiprocket') && shipment.location && !byHand(shipment) && (!shipment.method || shipment.method === 'shiprocket') && `Shiprocket pickup “${shipment.location}”`,
                         shipment.awb ? (shipment.charge !== null && shipment.charge !== undefined ? `${shipment.courier || 'Courier'} chosen here for ${formatMoney(shipment.charge, order.currency)}` : null)
                           : shipment.shiprocket_shipment_id && !onItsWay(shipment) ? `In Shiprocket as ${shipment.shiprocket_shipment_id}` : null].filter(Boolean).join(' · ')}
                     </Typography>
@@ -770,6 +867,7 @@ export function OrderShipping({ order, api, canShip, shiprocket = true, calculat
       {shiprocket && order.status !== 'cancelled' && !['shipped', 'delivered'].includes(order.status) && !allOnItsWay && shipments.length > 0 && (
         <OrderRates order={order} load={api.rates} auto={canShip && (order.status === 'processing' || order.status === 'ready')} choosing={choosing}
           onShipWith={viaShiprocket ? (choosing ? chooseCourier : toBook ? shipWith : null) : null}
+          onPack={canShip && api.pack ? savePacking : null}
           onShipDirect={direct.length ? (choosing ? (parcel, key) => choose({ key: parcel.key }, { method: key }) : toBook ? (parcel, key) => shipDirect(parcel.key, key, parcel.from.point, parcel.direct?.[key]) : null) : null}
           booking={busy} request={ratesRequest} calculator={calculator && viaShiprocket} onRates={(found) => { setRates(found); tellRates?.(found); }}
           waiting={canShip && awaiting && !choosing ? 'Approve the order first (the “Approve order” button at the top): once it is Ready for shipment, you can book a courier here or under Shipment.' : null} />

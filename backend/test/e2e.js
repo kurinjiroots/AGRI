@@ -1457,6 +1457,31 @@ async function run() {
   r = await call('admin', 'GET', `/api/admin/orders/${sizedOrderId}/rates`, undefined, HILLS);
   check("…with the sizes' weights as they were when it was ordered, not as they are now", r.status === 200 && r.json.parcels[0].weight === 740, JSON.stringify(r.json.parcels && r.json.parcels[0] && r.json.parcels[0].items));
   await sizeWeights((v) => (sizesWeighed.find(([id]) => id === v.id) || [])[1] ?? null);
+  // The packed weight and box of a parcel, entered on the order's page before booking: its rates are
+  // worked out from them
+  r = await call('admin', 'GET', `/api/admin/orders/${sizedOrderId}`, undefined, HILLS);
+  const packKey = r.json.shipments[0].key;
+  const unpacked = r.json.shipments[0].weight;
+  const packIt = (body) => call('admin', 'PUT', `/api/admin/orders/${sizedOrderId}/shipment/packing`, { key: packKey, ...body }, HILLS);
+  r = await packIt({ weight: 1200, length: 30, breadth: 20, height: 15 });
+  const packedShipment = (r.json.shipments || [])[0] || {};
+  check("a parcel's packed weight and box are kept on the order", r.status === 200 && packedShipment.weight === 1200 && packedShipment.product_weight === unpacked && unpacked > 0
+    && JSON.stringify(packedShipment.packed) === JSON.stringify({ weight: 1200, length: 30, breadth: 20, height: 15 }) && (packedShipment.dims || {}).length === 30, JSON.stringify(r.json.shipments || r.json).slice(0, 300));
+  r = await call('admin', 'GET', `/api/admin/orders/${sizedOrderId}/rates`, undefined, HILLS);
+  const packedParcel = r.json.parcels[0];
+  check('…and its courier rates are worked out from them: charged for the box’s volumetric weight (30 × 20 × 15 ÷ 5000 = 1.8 kg, so 2 kg), as it is more', r.status === 200 && packedParcel.weight === 1200 && packedParcel.product_weight === 740
+    && packedParcel.volumetric === 1800 && packedParcel.card.weight.applicable === 2000 && packedParcel.card.weight.volumetric === 1800 && packedParcel.card.couriers[0].charge > rateParcel.card.couriers[0].charge && packedParcel.in_shiprocket === false,
+  JSON.stringify(packedParcel && { weight: packedParcel.weight, volumetric: packedParcel.volumetric, card: packedParcel.card && packedParcel.card.weight }));
+  r = await packIt({ weight: 2600 });
+  const heavierRates = (await call('admin', 'GET', `/api/admin/orders/${sizedOrderId}/rates`, undefined, HILLS)).json.parcels[0];
+  check('…a packed weight with no box is charged as it weighs (2.6 kg, so 3 kg)', r.status === 200 && r.json.shipments[0].weight === 2600 && r.json.shipments[0].dims === null
+    && heavierRates.card.weight.applicable === 3000 && !heavierRates.dims, JSON.stringify(r.json.shipments && r.json.shipments[0]).slice(0, 200));
+  const badPacking = await Promise.all([{ weight: 0 }, { weight: 'heavy' }, { weight: 100001 }, { length: 30, breadth: 20 }, { weight: 500, length: 30, breadth: 20, height: 400 }, { length: 0, breadth: 20, height: 10 }].map(packIt));
+  check('a packed weight or box that cannot be right is refused, saying which', badPacking.every((x) => x.status === 422 && !!(x.json.errors && (x.json.errors.weight || x.json.errors.box))),
+    badPacking.map((x) => `${x.status} ${JSON.stringify(x.json.errors)}`).join(' | '));
+  check('…as is a parcel the order does not have', (await call('admin', 'PUT', `/api/admin/orders/${sizedOrderId}/shipment/packing`, { key: 'pickup-999999', weight: 900 }, HILLS)).status === 404);
+  r = await packIt({ weight: '', length: '', breadth: '', height: '' });
+  check('…and with nothing entered the parcel weighs as its products again', r.status === 200 && r.json.shipments[0].weight === unpacked && r.json.shipments[0].packed === null, JSON.stringify(r.json.shipments && r.json.shipments[0]).slice(0, 200));
   await call('admin', 'PUT', '/api/admin/settings', { ...beforeRates, ...ratesMoney }, HILLS);
   check('the shop keeps the pickup point its address made', (await shopPoints()).some((point) => point.pincode === '643001' && point.is_default === 1), JSON.stringify(await shopPoints()));
   r = await call('admin', 'GET', `/api/admin/products/${sized.id}`, undefined, HILLS);
@@ -2901,10 +2926,18 @@ async function run() {
     check("the courier rates mark the shop's couriers and its pick", airCard.limited === true && airCard.chosen === air.id && airCard.couriers.filter((c) => c.allowed).length === 1
       && airCard.couriers.find((c) => c.id === air.id).allowed === true, JSON.stringify(airCard).slice(0, 240));
     const airKey = r.json.parcels[0].key;
+    r = await call('admin', 'PUT', `/api/admin/orders/${byAir.id}/shipment/packing`, { key: airKey, weight: 1500, length: 25, breadth: 20, height: 10 }, HILLS);
+    check('the packed weight and box can be entered before the parcel goes to Shiprocket', r.status === 200 && r.json.shipments[0].weight === 1500, JSON.stringify(r.json.shipments || r.json).slice(0, 200));
     await call('admin', 'POST', `/api/admin/orders/${byAir.id}/shipment`, { key: airKey }, HILLS);
+    r = await call('admin', 'PUT', `/api/admin/orders/${byAir.id}/shipment/packing`, { key: airKey, weight: 900 }, HILLS);
+    check('…but not once it is in Shiprocket with them (they are changed there)', r.status === 422 && /Shiprocket/.test(r.json.error || ''), JSON.stringify(r.json));
+    r = await call('admin', 'GET', `/api/admin/orders/${byAir.id}/rates`, undefined, HILLS);
+    check('…and its rates say so', r.json.parcels[0].in_shiprocket === true && r.json.parcels[0].weight === 1500 && r.json.parcels[0].card.weight.applicable === 1500, JSON.stringify(r.json.parcels[0]).slice(0, 240));
     r = await call('admin', 'POST', `/api/admin/orders/${byAir.id}/shipment/awb`, { key: airKey }, HILLS);
     check("booking without choosing books the shop's courier", r.status === 200 && r.json.shipments[0].courier_id === air.id && r.json.shipments[0].courier === air.name && !!r.json.shipments[0].awb,
       JSON.stringify(r.json.shipments || r.json).slice(0, 240));
+    check('…with the packed weight and box', r.json.shipments[0].weight === 1500 && (r.json.shipments[0].dims || {}).length === 25
+      && (await call('admin', 'PUT', `/api/admin/orders/${byAir.id}/shipment/packing`, { key: airKey, weight: 900 }, HILLS)).status === 422, JSON.stringify(r.json.shipments[0]).slice(0, 240));
 
     check('there is no connection check for a partner the shop cannot book (DTDC was taken out)', (await call('admin', 'GET', '/api/admin/shipping/partner/fedex/status', undefined, HILLS)).status === 404
       && (await call('admin', 'GET', '/api/admin/shipping/partner/dtdc/status', undefined, HILLS)).status === 404);
@@ -2951,6 +2984,12 @@ async function run() {
     const delhiveryQuote = (delhiveryParcel.direct || {}).delhivery || {};
     check('the courier rates show Delhivery’s price for the parcel', r.status === 200 && delhiveryQuote.serviceable === true && delhiveryQuote.charge === byDelhivery.shipping && delhiveryQuote.service === 'Express'
       && Object.keys(delhiveryParcel.direct || {}).join() === 'delhivery' && !!delhiveryParcel.card && r.json.shiprocket === true && r.json.partners.delhivery.made_up === true, JSON.stringify(r.json).slice(0, 300));
+    // Packed in a bigger box: Delhivery is asked its price for the heavier of the packed weight and the box's volumetric weight
+    await call('admin', 'PUT', `/api/admin/orders/${byDelhivery.id}/shipment/packing`, { key: delhiveryParcel.key, weight: 900, length: 40, breadth: 30, height: 20 }, HILLS);
+    r = await call('admin', 'GET', `/api/admin/orders/${byDelhivery.id}/rates`, undefined, HILLS);
+    const boxedQuote = ((r.json.parcels[0] || {}).direct || {}).delhivery || {};
+    check('…and, packed in a box, Delhivery’s price for its volumetric weight (40 × 30 × 20 ÷ 5000 = 4.8 kg, priced at 5 kg)', boxedQuote.serviceable === true && boxedQuote.chargeable === 5000 && boxedQuote.charge > delhiveryQuote.charge, JSON.stringify(boxedQuote));
+    await call('admin', 'PUT', `/api/admin/orders/${byDelhivery.id}/shipment/packing`, { key: delhiveryParcel.key }, HILLS);
     r = await call('admin', 'POST', `/api/admin/orders/${byDelhivery.id}/shipment/direct`, { key: delhiveryParcel.key, partner: 'dtdc' }, HILLS);
     check('only Delhivery and Shadowfax can be booked directly (DTDC was taken out)', r.status === 422 && /Choose Delhivery or Shadowfax/.test(r.json.error || ''), JSON.stringify(r.json));
     const badPlaces = await Promise.all([{ name: ' ' }, { name: 'x'.repeat(101) }, { name: 'Main\nPickup' }, { name: 'Main Pickup One', pincode: '6432' }]

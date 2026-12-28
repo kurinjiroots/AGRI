@@ -226,6 +226,8 @@ async function courierList(ctx, from) {
 // (length × breadth × height in cm, divided by 5000: Shiprocket's figure for parcels within India),
 // rounded up to the next half kilogram, with half a kilogram the least. All in grams.
 const VOLUMETRIC_DIVISOR = 5000;
+// The box a parcel is booked in: the one entered on the order's page, else a small carton
+const boxOf = (dims) => (dims ? { length: dims.length, breadth: dims.breadth, height: dims.height } : { length: 20, breadth: 15, height: 10 });
 function chargeableWeight(grams, dims) {
   const volumetric = dims ? Math.round(((dims.length * dims.breadth * dims.height) / VOLUMETRIC_DIVISOR) * 1000) : 0;
   const applicable = Math.max(500, Math.ceil(Math.max(grams, volumetric) / 500) * 500);
@@ -345,8 +347,10 @@ function orderDate(utc) {
 }
 
 // Enters the order's `items` in Shiprocket as one shipment (nothing is charged yet). Answers
-// { orderId, shipmentId }. `parcel` is { weightGrams, pickupLocation, ref }: `ref` follows the
-// order number when an order is sent as several shipments (one per pickup point), e.g. "-2".
+// { orderId, shipmentId }. `parcel` is { weightGrams, dims, pickupLocation, ref }: `dims` the box
+// it is packed in ({ length, breadth, height } in cm, entered on the order's page; a small carton
+// when none was), `ref` follows the order number when an order is sent as several shipments (one
+// per pickup point), e.g. "-2".
 async function createOrder(ctx, order, items, parcel) {
   if (await isTest(ctx)) return testMode.createOrder(order, parcel);
   // What these items cost after their share of any discount code
@@ -374,8 +378,8 @@ async function createOrder(ctx, order, items, parcel) {
       payment_method: 'Prepaid',
       sub_total: (goods / 100).toFixed(2),
       total_discount: (discount / 100).toFixed(2),
-      // Shiprocket wants a box size; a small carton stands in until real sizes are kept per product
-      length: 20, breadth: 15, height: 10,
+      // Shiprocket wants a box size: the one entered on the order's page, else a small carton
+      ...boxOf(parcel.dims),
       weight: (Math.max(parcel.weightGrams, 50) / 1000).toFixed(2),
     },
   });

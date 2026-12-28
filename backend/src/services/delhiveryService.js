@@ -259,7 +259,8 @@ async function remember(ctx, name, pincode) {
 
 // Books one parcel with Delhivery (it charges the shop's account once the parcel is collected),
 // asks for its pickup and answers { awb, courier, pickup_note, pickup_at, location }. `parcel` is { ref (after
-// the order number), weightGrams, from: the pickup point { name, address, pincode, city, state,
+// the order number), weightGrams (as packed), dims (the box: { length, breadth, height } in cm; none:
+// a small carton), from: the pickup point { name, address, pincode, city, state,
 // phone, contact }, location: the Delhivery pickup location chosen on the order's page }. Without
 // one: the shop's usual one (delhivery_warehouse), else one it has booked from at the pickup
 // point's PIN code, else the pickup point's name.
@@ -277,7 +278,9 @@ async function book(ctx, order, items, parcel) {
     products_desc: line(items.map((item) => `${item.quantity} x ${item.name}`).join(', '), 240), hsn_code: items.map((item) => item.hsn).filter(Boolean).join(','),
     quantity: String(items.reduce((sum, item) => sum + item.quantity, 0)), order_date: String(order.created_at || '').replace('T', ' ').slice(0, 19),
     seller_name: line(parcel.from.contact || parcel.from.name, 80), seller_add: line(parcel.from.address), seller_inv: '', seller_gst_tin: settings.gstin || '',
-    waybill: '', weight: Math.max(Math.round(parcel.weightGrams), 50), shipment_length: 20, shipment_width: 15, shipment_height: 10,
+    waybill: '', weight: Math.max(Math.round(parcel.weightGrams), 50),
+    // The box entered on the order's page, else a small carton
+    shipment_length: parcel.dims ? parcel.dims.length : 20, shipment_width: parcel.dims ? parcel.dims.breadth : 15, shipment_height: parcel.dims ? parcel.dims.height : 10,
     shipping_mode: settings.delhivery_mode === 'express' ? 'Express' : 'Surface', address_type: 'home',
   };
   const data = { pickup_location: { name: location }, shipments: [shipment] };

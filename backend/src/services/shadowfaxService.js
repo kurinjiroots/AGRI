@@ -201,7 +201,8 @@ const rupees = (minor) => Number((minor / 100).toFixed(2));
 
 // Books one parcel with Shadowfax (paid from the shop's Shadowfax wallet), to be collected from the
 // pickup point, and answers { awb, courier, pickup_note, location }. `parcel` is { ref (after the
-// order number), weightGrams, from: the pickup point { name, address, pincode, city, state, phone,
+// order number), weightGrams (as packed; its box is not sent, as the fields Shadowfax's API has for one
+// could not be confirmed: Shadowfax weighs and measures it when it collects it), from: the pickup point { name, address, pincode, city, state, phone,
 // contact } }. Shadowfax collects it without being asked, and sends it back there if it cannot be delivered.
 async function book(ctx, order, items, parcel) {
   if (await isTest(ctx)) return { awb: `TEST${String(order.id).padStart(5, '0')}${String(parcel.ref || '').replace(/\D/g, '').padStart(3, '0')}`, courier: NAME };
