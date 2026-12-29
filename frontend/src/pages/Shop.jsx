@@ -55,21 +55,26 @@ function FilterSection({ title, children, startOpen = true }) {
 }
 
 // A line in the category list. The open one is marked; `level` 1 is a subcategory.
+// Its tick box (`checked`, `onCheck`) adds it to the categories shown together, or takes it away;
+// its name opens it alone.
 // `level` is how deep the category is: 0 for a main category, then 1 and 2.
 // A category with something inside it gets a + at the end of its line (− while it is open):
 // `open` says which, and `onToggle` flips it without leaving the page.
-function CategoryLine({ to, label, active, level = 0, onPick, open, onToggle }) {
+function CategoryLine({ to, label, active, level = 0, onPick, open, onToggle, checked, onCheck }) {
   return (
     <Stack direction="row" data-filter-category={label} data-open={onToggle ? String(!!open) : undefined}
       sx={{
         alignItems: 'center', borderRadius: 1.5, bgcolor: active ? brand.tint : 'transparent', transition: 'background-color .2s',
         '&:hover': { bgcolor: active ? brand.tint : `rgba(${brand.rgb.primary},.07)` },
       }}>
+      <Checkbox size="small" checked={!!checked} onChange={onCheck} data-category-tick={label}
+        slotProps={{ input: { 'aria-label': checked ? `Stop showing ${label}` : `Show ${label} too` } }}
+        sx={{ p: 0.5, ml: 0.25 + level * 1.5, flex: 'none' }} />
       <Box component={RouterLink} to={to} onClick={onPick} aria-current={active ? 'true' : undefined}
         sx={{
-          flex: 1, minWidth: 0, display: 'block', py: 0.6, pl: 1 + level * 1.5, pr: 1, textDecoration: 'none', fontSize: level ? '.9rem' : '.95rem',
+          flex: 1, minWidth: 0, display: 'block', py: 0.6, pl: 0.25, pr: 1, textDecoration: 'none', fontSize: level ? '.9rem' : '.95rem',
           color: active ? 'primary.dark' : level ? 'text.secondary' : 'text.primary', fontWeight: active ? 700 : level ? 400 : 500,
-          transition: 'color .2s, padding-left .2s', '&:hover': { color: 'primary.dark', pl: 1.5 + level * 1.5 },
+          transition: 'color .2s, padding-left .2s', '&:hover': { color: 'primary.dark', pl: 0.75 },
         }}>
         {label}
       </Box>
@@ -88,6 +93,8 @@ export default function Shop() {
   const money = useMoney();
   const [params, setParams] = useSearchParams();
   const category = params.get('category') || '';
+  // The categories ticked: one slug, or several separated by commas ("spices,tea")
+  const chosen = useMemo(() => [...new Set(category.split(',').map((slug) => slug.trim()).filter(Boolean))], [category]);
   const q = params.get('q') || '';
   const brand = params.get('brand') || '';
   const sort = params.get('sort') || 'newest';
@@ -107,11 +114,17 @@ export default function Shop() {
   const list = products || shown.products;
   const switching = !!list && (loading || products !== shown.products);
 
-  // The way down to the open category: [category, group, kind], as far as it goes
-  const path = categoryPath(categories, category);
+  // The way down to the open category: [category, group, kind], as far as it goes (one category only)
+  const path = categoryPath(categories, chosen.length === 1 ? chosen[0] : '');
   const current = path[path.length - 1];
-  const place = current ? current.name : 'All products';
-  const title = q ? `Results for “${q}”` : brand ? (current ? `${brand} · ${current.name}` : brand) : place;
+  // Several ticked: each one's way down, so their lines are open and marked, and their names
+  const ways = chosen.map((slug) => categoryPath(categories, slug)).filter((way) => way.length);
+  const onWay = new Set(ways.flat());
+  const pickedNodes = ways.map((way) => way[way.length - 1]);
+  const names = pickedNodes.length > 3 ? `${pickedNodes.length} categories`
+    : pickedNodes.length > 1 ? `${pickedNodes.slice(0, -1).map((c) => c.name).join(', ')} & ${pickedNodes[pickedNodes.length - 1].name}` : '';
+  const here = current ? current.name : names;
+  const title = q ? `Results for “${q}”` : brand ? (here ? `${brand} · ${here}` : brand) : here || 'All products';
 
   // Price and availability narrow the list that is already loaded, so they answer at once.
   // `price` is [from, to] in whole rupees, or null while it has not been touched.
@@ -159,18 +172,26 @@ export default function Shop() {
   const active = narrowing + picked.length;
   const clear = () => { setPrice(null); setInStock(false); setOnOffer(false); setPicked([]); };
   const toggleBrand = (name) => setPicked((now) => (now.includes(name) ? now.filter((b) => b !== name) : [...now, name]));
+  // Tick or untick a category: the page then shows all the categories ticked together
+  const showCategories = (slugs) => {
+    const next = new URLSearchParams(params);
+    if (slugs.length) next.set('category', slugs.join(',')); else next.delete('category');
+    setParams(next);
+  };
+  const toggleCategory = (slug) => showCategories(chosen.includes(slug) ? chosen.filter((s) => s !== slug) : [...chosen, slug]);
 
   // The link to the same page without the brand, for the "x" on the brand chip
   const withoutBrand = (() => { const next = new URLSearchParams(params); next.delete('brand'); const rest = next.toString(); return rest ? `/shop?${rest}` : '/shop'; })();
 
-  // A category and what is directly inside it. It is open while it is on the way to the
-  // category being looked at, unless its + / − was used: then that choice stands.
+  // A category and what is directly inside it. It is open while it is on the way to a category
+  // ticked, unless its + / − was used: then that choice stands.
   const branch = (node, level) => {
     const hasInside = node.children.length > 0;
-    const open = hasInside && (node.id in toggled ? toggled[node.id] : path.includes(node));
+    const open = hasInside && (node.id in toggled ? toggled[node.id] : onWay.has(node));
     return (
       <Box key={node.id}>
-        <CategoryLine level={level} to={`/shop?category=${node.slug}`} label={node.name} active={node === current} onPick={closeDrawer}
+        <CategoryLine level={level} to={`/shop?category=${node.slug}`} label={node.name} active={chosen.includes(node.slug)} onPick={closeDrawer}
+          checked={chosen.includes(node.slug)} onCheck={() => toggleCategory(node.slug)}
           open={open} onToggle={hasInside ? () => setToggled({ ...toggled, [node.id]: !open }) : undefined} />
         <Collapse in={open} unmountOnExit>
           {node.children.map((child) => branch(child, level + 1))}
@@ -194,7 +215,8 @@ export default function Shop() {
       </Stack>
 
       <FilterSection title="Categories">
-        <CategoryLine to="/shop" label="All products" active={!category && !q && !brand} onPick={closeDrawer} />
+        <CategoryLine to="/shop" label="All products" active={!category && !q && !brand} onPick={closeDrawer}
+          checked={!chosen.length} onCheck={() => showCategories([])} />
         {categories.map((c) => branch(c, 0))}
       </FilterSection>
 
@@ -266,6 +288,11 @@ export default function Shop() {
             {/* The category's own words (Admin › Categories: "Description in Google"), on its own page */}
             {current && !q && !brand && current.seo_description && (
               <Typography variant="body2" color="text.secondary" data-category-intro sx={{ mt: 0.75, maxWidth: 720 }}>{current.seo_description}</Typography>
+            )}
+            {pickedNodes.length > 1 && (
+              <Stack direction="row" data-category-chips sx={{ flexWrap: 'wrap', gap: 0.75, mt: 0.75 }}>
+                {pickedNodes.map((c) => <Chip key={c.id} size="small" color="primary" variant="outlined" label={c.name} onDelete={() => toggleCategory(c.slug)} deleteIcon={<CloseIcon />} />)}
+              </Stack>
             )}
             {brand && <Chip size="small" color="primary" variant="outlined" label={`Brand: ${brand}`} data-brand-chip component={RouterLink} to={withoutBrand} clickable onDelete={() => {}} deleteIcon={<CloseIcon />} sx={{ mt: 0.75 }} />}
           </Box>

@@ -69,6 +69,13 @@ async function withInside(slug) {
   return ids;
 }
 
+// One category or several, their slugs separated by commas ("spices,tea"), each with everything
+// inside it: the ids of them all (at most 20 categories are read)
+async function insideAll(category) {
+  const slugs = [...new Set(String(category).split(',').map((slug) => slug.trim()).filter(Boolean))].slice(0, 20);
+  return [...new Set((await Promise.all(slugs.map(withInside))).flat())];
+}
+
 const SORTS = {
   newest: { created_at: -1, id: -1 },
   price_asc: { price: 1, id: -1 },
@@ -76,12 +83,12 @@ const SORTS = {
   name: { name: 1 },
 };
 
-// What the shop's lists are narrowed to: the shop, on sale, a category (with everything inside it),
+// What the shop's lists are narrowed to: the shop, on sale, a category or several (each with everything inside it),
 // a brand, the brands ticked (`brands`) and the words searched for (each found in the name,
 // other names, description or brand). Brand names ignore capitals.
 async function shownWhere({ store, category, q, brand, brands }) {
   const and = [{ store }, await onSale()];
-  if (category) and.push({ category_id: { $in: await withInside(category) } });
+  if (category) and.push({ category_id: { $in: await insideAll(category) } });
   if (brand) and.push({ brand: exactly(brand) });
   if (brands && brands.length) and.push({ $or: brands.map((name) => ({ brand: exactly(name) })) });
   const words = await matchWords(q, ['name', 'other_names', 'description', 'brand']);

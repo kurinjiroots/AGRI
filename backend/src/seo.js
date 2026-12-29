@@ -220,6 +220,14 @@ async function describe(req, store, url, { content = false } = {}) {
       // Search results change all the time: shown, not listed
       Object.assign(page, { index: false, title: titled(`Search results for “${q}”`), description: `Products at ${name} matching “${q}”.` });
       page.canonical = `${base}/shop?q=${encodeURIComponent(q)}`;
+    } else if (slug && slug.includes(',')) {
+      // Several categories ticked together: shown, not listed (each category has its own page)
+      const picked = [...new Set(slug.split(',').map((s) => s.trim()))].map((s) => categories.find((c) => c.slug === s)).filter(Boolean);
+      if (!picked.length) return finish(notFound());
+      const names = and(picked.map((c) => c.name));
+      Object.assign(page, { index: false, title: titled(names), description: clip(`${names} from ${name}.`) });
+      page.canonical = `${base}/shop`;
+      if (content) page.body = { crumbs: [[name, '/'], ['All products', '/shop'], [names]], h1: names, lead: page.description, sections: [{ products: await Product.listPublic({ store, category: slug }) }] };
     } else if (slug) {
       const category = categories.find((c) => c.slug === slug);
       if (!category) return finish(notFound());

@@ -775,6 +775,27 @@ async function run() {
     r = await call('hills', 'GET', `/api/products?${query}`);
     check(`the shop lists products: ${label}`, r.status === 200 && Array.isArray(r.json), r.status);
   }
+  // Several categories ticked together: the products of each, and Google is told the page is not for listing
+  {
+    const idsOf = async (query) => (await call('hills', 'GET', `/api/products?${query}`)).json.map((p) => p.id).sort((a, b) => a - b);
+    const inHoney = await idsOf(`category=${honey.slug}`);
+    const everyProduct = (await call('hills', 'GET', '/api/products')).json;
+    const other = everyProduct.find((p) => p.category_slug && p.category_slug !== honey.slug && !inHoney.includes(p.id));
+    check('(a second Kurinji Roots category with products, to tick with honey)', !!other, JSON.stringify(everyProduct.map((p) => p.category_slug)));
+    const inOther = await idsOf(`category=${other.category_slug}`);
+    const both = await idsOf(`category=${encodeURIComponent(`${honey.slug},${other.category_slug}`)}`);
+    check('two categories ticked together list the products of both', both.length === new Set([...inHoney, ...inOther]).size && [...inHoney, ...inOther].every((id) => both.includes(id)), JSON.stringify({ inHoney, inOther, both }));
+    check('…a category ticked twice, or one that is not there, changes nothing', JSON.stringify(await idsOf(`category=${encodeURIComponent(`${honey.slug}, ${honey.slug},no-such-category`)}`)) === JSON.stringify(inHoney));
+    r = await call('hills', 'GET', `/api/brands?category=${encodeURIComponent(`${honey.slug},${other.category_slug}`)}`);
+    check('…the Brands filter lists the brands of both', r.status === 200 && Array.isArray(r.json.brands), JSON.stringify(r.json));
+    const otherCat = (await call('admin', 'GET', '/api/admin/categories', undefined, HILLS)).json.find((c) => c.slug === other.category_slug);
+    r = await call('hills', 'GET', `/api/meta?path=${encodeURIComponent(`/shop?category=${honey.slug},${other.category_slug}`)}`);
+    const canonical = (r.json.tags || []).find(([, attrs]) => attrs.rel === 'canonical');
+    check('…its page is titled with both names, kept out of Google, and points Google to the whole shop', r.json.status === 200 && r.json.title.includes(honey.name) && r.json.title.includes(otherCat.name)
+      && /noindex/.test(JSON.stringify(r.json.tags)) && !!canonical && canonical[1].href.endsWith('/shop'), JSON.stringify({ title: r.json.title, status: r.json.status, canonical }));
+    r = await call('hills', 'GET', `/api/meta?path=${encodeURIComponent('/shop?category=no-such,nor-this')}`);
+    check('…and categories that are none of the shop\'s are a page not found', r.json.status === 404, JSON.stringify({ title: r.json.title, status: r.json.status }));
+  }
   r = await call('agro', 'GET', '/api/products?sort=price_desc');
   check('Agro lists its products most expensive first', r.json.length > 1 && r.json[0].price >= r.json[r.json.length - 1].price);
   check('…and as few as asked for (the search box suggests a few as it is typed)', (await call('agro', 'GET', '/api/products?limit=1')).json.length === 1);
