@@ -78,6 +78,9 @@ router.get('/orders/counts', orders.counts);
 router.get('/orders/tests', orders.testOrders);
 router.post('/orders/tests/delete', orders.removeTests);
 router.delete('/orders/:id', orders.removeTest);
+// An order taken by phone, WhatsApp or at the counter and sent by courier: priced as it is filled in, then placed
+router.post('/orders/offline/quote', orders.offlineQuote);
+router.post('/orders/offline', orders.createOffline);
 router.get('/orders/:id', orders.show);
 router.put('/orders/:id/status', orders.setStatus);
 router.post('/orders/:id/verify', orders.verifyPayment);
@@ -95,6 +98,10 @@ router.get('/orders/:id/rates', orders.rates);
 
 router.get('/customers', customers.list);
 router.get('/customers/:id', customers.show);
+// Customers added, and their addresses, for orders taken by phone or WhatsApp (Offline sales)
+router.post('/customers', customers.create);
+router.post('/customers/:id/addresses', customers.saveAddress);
+router.put('/customers/:id/addresses/:addressId', customers.saveAddress);
 router.post('/customers/:id/remind', customers.remind);
 router.put('/customers/:id/free-delivery', customers.freeDelivery);
 router.get('/carts', customers.carts);

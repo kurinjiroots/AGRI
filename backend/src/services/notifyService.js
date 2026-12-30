@@ -185,6 +185,8 @@ async function record(entry) {
 // order emails, "offers" for registration welcomes and offers. Answers { ok, logged, error }; never
 // throws. When that mailbox is not set up nothing is tried or logged.
 async function email(entry, message) {
+  // A customer the shop added without an email (an order taken by phone) is told on WhatsApp only
+  if (!String(message.to || '').trim()) return { ok: false, error: 'no email address', skipped: true };
   const sender = message.sender === 'offers' ? 'offers' : 'orders';
   const { store } = entry;
   const problem = mail.configError(sender, store);

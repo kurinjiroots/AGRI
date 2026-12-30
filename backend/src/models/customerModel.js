@@ -17,12 +17,15 @@ const findByGoogle = (sub, store) => C().findOne({ google_sub: sub, store }, PUB
 // `offers`: they agreed to hear about offers and sales, by email and WhatsApp (admin › Offers).
 // Made with "Continue with Google": `google` is their Google id, there is no password
 // (`passwordHash` null) and the email is confirmed, as Google has.
-async function create({ name, email, passwordHash, store, phone = '', offers = false, google = null }) {
+// Made by the shop (`byShop`: who, for an order it took by phone or WhatsApp): no password until
+// they set one with "Forgot password", and maybe no email (`email` '').
+async function create({ name, email, passwordHash, store, phone = '', offers = false, google = null, byShop = null }) {
   const id = await nextId('customers');
   await C().insertOne({
     id, store, name, email, password_hash: passwordHash, phone, created_at: now(),
     marketing_opt_in: !!offers, marketing_opt_in_at: offers ? now() : null,
     ...(google ? { google_sub: google, google_linked_at: now(), email_confirmed_at: now() } : {}),
+    ...(byShop ? { added_by: byShop } : {}),
   });
   return findById(id);
 }

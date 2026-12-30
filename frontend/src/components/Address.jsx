@@ -140,11 +140,13 @@ const copyOfDelivery = (form) => Object.fromEntries(PARTS.map((name) => [`billin
 
 // Add or edit an entry. `address` is the one being edited, or null for a new one;
 // `defaults` pre-fills a new one (name and phone from the profile). `onSaved(entry)` runs after saving.
-export function AddressDialog({ open, address, defaults, onClose, onSaved }) {
+// `save(values)`: the admin panel saving it to a customer's book (Offline sales › By courier), in
+// place of the signed-in customer's own; the form then speaks of "their" address.
+export function AddressDialog({ open, address, defaults, onClose, onSaved, save }) {
   return (
     <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm" scroll="body">
       {/* Mounted afresh each time it opens, so the form always starts from the right values */}
-      {open && <AddressForm address={address} defaults={defaults} onClose={onClose} onSaved={onSaved} />}
+      {open && <AddressForm address={address} defaults={defaults} onClose={onClose} onSaved={onSaved} save={save} />}
     </Dialog>
   );
 }
@@ -155,7 +157,7 @@ const SectionTitle = ({ icon, children }) => (
   </Stack>
 );
 
-function AddressForm({ address, defaults, onClose, onSaved }) {
+function AddressForm({ address, defaults, onClose, onSaved, save }) {
   const dispatch = useDispatch();
   const [form, setForm] = useState(() => {
     if (!address) return { ...EMPTY, ...defaults };
@@ -230,7 +232,7 @@ function AddressForm({ address, defaults, onClose, onSaved }) {
     setErrors({});
     try {
       const values = Object.fromEntries(FIELDS.map((name) => [name, form[name]]));
-      const saved = await dispatch(saveAddress({ id: address?.id, ...values })).unwrap();
+      const saved = save ? await save({ id: address?.id, ...values }) : await dispatch(saveAddress({ id: address?.id, ...values })).unwrap();
       onSaved?.(saved);
       onClose();
     } catch (err) {
@@ -305,7 +307,7 @@ function AddressForm({ address, defaults, onClose, onSaved }) {
   return (
     <Box component="form" onSubmit={submit} noValidate>
       <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', bgcolor: 'background.default', borderBottom: 1, borderColor: 'divider' }}>
-        {address ? 'Edit your address' : 'Add a new address'}
+        {address ? (save ? 'Change the address' : 'Edit your address') : 'Add a new address'}
         <IconButton aria-label="Close" onClick={onClose} edge="end"><CloseIcon /></IconButton>
       </DialogTitle>
       <DialogContent>
@@ -330,7 +332,7 @@ function AddressForm({ address, defaults, onClose, onSaved }) {
           )}
 
           <Box sx={{ pt: 1, borderTop: 1, borderColor: 'divider' }}>
-            <FormControlLabel label="Make this my default address" sx={{ display: 'flex' }}
+            <FormControlLabel label={save ? 'Make it their default address' : 'Make this my default address'} sx={{ display: 'flex' }}
               control={<Checkbox name="is_default" checked={form.is_default} onChange={update} />} />
           </Box>
         </Stack>

@@ -2022,6 +2022,7 @@ async function run() {
   check("…kept for that shop's account only", (await call('agro', 'GET', '/api/account/saved')).json.cart === null);
   await checkReminders(honeyProduct);
   await checkFreeDelivery(honeyProduct, HILLS);
+  await checkOfflineOrders(honeyProduct, HILLS);
   await call('hills', 'PUT', '/api/account/saved', { cart: {}, wishlist: [] });
   const firstOrder = ((await call('admin', 'GET', '/api/admin/orders?filter=all', undefined, HILLS)).json || []).find((o) => o.token === token);
   const told = await messagesWhere({ order_id: firstOrder.id });
@@ -4395,6 +4396,99 @@ function checkModes() {
 // Free delivery ("For free delivery i can set for all customers and particular customers also"):
 // given to one customer on their page, or to every order in Settings › Shipping; the cart, the
 // product page's PIN code check and the product feed charge nothing, and say why.
+// Orders taken by phone or WhatsApp and sent by courier (admin › Offline sales › New sale › By courier;
+// asked for on 30 Dec 2026): for one of the shop's customers, chosen or added by the shop, to an
+// address the admin adds to their book, paid outside the website, and from then on an order like any
+// other. Taken away again at the end, so the checks after these find the shop as it was.
+async function checkOfflineOrders(honey, HILLS) {
+  const me = (await call('hills', 'GET', '/api/account')).json.customer;
+  const ADDRESS = { name: 'Lakshmi R', phone: '98765 43210', pincode: '643001', address: '12 Lake View', address2: 'Fern Hill Road', city: 'Ooty', state: 'Tamil Nadu' };
+  let r = await call('admin', 'POST', `/api/admin/customers/${me.id}/addresses`, { ...ADDRESS, pincode: '64' }, HILLS);
+  check('the admin adds an address to a customer’s book, checked as the customer’s own are', r.status === 422 && !!r.json.errors.pincode, JSON.stringify(r.json));
+  r = await call('admin', 'POST', `/api/admin/customers/${me.id}/addresses`, ADDRESS, HILLS);
+  const address = r.json;
+  check('…and it is in their book', r.status === 201 && address.customer_id === me.id && address.city === 'Ooty'
+    && (await call('hills', 'GET', '/api/account/addresses')).json.some((a) => a.id === address.id), JSON.stringify(r.json).slice(0, 200));
+  check('…for a customer that exists only', (await call('admin', 'POST', '/api/admin/customers/999999/addresses', ADDRESS, HILLS)).status === 404);
+
+  // Customers added by the shop, with or without an email
+  r = await call('admin', 'POST', '/api/admin/customers', { name: 'Ravi', phone: '12', email: 'not-an-email' }, HILLS);
+  check('a customer added by the shop needs a 10-digit phone, and a real email if any', r.status === 422 && !!r.json.errors.phone && !!r.json.errors.email, JSON.stringify(r.json));
+  r = await call('admin', 'POST', '/api/admin/customers', { name: 'Someone', phone: '9876500000', email: me.email.toUpperCase() }, HILLS);
+  check('…and an email that is already a customer’s is refused, naming them', r.status === 422 && r.json.customer_id === me.id && r.json.errors.email.includes(me.name), JSON.stringify(r.json));
+  r = await call('admin', 'POST', '/api/admin/customers', { name: 'Ravi Kumar', phone: '98400 11111' }, HILLS);
+  const ravi = r.json;
+  check('a customer with no email is added by the shop', r.status === 201 && ravi.email === '' && ravi.store === 'hills' && ravi.addresses.length === 0, JSON.stringify(r.json));
+  r = await call('admin', 'POST', '/api/admin/customers', { name: 'Meena', phone: '9840022222', email: 'Meena@Example.test' }, HILLS);
+  const meena = r.json;
+  check('…and one with an email', r.status === 201 && meena.email === 'meena@example.test', JSON.stringify(r.json));
+  // (asked of the sign-in itself: trying it through the shop would count against its limit of attempts)
+  let said = {};
+  await inDb(async () => {
+    const answer = { status(code) { said.status = code; return answer; }, json(sent) { said.json = sent; return answer; } };
+    await require('../src/controllers/accountController').login({ body: { email: 'meena@example.test', password: 'anything' }, store: 'hills', session: {} }, answer);
+  });
+  check('…who is told to use "Forgot password" when they first try to sign in', said.status === 401 && /Forgot password/.test(said.json.error), JSON.stringify(said));
+  check('…and neither is a customer of the other shop', (await call('admin', 'GET', `/api/admin/customers?q=${encodeURIComponent('Ravi Kumar')}`, undefined, { 'X-Store': 'agro' })).json.length === 0);
+
+  // The order: priced as it is filled in, then placed
+  const product = async () => (await call('admin', 'GET', `/api/admin/products/${honey.id}`, undefined, HILLS)).json;
+  const { stock: before, price: listed } = await product();
+  const body = { customer_id: me.id, address_id: address.id, items: [{ id: honey.id, qty: 2, price: '400' }] };
+  r = await call('admin', 'POST', '/api/admin/orders/offline/quote', body, HILLS);
+  const quote = r.json;
+  check('the order is priced as it is filled in: at the price typed, delivery as the website would charge it', r.status === 200 && quote.lines.length === 1 && quote.lines[0].price === 40000
+    && quote.lines[0].total === 80000 && quote.subtotal === 80000 && quote.worked !== null && quote.shipping === quote.worked && quote.total === 80000 + quote.shipping + (quote.tax_inclusive ? 0 : quote.tax)
+    && Object.keys(quote.errors).length === 0, JSON.stringify(quote));
+  r = await call('admin', 'POST', '/api/admin/orders/offline/quote', { ...body, items: [{ id: honey.id, qty: before + 5 }, { id: honey.id, qty: 1 }] }, HILLS);
+  check('…saying when there is not that much in stock, or a product is on it twice', r.status === 200 && r.json.errors['items.0'] === `Only ${before} in stock` && /Already/.test(r.json.errors['items.1']), JSON.stringify(r.json.errors));
+  const refusedFor = await Promise.all([{ ...body, customer_id: 999999 }, { ...body, address_id: 999999 }, { ...body, customer_id: ravi.id }, { ...body, items: [] }]
+    .map((wrong) => call('admin', 'POST', '/api/admin/orders/offline/quote', wrong, HILLS)));
+  const otherShop = await call('admin', 'POST', '/api/admin/orders/offline/quote', body, { 'X-Store': 'agro' });
+  check('…for one of the shop’s customers, to an address in their own book, with something on it', refusedFor.every((x) => x.status === 422) && otherShop.status === 422
+    && !!refusedFor[0].json.errors.customer_id && !!refusedFor[2].json.errors.address_id && !!refusedFor[3].json.errors.items, JSON.stringify(refusedFor.map((x) => x.json)));
+  r = await call('admin', 'POST', '/api/admin/orders/offline', body, HILLS);
+  check('it says how it was paid', r.status === 422 && !!r.json.errors.method, JSON.stringify(r.json));
+  r = await call('admin', 'POST', '/api/admin/orders/offline', { ...body, shipping: '50', method: 'upi', payment_ref: 'UPI-4455', notes: 'Asked on WhatsApp' }, HILLS);
+  const placed = r.json;
+  check('the order is placed, paid, for the customer and to the address, at the delivery charge typed', r.status === 201 && placed.payment_status === 'paid' && placed.status === 'processing'
+    && placed.channel === 'offline' && placed.paid_with === 'upi' && placed.payment_ref === 'UPI-4455' && placed.payment_provider === 'offline' && placed.payment_mode === null
+    && placed.customer_id === me.id && placed.city === 'Ooty' && placed.pincode === '643001' && placed.notes === 'Asked on WhatsApp' && !!placed.placed_by
+    && placed.shipping === 5000 && placed.subtotal === 80000 && placed.total === 80000 + 5000 + (placed.tax_inclusive ? 0 : placed.tax), JSON.stringify(r.json).slice(0, 600));
+  check('…its goods out of stock', (await product()).stock === before - 2);
+  r = await call('admin', 'GET', `/api/admin/orders/${placed.id}`, undefined, HILLS);
+  check('…an order like any other in Orders, its parcel waiting to be booked with a courier', r.status === 200 && r.json.items[0].price === 40000 && r.json.items[0].quantity === 2
+    && r.json.shipments.length === 1 && !r.json.shipments[0].awb && !!r.json.sending, JSON.stringify({ items: r.json.items, shipments: r.json.shipments }).slice(0, 400));
+  r = await call('admin', 'GET', `/api/admin/stock/moves?page=0&q=${placed.order_no}`, undefined, HILLS);
+  check('…its goods recorded as taken out by an offline order', r.json.rows.length === 1 && r.json.rows[0].by === 'Offline order' && r.json.rows[0].qty === -2, JSON.stringify(r.json.rows));
+  const told = await waitForMessages({ order_id: placed.id, event: 'order_confirmed', channel: 'email' });
+  check('…the customer sent its confirmation', told.length === 1 && told[0].to === me.email, JSON.stringify(told));
+  r = await call('hills', 'GET', `/api/orders/${placed.token}`);
+  check('…and their order page saying it was paid by UPI', r.status === 200 && r.json.paid_with === 'upi' && r.json.payment_status === 'paid', JSON.stringify(r.json).slice(0, 300));
+  check('an order paid on the website says nothing of that', (await call('hills', 'GET', '/api/account/orders')).json.filter((o) => o.id !== placed.id).every((o) => !o.paid_with));
+
+  // A customer without an email: told on WhatsApp only
+  r = await call('admin', 'POST', `/api/admin/customers/${ravi.id}/addresses`, { ...ADDRESS, name: 'Ravi Kumar', phone: '9840011111' }, HILLS);
+  r = await call('admin', 'POST', '/api/admin/orders/offline', { customer_id: ravi.id, address_id: r.json.id, items: [{ id: honey.id, qty: 1 }], method: 'cash' }, HILLS);
+  const cash = r.json;
+  check('a customer without an email has an order placed for them too, at the product’s own price', r.status === 201 && cash.email === '' && cash.subtotal === listed && cash.paid_with === 'cash', JSON.stringify(r.json).slice(0, 300));
+  const whatsapp = await waitForMessages({ order_id: cash.id, event: 'order_confirmed', channel: 'whatsapp' });
+  check('…told on WhatsApp, no email tried', whatsapp.length === 1 && (await messagesWhere({ order_id: cash.id, channel: 'email', event: 'order_confirmed' })).length === 0, JSON.stringify(whatsapp));
+
+  // Taken away again
+  await inDb(async () => {
+    const { col } = require('../src/config/db');
+    const OrderModel = require('../src/models/orderModel');
+    for (const order of [placed, cash]) await OrderModel.adjustStock(order.id, 1);
+    await col('orders').deleteMany({ id: { $in: [placed.id, cash.id] } });
+    await col('stock_moves').deleteMany({ ref_type: 'order', ref_id: { $in: [placed.id, cash.id] } });
+    await col('notifications').deleteMany({ order_id: { $in: [placed.id, cash.id] } });
+    await col('addresses').deleteMany({ $or: [{ id: address.id }, { customer_id: ravi.id }] });
+    await col('customers').deleteMany({ id: { $in: [ravi.id, meena.id] } });
+  });
+  check('…and all of it taken away again, the stock back', (await product()).stock === before);
+}
+
 async function checkFreeDelivery(honey, HILLS) {
   const resave = async (change) => {
     const now = (await call('admin', 'GET', '/api/admin/settings', undefined, HILLS)).json;

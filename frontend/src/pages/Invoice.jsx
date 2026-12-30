@@ -27,6 +27,8 @@ import { Fact, Grid, Label, SoldBy, TaxFacts, TITLES, line, linesOf, pageSx, pri
 const day = (value) => new Date(value.replace(' ', 'T') + 'Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 
 const PROVIDERS = { razorpay: 'Online payment (Razorpay)', mock: 'Online payment (test)', stripe: 'Card (Stripe)', moyasar: 'Card (Moyasar)' };
+// An order the shop took itself (admin › Offline sales › By courier), paid outside the website
+const PAID_WITH = { cash: 'Cash', upi: 'UPI', bank: 'Bank transfer', card: 'Card', cheque: 'Cheque' };
 
 function Party({ title, address }) {
   return (
@@ -131,7 +133,7 @@ function Sheet({ sheet, invoice, order, settings, first, last }) {
             </Box>
           )}
           <Typography sx={{ ...small, mt: 1.5, color: 'text.secondary' }}>
-            {PROVIDERS[order.payment_provider] || 'Online payment'}{order.coupon_code && sheet.discount ? ` · Discount code ${order.coupon_code}` : ''}
+            {order.paid_with ? `Paid by ${PAID_WITH[order.paid_with] || 'cash'}` : PROVIDERS[order.payment_provider] || 'Online payment'}{order.coupon_code && sheet.discount ? ` · Discount code ${order.coupon_code}` : ''}
           </Typography>
         </Box>
         <Box data-invoice-totals sx={{ alignSelf: 'start', border: `1px solid ${line}`, borderRadius: 2, p: 1.75 }}>

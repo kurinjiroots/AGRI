@@ -22,6 +22,8 @@ async function publicOrder(order) {
     notes, subtotal, shipping, total, tax, tax_inclusive, tax_label, currency, status, payment_status, payment_provider, created_at, paid_at, awb, courier, discount, coupon_code,
     // A test order: paid, if at all, with the gateway's test keys, so no real money was taken
     test: payment_mode === 'test',
+    // An order the shop took itself (Offline sales › By courier): how it was paid (cash, upi, bank…)
+    paid_with: order.channel === 'offline' ? order.paid_with || 'cash' : '',
     // While it waits to be paid: when it is cancelled if it still is not. Once cancelled for that,
     // cancel_reason is 'unpaid'.
     pay_by: status === 'awaiting_payment' && payment_status === 'unpaid' ? order.pay_by || null : null,

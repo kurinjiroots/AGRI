@@ -40,6 +40,9 @@ import { ErrorAlert, Initials, Loading, OrderItems, OrderProgress, PageHeader, P
 import { admin as look, statusTones } from '../theme.js';
 
 // An order paid (or to be paid) with the gateway's test keys: no real money
+// How an order the shop took itself (Offline sales › By courier) was paid
+const PAID_WITH = { cash: 'Cash', upi: 'UPI', bank: 'Bank transfer', card: 'Card', cheque: 'Cheque' };
+
 const TestChip = () => (
   <Tooltip title="A test order: paid with the payment gateway's test keys, so no real money was taken">
     <Chip size="small" color="warning" label="Test" data-test-order-chip sx={{ ml: 1, height: 20, fontSize: 11, fontWeight: 700, verticalAlign: 'middle' }} />
@@ -528,7 +531,7 @@ export function OrderDetail() {
   return (
     <>
       <BackLink to="/orders">Orders</BackLink>
-      <PageHeader title={<>Order {order.order_no}{order.payment_mode === 'test' && <TestChip />}</>} subtitle={`Placed ${formatDate(order.created_at)} in the ${storeLabel(order.store)} shop`} action={<StatusChip status={order.status} />} />
+      <PageHeader title={<>Order {order.order_no}{order.payment_mode === 'test' && <TestChip />}{order.channel === 'offline' && <Chip size="small" variant="outlined" color="primary" label="Offline order" sx={{ ml: 1, verticalAlign: 'middle' }} data-offline-chip />}</>} subtitle={`Placed ${formatDate(order.created_at)} in the ${storeLabel(order.store)} shop`} action={<StatusChip status={order.status} />} />
       {order.payment_mode === 'test' && (
         <Alert severity="warning" sx={{ mb: 2, alignItems: 'center' }} data-test-order
           action={<Button color="error" variant="outlined" size="small" startIcon={<DeleteOutlinedIcon />} disabled={busy} onClick={removeTest} sx={{ whiteSpace: 'nowrap', bgcolor: 'background.paper' }} data-delete-test-order>Delete test order</Button>}>
@@ -568,7 +571,12 @@ export function OrderDetail() {
             <Row label="Status"><PaymentChip order={order} /></Row>
             <Row label="Amount">{formatMoney(order.total, order.currency)}</Row>
             <Row label="Paid on">{paid ? formatDate(order.paid_at) : '—'}</Row>
-            <Row label="Provider">{order.payment_provider || '—'}{order.payment_mode === 'test' ? ' (test: no real money)' : order.payment_mode === 'live' ? ' (live)' : ''}</Row>
+            {order.channel === 'offline' ? (
+              <>
+                <Row label="Paid by">{PAID_WITH[order.paid_with] || 'Cash'} (offline order)</Row>
+                <Row label="Taken by">{order.placed_by || '—'}</Row>
+              </>
+            ) : <Row label="Provider">{order.payment_provider || '—'}{order.payment_mode === 'test' ? ' (test: no real money)' : order.payment_mode === 'live' ? ' (live)' : ''}</Row>}
             <Row label="Reference">{order.payment_ref || '—'}</Row>
             <Row label="Invoice">{order.invoice ? order.invoice.number : paid && !cancelled ? 'Issued when shipped' : '—'}</Row>
             {!paid && !cancelled && (

@@ -6,6 +6,13 @@ const Setting = require('../../models/settingModel');
 const Shipments = require('../../services/shipmentService');
 const { adminMay } = require('../../middleware/auth');
 const clearing = require('../../services/orderClearService');
+const Customer = require('../../models/customerModel');
+const Address = require('../../models/addressModel');
+const Accounts = require('../../models/accountsModel');
+const tax = require('../../services/taxService');
+const { text, toMinor } = require('../../utils/helpers');
+
+const who = (req) => req.admin.name || req.admin.email;
 
 // The order :id, when this login may open it (a shop's own login: its shop's only), else null
 const orderFor = async (req) => {
@@ -23,6 +30,120 @@ const detail = async ({ invoice_suppliers, ...order }) => {
   const shipments = (await Shipments.withChoices(order, await Shipments.shopShipments(order, items, settings), settings)).map(Shipments.shown);
   const sellerShipments = (await Shipments.sellersParcels(order, items)).map(Shipments.shown);
   return { ...order, items, shipments, seller_shipments: sellerShipments, sending: await Shipments.sendingFor(order.store), invoice: await Order.invoiceFor({ ...order, invoice_suppliers }, items) };
+};
+
+// ---- An order taken by phone, WhatsApp or at the counter, and sent by courier ----
+// Admin › Offline sales › New sale › By courier (asked for on 30 Dec 2026: "Offline order also we can
+// select exisitng customer and add address for them by admin", "We can do courier processing like
+// online orders follow"). It is placed for one of the shop's customers, to an entry of their address
+// book, already paid outside the website (cash, UPI, bank…), and from then on is an order like any
+// other: approved, its courier chosen, booked, tracked and delivered on its page, the customer told
+// at each step. Its money counts in the accounts with the other orders, and its goods leave stock
+// as theirs do.
+//
+// The body: { customer_id, address_id, items: [{ id, variant, qty, price }] (price in rupees: the
+// product's own when left empty), shipping (rupees: what the website would charge to that address
+// when left empty), method (one of the accounts' payment methods), payment_ref, notes,
+// whatsapp_updates }. Answers { refused: { status, error, errors } } when there is nothing to price,
+// else the priced cart at the prices typed, with `errors` what is wrong with its lines (items.<n>),
+// the address or the delivery charge, and `worked` the delivery charge the website would ask.
+async function offlineCart(req) {
+  const body = req.body || {};
+  const customer = await Customer.findById(Number(body.customer_id));
+  if (!customer || customer.store !== req.store) return { refused: { status: 422, error: 'Choose the customer', errors: { customer_id: 'Choose the customer' } } };
+  const address = await Address.findForCustomer(Number(body.address_id), customer.id);
+  if (!address) return { refused: { status: 422, error: 'Choose the address it goes to', errors: { address_id: 'Choose or add the address it goes to' } } };
+  const delivery = Address.deliveryForOrder(address);
+  const errors = {};
+  const rows = [];
+  (Array.isArray(body.items) ? body.items.slice(0, 50) : []).forEach((row, i) => {
+    if (!row || !row.id) return;
+    const id = Number(row.id);
+    const variant = row.variant === undefined || row.variant === null || row.variant === '' ? null : Number(row.variant);
+    const qty = Number(String(row.qty ?? '').trim());
+    const typed = String(row.price ?? '').trim();
+    const price = typed === '' ? null : toMinor(typed);
+    if (rows.some((other) => other.id === id && other.variant === variant)) errors[`items.${i}`] = 'Already on the order: change the quantity there';
+    else if (!Number.isInteger(qty) || qty < 1) errors[`items.${i}`] = 'Enter how many';
+    else if (typed !== '' && !price) errors[`items.${i}`] = 'Enter the price each';
+    else rows.push({ i, id, variant, qty, price });
+  });
+  if (!rows.length && !Object.keys(errors).length) return { refused: { status: 422, error: 'Add what was sold', errors: { items: 'Add what was sold' } } };
+  const cart = await orderService.priceCart(rows.map(({ id, variant, qty }) => ({ id, variant, qty })), delivery.pincode, req.store, { customerId: customer.id });
+  const rowOf = (id, variant) => rows.find((row) => row.id === id && row.variant === (variant ?? null));
+  for (const change of cart.changes) {
+    const row = rowOf(change.id, change.variant_id);
+    if (row) errors[`items.${row.i}`] = change.why === 'fewer' ? `Only ${change.kept} in stock` : change.why === 'out_of_stock' ? 'Out of stock' : 'Not for sale now';
+  }
+  // The prices typed, each line's tax on what it now costs
+  const settings = await Setting.all(req.store);
+  for (const line of cart.lines) {
+    const row = rowOf(line.product.id, line.product.variant_id);
+    if (row && row.price) {
+      line.product = { ...line.product, price: row.price };
+      line.total = row.price * line.qty;
+    }
+    line.tax = tax.taxOn(line.total - line.discount, line.tax_rate, settings.tax_inclusive);
+  }
+  cart.subtotal = cart.lines.reduce((sum, line) => sum + line.total, 0);
+  cart.tax = cart.lines.reduce((sum, line) => sum + line.tax, 0);
+  // The delivery charge typed, else the website's
+  const worked = cart.shipping ?? null;
+  const typedShipping = String(body.shipping ?? '').trim();
+  if (typedShipping !== '') {
+    const charge = toMinor(typedShipping);
+    if (charge === null) errors.shipping = 'Enter the delivery charge in rupees, or leave it empty';
+    else cart.shipping = charge;
+  } else if (cart.delivery.serviceable === false) {
+    errors.address_id = `${cart.delivery.message}. Choose another address, or type a delivery charge to send it yourself.`;
+  } else if (worked === null) {
+    errors.shipping = 'The delivery charge could not be worked out: type it';
+  }
+  cart.total = cart.subtotal - (cart.discount || 0) + (cart.shipping || 0) + (settings.tax_inclusive ? 0 : cart.tax);
+  return { customer, delivery, billing: Address.billingForOrder(address), cart, worked, errors };
+}
+
+// The order's figures as the form shows them while it is filled in
+const quoted = ({ cart, worked, errors }) => ({
+  lines: cart.lines.map((line) => ({
+    id: line.product.id, variant_id: line.product.variant_id ?? null, name: line.product.name, unit: line.product.unit || '',
+    price: line.product.price, qty: line.qty, tax_rate: line.tax_rate, tax: line.tax, total: line.total,
+  })),
+  subtotal: cart.subtotal, tax: cart.tax, tax_inclusive: !!cart.tax_inclusive, tax_label: cart.tax_label || '',
+  shipping: cart.shipping ?? null, worked, courier: (cart.delivery && cart.delivery.courier) || '', free_for: (cart.delivery && cart.delivery.free_for) || null,
+  total: cart.total, errors,
+});
+
+// What the order comes to, as it is filled in: the lines at the prices typed, the delivery charge and
+// the total, and `errors` (what has to change before it can be placed)
+exports.offlineQuote = async (req, res) => {
+  const found = await offlineCart(req);
+  if (found.refused) {
+    const { status, ...answer } = found.refused;
+    return res.status(status).json(answer);
+  }
+  res.json(quoted(found));
+};
+
+// Places the order, paid: its goods leave stock and the customer is sent its confirmation. Answers the order.
+exports.createOffline = async (req, res) => {
+  const body = req.body || {};
+  const found = await offlineCart(req);
+  if (found.refused) {
+    const { status, ...answer } = found.refused;
+    return res.status(status).json(answer);
+  }
+  const { customer, delivery, billing, cart, errors } = found;
+  if (!Accounts.METHODS[body.method]) errors.method = 'Choose how it was paid';
+  if (Object.keys(errors).length) return res.status(422).json({ error: Object.values(errors)[0], errors });
+  const shop = await Setting.all(req.store);
+  const order = await Order.create({
+    store: req.store, customer, delivery, billing, notes: text(body.notes, 500), cart: await orderService.addCommission(cart, req.store),
+    currency: shop.currency, provider: 'offline', paymentMode: null, whatsappUpdates: body.whatsapp_updates !== false,
+  });
+  await Order.markOffline(order.id, { method: body.method, ref: text(body.payment_ref, 80), by: who(req) });
+  await Order.markPaid(order.id);
+  res.status(201).json(await Order.findById(order.id));
 };
 
 // The orders of the shop being managed (req.store) under ?filter (see Order.FILTERS), or with

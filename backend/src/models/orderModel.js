@@ -110,7 +110,7 @@ async function create({ store = 'agro', customer, delivery, billing, notes, cart
 // stock is theirs and simply changes.
 async function adjustStock(orderId, direction) {
   const Stock = require('./stockModel');
-  const order = await O().findOne({ id: orderId }, { projection: { store: 1, order_no: 1 } });
+  const order = await O().findOne({ id: orderId }, { projection: { store: 1, order_no: 1, channel: 1 } });
   for (const item of await items(orderId)) {
     if (!item.product_id) continue;
     if (item.seller_id) {
@@ -119,7 +119,7 @@ async function adjustStock(orderId, direction) {
     }
     const moved = await Stock.move({
       store: order.store, type: direction < 0 ? 'order' : 'order_return', ref: { kind: 'product', id: item.product_id, variant_id: item.variant_id ?? null },
-      qty: direction * item.quantity, ref_type: 'order', ref_id: orderId, ref_no: order.order_no, by: 'Online order',
+      qty: direction * item.quantity, ref_type: 'order', ref_id: orderId, ref_no: order.order_no, by: order.channel === 'offline' ? 'Offline order' : 'Online order',
     });
     // A product or size deleted since: its stock is no longer kept
     if (!moved) await Product.adjustStock(item.product_id, direction * item.quantity, item.variant_id ?? null);
@@ -342,6 +342,11 @@ async function cancelUnpaid(id) {
     { $set: { status: 'cancelled', 'items.$[].status': 'cancelled', cancel_reason: 'unpaid', cancelled_at: now() } });
   return changed.modifiedCount === 1;
 }
+
+// An order the shop took itself, by phone, WhatsApp or at the counter, to send by courier (admin ›
+// Offline sales › By courier): paid outside the website, `method` as the accounts name it (cash,
+// upi, bank…), `ref` its reference (a UPI transaction number…), `by` who took it
+const markOffline = (id, { method, ref, by }) => O().updateOne({ id }, { $set: { channel: 'offline', paid_with: method, payment_ref: ref || null, placed_by: by } });
 
 // Test payments only: records that the mock payment page was completed
 const setMockPaid = (id) => O().updateOne({ id, payment_status: 'unpaid' }, { $set: { payment_ref: 'mock-paid' } });
@@ -596,6 +601,7 @@ const countToApprove = (store) => O().countDocuments({ status: 'processing', ...
 const countToFulfil = (store) => O().countDocuments({ status: 'ready', ...inStore(store) });
 
 module.exports = {
+  markOffline,
   findById, findByToken, items, invoiceFor, adjustStock, approved, refusedMove, setSellerItemsStatus, listForSeller, findForSeller, setShipment, setShipments, setShipChoice, setPacking, keepCancelledBooking, forgetNotified, awbsOf, manualShipment, create, markPaid, setStatus, setPaymentRef, setMockPaid, listByCustomer,
   lapsedUnpaid, cancelUnpaid,
   list, search, filterCounts, listAllByCustomer, recentPaid, paidTotals, countToApprove, countToFulfil, todayTotals, moneySplit, salesByCategory, topCustomers, dailySales, sellerDailySales, sellerSales, sellerStatusCounts, sellerTopProducts, statusCounts, topProducts,

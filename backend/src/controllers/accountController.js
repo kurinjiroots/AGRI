@@ -77,6 +77,10 @@ exports.confirmEmail = async (req, res) => {
 exports.login = async (req, res) => {
   const body = req.body || {};
   const customer = await Customer.findByEmail(text(body.email, 160).toLowerCase(), req.store);
+  // Made by the shop for an order it took (admin › Offline sales), and no password set yet
+  if (customer && !customer.password_hash && !customer.google_sub) {
+    return res.status(401).json({ error: 'This account was made for you by the shop. Use "Forgot password" to set a password for it.' });
+  }
   // Made with "Continue with Google" and no password set yet
   if (customer && !customer.password_hash) {
     return res.status(401).json({ error: 'This account signs in with Google. Use "Continue with Google", or set a password in your account once you are signed in.' });
@@ -285,6 +289,9 @@ function readAddress(body) {
     errors: { ...delivery.errors, ...billing.errors },
   };
 }
+
+// (the admin panel adds addresses to a customer's book with the same form: admin › Offline sales)
+exports.readAddress = readAddress;
 
 exports.addresses = async (req, res) => {
   if (!req.customer) return res.status(401).json(SIGN_IN);

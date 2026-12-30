@@ -37,6 +37,7 @@ import { AdminEmpty, NoMatches, Pager, TableToolbar, useServerTable } from './ta
 import { saleColumns } from './exportColumns.js';
 import { fieldErrors, KG, linesText, MethodSelect, PaidChip, per, qtyText, rupees, StockSelect, stockChoices, todayIndia, useAccountOptions, useStock } from './stockTools.jsx';
 import { PaymentForm, Payments } from './Purchases.jsx';
+import CourierOrder from './CourierOrder.jsx';
 
 const BLANK_LINE = { ref: '', qty: '', price: '', gst_rate: '' };
 const KINDS = { counter: 'Counter', wholesale: 'Wholesale' };
@@ -111,14 +112,22 @@ function SaleDialog({ open, onClose, onSaved }) {
   }
 
   const wholesale = form.kind === 'wholesale';
+  // By courier: an order for one of the shop's customers, sent to them (CourierOrder.jsx), which
+  // then goes through Orders like a website order
+  const courier = form.kind === 'courier';
+  const kinds = (
+    <ToggleButtonGroup exclusive value={form.kind} onChange={(_, kind) => kind && setForm((f) => ({ ...f, kind, lines: [{ ...BLANK_LINE }] }))} sx={{ mb: 2, flexWrap: 'wrap' }}>
+      <ToggleButton value="counter" data-kind="counter">Counter (in person, phone, WhatsApp)</ToggleButton>
+      <ToggleButton value="wholesale" data-kind="wholesale">Wholesale</ToggleButton>
+      <ToggleButton value="courier" data-kind="courier">By courier (sent to the customer)</ToggleButton>
+    </ToggleButtonGroup>
+  );
   return (
-    <Dialog open={open} onClose={onClose} fullWidth maxWidth="lg" component="form" onSubmit={save} noValidate data-sale-dialog>
-      <DialogTitle>New sale</DialogTitle>
+    <Dialog open={open} onClose={onClose} fullWidth maxWidth="lg" component="form" onSubmit={(event) => (courier ? event.preventDefault() : save(event))} noValidate data-sale-dialog>
+      <DialogTitle>{courier ? 'New order by courier' : 'New sale'}</DialogTitle>
+      {courier ? <CourierOrder kinds={kinds} onClose={onClose} /> : (<>
       <DialogContent>
-        <ToggleButtonGroup exclusive value={form.kind} onChange={(_, kind) => kind && setForm((f) => ({ ...f, kind, lines: [{ ...BLANK_LINE }] }))} sx={{ mb: 2 }}>
-          <ToggleButton value="counter" data-kind="counter">Counter (in person, phone, WhatsApp)</ToggleButton>
-          <ToggleButton value="wholesale" data-kind="wholesale">Wholesale</ToggleButton>
-        </ToggleButtonGroup>
+        {kinds}
         <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { sm: '1fr 1fr 1fr' } }}>
           <TextField label={wholesale ? 'Buyer' : 'Customer (optional)'} value={form.buyer_name} onChange={set('buyer_name')} required={wholesale} error={!!errors.buyer_name} helperText={errors.buyer_name} />
           <TextField label="Phone" value={form.buyer_phone} onChange={set('buyer_phone')} />
@@ -176,6 +185,7 @@ function SaleDialog({ open, onClose, onSaved }) {
         <Button onClick={onClose}>Cancel</Button>
         <Button type="submit" variant="contained" disabled={busy}>Save sale</Button>
       </DialogActions>
+      </>)}
     </Dialog>
   );
 }

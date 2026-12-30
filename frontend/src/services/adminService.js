@@ -119,6 +119,14 @@ export const calculateShipping = (params) => get(`/admin/shipping/calculator${qu
 // { q, page, limit } -> { rows, total, all, page, limit }
 export const listCustomers = (params) => get(`/admin/customers${queryOf(params)}`);
 export const getCustomer = (id) => get(`/admin/customers/${id}`);
+// A customer added by the shop ({ name, phone, email }), and an entry added to (or changed in) a
+// customer's address book, for an order taken by phone or WhatsApp (Offline sales › By courier)
+export const createCustomer = (customer) => post('/admin/customers', customer);
+export const saveCustomerAddress = (customerId, { id, ...values }) => (id ? put(`/admin/customers/${customerId}/addresses/${id}`, values) : post(`/admin/customers/${customerId}/addresses`, values));
+// An order taken by phone, WhatsApp or at the counter and sent by courier: what it comes to while it
+// is filled in, then placed ({ customer_id, address_id, items: [{ id, variant, qty, price }], shipping, method, payment_ref, notes, whatsapp_updates })
+export const quoteOfflineOrder = (order) => post('/admin/orders/offline/quote', order);
+export const createOfflineOrder = (order) => post('/admin/orders/offline', order);
 // Signed-in customers' carts and wishlists (admin › Carts & wishlists), and a reminder of one
 // (`what`: cart or wishlist) emailed to a customer now: { ok, logged, message, saved }
 export const listCarts = () => get('/admin/carts');
