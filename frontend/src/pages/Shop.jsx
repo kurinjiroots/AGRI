@@ -28,6 +28,7 @@ import { ProductGrid, ProductGridSkeleton } from '../components/ProductCard.jsx'
 import { EmptyState, ErrorAlert } from '../components/ui.jsx';
 import { displayFont, ease, panel } from '../theme.js';
 import { categoryPath, discountOf } from '../utils/format.js';
+import { tinyPhoto } from '../utils/photos.js';
 import { shopCopy } from '../site.js';
 import { brand } from '../brand.js';
 
@@ -88,6 +89,33 @@ function CategoryLine({ to, label, active, level = 0, onPick, open, onToggle, ch
   );
 }
 
+// A product's name without the shop's own name in front: "Kurinji Roots Nilgiris Green Tea" reads
+// "Nilgiris Green Tea" in the filter list, where the shop's name says nothing
+const shopName = brand.logo && brand.logo.name ? `${brand.logo.name} ` : null;
+const shortName = (name) => (shopName && name.startsWith(shopName) && name.length > shopName.length ? name.slice(shopName.length) : name);
+
+// A product listed under its ticked category, with a tick box and a small photo. Ticking some of a
+// category's products shows only those of that category; with none ticked, all of them show.
+// `level` is its category's, so the product sits one step further in.
+function ProductLine({ product, level, checked, onCheck }) {
+  return (
+    <Stack component="label" direction="row" data-filter-product={product.name}
+      sx={{
+        alignItems: 'center', gap: 0.75, borderRadius: 1.5, cursor: 'pointer', transition: 'background-color .2s',
+        bgcolor: checked ? `rgba(${brand.rgb.primary},.06)` : 'transparent', '&:hover': { bgcolor: `rgba(${brand.rgb.primary},.08)` },
+      }}>
+      <Checkbox size="small" checked={checked} onChange={onCheck} data-product-tick={product.name} sx={{ p: 0.5, ml: 0.25 + (level + 1) * 1.5, flex: 'none' }} />
+      {product.image && (
+        <Box component="img" src={tinyPhoto(product.image)} alt="" aria-hidden loading="lazy"
+          sx={{ width: 26, height: 26, borderRadius: 1, objectFit: 'cover', flex: 'none', bgcolor: 'background.default' }} />
+      )}
+      <Box component="span" sx={{ flex: 1, minWidth: 0, py: 0.5, pr: 1, fontSize: '.86rem', lineHeight: 1.3, color: checked ? 'primary.dark' : 'text.secondary', fontWeight: checked ? 600 : 400 }}>
+        {shortName(product.name)}
+      </Box>
+    </Stack>
+  );
+}
+
 export default function Shop() {
   const categories = useCategoryTree();
   const money = useMoney();
@@ -95,6 +123,9 @@ export default function Shop() {
   const category = params.get('category') || '';
   // The categories ticked: one slug, or several separated by commas ("spices,tea")
   const chosen = useMemo(() => [...new Set(category.split(',').map((slug) => slug.trim()).filter(Boolean))], [category]);
+  // The products ticked under their categories, by id ("?products=49,46")
+  const productsParam = params.get('products') || '';
+  const pickedIds = useMemo(() => new Set(productsParam.split(',').map((id) => id.trim()).filter(Boolean)), [productsParam]);
   const q = params.get('q') || '';
   const brand = params.get('brand') || '';
   const sort = params.get('sort') || 'newest';
@@ -113,6 +144,23 @@ export default function Shop() {
   }, [products]);
   const list = products || shown.products;
   const switching = !!list && (loading || products !== shown.products);
+
+  // Which ticked category each product loaded is listed under: the deepest one on its way (a
+  // product of Tea › Green Tea goes under Green Tea when both are ticked). None when no category is.
+  const ownerOf = (p) => [p.category_slug, p.parent_category_slug, p.top_category_slug].find((slug) => slug && chosen.includes(slug)) || null;
+  const byOwner = useMemo(() => {
+    const lists = new Map();
+    for (const p of list || []) { const slug = ownerOf(p); if (slug) lists.set(slug, [...(lists.get(slug) || []), p]); }
+    for (const each of lists.values()) each.sort((a, b) => a.name.localeCompare(b.name));
+    return lists;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [list, chosen]);
+  const ticked = (p) => pickedIds.has(String(p.id));
+  // The categories with some of their products ticked: each shows only those
+  const narrowedIn = useMemo(() => new Set([...byOwner].filter(([, each]) => each.some(ticked)).map(([slug]) => slug)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [byOwner, pickedIds]);
+  const productsTicked = (list || []).filter((p) => ticked(p) && narrowedIn.has(ownerOf(p))).length;
 
   // The way down to the open category: [category, group, kind], as far as it goes (one category only)
   const path = categoryPath(categories, chosen.length === 1 ? chosen[0] : '');
@@ -164,18 +212,29 @@ export default function Shop() {
   const range = price ? [within(price[0]), within(price[1])] : [bottom, top];
   const narrowed = range[0] > bottom || range[1] < top;
   const visible = useMemo(() => (list || []).filter((p) => (!inStock || p.stock > 0) && (!onOffer || discountOf(p) > 0)
-    && p.price >= range[0] * 100 && p.price <= range[1] * 100),
+    && p.price >= range[0] * 100 && p.price <= range[1] * 100 && (!narrowedIn.has(ownerOf(p)) || ticked(p))),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [list, inStock, onOffer, range[0], range[1]]);
-  // The filters that narrow the loaded list here (the brands ticked are listed by the server)
-  const narrowing = (narrowed ? 1 : 0) + (inStock ? 1 : 0) + (onOffer ? 1 : 0);
+    [list, inStock, onOffer, range[0], range[1], narrowedIn, pickedIds]);
+  // The filters that narrow the loaded list here, the products ticked among them (the brands
+  // ticked are listed by the server)
+  const narrowing = (narrowed ? 1 : 0) + (inStock ? 1 : 0) + (onOffer ? 1 : 0) + (productsTicked ? 1 : 0);
   const active = narrowing + picked.length;
-  const clear = () => { setPrice(null); setInStock(false); setOnOffer(false); setPicked([]); };
+  // Tick or untick a product under its category: the address keeps them ("?products=49,46")
+  const pickProducts = (ids) => {
+    const next = new URLSearchParams(params);
+    if (ids.length) next.set('products', ids.join(',')); else next.delete('products');
+    setParams(next);
+  };
+  const toggleProduct = (p) => pickProducts(ticked(p) ? [...pickedIds].filter((id) => id !== String(p.id)) : [...pickedIds, String(p.id)]);
+  const clear = () => { setPrice(null); setInStock(false); setOnOffer(false); setPicked([]); if (pickedIds.size) pickProducts([]); };
   const toggleBrand = (name) => setPicked((now) => (now.includes(name) ? now.filter((b) => b !== name) : [...now, name]));
   // Tick or untick a category: the page then shows all the categories ticked together
   const showCategories = (slugs) => {
     const next = new URLSearchParams(params);
     if (slugs.length) next.set('category', slugs.join(',')); else next.delete('category');
+    // Products ticked under a category no longer ticked are let go
+    const still = (list || []).filter((p) => ticked(p) && [p.category_slug, p.parent_category_slug, p.top_category_slug].some((slug) => slug && slugs.includes(slug))).map((p) => String(p.id));
+    if (still.length) next.set('products', still.join(',')); else next.delete('products');
     setParams(next);
   };
   const toggleCategory = (slug) => showCategories(chosen.includes(slug) ? chosen.filter((s) => s !== slug) : [...chosen, slug]);
@@ -193,6 +252,13 @@ export default function Shop() {
         <CategoryLine level={level} to={`/shop?category=${node.slug}`} label={node.name} active={chosen.includes(node.slug)} onPick={closeDrawer}
           checked={chosen.includes(node.slug)} onCheck={() => toggleCategory(node.slug)}
           open={open} onToggle={hasInside ? () => setToggled({ ...toggled, [node.id]: !open }) : undefined} />
+        {/* Ticked, its products, to show only some of them (when it has more than one). A long
+            list scrolls in its own box, so the categories after it stay near. */}
+        {(byOwner.get(node.slug) || []).length > 1 && (
+          <Box data-category-products={node.name} sx={{ pb: 0.25, ...(byOwner.get(node.slug).length > 8 ? { maxHeight: 300, overflowY: 'auto', scrollbarWidth: 'thin' } : {}) }}>
+            {byOwner.get(node.slug).map((p) => <ProductLine key={p.id} product={p} level={level} checked={ticked(p)} onCheck={() => toggleProduct(p)} />)}
+          </Box>
+        )}
         <Collapse in={open} unmountOnExit>
           {node.children.map((child) => branch(child, level + 1))}
         </Collapse>
