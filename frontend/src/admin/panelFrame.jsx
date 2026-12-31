@@ -92,9 +92,13 @@ export function TabBar({ tabs, counts, onMore, label }) {
 // The look of cards and tables everywhere inside a panel's workspace
 export const workspace = {
   '& .MuiPaper-root:not(.MuiAlert-root)': { borderRadius: look.radius, borderColor: look.line, boxShadow: look.shadow },
-  // Plain column names over the rows (the tables' look picked on 31 Dec 2026; lists: TablePanel)
-  '& .MuiTableHead-root .MuiTableCell-root': { bgcolor: 'transparent', color: look.muted, borderBottom: `1px solid ${look.line}`, py: 1.1 },
-  '& .MuiTableBody-root .MuiTableCell-root': { borderColor: look.rowLine },
+  // Every table's column names on a rounded bar tinted with the shop's colour ("H · Material You",
+  // the tables' look picked on 31 Dec 2026; the lists' own sheet: TablePanel)
+  '& .MuiTable-root': { borderCollapse: 'separate', borderSpacing: 0 },
+  '& .MuiTableHead-root .MuiTableCell-root': { bgcolor: (t) => alpha(t.palette.primary.main, 0.13), color: (t) => t.palette.primary.dark, fontWeight: 600, border: 0, py: 1.1 },
+  '& .MuiTableHead-root .MuiTableCell-root:first-of-type': { borderTopLeftRadius: 12, borderBottomLeftRadius: 12 },
+  '& .MuiTableHead-root .MuiTableCell-root:last-of-type': { borderTopRightRadius: 12, borderBottomRightRadius: 12 },
+  '& .MuiTableBody-root .MuiTableCell-root': { borderColor: (t) => alpha(t.palette.primary.main, 0.1) },
   '& .MuiTableBody-root .MuiTableRow-hover:hover': { bgcolor: `${look.thead} !important` },
   '& .MuiOutlinedInput-root': { bgcolor: '#fff' },
 };

@@ -5,7 +5,6 @@ import { useEffect, useState } from 'react';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import ButtonBase from '@mui/material/ButtonBase';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
@@ -28,11 +27,12 @@ import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import PaymentsOutlinedIcon from '@mui/icons-material/PaymentsOutlined';
 import { useMoney } from '../hooks.js';
 import { createExpense, deleteExpense, expenseCategories, listExpenses, updateExpense } from '../services/adminService.js';
-import { DayTile, ErrorAlert, Loading, PageHeader, Panel, TablePanel } from '../components/ui.jsx';
+import { DayTile, ErrorAlert, Loading, PageHeader, TablePanel } from '../components/ui.jsx';
 import { ExportButton } from './ExportMenu.jsx';
 import { confirmAction, notifyError, notifySuccess } from '../utils/alerts.js';
 import { AdminEmpty, NoMatches, Pager, TableToolbar, useServerTable } from './tableTools.jsx';
 import { PeriodFilter, usePeriod } from './PeriodFilter.jsx';
+import { KindCards, kindColour } from './ExpenseSplit.jsx';
 import { EXPENSE_CATEGORY_COLUMNS, expenseColumns } from './exportColumns.js';
 import { fieldErrors, MethodSelect, rupees, todayIndia, useAccountOptions } from './stockTools.jsx';
 
@@ -90,8 +90,8 @@ function ExpenseDialog({ open, expense, onClose, onSaved }) {
 }
 
 // What was spent on each kind of expense in the days chosen below (asked for on 31 Dec 2026: "how
-// much we spent for each category"): a bar for each, the most first. A click on one shows only its
-// expenses in the list; again, all of them.
+// much we spent for each category"): Material cards, the total first, then each kind, the most
+// first (ExpenseSplit.jsx). A click on one shows only its expenses in the list; again, all of them.
 function CategorySplit({ period, version, category, onCategory }) {
   const money = useMoney();
   const [data, setData] = useState(null);
@@ -105,48 +105,19 @@ function CategorySplit({ period, version, category, onCategory }) {
   }, [period.from, period.to, version]);
   if (error) return <ErrorAlert>{error}</ErrorAlert>;
   if (!data) return null;
-  const most = data.categories.length ? data.categories[0].total : 0;
   const share = (total) => (data.total ? Math.round((total * 1000) / data.total) / 10 : 0);
   return (
-    <Panel sx={{ mb: 2.5 }} data-expense-split>
-      <Stack direction={{ xs: 'column', sm: 'row' }} sx={{ justifyContent: 'space-between', alignItems: { sm: 'flex-start' }, gap: 1.5, mb: 1.5 }}>
+    <Box sx={{ mb: 2.5 }} data-expense-split>
+      <Stack direction={{ xs: 'column', sm: 'row' }} sx={{ justifyContent: 'space-between', alignItems: { sm: 'flex-start' }, gap: 1.5, mb: 2 }}>
         <Box>
           <Typography sx={{ fontWeight: 700, fontSize: '1.05rem' }}>Spent on each kind</Typography>
-          <Typography variant="body2" color="text.secondary" data-expense-split-total>
-            {money(data.total)} on {data.count} expense{data.count === 1 ? '' : 's'}{data.gst ? `, GST ${money(data.gst)} of it` : ''} · {period.label || 'all dates'}
-          </Typography>
+          <Typography variant="body2" color="text.secondary" data-expense-split-total>{period.label || 'All dates'}</Typography>
         </Box>
         <ExportButton size="small" disabled={!data.categories.length}
           report={async () => ({ title: 'Expenses by kind', subtitle: period.label || 'All dates', columns: EXPENSE_CATEGORY_COLUMNS, rows: data.categories.map((c) => ({ ...c, share: share(c.total) })) })} />
       </Stack>
-      {!data.categories.length ? (
-        <Typography variant="body2" color="text.secondary">Nothing spent in these days.</Typography>
-      ) : (
-        <Stack spacing={0.5}>
-          {data.categories.map((c) => {
-            const picked = category === c.category;
-            const faded = category && !picked;
-            return (
-              <ButtonBase key={c.category} onClick={() => onCategory(picked ? '' : c.category)} data-expense-category={c.category} aria-pressed={picked}
-                sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr auto', md: 'minmax(180px, 240px) 1fr 130px' }, alignItems: 'center', columnGap: 2, rowGap: 0.5,
-                  textAlign: 'left', px: 1.25, py: 0.9, borderRadius: 2, opacity: faded ? 0.55 : 1, bgcolor: picked ? 'action.selected' : 'transparent', '&:hover': { bgcolor: 'action.hover' } }}>
-                <Box sx={{ minWidth: 0 }}>
-                  <Typography sx={{ fontWeight: 600, fontSize: '.92rem' }} noWrap>{c.label}</Typography>
-                  <Typography variant="caption" color="text.secondary">{c.count} expense{c.count === 1 ? '' : 's'}{c.gst ? ` · GST ${money(c.gst)}` : ''}</Typography>
-                </Box>
-                <Box sx={{ gridColumn: { xs: '1 / -1', md: 'auto' }, gridRow: { xs: 2, md: 'auto' }, height: 10, borderRadius: 5, bgcolor: 'action.hover', overflow: 'hidden' }}>
-                  <Box sx={{ height: '100%', width: `${most ? Math.max(2, (c.total * 100) / most) : 0}%`, borderRadius: 5, bgcolor: 'primary.main' }} />
-                </Box>
-                <Box sx={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                  <Typography sx={{ fontWeight: 700, fontSize: '.95rem', fontVariantNumeric: 'tabular-nums' }}>{money(c.total)}</Typography>
-                  <Typography variant="caption" color="text.secondary">{share(c.total)}%</Typography>
-                </Box>
-              </ButtonBase>
-            );
-          })}
-        </Stack>
-      )}
-    </Panel>
+      <KindCards data={data} money={money} share={share} category={category} onCategory={onCategory} />
+    </Box>
   );
 }
 
@@ -192,7 +163,7 @@ export default function Expenses() {
               {table.rows.map((e) => (
                 <TableRow key={e.id} hover data-expense-row={e.id}>
                   <TableCell><DayTile day={e.day} /></TableCell>
-                  <TableCell><Typography sx={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: 1 }}><Box component="span" sx={{ width: 8, height: 8, borderRadius: 99, bgcolor: 'primary.main', flexShrink: 0 }} />{categories[e.category] || e.category}</Typography>{e.note && <Typography variant="caption" color="text.secondary">{e.note}</Typography>}</TableCell>
+                  <TableCell><Typography sx={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: 1 }}><Box component="span" sx={{ width: 8, height: 8, borderRadius: 99, bgcolor: kindColour(e.category), flexShrink: 0 }} />{categories[e.category] || e.category}</Typography>{e.note && <Typography variant="caption" color="text.secondary">{e.note}</Typography>}</TableCell>
                   <TableCell>{e.payee || '—'}{e.bill_no ? <Typography variant="caption" color="text.secondary" component="div">{e.bill_no}</Typography> : null}</TableCell>
                   <TableCell align="right">{money(e.amount)}</TableCell>
                   <TableCell align="right">{e.gst ? money(e.gst) : '—'}</TableCell>

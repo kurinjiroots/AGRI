@@ -5,11 +5,17 @@
 import { useState } from 'react';
 import Box from '@mui/material/Box';
 import ButtonBase from '@mui/material/ButtonBase';
+import IconButton from '@mui/material/IconButton';
+import Popover from '@mui/material/Popover';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
-import { getContrastRatio } from '@mui/material/styles';
+import { alpha, getContrastRatio } from '@mui/material/styles';
 import CalendarMonthOutlinedIcon from '@mui/icons-material/CalendarMonthOutlined';
 import CheckIcon from '@mui/icons-material/Check';
+import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
+import ChevronRightIcon from '@mui/icons-material/ChevronRight';
+import EventOutlinedIcon from '@mui/icons-material/EventOutlined';
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import { admin as look } from '../theme.js';
 import { todayIndia } from './stockTools.jsx';
 
@@ -88,19 +94,117 @@ export function PeriodChips({ value, onChange, choices, label = 'Dates', custom,
 // The chosen chip's colour: the shop's own, or its darker shade where white words would be hard to read on it
 const filled = (theme) => (getContrastRatio(theme.palette.primary.main, '#fff') >= 4.5 ? theme.palette.primary.main : theme.palette.primary.dark);
 
-// The From and To of days of one's own, in a tinted pill
+// Days of one's own: the chosen days in a tinted pill, which opens a calendar of the shop's own (asked
+// for on 31 Dec 2026: the browser's date picker "need to change") to pick the first and the last day
 export function CustomRange({ value, onChange, ...props }) {
-  const day = (which, title) => (
-    <Box component="input" type="date" value={value[which] || ''} aria-label={title} data-period-day={which}
-      onChange={(event) => onChange({ ...value, [which]: event.target.value })}
-      sx={{ height: 28, px: 1.25, border: 0, borderRadius: 99, bgcolor: '#fff', color: 'text.primary', font: 'inherit', fontSize: '.84rem', fontWeight: 500, outline: 'none',
-        '&:focus-visible': { boxShadow: (theme) => `0 0 0 2px ${theme.palette.primary.main}` } }} />
-  );
-  const word = (text) => <Typography component="span" sx={{ fontSize: '.78rem', fontWeight: 700, color: 'primary.dark' }}>{text}</Typography>;
+  const [anchor, setAnchor] = useState(null);
+  const words = value.from && value.to ? rangeWords(value.from, value.to) : 'Choose the days';
   return (
-    <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center', ml: 0.5, pl: 1.5, pr: 0.5, py: 0.5, borderRadius: 99, bgcolor: look.well }} {...props}>
-      {word('From')}{day('from', 'From')}{word('to')}{day('to', 'To')}
-    </Stack>
+    <>
+      <ButtonBase onClick={(event) => setAnchor(event.currentTarget)} aria-haspopup="dialog" aria-expanded={!!anchor} aria-label={`Days chosen: ${words}. Change them`} data-custom-range {...props}
+        sx={{ ml: 0.5, height: 32, pl: 1.25, pr: 1, gap: 0.75, borderRadius: 99, border: 1, borderColor: anchor ? 'primary.main' : 'transparent', bgcolor: look.well, color: 'primary.dark',
+          fontFamily: 'inherit', fontSize: '.84rem', fontWeight: 600, whiteSpace: 'nowrap', transition: 'border-color .15s', '&:hover': { borderColor: 'primary.light' },
+          '&.Mui-focusVisible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: 2 } }}>
+        <EventOutlinedIcon sx={{ fontSize: 17 }} aria-hidden="true" />
+        <span data-range-words>{words}</span>
+        <ExpandMoreIcon sx={{ fontSize: 18, transition: 'transform .15s', transform: anchor ? 'rotate(180deg)' : 'none' }} aria-hidden="true" />
+      </ButtonBase>
+      <Popover open={!!anchor} anchorEl={anchor} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }} transformOrigin={{ vertical: 'top', horizontal: 'left' }}
+        slotProps={{ paper: { sx: { mt: 1, borderRadius: '16px', border: `1px solid ${look.line}`, boxShadow: look.shadowLifted } } }}>
+        <RangeCalendar value={value} onPick={(days) => { onChange(days); setAnchor(null); }} />
+      </Popover>
+    </>
+  );
+}
+
+// ---- The calendar: two months side by side (one on a phone), Monday first, India's days ----
+const WEEKDAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
+const utcDay = (day) => new Date(`${day}T00:00:00Z`);
+const dayWords = (day) => utcDay(day).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+// "1 Dec 2026 – 31 Dec 2026", or the one day
+const rangeWords = (from, to) => (from === to ? dayWords(from) : `${dayWords(from)} – ${dayWords(to)}`);
+// The first day of the month `n` months after the one `day` is in
+const monthAfter = (day, n) => { const [y, m] = day.split('-').map(Number); return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 10); };
+const daysBetween = (from, to) => Math.round((utcDay(to) - utcDay(from)) / 86400000) + 1;
+
+// A click on a day starts the days, a second ends them (the earlier day first, whichever came first);
+// pointing at days in between shows them. Days after today cannot be chosen.
+function RangeCalendar({ value, onPick }) {
+  const today = todayIndia();
+  const [start, setStart] = useState(null);
+  const [pointed, setPointed] = useState(null);
+  // The months shown: the last chosen day's month and the one before it (this month, with none)
+  const [first, setFirst] = useState(() => monthAfter(value.to && value.to <= today ? value.to : today, -1));
+  let [a, b] = start ? [start, pointed || start] : [value.from, value.to];
+  if (a && b && a > b) [a, b] = [b, a];
+  const pick = (day) => {
+    if (!start) { setStart(day); return; }
+    const [from, to] = day < start ? [day, start] : [start, day];
+    setStart(null);
+    onPick({ from, to });
+  };
+  const second = monthAfter(first, 1);
+  const lastMonth = monthAfter(today, 0);
+  // A phone shows the later month only, with both arrows
+  const month = (shown, { back, phoneBack, ahead, sx }) => (
+    <Month month={shown} a={a} b={b} today={today} onPick={pick} onPoint={setPointed} sx={sx}
+      back={back || phoneBack ? { go: () => setFirst(monthAfter(first, -1)), phoneOnly: !!phoneBack } : null}
+      ahead={ahead ? { go: () => setFirst(monthAfter(first, 1)), can: monthAfter(second, 1) <= lastMonth } : null} />
+  );
+  return (
+    <Box sx={{ p: 2, pb: 1.5 }} data-range-calendar onMouseLeave={() => setPointed(null)}>
+      <Stack direction="row" sx={{ gap: 3 }}>
+        {month(first, { back: true, sx: { display: { xs: 'none', sm: 'block' } } })}
+        {month(second, { ahead: true, phoneBack: true })}
+      </Stack>
+      <Typography aria-live="polite" sx={{ mt: 1.25, pt: 1.25, borderTop: `1px solid ${look.line}`, fontSize: '.82rem', color: 'text.secondary' }} data-range-note>
+        {start ? <><b>{dayWords(start)}</b>: now pick the last day</> : a && b ? <><b>{rangeWords(a, b)}</b> · {daysBetween(a, b)} day{daysBetween(a, b) === 1 ? '' : 's'}</> : 'Pick the first day'}
+      </Typography>
+    </Box>
+  );
+}
+
+// One month: its name between the arrows, the days of the week, and its days; the chosen days a band
+// of the shop's tint, the first and the last filled in its colour, today ringed
+function Month({ month, a, b, today, onPick, onPoint, back, ahead, sx }) {
+  const [y, m] = month.split('-').map(Number);
+  const lead = (utcDay(month).getUTCDay() + 6) % 7;
+  const days = Array.from({ length: lastDay(y, m) }, (_, n) => `${month.slice(0, 8)}${pad(n + 1)}`);
+  const arrow = (label, icon, onClick, disabled, extra) => (
+    <IconButton size="small" aria-label={label} onClick={onClick} disabled={disabled} sx={{ width: 32, height: 32, ...extra }}>{icon}</IconButton>
+  );
+  return (
+    <Box sx={sx}>
+      <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', mb: 1, minHeight: 32 }}>
+        {back && arrow('The month before', <ChevronLeftIcon fontSize="small" />, back.go, false, back.phoneOnly ? { display: { sm: 'none' } } : {})}
+        {(!back || back.phoneOnly) && <Box sx={{ width: 32, display: back ? { xs: 'none', sm: 'block' } : 'block' }} />}
+        <Typography sx={{ fontWeight: 700, fontSize: '.92rem' }}>{utcDay(month).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' })}</Typography>
+        {ahead ? arrow('The month after', <ChevronRightIcon fontSize="small" />, ahead.go, !ahead.can) : <Box sx={{ width: 32 }} />}
+      </Stack>
+      <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, 40px)', rowGap: 0.5 }}>
+        {WEEKDAYS.map((name) => <Typography key={name} sx={{ textAlign: 'center', fontSize: '.72rem', fontWeight: 600, color: 'text.secondary', pb: 0.5 }}>{name}</Typography>)}
+        {Array.from({ length: lead }, (_, n) => <Box key={`lead${n}`} />)}
+        {days.map((day) => {
+          const inside = !!(a && b && day >= a && day <= b);
+          const edge = day === a || day === b;
+          const later = day > today;
+          return (
+            <Box key={day} sx={{ display: 'flex', justifyContent: 'center', bgcolor: inside ? look.well : 'transparent',
+              borderRadius: a === b && edge ? 99 : day === a ? '99px 0 0 99px' : day === b ? '0 99px 99px 0' : 0 }}>
+              <ButtonBase onClick={() => onPick(day)} onMouseEnter={() => onPoint(day)} disabled={later} aria-pressed={edge} data-day={day}
+                aria-label={utcDay(day).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })}
+                sx={{ width: 36, height: 36, borderRadius: 99, fontFamily: 'inherit', fontSize: '.85rem', fontVariantNumeric: 'tabular-nums', fontWeight: edge ? 700 : 500,
+                  color: edge ? '#fff' : later ? 'text.disabled' : 'text.primary', bgcolor: edge ? filled : 'transparent',
+                  boxShadow: day === today && !edge ? (theme) => `inset 0 0 0 1.5px ${theme.palette.primary.main}` : 'none',
+                  '&:hover': edge ? {} : { bgcolor: (theme) => alpha(theme.palette.primary.main, 0.12) },
+                  '&.Mui-focusVisible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: 1 } }}>
+                {Number(day.slice(8))}
+              </ButtonBase>
+            </Box>
+          );
+        })}
+      </Box>
+    </Box>
   );
 }
 

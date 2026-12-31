@@ -10,7 +10,6 @@ import Stack from '@mui/material/Stack';
 import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Typography from '@mui/material/Typography';
-import AddIcon from '@mui/icons-material/Add';
 import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
 import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
 import Inventory2OutlinedIcon from '@mui/icons-material/Inventory2Outlined';
@@ -253,7 +252,6 @@ export default function Dashboard() {
         </Box>
         <Stack direction="row" spacing={1.25} sx={{ flexShrink: 0 }}>
           <Button component="a" href={siteUrl(currentStore())} target="_blank" rel="noreferrer" variant="outlined" endIcon={<OpenInNewIcon sx={{ fontSize: '16px !important' }} />}>View shop</Button>
-          <Button component={RouterLink} to="/products/new" variant="contained" startIcon={<AddIcon />}>Add product</Button>
         </Stack>
       </Stack>
 

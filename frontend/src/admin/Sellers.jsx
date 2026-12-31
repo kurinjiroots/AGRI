@@ -6,6 +6,8 @@ import Alert from '@mui/material/Alert';
 import Avatar from '@mui/material/Avatar';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import IconButton from '@mui/material/IconButton';
+import Tooltip from '@mui/material/Tooltip';
 import Chip from '@mui/material/Chip';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
@@ -234,7 +236,7 @@ export function SellerList() {
               {sellers.map((s) => (
                 <TableRow key={s.id} hover data-seller-row={s.id}>
                   <TableCell>
-                    <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', minWidth: 220 }}>
+                    <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', minWidth: 200 }}>
                       <Avatar sx={{ bgcolor: 'primary.main', width: 38, height: 38 }}>{initial(s.name)}</Avatar>
                       <Box sx={{ minWidth: 0 }}>
                         <Link component={RouterLink} to={`/sellers/${s.id}`} underline="hover" sx={{ fontWeight: 600 }}>{s.name}</Link>
@@ -257,7 +259,9 @@ export function SellerList() {
                       </TableCell>
                       <TableCell align="right" sx={{ whiteSpace: 'nowrap' }} data-split-website>
                         {money(s.split.commission + s.split.commission_gst)}
-                        <Typography variant="body2" color="text.secondary">{s.commission_rate === null ? `${data.commission}% (usual)` : `${s.commission_rate}%`} + {data.commission_gst_rate}% GST</Typography>
+                        {/* The rate and the GST on it on two short lines, so the list fits the page */}
+                        <Typography variant="body2" color="text.secondary">{s.commission_rate === null ? `${data.commission}% (usual)` : `${s.commission_rate}%`}</Typography>
+                        <Typography variant="body2" color="text.secondary">+ {data.commission_gst_rate}% GST</Typography>
                       </TableCell>
                       <TableCell align="right" sx={{ whiteSpace: 'nowrap' }} data-split-net>{money(s.split.net)}</TableCell>
                       <TableCell align="right" sx={{ whiteSpace: 'nowrap', fontWeight: 700, color: s.money.due > 0 ? 'warning.dark' : 'inherit' }}>{money(s.money.due)}</TableCell>
@@ -272,7 +276,7 @@ export function SellerList() {
                       </>
                     )}
                     {s.approval === 'rejected' && <Button size="small" onClick={() => decide(s, 'approved')} sx={{ mr: 0.75 }}>Approve after all</Button>}
-                    <Button size="small" startIcon={<EditOutlinedIcon />} onClick={() => setEditing(s)}>Edit</Button>
+                    <Tooltip title="Edit"><IconButton size="small" aria-label={`Edit ${s.name}`} onClick={() => setEditing(s)} data-edit-seller={s.id}><EditOutlinedIcon fontSize="small" /></IconButton></Tooltip>
                   </TableCell>
                 </TableRow>
               ))}
