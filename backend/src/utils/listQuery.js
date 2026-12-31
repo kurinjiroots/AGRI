@@ -76,4 +76,39 @@ function pageOfRows(rows, list) {
   return { rows: rows.slice(page * list.limit, (page + 1) * list.limit), total: rows.length, page, limit: list.limit };
 }
 
-module.exports = { readList, wordsOf, matchWords, numberOf, allOf, pageOf, pageOfRows };
+// ---- Periods of days (asked for on 31 Dec 2026: a date filter, with days of one's own) ----
+// The panels send a period as ?from and ?to: days in India time ("YYYY-MM-DD"), both included.
+const dayOf = (value) => (/^\d{4}-\d{2}-\d{2}$/.test(String(value || '')) && !Number.isNaN(Date.parse(String(value))) ? String(value) : null);
+// The UTC time the records keep ("2026-12-01 18:30:00") of `time` on a day in India
+const utcOf = (day, time) => new Date(new Date(`${day}T${time}Z`).getTime() - 330 * 60000).toISOString().slice(0, 19).replace('T', ' ');
+// The period asked for, { from, to } (either may be null), or null when no day was given
+function periodOf(query = {}) {
+  const from = dayOf(query.from);
+  const to = dayOf(query.to);
+  return from || to ? { from, to } : null;
+}
+// A period as a condition on `field`: a field of days ("YYYY-MM-DD") as it is; a time kept in UTC
+// (`utc`) from the start of the first day to the end of the last, India time. {} without a period.
+function inPeriod(period, field, utc = false) {
+  if (!period || (!period.from && !period.to)) return {};
+  const range = {};
+  if (period.from) range.$gte = utc ? utcOf(period.from, '00:00:00') : period.from;
+  if (period.to) range.$lte = utc ? utcOf(period.to, '23:59:59') : period.to;
+  return { [field]: range };
+}
+// A day `n` days after `day` (before, for a negative n)
+const addDays = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+// How many days a whole period ({ from, to }, both given) has, both days counted
+const daysIn = ({ from, to }) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000) + 1;
+// The same number of days just before a period (for "compared with the days before")
+const periodBefore = (period) => ({ from: addDays(period.from, -daysIn(period)), to: addDays(period.from, -1) });
+// Each day of a period, first to last
+const everyDay = (period) => Array.from({ length: daysIn(period) }, (_, n) => addDays(period.from, n));
+// A period with both days (the earlier first), as the dashboards need, or null
+function wholePeriod(query = {}) {
+  const period = periodOf(query);
+  if (!period || !period.from || !period.to) return null;
+  return period.from <= period.to ? period : { from: period.to, to: period.from };
+}
+
+module.exports = { readList, wordsOf, matchWords, numberOf, allOf, pageOf, pageOfRows, dayOf, utcOf, periodOf, inPeriod, addDays, daysIn, periodBefore, everyDay, wholePeriod };

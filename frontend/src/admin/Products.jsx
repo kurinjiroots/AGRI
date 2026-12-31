@@ -1,7 +1,8 @@
 // Products in the admin panel. Sellers add and edit products in the seller panel (the shop's own
 // ones too, signed in with the house account); here the store approves or rejects them, switches
-// them on and off and chooses which are featured. Nothing is deleted: a switched-off product
-// leaves the shop but stays for the order records.
+// them on and off and chooses which are featured, and can change a product's price, stock and photos
+// (StoreChange.jsx), choosing which photos the website shows. Nothing is deleted: a switched-off
+// product leaves the shop but stays for the order records.
 import { Fragment, useMemo, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { Link as RouterLink, useParams, useSearchParams } from 'react-router';
@@ -43,6 +44,7 @@ import { askText, notifySuccess } from '../utils/alerts.js';
 import { AdminEmpty, NoMatches, Pager, TableToolbar, useServerTable } from './tableTools.jsx';
 import { PRODUCT_COLUMNS, productSizes } from './exportColumns.js';
 import RemoveProducts from './RemoveProducts.jsx';
+import StoreChange from './StoreChange.jsx';
 import { brand } from '../brand.js';
 
 // "Seeds › Field Crops › Paddy": the product's category with the ones above it
@@ -267,6 +269,7 @@ export function ProductView() {
   const taxLabel = useSelector((state) => state.store.settings.tax_label) || 'Tax';
   const { data: product, error } = useLoad(fetchAdminProduct, (state) => state.adminProducts.detail, id);
   const actions = useProductActions();
+  const [changing, setChanging] = useState(false);
 
   if (error) return <ErrorAlert>{error.message}</ErrorAlert>;
   if (!product || String(product.id) !== String(id)) return <Loading />;
@@ -275,6 +278,9 @@ export function ProductView() {
   const sizes = p.variants || [];
   const own = !p.seller_id;
   const onSale = p.approval === 'approved' && p.active;
+  // The photos the store keeps off the website; the main photo is the first one shown
+  const hidden = new Set(p.hidden_images || []);
+  const mainName = (p.images || []).find((name) => !hidden.has(name));
   const facts = [
     ['Shop', storeLabel(p.store)],
     ['Category', categoryPath(p) || 'None'],
@@ -303,9 +309,12 @@ export function ProductView() {
           <Panel>
             {p.images && p.images.length > 0 ? (
               <Box sx={{ display: 'grid', gap: 1, mb: 2.5, gridTemplateColumns: 'repeat(auto-fill, minmax(120px, 1fr))' }} data-photos={p.images.length}>
-                {p.images.map((name, index) => (
-                  <Box key={name} component="img" src={`/uploads/${name}`} alt={index === 0 ? `${p.name}, main photo` : ''}
-                    sx={{ width: '100%', aspectRatio: '4 / 3', objectFit: 'contain', display: 'block', bgcolor: brand.photoBg, borderRadius: 2, border: 2, borderColor: index === 0 ? 'primary.main' : 'divider' }} />
+                {p.images.map((name) => (
+                  <Box key={name} sx={{ position: 'relative' }} data-photo={name} data-shown={hidden.has(name) ? 0 : 1}>
+                    <Box component="img" src={`/uploads/${name}`} alt={name === mainName ? `${p.name}, main photo` : ''}
+                      sx={{ width: '100%', aspectRatio: '4 / 3', objectFit: 'contain', display: 'block', bgcolor: brand.photoBg, borderRadius: 2, border: 2, borderColor: name === mainName ? 'primary.main' : 'divider', opacity: hidden.has(name) ? 0.35 : 1 }} />
+                    {hidden.has(name) && <Chip size="small" label="Not on website" sx={{ position: 'absolute', left: 6, top: 6, fontWeight: 700, bgcolor: 'rgba(255,255,255,.94)' }} />}
+                  </Box>
                 ))}
               </Box>
             ) : <Typography color="text.secondary" sx={{ mb: 2 }}>No photos yet.</Typography>}
@@ -383,10 +392,18 @@ export function ProductView() {
           </Typography>
 
           <Divider sx={{ my: 2 }} />
+          <Typography sx={{ fontWeight: 700, mb: 0.5 }}>Price, stock and photos</Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mb: 1.25 }}>
+            Change them here, and tick which photos the website shows. It stays {p.approval === 'approved' ? 'approved' : 'as it is'}: your change needs no approval.
+          </Typography>
+          <Button variant="outlined" onClick={() => setChanging(true)} data-store-change>Change price, stock &amp; photos</Button>
+          {changing && <StoreChange product={p} open onClose={() => setChanging(false)} />}
+
+          <Divider sx={{ my: 2 }} />
           <Typography variant="body2" color="text.secondary" data-edit-note>
             {own
-              ? <>The shop&rsquo;s own products are edited in the <SellerPanelLink path={`/products/${p.id}`} />, signed in with the house account.</>
-              : <>Only {p.seller_name} can edit it, in the seller panel.</>}
+              ? <>Everything else of the shop&rsquo;s own products is edited in the <SellerPanelLink path={`/products/${p.id}`} />, signed in with the house account.</>
+              : <>Everything else only {p.seller_name} can edit, in the seller panel.</>}
             {p.ordered && ' It has been ordered, so it is kept for the order records and can never be deleted: switch it off to stop selling it.'}
           </Typography>
         </Panel>

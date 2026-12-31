@@ -92,7 +92,8 @@ export function TabBar({ tabs, counts, onMore, label }) {
 // The look of cards and tables everywhere inside a panel's workspace
 export const workspace = {
   '& .MuiPaper-root:not(.MuiAlert-root)': { borderRadius: look.radius, borderColor: look.line, boxShadow: look.shadow },
-  '& .MuiTableHead-root .MuiTableCell-root': { bgcolor: look.thead, color: look.muted, borderBottom: `1px solid ${look.rowLine}`, py: 1.25 },
+  // Plain column names over the rows (the tables' look picked on 31 Dec 2026; lists: TablePanel)
+  '& .MuiTableHead-root .MuiTableCell-root': { bgcolor: 'transparent', color: look.muted, borderBottom: `1px solid ${look.line}`, py: 1.1 },
   '& .MuiTableBody-root .MuiTableCell-root': { borderColor: look.rowLine },
   '& .MuiTableBody-root .MuiTableRow-hover:hover': { bgcolor: `${look.thead} !important` },
   '& .MuiOutlinedInput-root': { bgcolor: '#fff' },

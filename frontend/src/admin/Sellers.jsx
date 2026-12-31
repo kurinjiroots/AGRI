@@ -1,5 +1,5 @@
 // Sellers, from the store's side: who may sell, at what commission, and what they are owed
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { Link as RouterLink, useParams } from 'react-router';
 import Alert from '@mui/material/Alert';
@@ -42,6 +42,8 @@ import { StatCard } from './Dashboard.jsx';
 import { BackLink } from './Products.jsx';
 import { AdminEmpty, NoMatches, Pager, TableToolbar, useServerTable, useTable } from './tableTools.jsx';
 import { ExportButton } from './ExportMenu.jsx';
+import { PeriodFilter, usePeriod } from './PeriodFilter.jsx';
+import SellerSplit from './SellerSplit.jsx';
 import { PAYOUT_COLUMNS, PRODUCT_COLUMNS, productSizes, sellerColumns } from './exportColumns.js';
 import { currentStore, siteUrl, storeLabel, STORES, switchAdminStore } from '../site.js';
 import { brand } from '../brand.js';
@@ -191,8 +193,10 @@ const loadSellers = async (params) => {
 
 export function SellerList() {
   const money = useMoney();
+  // What they sold is shown for the days chosen (this month to start with); what is owed, whatever the days
+  const period = usePeriod('month');
   // The server searches the sellers and sends one page of them at a time
-  const table = useServerTable(loadSellers);
+  const table = useServerTable(loadSellers, { filters: { from: period.from, to: period.to } });
   const { data, error } = table;
   const sellers = table.rows;
   const [editing, setEditing] = useState(undefined); // undefined = closed, null = a new seller
@@ -215,14 +219,15 @@ export function SellerList() {
       {sellers && table.all === 0 && <AdminEmpty title="No sellers yet" text="Add the first one with Add seller." />}
       {sellers && table.all > 0 && (
         <TablePanel>
-          <TableToolbar {...table.search} placeholder="Search by business, contact, email, phone or GSTIN…"
-            download={async () => ({ title: 'Sellers', subtitle: 'Sales, commission and what is owed: both shops', columns: sellerColumns(data.commission), rows: await table.everyRow() })} />
+          <TableToolbar {...table.search} dates={<PeriodFilter period={period} label="Sales paid" />} placeholder="Search by business, contact, email, phone or GSTIN…"
+            download={async () => ({ title: 'Sellers', subtitle: `Sales split for ${period.label || 'all dates'}, and what is owed now: both shops`, columns: sellerColumns(data.commission), rows: await table.everyRow() })}>
+          </TableToolbar>
           {table.total === 0 && <NoMatches onClear={() => table.setQuery('')} />}
           <Table sx={{ display: table.total === 0 ? 'none' : 'table' }}>
             <TableHead>
               <TableRow>
                 <TableCell>Seller</TableCell><TableCell align="right">Products</TableCell><TableCell align="right">Sales</TableCell>
-                <TableCell align="right">Commission</TableCell><TableCell align="right">Owed now</TableCell><TableCell>Status</TableCell><TableCell />
+                <TableCell align="right">Website&rsquo;s share</TableCell><TableCell align="right">Seller&rsquo;s share</TableCell><TableCell align="right">Owed now</TableCell><TableCell>Status</TableCell><TableCell />
               </TableRow>
             </TableHead>
             <TableBody>
@@ -243,13 +248,18 @@ export function SellerList() {
                     {s.pendingProducts > 0 && <Typography variant="body2"><Link component={RouterLink} to="/products?show=pending" underline="hover" color="warning.dark">{s.pendingProducts} to approve</Link></Typography>}
                   </TableCell>
                   {/* The shop's own account sells nothing of its own: its sales are the shop's */}
-                  {s.house ? <><TableCell align="right" colSpan={3} sx={{ color: 'text.secondary' }}>The shop&rsquo;s sales are under Orders</TableCell></> : (
+                  {s.house ? <><TableCell align="right" colSpan={4} sx={{ color: 'text.secondary' }}>The shop&rsquo;s sales are under Orders</TableCell></> : (
                     <>
-                      <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{money(s.money.sales)}</TableCell>
-                      <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
-                        {money(s.money.commission)}
-                        <Typography variant="body2" color="text.secondary">{s.commission_rate === null ? `${data.commission}% (usual)` : `${s.commission_rate}%`}</Typography>
+                      {/* For the days chosen: the sales and the GST in them, the commission with the GST on it, and what is left */}
+                      <TableCell align="right" sx={{ whiteSpace: 'nowrap' }} data-split-sales>
+                        {money(s.split.sales)}
+                        <Typography variant="body2" color="text.secondary">GST {money(s.split.gst)}</Typography>
                       </TableCell>
+                      <TableCell align="right" sx={{ whiteSpace: 'nowrap' }} data-split-website>
+                        {money(s.split.commission + s.split.commission_gst)}
+                        <Typography variant="body2" color="text.secondary">{s.commission_rate === null ? `${data.commission}% (usual)` : `${s.commission_rate}%`} + {data.commission_gst_rate}% GST</Typography>
+                      </TableCell>
+                      <TableCell align="right" sx={{ whiteSpace: 'nowrap' }} data-split-net>{money(s.split.net)}</TableCell>
                       <TableCell align="right" sx={{ whiteSpace: 'nowrap', fontWeight: 700, color: s.money.due > 0 ? 'warning.dark' : 'inherit' }}>{money(s.money.due)}</TableCell>
                     </>
                   )}
@@ -336,6 +346,7 @@ export function SellerDetail() {
   const { id } = useParams();
   const money = useMoney();
   const { data: seller, error, reload } = useLoad(fetchSellerDetail, (state) => state.adminSellers.detail, id);
+  const loadSplit = useCallback((params) => adminService.getSellerSplit(id, params), [id]);
   const [editing, setEditing] = useState(false);
   const decide = useSellerApproval();
   // Their products in both shops, searched and paged by the server
@@ -394,10 +405,12 @@ export function SellerDetail() {
       {!seller.house && (<>
       <Box sx={{ display: 'grid', gap: 2.5, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(4, minmax(0, 1fr))' } }}>
         <StatCard icon={<ShoppingBagOutlinedIcon />} label="Sales" value={money(seller.money.sales)} />
-        <StatCard icon={<PercentOutlinedIcon />} label={`Store commission (${seller.commission}%)`} value={money(seller.money.commission)} />
+        <StatCard icon={<PercentOutlinedIcon />} label={`Store commission (${seller.commission}%) with its GST`} value={money(seller.money.commission + (seller.money.commission_gst || 0))} />
         <StatCard icon={<SavingsOutlinedIcon />} label="Owed now" value={money(seller.money.due)} />
         <StatCard icon={<PaymentsOutlinedIcon />} label="Paid out so far" value={money(seller.money.paid)} />
       </Box>
+
+      <SellerSplit load={loadSplit} name={seller.name} />
 
       <Panel>
         <Typography variant="h2" sx={{ mb: 1 }}>Record a payout</Typography>

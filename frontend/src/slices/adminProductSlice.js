@@ -21,6 +21,12 @@ export const setProductActive = thunk('adminProducts/setActive', async ({ id, ac
 });
 export const setProductFeatured = thunk('adminProducts/setFeatured', ({ id, featured }) => adminService.setProductFeatured(id, featured));
 export const setProductFreeDelivery = thunk('adminProducts/setFreeDelivery', ({ id, on }) => adminService.setProductFreeDelivery(id, on));
+// Its price, stock and photos, changed by the store (the shop's prices follow, so they are reloaded)
+export const saveProductChange = thunk('adminProducts/saveChange', async ({ id, form }, { dispatch }) => {
+  const saved = await adminService.saveProductChange(id, form);
+  dispatch(fetchStore());
+  return saved;
+});
 
 const adminProductSlice = createSlice({
   name: 'adminProducts',
@@ -31,7 +37,7 @@ const adminProductSlice = createSlice({
     addLoad(builder, fetchAdminProduct, 'detail');
     // The product page shows the product as the decision left it
     builder.addMatcher(
-      (action) => [setProductApproval, setProductActive, setProductFeatured, setProductFreeDelivery].some((done) => done.fulfilled.match(action)),
+      (action) => [setProductApproval, setProductActive, setProductFeatured, setProductFreeDelivery, saveProductChange].some((done) => done.fulfilled.match(action)),
       (state, { payload }) => {
         if (state.detail.data && state.detail.data.id === payload.id) state.detail.data = payload;
       },

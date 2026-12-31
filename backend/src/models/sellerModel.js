@@ -12,7 +12,7 @@ const crypto = require('crypto');
 const { col, nextId, now, timeIn, PUBLIC } = require('../config/db');
 const { SHOPS } = require('../config/sites');
 
-const { matchWords, numberOf, pageOf } = require('../utils/listQuery');
+const { matchWords, numberOf, pageOf, inPeriod } = require('../utils/listQuery');
 
 const S = () => col('sellers');
 // Never sent anywhere: the password, and the link to set a new one
@@ -72,13 +72,15 @@ const SOLD_ORDER = { payment_status: 'paid', status: { $ne: 'cancelled' } };
 // A seller's money, in minor units:
 //   sales      what their items sold for
 //   commission the store's share of that
+//   commission_gst  the GST the store adds on its commission, which comes off too (orders from
+//              before 31 Dec 2026 have none)
 //   earned     what is theirs from items already delivered
 //   pending    what will be theirs once items on the way are delivered
 //   paid       what the store has paid out to them so far
 //   due        earned and not yet paid out
 async function money(sellerId) {
   const amount = { $multiply: ['$items.price', '$items.quantity'] };
-  const own = { $subtract: [amount, '$items.commission'] };
+  const own = { $subtract: [amount, { $add: ['$items.commission', { $ifNull: ['$items.commission_gst', 0] }] }] };
   const [row] = await col('orders').aggregate([
     { $match: { ...SOLD_ORDER, 'items.seller_id': sellerId } },
     { $unwind: '$items' },
@@ -87,15 +89,74 @@ async function money(sellerId) {
       _id: null,
       sales: { $sum: amount },
       commission: { $sum: '$items.commission' },
+      commission_gst: { $sum: { $ifNull: ['$items.commission_gst', 0] } },
       earned: { $sum: { $cond: [{ $eq: ['$items.status', 'delivered'] }, own, 0] } },
       pending: { $sum: { $cond: [{ $ne: ['$items.status', 'delivered'] }, own, 0] } },
       items: { $sum: '$items.quantity' },
     } },
   ]).toArray();
   const [payouts] = await col('seller_payouts').aggregate([{ $match: { seller_id: sellerId } }, { $group: { _id: null, n: { $sum: '$amount' } } }]).toArray();
-  const figures = { sales: row?.sales || 0, commission: row?.commission || 0, earned: row?.earned || 0, pending: row?.pending || 0, items: row?.items || 0 };
+  const figures = { sales: row?.sales || 0, commission: row?.commission || 0, commission_gst: row?.commission_gst || 0, earned: row?.earned || 0, pending: row?.pending || 0, items: row?.items || 0 };
   const paid = payouts?.n || 0;
   return { ...figures, paid, due: figures.earned - paid };
+}
+
+// ---- What each seller sold, split up (asked for on 31 Dec 2026: "Each Seller Need split up for how
+// much commision need to pay for website and how much gst and all in based on date filter") ----
+
+// The items of orders paid on the days asked for (`period`: listQuery.periodOf; null for all time),
+// those cancelled left out, one seller's (`sellerId`) or every seller's (undefined), oldest first:
+// { order_id, order_no, store, paid_at, seller_id, name, unit, quantity, status,
+//   sales      what the items sold for (as the seller's money counts it)
+//   gst        the GST in that (or added on it, where prices are without GST): the seller's own
+//   commission the store's share
+//   commission_gst  the GST the store adds on its commission
+//   net        what is the seller's: sales less the commission and its GST }
+async function soldItems(sellerId, period) {
+  const theirs = sellerId === undefined ? { $nin: [null] } : sellerId;
+  const items = await col('orders').aggregate([
+    { $match: { ...SOLD_ORDER, ...inPeriod(period, 'paid_at', true), items: { $elemMatch: { seller_id: theirs } } } },
+    { $unwind: '$items' },
+    { $match: { 'items.seller_id': theirs, 'items.status': { $ne: 'cancelled' } } },
+    { $project: {
+      _id: 0, order_id: '$id', order_no: 1, store: { $ifNull: ['$store', 'agro'] }, paid_at: 1, seller_id: '$items.seller_id', name: '$items.name', unit: '$items.unit', quantity: '$items.quantity', status: '$items.status',
+      sales: { $multiply: ['$items.price', '$items.quantity'] }, gst: { $ifNull: ['$items.tax', 0] }, commission: { $ifNull: ['$items.commission', 0] }, commission_gst: { $ifNull: ['$items.commission_gst', 0] },
+    } },
+    { $sort: { paid_at: 1, order_id: 1 } },
+  ]).toArray();
+  return items.map((item) => ({ ...item, net: item.sales - item.commission - item.commission_gst }));
+}
+
+const SPLIT_FIELDS = ['sales', 'gst', 'commission', 'commission_gst', 'net'];
+const NO_SPLIT = { orders: 0, items: 0, sales: 0, gst: 0, commission: 0, commission_gst: 0, net: 0, delivered: 0, pending: 0 };
+// Items added up: how many orders and items, the money of SPLIT_FIELDS, and of the net what is
+// the seller's already (`delivered`) and what will be once the rest is delivered (`pending`)
+function addUp(items) {
+  const orders = new Set();
+  const total = { ...NO_SPLIT };
+  for (const item of items) {
+    orders.add(item.order_id);
+    total.items += item.quantity;
+    for (const field of SPLIT_FIELDS) total[field] += item[field];
+    total[item.status === 'delivered' ? 'delivered' : 'pending'] += item.net;
+  }
+  return { ...total, orders: orders.size };
+}
+
+// Every seller's split for the days asked for: a Map of seller id to addUp()
+async function splitBySeller(period) {
+  const bySeller = new Map();
+  for (const item of await soldItems(undefined, period)) {
+    if (!bySeller.has(item.seller_id)) bySeller.set(item.seller_id, []);
+    bySeller.get(item.seller_id).push(item);
+  }
+  return new Map([...bySeller].map(([id, items]) => [id, addUp(items)]));
+}
+
+// One seller's split for the days asked for, with each item: { ...addUp(), items: count, lines }
+async function statement(sellerId, period) {
+  const lines = await soldItems(sellerId, period);
+  return { ...addUp(lines), lines };
 }
 
 // The orders a house login sees: those of its shops (Agro's include orders from before orders said
@@ -219,4 +280,5 @@ async function addPayout(sellerId, amount, note) {
   await col('seller_payouts').insertOne({ id: await nextId('seller_payouts'), seller_id: sellerId, amount, note, created_at: now() });
 }
 
-module.exports = { STORES, storesOf, isShopHouse, ordersIn, houses, removeShopHouse, readStores, giveStores, findById, findByEmail, findHouse, ownerOf, toPublic, money, counts, list, search, create, update, readPickup, setPickup, setPassword, updateProfile, RESET_MINUTES, newResetToken, findByResetToken, resetPassword, setApproval, countPending, payouts, addPayout };
+module.exports = {
+  splitBySeller, statement, NO_SPLIT, STORES, storesOf, isShopHouse, ordersIn, houses, removeShopHouse, readStores, giveStores, findById, findByEmail, findHouse, ownerOf, toPublic, money, counts, list, search, create, update, readPickup, setPickup, setPassword, updateProfile, RESET_MINUTES, newResetToken, findByResetToken, resetPassword, setApproval, countPending, payouts, addPayout };

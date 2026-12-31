@@ -1,6 +1,7 @@
 // Products in the admin panel. Sellers add and edit products (the shop's own ones through the
 // "house" seller account, see bootstrap.js); the store approves or rejects them, switches them on
-// and off, and chooses which are featured. The product form is read here for the seller panel.
+// and off, and chooses which are featured. The store can also change a product's price, stock and
+// photos here, and choose which photos the website shows. The product form is read here for the seller panel.
 const crypto = require('crypto');
 const Product = require('../../models/productModel');
 const Category = require('../../models/categoryModel');
@@ -9,7 +10,7 @@ const Removal = require('../../services/productRemovalService');
 const { toMinor, text } = require('../../utils/helpers');
 const { hsnFor, readHsn } = require('../../utils/hsn');
 const { readList } = require('../../utils/listQuery');
-const { removeImage } = require('../../middleware/upload');
+const { removeImage, MAX_PHOTOS } = require('../../middleware/upload');
 const { adminMay } = require('../../middleware/auth');
 
 const MAX_SIZES = 10;
@@ -277,6 +278,80 @@ exports.setFreeDelivery = async (req, res) => {
   if (!await mayChange(req)) return res.status(404).json({ error: 'Product not found' });
   await Product.setFreeDelivery(Number(req.params.id), on);
   res.json(await detail(Number(req.params.id)));
+};
+
+// ---- The store's own change: price, stock and photos ----
+
+// A price, MRP and stock typed in the admin panel (`row`), for the product or one of its sizes,
+// `named` "Size 100 g: " or "". The stock is left as it is (null) when it is what the form started
+// with (`stock_was`), so goods sold while the form was open are not put back.
+function readPriceStock(row, named) {
+  const price = toMinor(row.price);
+  const mrpTyped = String(row.mrp ?? '').trim();
+  const mrp = mrpTyped === '' ? null : toMinor(row.mrp);
+  const stockTyped = String(row.stock ?? '').trim();
+  const errors = {};
+  if (price === null || price <= 0) errors.price = `${named}Enter a valid price`;
+  if (mrpTyped !== '' && mrp === null) errors.mrp = `${named}Enter a valid MRP, or leave it empty`;
+  else if (mrp !== null && price !== null && mrp < price) errors.mrp = `${named}The MRP cannot be lower than the price`;
+  if (!/^\d+$/.test(stockTyped)) errors.stock = `${named}Enter stock as a whole number`;
+  const was = String(row.stock_was ?? '').trim();
+  const stock = errors.stock || stockTyped === was ? null : Number(stockTyped);
+  return { values: { price, mrp, stock }, errors };
+}
+
+const readJson = (value, fallback) => {
+  if (Array.isArray(value)) return value;
+  try { return JSON.parse(value || 'null') ?? fallback; } catch { return fallback; }
+};
+
+// PUT /products/:id/store-change (a form, as the seller panel's: price, mrp, stock and stock_was, or
+// for a product in sizes `variants`: [{ id, price, mrp, stock, stock_was }]; `order` and the files
+// `images` for its photos (readPhotos); `hidden`: the photos of `order` kept off the website).
+// The product keeps its approval: the store's own change needs none.
+exports.storeChange = async (req, res) => {
+  const product = await mayChange(req);
+  const body = req.body || {};
+  const added = (req.files || []).map((file) => file.filename);
+  const discard = (names) => names.forEach(removeImage);
+  if (!product) {
+    discard(added);
+    return res.status(404).json({ error: 'Product not found' });
+  }
+  const errors = {};
+  const change = {};
+  const sizes = product.variants || [];
+  if (sizes.length) {
+    const typed = readJson(body.variants, []);
+    change.variants = [];
+    for (const size of sizes) {
+      const row = typed.find((t) => Number(t && t.id) === size.id);
+      if (!row) continue;
+      const read = readPriceStock(row, `${size.label}: `);
+      const problem = Object.values(read.errors)[0];
+      if (problem && !errors.variants) errors.variants = problem;
+      change.variants.push({ id: size.id, ...read.values });
+    }
+  } else {
+    const read = readPriceStock(body, '');
+    Object.assign(errors, read.errors);
+    Object.assign(change, read.values);
+  }
+  const photos = readPhotos(body, product.images || [], added);
+  if (photos.length > MAX_PHOTOS) errors.images = `A product can have up to ${MAX_PHOTOS} photos`;
+  // The photos kept off the website: saved ones by name, new ones as "new:0", "new:1"…
+  const hiddenTyped = new Set(readJson(body.hidden, []).map((entry) => {
+    const fresh = /^new:(\d+)$/.exec(String(entry));
+    return fresh ? added[Number(fresh[1])] : String(entry);
+  }));
+  const hidden = photos.filter((name) => hiddenTyped.has(name));
+  if (Object.keys(errors).length) {
+    discard(added);
+    return res.status(422).json({ error: 'Please check the form', errors });
+  }
+  await Product.storeChange(product.id, change, photos, hidden, req.admin ? req.admin.name || req.admin.email : '');
+  discard([...(product.images || []), ...added].filter((name) => !photos.includes(name)));
+  res.json(await detail(product.id));
 };
 
 // ---- The picture link previews show (productModel: sharePicture) ----

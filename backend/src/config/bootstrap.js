@@ -238,4 +238,11 @@ module.exports = async function bootstrap() {
   // that is clear. A code the shop typed is never changed.
   const hsn = await Product.fillMissingHsn();
   if (hsn) console.log(`${hsn} product(s) given the HSN code of their kind`);
+
+  // The Stock page's records were made trying it out (asked for on 31 Dec 2026: "Stock Section remove
+  // all data those are sample on both shops"): its loose stock and packing materials, its packings
+  // and the whole list of movements go, once (stockModel.clearSamplesOnce). Each product's stock
+  // count stays as it is. A new install has nothing to clear, and anything added later stays.
+  const cleared = await require('../models/stockModel').clearSamplesOnce();
+  if (cleared && (cleared.items || cleared.packings || cleared.moves)) console.log(`Stock: ${cleared.items} stock item(s), ${cleared.packings} packing(s) and ${cleared.moves} movement(s) made while trying it out removed`);
 };

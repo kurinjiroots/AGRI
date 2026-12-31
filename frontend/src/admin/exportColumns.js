@@ -127,11 +127,32 @@ export const sellerColumns = (usualRate) => [
   { label: 'GSTIN', value: (s) => s.gstin, excelOnly: true },
   { label: 'Sells in', value: (s) => (s.stores || []).map(storeLabel).join(', '), excelOnly: true },
   { label: 'Products', value: (s) => s.products, type: 'number' },
-  { label: 'Sales', value: (s) => (s.house ? null : s.money?.sales), type: 'money', total: true },
+  // What they sold on the days chosen on the page, split up (s.split)
+  { label: 'Orders', value: (s) => (s.house ? null : s.split?.orders), type: 'number', total: true, excelOnly: true },
+  { label: 'Sales', value: (s) => (s.house ? null : s.split?.sales), type: 'money', total: true },
+  { label: 'GST in sales', value: (s) => (s.house ? null : s.split?.gst), type: 'money', total: true },
   { label: 'Commission rate', value: (s) => (s.house ? null : s.commission_rate ?? usualRate), type: 'percent', excelOnly: true },
-  { label: 'Commission', value: (s) => (s.house ? null : s.money?.commission), type: 'money', total: true },
+  { label: 'Commission', value: (s) => (s.house ? null : s.split?.commission), type: 'money', total: true },
+  { label: 'GST on commission', value: (s) => (s.house ? null : s.split?.commission_gst), type: 'money', total: true },
+  { label: 'Seller’s share', value: (s) => (s.house ? null : s.split?.net), type: 'money', total: true },
+  // And what the store owes them now, whatever the days
   { label: 'Owed now', value: (s) => (s.house ? null : s.money?.due), type: 'money', total: true },
   { label: 'Status', value: sellerStatus },
+];
+
+// Each item of a seller's split (SellerSplit.jsx): `taxInclusive` says whether the GST is in the price
+export const splitColumns = (taxInclusive) => [
+  { label: 'Paid on', value: (l) => l.paid_at, type: 'date' },
+  { label: 'Order', value: (l) => l.order_no },
+  { label: 'Item', value: (l) => l.name },
+  { label: 'Size', value: (l) => l.unit, excelOnly: true },
+  { label: 'Qty', value: (l) => l.quantity, type: 'number', total: true },
+  { label: 'Sales', value: (l) => l.sales, type: 'money', total: true },
+  { label: taxInclusive ? 'GST in it' : 'GST on top', value: (l) => l.gst, type: 'money', total: true },
+  { label: 'Commission', value: (l) => l.commission, type: 'money', total: true },
+  { label: 'GST on commission', value: (l) => l.commission_gst, type: 'money', total: true },
+  { label: 'Seller’s share', value: (l) => l.net, type: 'money', total: true },
+  { label: 'Status', value: (l) => STATUS_LABELS[l.status] || l.status, excelOnly: true },
 ];
 
 export const PAYOUT_COLUMNS = [
@@ -314,6 +335,16 @@ export const saleColumns = (methods) => [
   { label: 'Note', value: (s) => s.note, excelOnly: true },
 ];
 
+// What was spent on each kind of expense (Expenses page, the part above the list)
+export const EXPENSE_CATEGORY_COLUMNS = [
+  { label: 'What for', value: (c) => c.label },
+  { label: 'Expenses', value: (c) => c.count, type: 'number', total: true },
+  { label: 'Before GST', value: (c) => c.amount, type: 'money', total: true },
+  { label: 'GST', value: (c) => c.gst, type: 'money', total: true },
+  { label: 'Spent', value: (c) => c.total, type: 'money', total: true },
+  { label: 'Share', value: (c) => c.share, type: 'percent' },
+];
+
 export const expenseColumns = (categories, methods) => [
   { label: 'Day', value: (e) => e.day, type: 'date' },
   { label: 'What for', value: (e) => (categories && categories[e.category]) || e.category },
@@ -370,6 +401,7 @@ export function accountsReport(r) {
       ]),
       statement('GST', [
         line('Collected on online sales', r.gst.online),
+        line('Added on the commission sellers pay', r.gst.commission),
         line('Collected on offline sales', r.gst.offline),
         total('GST collected', r.gst.output),
         line("Paid on suppliers' bills", r.gst.purchases, '', true),
@@ -449,6 +481,7 @@ export const earningsReport = (data, name) => ({
     statement('What you earn', [
       line('Sales', data.money.sales),
       line('Store commission', data.money.commission, data.commission !== undefined ? `${data.commission}%` : '', true),
+      line('GST on the commission', data.money.commission_gst || 0, data.commission_gst !== undefined ? `${data.commission_gst}%` : '', true),
       line('Earned on delivered items', data.money.earned),
       line('Paid to you so far', data.money.paid, '', true),
       total('Owed to you now', data.money.due),

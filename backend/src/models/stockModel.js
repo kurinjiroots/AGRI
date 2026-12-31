@@ -195,6 +195,19 @@ async function moves(shop, query = {}) {
   return pageOf(MOVES(), { scope: { store: shop }, where, sort: { day: -1, id: -1 }, list });
 }
 
+// Clears the Stock page's records once (asked for on 31 Dec 2026: "Stock Section remove all data
+// those are sample on both shops"): the loose stock and packing materials, the packings, and every
+// movement, all made trying the page out. The products' own stock and cost stay as they are. The
+// setting stock_samples_cleared remembers it is done, so anything added later stays. Answers how
+// many of each went, or null when it was done before. Run at start-up (bootstrap.js).
+async function clearSamplesOnce() {
+  const Setting = require('./settingModel');
+  if (await Setting.get('stock_samples_cleared')) return null;
+  const [items, packings, moves] = await Promise.all([ITEMS().deleteMany({}), PACKINGS().deleteMany({}), MOVES().deleteMany({})]);
+  await Setting.set('stock_samples_cleared', '1');
+  return { items: items.deletedCount, packings: packings.deletedCount, moves: moves.deletedCount };
+}
+
 // The movements made for a record (a bill, a packing, a sale, an order)
 const movesFor = (refType, refId) => MOVES().find({ ref_type: refType, ref_id: refId }, PUBLIC).sort({ id: 1 }).toArray();
 
@@ -266,6 +279,6 @@ const lastPacking = (shop, productId, variantId) => PACKINGS().find({ store: sho
 
 module.exports = {
   KG, TYPES, WRITE_OFFS, today, valueOf,
-  findItem, itemsOf, itemNamed, createItem, updateItem, productsOf, productPage, resolve, move, record, setCost, moves, movesFor, worth, valueByType,
+  clearSamplesOnce, findItem, itemsOf, itemNamed, createItem, updateItem, productsOf, productPage, resolve, move, record, setCost, moves, movesFor, worth, valueByType,
   pack, unpack, findPacking, packingsOf, lastPacking,
 };

@@ -275,7 +275,7 @@ async function describe(req, store, url, { content = false } = {}) {
     const chosen = sizes.find((size) => String(size.id) === searchParams.get('size'));
     const bought = chosen ? Product.inSize(p, chosen.id) : p;
     const price = (bought.price / 100).toFixed(2);
-    const images = (p.images && p.images.length ? p.images : [p.image]).filter(Boolean).map((image) => photo(base, image));
+    const images = Product.shownPhotos(p).map((image) => photo(base, image));
     // Without a title of its own: its brand, name, kind and first other name, as fit (productTitle)
     const others = otherNamesOf(p);
     const named = productTitle(p, titled);
@@ -287,7 +287,7 @@ async function describe(req, store, url, { content = false } = {}) {
       canonical: `${base}/product/${encodeURIComponent(p.slug)}`,
     });
     page.extra.push(['product:price:amount', price], ['product:price:currency', currency]);
-    const firstPhoto = (p.images && p.images.length ? p.images : [p.image]).find(Boolean);
+    const firstPhoto = Product.shownPhotos(p)[0];
     if (content && firstPhoto) page.preload = firstPicture(firstPhoto, 'gallery');
     const availability = bought.stock > 0 ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock';
     // Delivery, when its charge is known (knownDelivery) and the same for each size the offer is for
@@ -399,7 +399,7 @@ function pageHtml(body, { name, tops, currency, settings, categoryHref }) {
   parts.push(`<h1>${esc(body.h1)}</h1>`);
   const p = body.product;
   if (p) {
-    const photos = (p.images && p.images.length ? p.images : [p.image]).filter(Boolean).slice(0, 4);
+    const photos = Product.shownPhotos(p).slice(0, 4);
     const sizes = p.variants || [];
     parts.push(
       p.others.length ? `<p>Also called: ${esc(p.others.join(', '))}</p>` : '',
@@ -551,7 +551,7 @@ async function sitemap(req, store) {
     ...listed.map(({ category, items }) => entry(`${base}/shop?category=${encodeURIComponent(category.slug)}`, { lastmod: latest(items.map(changed)), priority: '0.8' })),
     ...products.map((p) => entry(`${base}/product/${encodeURIComponent(p.slug)}`, {
       lastmod: changed(p) || undefined,
-      images: (p.images && p.images.length ? p.images : [p.image]).filter(Boolean).map((image) => photo(base, image)),
+      images: Product.shownPhotos(p).map((image) => photo(base, image)),
       priority: '0.9',
     })),
     entry(`${base}/about`),
@@ -586,7 +586,7 @@ async function productFeed(req, store) {
   const field = (key, value) => (value === null || value === undefined || value === '' ? null : `      <g:${key}>${xml(value)}</g:${key}>`);
   const items = [];
   for (const p of await Product.forFeed(store)) {
-    const images = (p.images && p.images.length ? p.images : [p.image]).filter(Boolean);
+    const images = Product.shownPhotos(p);
     if (!images.length) continue;
     const link = `${base}/product/${encodeURIComponent(p.slug)}`;
     const kind = [p.top_category_name, p.parent_category_name, p.category_name].filter(Boolean).join(' > ');

@@ -4,7 +4,7 @@
 const express = require('express');
 const { requireAdmin, adminShop, mainAdmin } = require('../middleware/auth');
 const { adminLoginLimiter } = require('../middleware/rateLimit');
-const { uploadImage } = require('../middleware/upload');
+const { uploadImage, uploadImages } = require('../middleware/upload');
 const auth = require('../controllers/admin/authController');
 const dashboard = require('../controllers/admin/dashboardController');
 const products = require('../controllers/admin/productController');
@@ -52,11 +52,15 @@ router.put('/products/:id/approval', products.setApproval);
 router.put('/products/:id/active', products.setActive);
 router.put('/products/:id/featured', products.setFeatured);
 router.put('/products/:id/free-delivery', products.setFreeDelivery);
+// The store's own change to its price, stock and photos (which photos the website shows, too)
+router.put('/products/:id/store-change', uploadImages, products.storeChange);
 
 // Sellers sell in either shop and are paid for both: the main login looks after them
 router.get('/sellers', mainAdmin, sellers.list);
 router.post('/sellers', mainAdmin, sellers.create);
 router.get('/sellers/:id', mainAdmin, sellers.show);
+// What a seller sold on the days asked for, split up: commission, GST and what is theirs
+router.get('/sellers/:id/split', mainAdmin, sellers.split);
 router.put('/sellers/:id', mainAdmin, sellers.update);
 router.post('/sellers/:id/payouts', mainAdmin, sellers.payout);
 router.put('/sellers/:id/approval', mainAdmin, sellers.setApproval);
@@ -188,6 +192,7 @@ router.get('/sales/:id/invoice', accounts.saleInvoice);
 router.delete('/sales/:id', accounts.deleteSale);
 router.post('/sales/:id/payments', accounts.paySale);
 router.get('/expenses', accounts.expenses);
+router.get('/expenses/categories', accounts.expenseCategories);
 router.post('/expenses', accounts.createExpense);
 router.put('/expenses/:id', accounts.updateExpense);
 router.delete('/expenses/:id', accounts.deleteExpense);

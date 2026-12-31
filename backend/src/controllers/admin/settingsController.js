@@ -177,6 +177,11 @@ exports.update = async (req, res) => {
     values.commission_rate = readRate(body.commission_rate);
     if (values.commission_rate === null) errors.commission_rate = 'Enter a rate between 0 and 100';
   }
+  // The GST added on the commission, when the form sends it
+  if (body.commission_gst_rate !== undefined) {
+    values.commission_gst_rate = readRate(body.commission_gst_rate);
+    if (values.commission_gst_rate === null) errors.commission_gst_rate = 'Enter a rate between 0 and 100';
+  }
   // The sales email, when the form sends it
   if (body.sales_email !== undefined) {
     values.sales_email = text(body.sales_email, 160);

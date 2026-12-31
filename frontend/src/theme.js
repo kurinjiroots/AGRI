@@ -217,7 +217,7 @@ export const adminTheme = createTheme(theme, {
     },
     MuiTableCell: {
       styleOverrides: {
-        head: { textTransform: 'none', letterSpacing: 0, fontSize: '.78rem', fontWeight: 600, color: admin.muted, backgroundColor: admin.thead },
+        head: { textTransform: 'none', letterSpacing: 0, fontSize: '.78rem', fontWeight: 600, color: admin.muted, backgroundColor: 'transparent' },
         root: { borderColor: admin.rowLine },
       },
     },

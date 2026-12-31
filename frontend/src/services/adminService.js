@@ -10,7 +10,8 @@ export const changePassword = (current, next) => put('/admin/password', { curren
 
 export const getDashboard = () => get('/admin/dashboard');
 // The sales figures for a period: days is 1, 7, 30, 90, 365, or 'all'
-export const getDashboardPeriod = (days) => get(`/admin/dashboard/period?days=${encodeURIComponent(days)}`);
+// `range`: the days of Custom ({ from, to }), when `days` is 'custom'
+export const getDashboardPeriod = (days, range) => get(`/admin/dashboard/period${queryOf({ days, ...(days === 'custom' && range ? range : {}) })}`);
 
 // Products. Sellers add and edit them in the seller panel; the admin approves them, switches them
 // on and off and features them. Nothing is deleted here.
@@ -25,6 +26,8 @@ export const getProduct = (id) => get(`/admin/products/${id}`);
 export const setProductActive = (id, active) => put(`/admin/products/${id}/active`, { active });
 export const setProductFeatured = (id, featured) => put(`/admin/products/${id}/featured`, { featured });
 export const setProductFreeDelivery = (id, on) => put(`/admin/products/${id}/free-delivery`, { free_delivery: on });
+// The store's own change to a product's price, stock and photos (a FormData: see admin/StoreChange.jsx)
+export const saveProductChange = (id, form) => put(`/admin/products/${id}/store-change`, form);
 
 // Categories. Pass parentId to create a subcategory.
 // Without `params` every category of the shop; with { q, page, limit } one page of the table
@@ -136,6 +139,8 @@ export const remindCustomer = (id, what) => post(`/admin/customers/${id}/remind`
 // { q, page, limit } -> { sellers: { rows, total, all, page, limit }, commission }
 export const listSellers = (params) => get(`/admin/sellers${queryOf(params)}`);
 export const getSeller = (id) => get(`/admin/sellers/${id}`);
+// A seller's sales split for the days asked for ({ from, to }), with each item
+export const getSellerSplit = (id, params) => get(`/admin/sellers/${id}/split${queryOf(params)}`);
 export const createSeller = (values) => post('/admin/sellers', values);
 export const updateSeller = (id, values) => put(`/admin/sellers/${id}`, values);
 // approval: approved or rejected, for a seller who signed up on the site
@@ -273,6 +278,8 @@ export const deleteSale = (id) => del(`/admin/sales/${id}`);
 export const paySale = (id, payment) => post(`/admin/sales/${id}/payments`, payment);
 // Expenses: { q, category, from, to, page, limit }
 export const listExpenses = (params) => get(`/admin/expenses${queryOf(params)}`);
+// What was spent on each kind of expense in the days asked for ({ from, to })
+export const expenseCategories = (params) => get(`/admin/expenses/categories${queryOf(params)}`);
 // { day, category, payee, amount, gst, method, bill_no, note }
 export const createExpense = (values) => post('/admin/expenses', values);
 export const updateExpense = (id, values) => put(`/admin/expenses/${id}`, values);

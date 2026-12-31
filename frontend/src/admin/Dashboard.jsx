@@ -13,7 +13,6 @@ import Typography from '@mui/material/Typography';
 import AddIcon from '@mui/icons-material/Add';
 import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
 import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
-import DateRangeOutlinedIcon from '@mui/icons-material/DateRangeOutlined';
 import Inventory2OutlinedIcon from '@mui/icons-material/Inventory2Outlined';
 import LocalShippingOutlinedIcon from '@mui/icons-material/LocalShippingOutlined';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
@@ -39,6 +38,7 @@ import { ExportButton } from './ExportMenu.jsx';
 import { salesReport } from './exportColumns.js';
 import { brand } from '../brand.js';
 import { currentStore, siteUrl, storeLabel } from '../site.js';
+import { daysInWords, periodChoices, PeriodChips } from './PeriodFilter.jsx';
 
 export const STATUS_COLORS = { awaiting_payment: statusTones.grey, processing: statusTones.accent, ready: statusTones.teal, shipped: statusTones.blue, delivered: statusTones.green, cancelled: statusTones.red };
 
@@ -144,7 +144,39 @@ export const PERIODS = [
   ['90', '90 days', 'in the last 90 days', 'prior 90 days'],
   ['365', '12 months', 'in the last 12 months', 'prior 12 months'],
   ['all', 'All time', 'since the store opened', ''],
+  // Days of one's own (asked for on 31 Dec 2026), compared with as many days just before them
+  ['custom', 'Custom', 'on the days chosen', 'the days before'],
 ];
+
+// The days of Custom, remembered under `key` with the period: this month to start with
+export function useCustomDays(key) {
+  const [custom, setCustom] = useState(() => {
+    try { const saved = JSON.parse(localStorage.getItem(key) || 'null'); if (saved && saved.from && saved.to) return saved; } catch { /* none kept */ }
+    const { month } = periodChoices();
+    return { from: month.from, to: month.to };
+  });
+  useEffect(() => { try { localStorage.setItem(key, JSON.stringify(custom)); } catch { /* remembered for this visit only */ } }, [key, custom]);
+  return [custom, setCustom];
+}
+
+// The days asked for: Custom's, the earlier first (undefined while one of them is still empty), or
+// null for the other periods
+export function customRange(period, custom) {
+  if (period !== 'custom') return null;
+  if (!custom.from || !custom.to) return undefined;
+  return custom.from <= custom.to ? custom : { from: custom.to, to: custom.from };
+}
+
+// The period in words, from the figures the server sent for it: [in a sentence, "vs …"]
+export function periodWords(period, sales) {
+  if (period === 'custom' && sales && sales.from) return [sales.from === sales.to ? `on ${daysInWords(sales.from, sales.to)}` : `from ${daysInWords(sales.from, sales.to)}`, 'the days before'];
+  const [, , inWords, than] = PERIODS.find(([value]) => value === period) || PERIODS[2];
+  return [inWords, than];
+}
+
+// The days of the sales chart in words: "in the last 30 days", or the first and last day it shows
+export const chartWhen = (sales) => (sales.days === 'custom' && sales.series.length ? `from ${daysInWords(sales.series[0].day, sales.series[sales.series.length - 1].day)}` : `in the last ${sales.chartDays} days`);
+
 const PERIOD_KEY = 'adminDashboardPeriod';
 
 // The admin's home page, kept to what is looked at every day (asked for on 3 Dec 2026): the sales
@@ -160,24 +192,29 @@ export default function Dashboard() {
   const [period, setPeriod] = useState(() => {
     try { const saved = localStorage.getItem(PERIOD_KEY); return PERIODS.some(([value]) => value === saved) ? saved : '30'; } catch { return '30'; }
   });
+  const [custom, setCustom] = useCustomDays(`${PERIOD_KEY}Days`);
+  const range = customRange(period, custom);
   const [sales, setSales] = useState(null);
   const [salesError, setSalesError] = useState(null);
   const [switching, setSwitching] = useState(false);
   useEffect(() => {
+    // Custom waits for both of its days
+    if (range === undefined) return undefined;
     let current = true;
     setSwitching(true);
-    adminService.getDashboardPeriod(period)
+    adminService.getDashboardPeriod(period, range)
       .then((result) => { if (current) { setSales(result); setSalesError(null); setSwitching(false); } })
       .catch((err) => { if (current) { setSalesError(err.message); setSwitching(false); } });
     try { localStorage.setItem(PERIOD_KEY, period); } catch { /* remembered for this visit only */ }
     return () => { current = false; };
-  }, [period]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [period, range?.from, range?.to]);
 
   if (error || salesError) return <ErrorAlert>{error?.message || salesError}</ErrorAlert>;
   if (!data || !sales) return <Loading />;
 
   const money = (minor) => formatMoney(minor, data.currency);
-  const [, , inWords, than] = PERIODS.find(([value]) => value === period);
+  const [inWords, than] = periodWords(period, sales);
   const chart = sales.series.map((d) => ({ label: shortDay(d.day), value: d[metric] }));
   const spark = sales.series.slice(-14);
   const statuses = Object.keys(STATUS_LABELS).map((key) => ({ label: STATUS_LABELS[key], value: sales.statusCounts[key] || 0, color: STATUS_COLORS[key] }));
@@ -246,14 +283,7 @@ export default function Dashboard() {
       {/* The period every sales figure below is for */}
       <Paper data-period-filter={period} sx={{ ...panel, px: { xs: 1.5, sm: 2 }, py: 1.25, display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap', position: 'sticky', top: 84, zIndex: 5,
         '&::before': { content: '""', position: 'absolute', left: -12, right: -12, top: -14, height: 14, bgcolor: 'background.default' } }}>
-        <Stack direction="row" spacing={1} sx={{ alignItems: 'center', color: 'text.secondary' }}>
-          <DateRangeOutlinedIcon fontSize="small" />
-          <Typography sx={{ fontWeight: 600, color: 'text.primary', fontSize: '.92rem' }}>Sales period</Typography>
-        </Stack>
-        <ToggleButtonGroup size="small" exclusive value={period} onChange={(event, next) => next && setPeriod(next)} aria-label="Sales period"
-          sx={{ flexWrap: 'wrap', '& .MuiToggleButton-root': { px: 1.5, py: 0.4, fontSize: '.84rem' } }}>
-          {PERIODS.map(([value, label]) => <ToggleButton key={value} value={value}>{label}</ToggleButton>)}
-        </ToggleButtonGroup>
+        <PeriodChips value={period} onChange={setPeriod} choices={PERIODS} label="Sales period" custom={custom} onCustom={setCustom} customProps={{ 'data-custom-days': true }} />
         <Typography variant="body2" color="text.secondary" sx={{ ml: { md: 'auto' } }}>
           {sales.orders} paid order{sales.orders === 1 ? '' : 's'} {inWords}
         </Typography>
@@ -282,7 +312,7 @@ export default function Dashboard() {
           subtitle={(
             <>
               <Box component="span" sx={{ ...look.figure, fontSize: '1.45rem', color: 'text.primary', mr: 1, display: { xs: 'block', sm: 'inline' } }}>{metric === 'revenue' ? money(chartTotal) : chartOrders}</Box>
-              {metric === 'revenue' ? `from ${chartOrders} order${chartOrders === 1 ? '' : 's'}` : `order${chartOrders === 1 ? '' : 's'}, ${money(chartTotal)}`} in the last {sales.chartDays} days, a point per day
+              {metric === 'revenue' ? `from ${chartOrders} order${chartOrders === 1 ? '' : 's'}` : `order${chartOrders === 1 ? '' : 's'}, ${money(chartTotal)}`} {chartWhen(sales)}, a point per day
             </>
           )}
           action={(

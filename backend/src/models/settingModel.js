@@ -81,6 +81,8 @@ const DEFAULTS = {
   courier_points: '{}',
   // The store's share of what a seller sells, in percent, unless the seller has their own rate
   commission_rate: '10',
+  // The GST the store adds on its commission, which the seller pays too (asked for on 31 Dec 2026)
+  commission_gst_rate: '18',
   // Google search (Settings › Google search): the home page's own title and description in search
   // results (empty: made from the tagline and the categories, src/seo.js), and the code Google
   // Search Console gives to show the shop is ours (its "HTML tag" way of verifying)
@@ -236,6 +238,7 @@ async function all(store = SHOP || 'agro') {
   out.tax_inclusive = out.tax_inclusive !== '0';
   out.tax_rate = Number(out.tax_rate) || 0;
   out.commission_rate = Number(out.commission_rate) || 0;
+  out.commission_gst_rate = Number(out.commission_gst_rate) || 0;
   out.default_weight = Number(out.default_weight) || 500;
   out.couriers = readCouriers(out.couriers);
   out.courier_rule = COURIER_RULES.includes(out.courier_rule) ? out.courier_rule : 'cheapest';

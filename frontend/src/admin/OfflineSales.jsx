@@ -31,9 +31,10 @@ import PointOfSaleOutlinedIcon from '@mui/icons-material/PointOfSaleOutlined';
 import ReceiptLongOutlinedIcon from '@mui/icons-material/ReceiptLongOutlined';
 import { useMoney } from '../hooks.js';
 import { createSale, deleteSale, getSale, listSales, paySale } from '../services/adminService.js';
-import { ErrorAlert, Loading, PageHeader, TablePanel } from '../components/ui.jsx';
+import { DayTile, ErrorAlert, Loading, PageHeader, TablePanel } from '../components/ui.jsx';
 import { confirmAction, notifyError, notifySuccess } from '../utils/alerts.js';
 import { AdminEmpty, NoMatches, Pager, TableToolbar, useServerTable } from './tableTools.jsx';
+import { PeriodFilter, usePeriod } from './PeriodFilter.jsx';
 import { saleColumns } from './exportColumns.js';
 import { fieldErrors, KG, linesText, MethodSelect, PaidChip, per, qtyText, rupees, StockSelect, stockChoices, todayIndia, useAccountOptions, useStock } from './stockTools.jsx';
 import { PaymentForm, Payments } from './Purchases.jsx';
@@ -281,7 +282,8 @@ export default function OfflineSales() {
   const [version, setVersion] = useState(0);
   const [creating, setCreating] = useState(false);
   const [viewing, setViewing] = useState(null);
-  const table = useServerTable(listSales, { filters: { kind, state, v: version }, pageSize: 25 });
+  const period = usePeriod('all');
+  const table = useServerTable(listSales, { filters: { kind, state, from: period.from, to: period.to, v: version }, pageSize: 25 });
   const changed = () => setVersion((n) => n + 1);
   return (
     <>
@@ -292,8 +294,8 @@ export default function OfflineSales() {
         <AdminEmpty icon={<PointOfSaleOutlinedIcon />} title="No offline sales yet" text="Record what is sold outside the website, so stock and profit stay right." />
       ) : (
         <TablePanel>
-          <TableToolbar {...table.search} placeholder="Search by number, buyer, item…"
-            download={async () => ({ title: 'Offline sales', subtitle: [kind === 'counter' ? 'Counter' : kind === 'wholesale' ? 'Wholesale' : '', state === 'due' ? 'Still owed' : state === 'paid' ? 'Paid' : ''].filter(Boolean).join(' · ') || undefined, columns: saleColumns(options && options.methods), rows: await table.everyRow() })}>
+          <TableToolbar {...table.search} dates={<PeriodFilter period={period} />} placeholder="Search by number, buyer, item…"
+            download={async () => ({ title: 'Offline sales', subtitle: [kind === 'counter' ? 'Counter' : kind === 'wholesale' ? 'Wholesale' : '', state === 'due' ? 'Still owed' : state === 'paid' ? 'Paid' : '', period.label].filter(Boolean).join(' · ') || undefined, columns: saleColumns(options && options.methods), rows: await table.everyRow() })}>
             <TextField select size="small" label="Kind" value={kind} onChange={(e) => setKind(e.target.value)} fullWidth={false}
               slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
               <MenuItem value="">Every sale</MenuItem>
@@ -306,13 +308,13 @@ export default function OfflineSales() {
               <MenuItem value="due">Still owed</MenuItem>
             </TextField>
           </TableToolbar>
-          {table.total === 0 && <NoMatches onClear={() => { table.setQuery(''); setKind(''); setState(''); }} />}
+          {table.total === 0 && <NoMatches onClear={() => { table.setQuery(''); setKind(''); setState(''); period.setKey('all'); }} />}
           <Table size="small" sx={{ display: table.total === 0 ? 'none' : 'table' }}>
             <TableHead><TableRow><TableCell>Day</TableCell><TableCell>Sale</TableCell><TableCell>Buyer</TableCell><TableCell>Items</TableCell><TableCell align="right">Total</TableCell><TableCell align="right">Paid</TableCell></TableRow></TableHead>
             <TableBody>
               {table.rows.map((s) => (
                 <TableRow key={s.id} hover onClick={() => setViewing(s.id)} sx={{ cursor: 'pointer' }} data-sale-row={s.no}>
-                  <TableCell sx={{ whiteSpace: 'nowrap' }}>{s.day}</TableCell>
+                  <TableCell><DayTile day={s.day} /></TableCell>
                   <TableCell><Typography sx={{ fontWeight: 600 }}>{s.no}</Typography><Typography variant="caption" color="text.secondary">{KINDS[s.kind]}</Typography></TableCell>
                   <TableCell>{s.buyer.name || '—'}</TableCell>
                   <TableCell><Typography variant="body2" color="text.secondary">{linesText(s.lines)}</Typography></TableCell>

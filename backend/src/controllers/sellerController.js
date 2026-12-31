@@ -19,7 +19,7 @@ const { readProduct, readPhotos, keepSharePicture } = require('./admin/productCo
 const { isStore } = require('../config/sites');
 const { text, EMAIL } = require('../utils/helpers');
 const { timeIn } = require('../config/db');
-const { readList, pageOfRows } = require('../utils/listQuery');
+const { readList, pageOfRows, wholePeriod, daysIn, addDays, everyDay, periodOf } = require('../utils/listQuery');
 
 const uploaded = (req) => (req.files || []).map((file) => file.filename);
 const discard = (filenames) => filenames.forEach(removeImage);
@@ -228,6 +228,12 @@ async function salesChart(sellerId, shops, length = CHART_DAYS) {
   }
   return days;
 }
+// The same for days of one's own ({ from, to }): a year at most, the last of them for a longer period
+async function salesChartIn(sellerId, shops, range) {
+  const shown = daysIn(range) > 366 ? { from: addDays(range.to, -365), to: range.to } : range;
+  const byDay = new Map((await Order.sellerDailySales(sellerId, shown, shops)).map((row) => [row.day, row]));
+  return everyDay(shown).map((day) => ({ day, orders: byDay.get(day)?.orders || 0, revenue: byDay.get(day)?.revenue || 0 }));
+}
 
 // The house account's figures are the shop's own items (in both shops, or a shop's own house
 // login's shop); its money is in the admin panel
@@ -252,18 +258,21 @@ const PERIODS = [1, 7, 30, 90, 365];
 exports.dashboardPeriod = async (req, res) => {
   const owner = Seller.ownerOf(req.seller);
   const shops = Seller.ordersIn(req.seller);
-  const days = PERIODS.includes(Number(req.query.days)) ? Number(req.query.days) : null;
-  // The chart shows a day per point: a week at least, three months at most
-  const chartDays = days ? Math.min(Math.max(days, 7), 90) : 90;
+  // ?days=custom with ?from and ?to: days of one's own, as on the admin dashboard
+  const range = req.query.days === 'custom' ? wholePeriod(req.query) : null;
+  if (req.query.days === 'custom' && !range) return res.status(422).json({ error: 'Choose the first and the last day' });
+  const days = range || (PERIODS.includes(Number(req.query.days)) ? Number(req.query.days) : null);
+  // The chart shows a day per point: a week at least, three months at most (days of one's own: each)
+  const chartDays = range ? Math.min(daysIn(range), 366) : days ? Math.min(Math.max(days, 7), 90) : 90;
   const [sales, before, series, statusCounts, topProducts] = await Promise.all([
     Order.sellerSales(owner, days, 0, shops),
     days ? Order.sellerSales(owner, days, days, shops) : null,
-    salesChart(owner, shops, chartDays),
+    range ? salesChartIn(owner, shops, range) : salesChart(owner, shops, chartDays),
     Order.sellerStatusCounts(owner, days, shops),
     Order.sellerTopProducts(owner, 5, days, shops),
   ]);
   res.json({
-    days, chartDays,
+    days: range ? 'custom' : days, ...(range ? { from: range.from, to: range.to } : {}), chartDays,
     orders: sales.orders, revenue: sales.revenue, items: sales.items, customers: sales.customers,
     averageOrder: sales.orders ? Math.round(sales.revenue / sales.orders) : 0,
     before: before && { orders: before.orders, revenue: before.revenue, items: before.items, customers: before.customers },
@@ -547,6 +556,10 @@ exports.setOrderStatus = async (req, res) => {
 
 // ---- Earnings ----
 
+// What they sold on the days asked for (?from, ?to; all time without them), split up: the GST in
+// their sales, the store's commission, the GST on it, and what is theirs, with each item
+exports.split = async (req, res) => res.json(await require('./admin/sellerController').splitOf(req.seller, periodOf(req.query)));
+
 exports.earnings = async (req, res) => {
-  res.json({ money: await Seller.money(req.seller.id), commission: await rateOf(req.seller), payouts: await Seller.payouts(req.seller.id), currency: (await Setting.all(shopOfSeller(req.seller))).currency });
+  res.json({ money: await Seller.money(req.seller.id), commission: await rateOf(req.seller), commission_gst: (await Setting.all(shopOfSeller(req.seller))).commission_gst_rate, payouts: await Seller.payouts(req.seller.id), currency: (await Setting.all(shopOfSeller(req.seller))).currency });
 };

@@ -59,5 +59,6 @@ router.put('/orders/:id/approve', seller.houseOnly, seller.approveOrder);
 router.put('/orders/:id/cancel', seller.houseOnly, seller.cancelOrder);
 
 router.get('/earnings', seller.notHouse, seller.earnings);
+router.get('/earnings/split', seller.notHouse, seller.split);
 
 module.exports = router;

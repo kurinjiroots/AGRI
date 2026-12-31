@@ -35,11 +35,12 @@ import MoreVertIcon from '@mui/icons-material/MoreVert';
 import WarehouseOutlinedIcon from '@mui/icons-material/WarehouseOutlined';
 import { useMoney } from '../hooks.js';
 import { countStock, createStockItem, getPackingSuggestion, listStockMoves, listStockProducts, packStock, setStockCost, takeOutStock, undoPacking, updateStockItem } from '../services/adminService.js';
-import { ErrorAlert, Loading, PageHeader, Panel, TablePanel } from '../components/ui.jsx';
+import { DayTile, ErrorAlert, Loading, PageHeader, Panel, TablePanel } from '../components/ui.jsx';
 import { admin as look } from '../theme.js';
 import { confirmAction, notifyError, notifySuccess } from '../utils/alerts.js';
 import { currentStore, storeLabel } from '../site.js';
 import { AdminEmpty, NoMatches, Pager, TableToolbar, useServerTable } from './tableTools.jsx';
+import { PeriodFilter, usePeriod } from './PeriodFilter.jsx';
 import { ExportButton } from './ExportMenu.jsx';
 import { moveColumns, STOCK_PRODUCT_COLUMNS, stockReport } from './exportColumns.js';
 import { choiceName, fieldErrors, KG, per, qtyText, refOfItem, refOfProduct, rupees, StockSelect, stockChoices, todayIndia, useAccountOptions, useStock } from './stockTools.jsx';
@@ -467,7 +468,7 @@ function PackingsTab({ stock, reload }) {
         <TableBody>
           {rows.map((p) => (
             <TableRow key={p.id} hover data-packing={p.id}>
-              <TableCell sx={{ whiteSpace: 'nowrap' }}>{p.day}</TableCell>
+              <TableCell><DayTile day={p.day} /></TableCell>
               <TableCell><Typography sx={{ fontWeight: 600 }}>{p.packs} × {p.name}{p.label ? ` ${p.label}` : ''}</Typography>{p.note && <Typography variant="body2" color="text.secondary">{p.note}</Typography>}</TableCell>
               <TableCell>
                 {qtyText(p.used, KG)} {p.item_name}{p.used > p.packs * p.grams_each ? ` (${qtyText(p.used - p.packs * p.grams_each, KG)} lost)` : ''}
@@ -486,14 +487,15 @@ function PackingsTab({ stock, reload }) {
 function MovesTab({ types, item, clearItem }) {
   const money = useMoney();
   const [type, setType] = useState('');
-  const table = useServerTable(listStockMoves, { filters: { type, item: item ? item.ref : '' }, pageSize: 25 });
+  const period = usePeriod('all');
+  const table = useServerTable(listStockMoves, { filters: { type, item: item ? item.ref : '', from: period.from, to: period.to }, pageSize: 25 });
   return (
     <>
       {table.error && <ErrorAlert>{table.error.message}</ErrorAlert>}
       {!table.rows ? (!table.error && <Loading />) : table.all === 0 ? <AdminEmpty title="No movements yet" text="Bills, packing, sales and everything else that moves stock is listed here." /> : (
         <TablePanel>
-          <TableToolbar {...table.search} placeholder="Search by name, bill or order number, note…"
-            download={async () => ({ title: item ? `Stock movements of ${item.name}` : 'Stock movements', subtitle: type && types ? `Kind: ${types[type] || type}` : undefined, columns: moveColumns(types), rows: await table.everyRow() })}>
+          <TableToolbar {...table.search} dates={<PeriodFilter period={period} />} placeholder="Search by name, bill or order number, note…"
+            download={async () => ({ title: item ? `Stock movements of ${item.name}` : 'Stock movements', subtitle: [type && types ? `Kind: ${types[type] || type}` : '', period.label].filter(Boolean).join(' · ') || undefined, columns: moveColumns(types), rows: await table.everyRow() })}>
             {item && <Chip label={`Only ${item.name}`} onDelete={clearItem} sx={{ alignSelf: 'center' }} data-moves-item />}
             <TextField select size="small" label="Kind" value={type} onChange={(event) => setType(event.target.value)} fullWidth={false}
               slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
@@ -501,7 +503,7 @@ function MovesTab({ types, item, clearItem }) {
               {Object.entries(types || {}).map(([key, label]) => <MenuItem key={key} value={key}>{label}</MenuItem>)}
             </TextField>
           </TableToolbar>
-          {table.total === 0 && <NoMatches onClear={() => { table.setQuery(''); setType(''); clearItem(); }} />}
+          {table.total === 0 && <NoMatches onClear={() => { table.setQuery(''); setType(''); clearItem(); period.setKey('all'); }} />}
           <Table size="small" sx={{ display: table.total === 0 ? 'none' : 'table' }}>
             <TableHead><TableRow><TableCell>Day</TableCell><TableCell>What</TableCell><TableCell>Kind</TableCell><TableCell align="right">In / out</TableCell><TableCell align="right">Value</TableCell><TableCell align="right">Left</TableCell><TableCell>Reference</TableCell></TableRow></TableHead>
             <TableBody>
@@ -509,7 +511,7 @@ function MovesTab({ types, item, clearItem }) {
                 const word = m.item.kind === 'product' ? 'packs' : 'pcs';
                 return (
                   <TableRow key={m.id} hover data-move={m.type}>
-                    <TableCell sx={{ whiteSpace: 'nowrap' }}>{m.day}</TableCell>
+                    <TableCell><DayTile day={m.day} /></TableCell>
                     <TableCell><Typography variant="body2" sx={{ fontWeight: 600 }}>{m.name}{m.label ? ` · ${m.label}` : ''}</Typography>{m.note && <Typography variant="caption" color="text.secondary">{m.note}</Typography>}</TableCell>
                     <TableCell>{(types && types[m.type]) || m.type}</TableCell>
                     <TableCell align="right" sx={{ whiteSpace: 'nowrap', fontWeight: 600, color: m.qty > 0 ? 'success.dark' : m.qty < 0 ? 'error.main' : undefined }}>{m.qty > 0 ? '+' : m.qty < 0 ? '−' : ''}{qtyText(Math.abs(m.qty), m.unit, word)}</TableCell>

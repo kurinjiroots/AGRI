@@ -27,8 +27,9 @@ const INDEXES = {
   categories: [[{ id: 1 }, { unique: true }], [{ slug: 1 }, { unique: true }], [{ store: 1, sort: 1 }]],
   products: [[{ id: 1 }, { unique: true }], [{ slug: 1 }, { unique: true }], [{ store: 1 }], [{ category_id: 1 }], [{ seller_id: 1 }]],
   orders: [[{ id: 1 }, { unique: true }], [{ token: 1 }, { unique: true }], [{ store: 1, payment_status: 1 }], [{ customer_id: 1 }], [{ 'items.seller_id': 1 }]],
-  // Each shop has its own customers (asked for on 3 Dec 2026): an email is unique within a shop
-  customers: [[{ id: 1 }, { unique: true }], [{ store: 1, email: 1 }, { unique: true }]],
+  // Each shop has its own customers (asked for on 3 Dec 2026): an email is unique within a shop.
+  // Customers the shop adds may have none (''), as many as it likes: only real emails count.
+  customers: [[{ id: 1 }, { unique: true }], [{ store: 1, email: 1 }, { unique: true, partialFilterExpression: { email: { $gt: '' } } }]],
   addresses: [[{ id: 1 }, { unique: true }], [{ customer_id: 1 }]],
   admins: [[{ id: 1 }, { unique: true }], [{ email: 1 }, { unique: true }]],
   sellers: [[{ id: 1 }, { unique: true }], [{ email: 1 }, { unique: true }]],
@@ -71,7 +72,13 @@ async function connect(uri = process.env.MONGODB_URI) {
   await client.connect();
   database = client.db(dbName(client));
   for (const [name, indexes] of Object.entries(INDEXES)) {
-    for (const [keys, options] of indexes) await database.collection(name).createIndex(keys, options || {});
+    const have = await database.collection(name).indexes().catch(() => []);
+    for (const [keys, options = {}] of indexes) {
+      // One made before without the filter it has now is made again (createIndex cannot change it)
+      const before = have.find((index) => JSON.stringify(index.key) === JSON.stringify(keys));
+      if (before && options.partialFilterExpression && !before.partialFilterExpression) await database.collection(name).dropIndex(before.name);
+      await database.collection(name).createIndex(keys, options);
+    }
   }
   for (const [name, indexes] of Object.entries(DROPPED)) {
     const have = (await database.collection(name).indexes()).map((index) => index.name);

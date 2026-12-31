@@ -17,7 +17,7 @@
 //   expenses   { id, store, day, category, payee, amount, gst, total, method, bill_no, note, by, created_at }
 const { col, nextId, now, PUBLIC } = require('../config/db');
 const Stock = require('./stockModel');
-const { matchWords, readList, pageOf } = require('../utils/listQuery');
+const { matchWords, readList, pageOf, periodOf, inPeriod } = require('../utils/listQuery');
 
 const SUPPLIERS = () => col('suppliers');
 const PURCHASES = () => col('purchases');
@@ -113,10 +113,11 @@ async function deletePurchase(purchase, by) {
   await PURCHASES().deleteOne({ id: purchase.id });
 }
 
-// One page of a shop's bills, newest first. `state`: due (anything left to pay) or paid.
+// One page of a shop's bills, newest first. `state`: due (anything left to pay) or paid; ?from and
+// ?to: the days of the bills.
 async function purchases(store, query = {}) {
   const list = readList(query);
-  const where = { ...await matchWords(list.q, ['supplier_name', 'bill_no', 'note', 'lines.name']) };
+  const where = { ...await matchWords(list.q, ['supplier_name', 'bill_no', 'note', 'lines.name']), ...inPeriod(periodOf(query), 'day') };
   if (query.supplier) where.supplier_id = Number(query.supplier);
   if (query.state === 'due') where.$expr = { $lt: ['$paid', '$total'] };
   if (query.state === 'paid') where.$expr = { $gte: ['$paid', '$total'] };
@@ -154,9 +155,10 @@ async function deleteSale(sale, by) {
   await SALES().deleteOne({ id: sale.id });
 }
 
+// One page of a shop's offline sales, newest first. ?from and ?to: the days of the sales.
 async function sales(store, query = {}) {
   const list = readList(query);
-  const where = { ...await matchWords(list.q, ['no', 'buyer.name', 'buyer.phone', 'note', 'lines.name']) };
+  const where = { ...await matchWords(list.q, ['no', 'buyer.name', 'buyer.phone', 'note', 'lines.name']), ...inPeriod(periodOf(query), 'day') };
   if (query.kind === 'counter' || query.kind === 'wholesale') where.kind = query.kind;
   if (query.state === 'due') where.$expr = { $lt: ['$paid', '$total'] };
   return pageOf(SALES(), { scope: { store }, where, sort: { day: -1, id: -1 }, list });
@@ -182,6 +184,18 @@ async function expenses(store, query = {}) {
   if (/^\d{4}-\d{2}-\d{2}$/.test(query.to || '')) where.day = { ...where.day, $lte: query.to };
   return pageOf(EXPENSES(), { scope: { store }, where, sort: { day: -1, id: -1 }, list });
 }
+// What was spent on each kind of expense in the days asked for (?from, ?to; asked for on 31 Dec
+// 2026: "how much we spent for each category"): { categories: [{ category, label, count, amount,
+// gst, total }] (the most spent first), count, amount, gst, total }. `amount` is before GST.
+async function expensesByCategory(store, query = {}) {
+  const rows = await EXPENSES().aggregate([
+    { $match: { store, ...inPeriod(periodOf(query), 'day') } },
+    { $group: { _id: '$category', count: { $sum: 1 }, amount: { $sum: '$amount' }, gst: { $sum: { $ifNull: ['$gst', 0] } }, total: { $sum: '$total' } } },
+    { $sort: { total: -1, _id: 1 } },
+  ]).toArray();
+  const categories = rows.map(({ _id, ...sums }) => ({ category: _id, label: CATEGORIES[_id] || _id, ...sums }));
+  return { categories, count: sumOf(categories, 'count'), amount: sumOf(categories, 'amount'), gst: sumOf(categories, 'gst'), total: sumOf(categories, 'total') };
+}
 
 // ---- The accounts ----
 // A day's start and end in India time, as the UTC times the orders keep: "2026-12-01 18:30:00"
@@ -197,13 +211,14 @@ async function report(store, from, to) {
   const orders = await col('orders').find({
     store, payment_status: 'paid', status: { $ne: 'cancelled' }, paid_at: { $gte: utcOf(from, '00:00:00'), $lte: utcOf(to, '23:59:59') },
   }, { projection: { _id: 0, id: 1, items: 1, shipping: 1, total: 1, tax_inclusive: 1 } }).toArray();
-  const online = { orders: orders.length, sales: 0, gst: 0, commission: 0, delivery: 0, received: 0, cost: 0 };
+  const online = { orders: orders.length, sales: 0, gst: 0, commission: 0, commissionGst: 0, delivery: 0, received: 0, cost: 0 };
   for (const order of orders) {
     online.delivery += order.shipping || 0;
     online.received += order.total || 0;
     for (const line of order.items || []) {
       if (line.status === 'cancelled') continue;
-      if (line.seller_id) { online.commission += line.commission || 0; continue; }
+      // A seller's item: the store's commission, and the GST it adds on it (collected from the seller)
+      if (line.seller_id) { online.commission += line.commission || 0; online.commissionGst += line.commission_gst || 0; continue; }
       online.sales += line.price * line.quantity - (line.discount || 0) - (order.tax_inclusive === 0 ? 0 : line.tax || 0);
       online.gst += line.tax || 0;
     }
@@ -246,7 +261,7 @@ async function report(store, from, to) {
   const income = online.sales + online.commission + online.delivery + offline.counter.sales + offline.wholesale.sales;
   const cost = online.cost + offline.counter.cost + offline.wholesale.cost;
   const expensesTotal = sumOf(byCategory, 'amount') + (courier?.charge || 0) + writeOffs.sample + writeOffs.own_use + writeOffs.damaged + writeOffs.count;
-  const outputGst = online.gst + offline.counter.gst + offline.wholesale.gst;
+  const outputGst = online.gst + online.commissionGst + offline.counter.gst + offline.wholesale.gst;
   const inputGst = sumOf(bought, 'gst') + sumOf(spent, 'gst');
 
   // Money that came in and went out in the period
@@ -269,7 +284,7 @@ async function report(store, from, to) {
     expenses: { categories: byCategory, courier: courier?.charge || 0, parcels: courier?.parcels || 0, ...writeOffs, total: expensesTotal },
     net: income - cost - expensesTotal,
     counts: { orders: online.orders, counter: offline.counter.count, wholesale: offline.wholesale.count, expenses: spent.length, bills: bought.length },
-    gst: { online: online.gst, offline: offline.counter.gst + offline.wholesale.gst, output: outputGst, purchases: sumOf(bought, 'gst'), expenses: sumOf(spent, 'gst'), input: inputGst, payable: outputGst - inputGst },
+    gst: { online: online.gst, commission: online.commissionGst, offline: offline.counter.gst + offline.wholesale.gst, output: outputGst, purchases: sumOf(bought, 'gst'), expenses: sumOf(spent, 'gst'), input: inputGst, payable: outputGst - inputGst },
     bought: { amount: sumOf(bought, 'amount'), other: sumOf(bought, 'other'), total: sumOf(bought, 'total') },
     money: {
       online: online.received, sales: await paymentsIn(SALES()),
@@ -287,6 +302,6 @@ module.exports = {
   addSalePayment: (sale, payment, by) => addPayment(SALES(), sale, payment, by),
   findPurchase, createPurchase, updatePurchase, deletePurchase, purchases,
   findSale, createSale, deleteSale, sales,
-  findExpense, saveExpense, deleteExpense, expenses,
+  findExpense, saveExpense, deleteExpense, expenses, expensesByCategory,
   report,
 };

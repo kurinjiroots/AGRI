@@ -13,6 +13,8 @@ import DialogTitle from '@mui/material/DialogTitle';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import FormHelperText from '@mui/material/FormHelperText';
 import Link from '@mui/material/Link';
+import Radio from '@mui/material/Radio';
+import RadioGroup from '@mui/material/RadioGroup';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
@@ -33,7 +35,8 @@ import { confirmAction, notifySuccess } from '../utils/alerts.js';
 import { formatDate } from '../utils/format.js';
 import { currentStore, siteUrl, storeLabel } from '../site.js';
 
-const BLANK = { title: '', message: '', code: '', link: '', email: true, whatsapp: false };
+// `to`: asked (the customers who asked for offers) or all (every customer but those who said no)
+const BLANK = { title: '', message: '', code: '', link: '', to: 'asked', email: true, whatsapp: false };
 const SHOP = currentStore();
 
 // The WhatsApp message as the customer will see it (the offer_message template, filled in)
@@ -60,7 +63,9 @@ function Preview({ form, shopName }) {
           </Box>
         )}
         <Button size="small" variant="contained" disableElevation tabIndex={-1}>Shop now</Button>
-        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5 }}>With an “Unsubscribe” link at the bottom.</Typography>
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5 }}>
+          With an “Unsubscribe” link at the bottom.{form.to === 'all' && ' A customer who never asked for offers reads that it comes because they have an account.'}
+        </Typography>
       </Box>
       <Typography variant="overline" color="text.secondary">WhatsApp preview</Typography>
       <Box sx={{ bgcolor: '#dcf8c6', borderRadius: 2, p: 1.5, maxWidth: 360 }}>
@@ -178,7 +183,10 @@ function History({ offers }) {
             return (
               <TableRow key={o.id} hover data-offer-row={o.id}>
                 <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(o.created_at)}</TableCell>
-                <TableCell><Typography sx={{ fontWeight: 600 }}>{o.title}</Typography>{o.code && <Typography variant="body2" color="text.secondary">Code {o.code}</Typography>}</TableCell>
+                <TableCell>
+                  <Typography sx={{ fontWeight: 600 }}>{o.title}</Typography>
+                  <Typography variant="body2" color="text.secondary" data-offer-to={o.to || 'asked'}>{[o.to === 'all' ? 'All customers' : 'Who asked for offers', o.code && `Code ${o.code}`].filter(Boolean).join(' · ')}</Typography>
+                </TableCell>
                 <TableCell align="right">{o.audience}</TableCell>
                 <TableCell sx={{ whiteSpace: 'nowrap' }}>{counts(o, 'email')}</TableCell>
                 <TableCell sx={{ whiteSpace: 'nowrap' }}>{counts(o, 'whatsapp')}</TableCell>
@@ -195,7 +203,8 @@ function History({ offers }) {
   );
 }
 
-// Offers: the admin writes an offer and sends it to the shop's customers who asked for offers
+// Offers: the admin writes an offer and sends it to the shop's customers who asked for offers, or
+// by email to all its customers but those who said no
 export default function Offers() {
   const shopName = useSelector((state) => state.store.settings.store_name);
   const adminEmail = useSelector((state) => state.adminAuth.admin?.email || '');
@@ -243,8 +252,10 @@ export default function Offers() {
   }
 
   async function send() {
-    const reach = [chosen.email && `${data.audience.email} by email`, chosen.whatsapp && `${data.audience.whatsapp} on WhatsApp`].filter(Boolean).join(' and ');
-    if (!await confirmAction({ title: 'Send this offer?', text: `“${form.title}” goes to the customers of ${storeLabel(SHOP)} who asked for offers: ${reach}. It cannot be called back.`, confirmText: 'Send now', danger: false, icon: 'question' })) return;
+    const all = form.to === 'all';
+    const reach = [chosen.email && `${all ? data.audience.all_email : data.audience.email} by email`, chosen.whatsapp && `${data.audience.whatsapp} on WhatsApp${all ? ' (who asked for offers)' : ''}`].filter(Boolean).join(' and ');
+    const who = all ? `all customers of ${storeLabel(SHOP)}` : `the customers of ${storeLabel(SHOP)} who asked for offers`;
+    if (!await confirmAction({ title: 'Send this offer?', text: `“${form.title}” goes to ${who}: ${reach}. It cannot be called back.`, confirmText: 'Send now', danger: false, icon: 'question' })) return;
     setBusy(true);
     setErrors({});
     setTested(null);
@@ -263,15 +274,19 @@ export default function Offers() {
   if (!data) return <Loading />;
   const { audience, channels } = data;
   const off = (key) => (channels[key].ready ? '' : `${key === 'email' ? 'Email' : 'WhatsApp'} is not set up yet`);
+  const all = form.to === 'all';
+  const emails = all ? audience.all_email : audience.email;
+  const reachable = all ? audience.all_email + audience.whatsapp : audience.customers;
 
   return (
     <>
-      <PageHeader title="Offers" subtitle={`Write an offer or sale and send it to the customers of ${storeLabel(SHOP)} who asked for offers.`} />
-      <Alert severity={audience.customers ? 'info' : 'warning'} sx={{ mb: 3 }} data-audience>
+      <PageHeader title="Offers" subtitle={`Write an offer or sale and send it to the customers of ${storeLabel(SHOP)}: those who asked for offers, or all of them by email.`} />
+      <Alert severity={audience.customers || audience.all_email ? 'info' : 'warning'} sx={{ mb: 3 }} data-audience>
         {audience.customers
           ? <><strong>{audience.customers}</strong> customer{audience.customers === 1 ? '' : 's'} of this shop asked for offers: {audience.email} by email, {audience.whatsapp} on WhatsApp.</>
           : 'No customer of this shop has asked for offers yet. They tick the box when they register, or switch it on in their account.'}
-        {' '}Each message goes only to them, with a way to stop.
+        {' '}<strong>{audience.all_email}</strong> customer{audience.all_email === 1 ? '' : 's'} in all can get an offer by email{audience.said_no ? ` (${audience.said_no} said no to offers and never get one)` : ''}.
+        {' '}Each message has a way to stop.
       </Alert>
 
       <Box sx={{ display: 'grid', gap: 3, gridTemplateColumns: { xs: '1fr', lg: 'minmax(0, 1.25fr) minmax(0, 1fr)' }, alignItems: 'start' }}>
@@ -288,11 +303,26 @@ export default function Offers() {
                 error={!!errors.link} helperText={errors.link || 'Where “Shop now” goes; the shop’s home page if empty'} />
             </Stack>
             <Box>
+              <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>Send to</Typography>
+              <RadioGroup name="to" value={form.to} onChange={update}>
+                <FormControlLabel value="asked" control={<Radio />} data-to="asked"
+                  label={<>Customers who asked for offers <Typography component="span" variant="body2" color="text.secondary">({audience.customers})</Typography></>} />
+                <FormControlLabel value="all" control={<Radio />} data-to="all"
+                  label={<>All customers <Typography component="span" variant="body2" color="text.secondary">({audience.all_email} by email)</Typography></>} />
+              </RadioGroup>
+              {all && (
+                <FormHelperText data-to-note>
+                  Everyone with an account and an email address, also those who never ticked “offers”. Those who said no{audience.said_no ? ` (${audience.said_no})` : ''} are left out.
+                  {' '}WhatsApp still goes only to those who asked for offers, as WhatsApp’s rules require.
+                </FormHelperText>
+              )}
+            </Box>
+            <Box>
               <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>Send by</Typography>
               <Stack direction="row" spacing={2} sx={{ flexWrap: 'wrap' }}>
                 {['email', 'whatsapp'].map((key) => (
                   <FormControlLabel key={key} control={<Checkbox name={key} checked={chosen[key]} onChange={tick} disabled={!channels[key].ready} />}
-                    label={<>{key === 'email' ? 'Email' : 'WhatsApp'} <Typography component="span" variant="body2" color="text.secondary">({key === 'email' ? audience.email : audience.whatsapp}){off(key) ? ` · ${off(key)}` : ''}</Typography></>} />
+                    label={<>{key === 'email' ? 'Email' : 'WhatsApp'} <Typography component="span" variant="body2" color="text.secondary">({key === 'email' ? emails : audience.whatsapp}){off(key) ? ` · ${off(key)}` : ''}</Typography></>} />
                 ))}
               </Stack>
               {errors.channels && <FormHelperText error>{errors.channels}</FormHelperText>}
@@ -310,7 +340,7 @@ export default function Offers() {
             </Box>
 
             <Box>
-              <Button type="submit" variant="contained" size="large" startIcon={<SendOutlinedIcon />} disabled={busy || !audience.customers || (!chosen.email && !chosen.whatsapp)}>
+              <Button type="submit" variant="contained" size="large" startIcon={<SendOutlinedIcon />} disabled={busy || !reachable || (!chosen.email && !chosen.whatsapp)}>
                 Send to customers
               </Button>
             </Box>

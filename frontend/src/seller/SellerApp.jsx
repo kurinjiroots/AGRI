@@ -35,7 +35,6 @@ import { ThemeProvider } from '@mui/material/styles';
 import AddIcon from '@mui/icons-material/Add';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import CancelOutlinedIcon from '@mui/icons-material/CancelOutlined';
-import DateRangeOutlinedIcon from '@mui/icons-material/DateRangeOutlined';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import TaskAltOutlinedIcon from '@mui/icons-material/TaskAltOutlined';
@@ -66,13 +65,15 @@ import { ProductImage } from '../components/ProductCard.jsx';
 import { Enter } from '../components/motion.jsx';
 import { ErrorAlert, Initials, Loading, OrderProgress, PageHeader, Panel, StatusChip, StatusDot, TablePanel } from '../components/ui.jsx';
 import { admin as look, adminTheme, displayFont, panel, statusTones } from '../theme.js';
-import { Card, greeting, PERIODS, StatCard, STATUS_COLORS, StatStrip, TrendChip } from '../admin/Dashboard.jsx';
+import { PeriodChips } from '../admin/PeriodFilter.jsx';
+import { Card, chartWhen, customRange, greeting, PERIODS, periodWords, StatCard, STATUS_COLORS, StatStrip, TrendChip, useCustomDays } from '../admin/Dashboard.jsx';
 import { darkScroll, isActive, SideLink, TabBar, topBar, workspace, workspacePadding } from '../admin/panelFrame.jsx';
 import { OrderShipping } from '../admin/OrderShipping.jsx';
 import { AreaChart, Donut } from '../admin/charts.jsx';
 import { AdminEmpty, NoMatches, OrderTile, Pager, TabLabel, TableToolbar, useServerTable, useTable } from '../admin/tableTools.jsx';
 import { ExportButton } from '../admin/ExportMenu.jsx';
 import { earningsReport, PRODUCT_COLUMNS, productSizes, sellerOrderColumns } from '../admin/exportColumns.js';
+import SellerSplit from '../admin/SellerSplit.jsx';
 import * as sellerService from '../services/sellerService.js';
 import { EMPTY, formValues, ProductForm } from './ProductForm.jsx';
 import { makeSharePicturesSoon } from '../utils/sharePictures.js';
@@ -226,24 +227,30 @@ const ORDER_STAGES = [['processing', 'Order placed'], ['ready', 'Ready to ship']
 const PERIOD_KEY = 'sellerDashboardPeriod';
 
 // The period chosen at the top of the dashboard (remembered) and its figures, fetched again on a
-// change while the old ones stay on show: { period, setPeriod, sales, error, switching }
+// change while the old ones stay on show: { period, setPeriod, custom, setCustom (Custom's days),
+// sales, error, switching }
 function usePeriodSales() {
   const [period, setPeriod] = useState(() => {
     try { const saved = localStorage.getItem(PERIOD_KEY); return PERIODS.some(([value]) => value === saved) ? saved : '30'; } catch { return '30'; }
   });
+  const [custom, setCustom] = useCustomDays(`${PERIOD_KEY}Days`);
+  const range = customRange(period, custom);
   const [sales, setSales] = useState(null);
   const [error, setError] = useState(null);
   const [switching, setSwitching] = useState(false);
   useEffect(() => {
+    // Custom waits for both of its days
+    if (range === undefined) return undefined;
     let current = true;
     setSwitching(true);
-    sellerService.getDashboardPeriod(period)
+    sellerService.getDashboardPeriod(period, range)
       .then((result) => { if (current) { setSales(result); setError(null); setSwitching(false); } })
       .catch((err) => { if (current) { setError(err.message); setSwitching(false); } });
     try { localStorage.setItem(PERIOD_KEY, period); } catch { /* remembered for this visit only */ }
     return () => { current = false; };
-  }, [period]);
-  return { period, setPeriod, sales, error, switching };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [period, range?.from, range?.to]);
+  return { period, setPeriod, custom, setCustom, sales, error, switching };
 }
 
 // One line of a list on the dashboard (best sellers, low stock): hairlines between them
@@ -256,7 +263,7 @@ const listRow = (index) => ({ alignItems: 'center', py: 1.1, borderTop: index ? 
 function Dashboard() {
   const { data, error, reload } = useLoad(fetchSellerDashboard, (state) => state.seller.dashboard);
   const seller = useSelector((state) => state.seller.seller);
-  const { period, setPeriod, sales, error: salesError, switching } = usePeriodSales();
+  const { period, setPeriod, custom, setCustom, sales, error: salesError, switching } = usePeriodSales();
   const [metric, setMetric] = useState('revenue');
   // Side by side with the orders by status, the chart grows to its height when that shows the shops too
   const wide = useMediaQuery((theme) => theme.breakpoints.up('lg'));
@@ -267,7 +274,7 @@ function Dashboard() {
   const shops = seller.stores?.length ? seller.stores : STORES.map((store) => store.id);
   const money = (minor) => formatMoney(minor, data.currency);
   const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-  const [, , inWords, than] = PERIODS.find(([value]) => value === period);
+  const [inWords, than] = periodWords(period, sales);
   const theirs = house ? 'the shop’s own products' : 'your products';
   const stock = data.stock;
   const trend = (now, before) => (sales.before ? <TrendChip now={now} before={before} /> : null);
@@ -323,14 +330,7 @@ function Dashboard() {
       {/* The period every figure below is for */}
       <Paper data-period-filter={period} sx={{ ...panel, px: { xs: 1.5, sm: 2 }, py: 1.25, display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap', position: 'sticky', top: 84, zIndex: 5,
         '&::before': { content: '""', position: 'absolute', left: -12, right: -12, top: -14, height: 14, bgcolor: 'background.default' } }}>
-        <Stack direction="row" spacing={1} sx={{ alignItems: 'center', color: 'text.secondary' }}>
-          <DateRangeOutlinedIcon fontSize="small" />
-          <Typography sx={{ fontWeight: 600, color: 'text.primary', fontSize: '.92rem' }}>Sales period</Typography>
-        </Stack>
-        <ToggleButtonGroup size="small" exclusive value={period} onChange={(event, next) => next && setPeriod(next)} aria-label="Sales period"
-          sx={{ flexWrap: 'wrap', '& .MuiToggleButton-root': { px: 1.5, py: 0.4, fontSize: '.84rem' } }}>
-          {PERIODS.map(([value, label]) => <ToggleButton key={value} value={value}>{label}</ToggleButton>)}
-        </ToggleButtonGroup>
+        <PeriodChips value={period} onChange={setPeriod} choices={PERIODS} label="Sales period" custom={custom} onCustom={setCustom} customProps={{ 'data-custom-days': true }} />
         <Typography variant="body2" color="text.secondary" sx={{ ml: { md: 'auto' } }}>
           {plural(sales.orders, 'paid order')} with {theirs} {inWords}
         </Typography>
@@ -358,7 +358,7 @@ function Dashboard() {
           subtitle={(
             <>
               <Box component="span" sx={{ ...look.figure, fontSize: '1.45rem', color: 'text.primary', mr: 1, display: { xs: 'block', sm: 'inline' } }}>{metric === 'revenue' ? money(chartTotal) : chartOrders}</Box>
-              {metric === 'revenue' ? `from ${plural(chartOrders, 'order')}` : `${chartOrders === 1 ? 'order' : 'orders'}, ${money(chartTotal)}`} in the last {sales.chartDays} days, a point per day
+              {metric === 'revenue' ? `from ${plural(chartOrders, 'order')}` : `${chartOrders === 1 ? 'order' : 'orders'}, ${money(chartTotal)}`} {chartWhen(sales)}, a point per day
             </>
           )}
           action={(
@@ -953,11 +953,11 @@ function Earnings() {
 
   return (
     <>
-      <PageHeader title="Earnings" subtitle={`The store keeps ${data.commission}% of what you sell as commission. The rest is yours once the items are delivered.`}
+      <PageHeader title="Earnings" subtitle={`The store keeps ${data.commission}% of what you sell as commission, with ${data.commission_gst ?? 0}% GST on it. The rest is yours once the items are delivered.`}
         action={<ExportButton report={async () => earningsReport(data, seller?.name)} />} />
       <StatStrip sx={{ mb: 3 }}>
         <StatCard flat icon={<ReceiptLongOutlinedIcon />} label="Sales" value={money(data.money.sales)}>
-          Commission {money(data.money.commission)}
+          Commission {money(data.money.commission)}{data.money.commission_gst ? ` + GST ${money(data.money.commission_gst)}` : ''}
         </StatCard>
         <StatCard flat icon={<SavingsOutlinedIcon />} label="Owed to you now" value={money(data.money.due)} />
         <StatCard flat icon={<ScheduleOutlinedIcon />} label="On the way to you" value={money(data.money.pending)}>
@@ -965,6 +965,7 @@ function Earnings() {
         </StatCard>
         <StatCard flat icon={<PaymentsOutlinedIcon />} label="Paid to you so far" value={money(data.money.paid)} />
       </StatStrip>
+      <SellerSplit load={sellerService.getEarningsSplit} name={seller?.name} forSeller sx={{ mb: 3 }} />
       <Typography variant="h2" sx={{ mb: 1.5 }}>Payouts</Typography>
       {data.payouts.length === 0 ? <Panel><Typography color="text.secondary">No payouts yet. The store records each payment to you here.</Typography></Panel> : (
         <TablePanel>

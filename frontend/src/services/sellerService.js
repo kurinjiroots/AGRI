@@ -28,7 +28,8 @@ export const getPickupLocations = (store) => get(`/seller/shipping/pickups${quer
 
 export const getDashboard = () => get('/seller/dashboard');
 // The dashboard's figures for a period: days 1, 7, 30, 90, 365 or 'all'
-export const getDashboardPeriod = (days) => get(`/seller/dashboard/period?days=${encodeURIComponent(days)}`);
+// `range`: the days of Custom ({ from, to }), when `days` is 'custom'
+export const getDashboardPeriod = (days, range) => get(`/seller/dashboard/period${queryOf({ days, ...(days === 'custom' && range ? range : {}) })}`);
 
 // `form` is a FormData so it can carry the photos
 // { q, page, limit } -> { rows, total, all, on_sale, page, limit }
@@ -67,3 +68,5 @@ export const cancelOrder = (id) => put(`/seller/orders/${id}/cancel`);
 export const approveOrder = (id) => put(`/seller/orders/${id}/approve`);
 
 export const getEarnings = () => get('/seller/earnings');
+// The seller's sales split for the days asked for ({ from, to }), with each item
+export const getEarningsSplit = (params) => get(`/seller/earnings/split${queryOf(params)}`);

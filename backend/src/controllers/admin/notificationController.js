@@ -1,5 +1,6 @@
 // Admin › Settings › Notifications (which emails and WhatsApp messages go out, and tests) and
-// admin › Offers (an offer written by the admin, sent to the customers who asked for offers)
+// admin › Offers (an offer written by the admin, sent to the customers who asked for offers, or by
+// email to all customers but those who said no)
 const Campaign = require('../../models/campaignModel');
 const Coupon = require('../../models/couponModel');
 const Log = require('../../models/notificationModel');
@@ -117,6 +118,8 @@ async function readOffer(body, store) {
     message: withLines(body.message, 600),
     code: text(body.code, 20).toUpperCase().replace(/\s+/g, ''),
     link: text(body.link, 300),
+    // "all": every customer, by email (WhatsApp still only to those who asked); else those who asked
+    to: body.to === 'all' ? 'all' : 'asked',
     channels: { email: body.email === true, whatsapp: body.whatsapp === true },
   };
   if (values.title.length < 3) errors.title = 'Give the offer a title, e.g. "Diwali sale: 20% off spices"';
@@ -147,13 +150,17 @@ exports.testOffer = async (req, res) => {
   res.json({ results });
 };
 
-// Sends the offer to everyone in the shop who asked for offers. It goes out in the background:
-// GET /offers/:id follows it.
+// Sends the offer to the shop's customers it is for (`to`: those who asked for offers, or all but
+// those who said no). It goes out in the background: GET /offers/:id follows it.
 exports.sendOffer = async (req, res) => {
   const { values, errors } = await readOffer(req.body || {}, req.store);
   if (errors) return res.status(422).json({ error: 'Please check the offer', errors });
   const audience = await notify.audienceCounts(req.store);
-  const reach = (values.channels.email ? audience.email : 0) + (values.channels.whatsapp ? audience.whatsapp : 0);
-  if (!reach) return res.status(422).json({ error: 'No customer in this shop has asked for offers yet (with an email address or mobile number for the ways chosen).' });
+  const all = values.to === 'all';
+  const reach = (values.channels.email ? (all ? audience.all_email : audience.email) : 0) + (values.channels.whatsapp ? audience.whatsapp : 0);
+  if (!reach) {
+    return res.status(422).json({ error: all ? 'No customer of this shop can get it: none has an email address, or all of them said no to offers (WhatsApp goes only to those who asked).'
+      : 'No customer in this shop has asked for offers yet (with an email address or mobile number for the ways chosen).' });
+  }
   res.status(201).json(await notify.sendOffer(values, req.store));
 };

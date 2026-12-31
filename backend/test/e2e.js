@@ -1157,6 +1157,36 @@ async function run() {
   r = await call('hills', 'POST', '/api/checkout', { address_id: (await call('hills', 'GET', '/api/account/addresses')).json[0].id, items: [{ id: honeyProduct.id, qty: 1 }, { id: cardamom.id, qty: 1 }] }, { Origin: URLS.hills });
   const sharedToken = r.json.token;
   const shared = (await call('hills', 'POST', `/api/pay/mock/${sharedToken}`)).json;
+
+  // The seller's split (asked for on 31 Dec 2026: what the website's commission and the GST on it
+  // come to, on the days chosen): the order keeps the GST on the commission, 18% of it
+  let sharedRow;
+  await inDb(async () => { sharedRow = await require('../src/config/db').col('orders').findOne({ id: shared.id }); });
+  const sellerLine = sharedRow.items.find((l) => l.seller_id === seller.id);
+  check("a seller's item keeps the GST on its commission, 18% of it; the shop's own items have none", !!sellerLine && sellerLine.commission > 0 && sellerLine.commission_gst === Math.round((sellerLine.commission * 18) / 100)
+    && sharedRow.items.filter((l) => l.seller_id !== seller.id).every((l) => !l.commission_gst), JSON.stringify(sharedRow.items.map((l) => [l.seller_id, l.commission, l.commission_gst])));
+  const indiaToday = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+  const todayOnly = `from=${indiaToday}&to=${indiaToday}`;
+  r = await call('admin', 'GET', `/api/admin/sellers/${seller.id}/split?${todayOnly}`, undefined, HILLS);
+  const splitLine = (r.json.lines || []).find((l) => l.order_id === shared.id);
+  check("the seller's split for today: the sales, the GST in them, the commission and the GST on it, and what is left for the seller", r.status === 200 && r.json.commission_gst_rate === 18 && typeof r.json.commission_rate === 'number'
+    && !!splitLine && splitLine.commission === sellerLine.commission && splitLine.commission_gst === sellerLine.commission_gst && splitLine.sales === sellerLine.price * sellerLine.quantity
+    && splitLine.net === splitLine.sales - splitLine.commission - splitLine.commission_gst && splitLine.order_no === shared.order_no
+    && r.json.sales === r.json.lines.reduce((total, l) => total + l.sales, 0) && r.json.net === r.json.sales - r.json.commission - r.json.commission_gst && r.json.net === r.json.delivered + r.json.pending
+    && r.json.orders >= 1 && r.json.from === indiaToday && r.json.to === indiaToday, JSON.stringify({ ...r.json, lines: (r.json.lines || []).length }));
+  const adminSplit = r.json;
+  r = await call('admin', 'GET', `/api/admin/sellers/${seller.id}/split?from=2020-01-01&to=2020-01-31`, undefined, HILLS);
+  check('…nothing on days with no sales', r.status === 200 && r.json.orders === 0 && r.json.lines.length === 0 && r.json.net === 0 && r.json.commission_gst === 0);
+  check('…and no split of a seller there is not', (await call('admin', 'GET', '/api/admin/sellers/999999/split', undefined, HILLS)).status === 404);
+  r = await call('admin', 'GET', `/api/admin/sellers?${todayOnly}`, undefined, HILLS);
+  const listedSeller = (r.json.sellers.rows || r.json.sellers).find((s) => s.id === seller.id);
+  check("the sellers list splits each seller's sales for the days chosen", !!listedSeller && listedSeller.split.net === adminSplit.net && listedSeller.split.commission_gst === adminSplit.commission_gst
+    && listedSeller.split.gst === adminSplit.gst && r.json.commission_gst_rate === 18, JSON.stringify(listedSeller && listedSeller.split));
+  r = await call('seller', 'GET', `/api/seller/earnings/split?${todayOnly}`);
+  check('the seller sees the same split on their Earnings page', r.status === 200 && r.json.net === adminSplit.net && r.json.lines.length === adminSplit.lines.length && r.json.commission_gst_rate === 18, JSON.stringify({ ...r.json, lines: undefined }));
+  r = await call('seller', 'GET', '/api/seller/earnings');
+  check('…and their earnings take the GST on the commission off what is theirs', r.json.money.commission_gst >= sellerLine.commission_gst && r.json.commission_gst === 18, JSON.stringify(r.json.money));
+  check("…which the shop's own account has none of", (await call(HOUSE, 'GET', '/api/seller/earnings/split')).status === 403);
   const sellerKey = `seller-${seller.id}-${salem.id}`;
   const sellerShip = (body, who = 'seller') => call(who, 'POST', `/api/seller/orders/${shared.id}/shipment/manual`, body);
   r = await call('seller', 'GET', `/api/seller/orders/${shared.id}`);
@@ -2023,6 +2053,8 @@ async function run() {
   await checkReminders(honeyProduct);
   await checkFreeDelivery(honeyProduct, HILLS);
   await checkOfflineOrders(honeyProduct, HILLS);
+  await checkStoreChange(honeyProduct, sized, HILLS, HOUSE);
+  await checkPeriods(HILLS);
   await call('hills', 'PUT', '/api/account/saved', { cart: {}, wishlist: [] });
   const firstOrder = ((await call('admin', 'GET', '/api/admin/orders?filter=all', undefined, HILLS)).json || []).find((o) => o.token === token);
   const told = await messagesWhere({ order_id: firstOrder.id });
@@ -2180,6 +2212,85 @@ async function run() {
   r = await call('hills', 'POST', `/api/unsubscribe/one-click?c=${fan.id}&t=${unsubscribeToken}`, undefined, { 'X-Requested-With': '' });
   check("the email program's one-click unsubscribe works too", r.status === 200 && (await call(FAN, 'GET', '/api/account')).json.customer.offers === false, `${r.status} ${JSON.stringify(r.json)}`);
   check('…but only with a signed link', (await call('hills', 'POST', `/api/unsubscribe/one-click?c=${fan.id}&t=nope`, undefined, { 'X-Requested-With': '' })).status === 400);
+
+  // ---- An offer to all customers (asked 31 Dec 2026: "Need to sent email for all customers also
+  // including non subcribers for offers"): by email to every customer of the shop but those who said
+  // no, those who never asked too; on WhatsApp still only those who asked, as WhatsApp's rules want ----
+  {
+    const notify = require('../src/services/notifyService');
+    const { EMAIL } = require('../src/services/mailService');
+    check('a customer who unsubscribed has said no to offers, as their account shows', (await call(FAN, 'GET', '/api/account')).json.customer.offers_stopped === true);
+    // Two customers of Kurinji Roots who never said either way, one without an email (the shop made it)
+    const quiet = [];
+    let everyone = [];
+    await inDb(async () => {
+      const { col, nextId, now } = require('../src/config/db');
+      for (const [name, email] of [['Quiet Buyer', 'never-asked@example.test'], ['Phone Buyer', '']]) {
+        const id = await nextId('customers');
+        await col('customers').insertOne({ id, store: 'hills', name, email, phone: '9840055555', password_hash: null, created_at: now(), marketing_opt_in: false, marketing_opt_in_at: null });
+        quiet.push(id);
+      }
+      // Who it should reach by email: the shop's customers with an email, but those who said no
+      const all = await col('customers').find({ store: 'hills' }).toArray();
+      everyone = all.filter((c) => EMAIL.test(c.email || '') && (c.marketing_opt_in || !c.marketing_opt_in_at)).map((c) => c.id).sort((a, b) => a - b);
+    });
+    check('(the shop has customers who never asked for offers, and the one who said no is not among those it reaches)', everyone.includes(quiet[0]) && !everyone.includes(quiet[1]) && !everyone.includes(fan.id), JSON.stringify(everyone));
+    r = await call('admin', 'GET', '/api/admin/offers', undefined, HILLS);
+    const counts = r.json.audience;
+    check('Offers counts who an offer to all customers reaches by email, and who said no', r.status === 200 && counts.customers === 0 && counts.all_email === everyone.length && counts.said_no >= 1, JSON.stringify(counts));
+    r = await call('admin', 'POST', '/api/admin/offers', offer, HILLS);
+    check('an offer to those who asked still finds nobody (the one who asked said no)', r.status === 422, `${r.status} ${JSON.stringify(r.json)}`);
+    r = await call('admin', 'POST', '/api/admin/offers', { ...offer, to: 'all' }, HILLS);
+    let allOffer = r.json;
+    check('an offer to all customers goes out', r.status === 201 && allOffer.to === 'all', `${r.status} ${JSON.stringify(r.json).slice(0, 160)}`);
+    for (let i = 0; i < 50 && allOffer.status === 'sending'; i++) {
+      await new Promise((resolve) => { setTimeout(resolve, 100); });
+      allOffer = (await call('admin', 'GET', `/api/admin/offers/${allOffer.id}`, undefined, HILLS)).json;
+    }
+    let sentTo = await messagesWhere({ campaign_id: allOffer.id });
+    const mailed = sentTo.filter((m) => m.channel === 'email').map((m) => m.customer_id).sort((a, b) => a - b);
+    check('…by email to every customer of the shop with an email, those who never asked too, but not the one who said no', allOffer.status === 'sent' && allOffer.audience === everyone.length
+      && allOffer.email.sent === everyone.length && mailed.join() === everyone.join() && sentTo.some((m) => m.to === 'never-asked@example.test') && !sentTo.some((m) => m.customer_id === fan.id), JSON.stringify({ allOffer, mailed }));
+    check('…and on WhatsApp to nobody, as none of them asked for offers', allOffer.whatsapp.sent === 0 && !sentTo.some((m) => m.channel === 'whatsapp'), JSON.stringify(allOffer.whatsapp));
+    check('the offers sent say which went to all customers', (await call('admin', 'GET', '/api/admin/offers', undefined, HILLS)).json.offers.map((o) => o.to).slice(0, 2).join() === 'all,asked');
+    const shop = { store: 'hills', name: 'Kurinji Roots', contact: {}, colours: require('../src/services/emailLayout').COLOURS.hills, url: 'https://kurinjiroots.com' };
+    const never = notify.offerEmail(allOffer, { id: quiet[0], store: 'hills', name: 'Quiet Buyer', email: 'never-asked@example.test', asked: false }, shop);
+    const asked = notify.offerEmail(allOffer, { id: fan.id, store: 'hills', name: 'Offer Fan', email: 'fan@example.test', asked: true }, shop);
+    check("one who never asked reads that it comes because they have an account, with an unsubscribe link like everyone's", never.text.includes("You get this email because you have an account at Kurinji Roots. Don't want offers?")
+      && asked.text.includes('because you asked Kurinji Roots for offers') && /one-click\?c=\d+&t=[0-9a-f]{32}/.test(never.headers['List-Unsubscribe']) && never.html.includes('Unsubscribe</a>'), never.text.slice(-300));
+
+    // One who never asked unsubscribes: no offer reaches them again, not even one to all customers
+    const quietToken = require('crypto').createHmac('sha256', 'test-only-secret').update(`unsubscribe:${quiet[0]}`).digest('hex').slice(0, 32);
+    r = await call('hills', 'POST', '/api/unsubscribe', { c: quiet[0], t: quietToken });
+    let after = (await call('admin', 'GET', '/api/admin/offers', undefined, HILLS)).json.audience;
+    check('one who never asked can unsubscribe too, and is left out of offers to all customers from then on', r.status === 200 && after.all_email === counts.all_email - 1 && after.said_no === counts.said_no + 1, JSON.stringify(after));
+
+    // In their account: one who never said either way is told offers may come, and can say no there
+    await inDb(async () => { await require('../src/config/db').col('customers').updateOne({ id: fan.id }, { $set: { marketing_opt_in: false, marketing_opt_in_at: null } }); });
+    r = await call(FAN, 'GET', '/api/account');
+    check('a customer who never said either way has not said no', r.json.customer.offers === false && r.json.customer.offers_stopped === false, JSON.stringify(r.json.customer));
+    r = await call(FAN, 'PUT', '/api/account', { name: 'Offer Fan', phone: '98400 12345' });
+    check('…nor says it by saving their profile', r.status === 200 && r.json.customer.offers_stopped === false);
+    r = await call(FAN, 'PUT', '/api/account', { name: 'Offer Fan', phone: '98400 12345', offers: false });
+    check('…and says no in their account ("No offer emails, thanks")', r.status === 200 && r.json.customer.offers === false && r.json.customer.offers_stopped === true, JSON.stringify(r.json.customer));
+    r = await call(FAN, 'PUT', '/api/account', { name: 'Offer Fan', phone: '98400 12345', offers: true });
+    check('…which switching offers on undoes', r.status === 200 && r.json.customer.offers === true && r.json.customer.offers_stopped === false);
+
+    // To all customers, by email and WhatsApp: WhatsApp goes to the one who asked, and to them alone
+    r = await call('admin', 'POST', '/api/admin/offers', { ...offer, to: 'all' }, HILLS);
+    let both = r.json;
+    for (let i = 0; i < 50 && both.status === 'sending'; i++) {
+      await new Promise((resolve) => { setTimeout(resolve, 100); });
+      both = (await call('admin', 'GET', `/api/admin/offers/${both.id}`, undefined, HILLS)).json;
+    }
+    sentTo = await messagesWhere({ campaign_id: both.id });
+    const chats = sentTo.filter((m) => m.channel === 'whatsapp');
+    check('an offer to all customers goes on WhatsApp to the one who asked, and to them alone', r.status === 201 && both.status === 'sent' && both.whatsapp.sent === 1 && chats.length === 1 && chats[0].customer_id === fan.id
+      && both.email.sent === after.all_email + 1 && !sentTo.some((m) => m.customer_id === quiet[0]), JSON.stringify({ email: both.email, whatsapp: both.whatsapp, to: sentTo.map((m) => [m.channel, m.customer_id]) }));
+    r = await call(FAN, 'PUT', '/api/account', { name: 'Offer Fan', phone: '98400 12345', offers: false });
+    check('(the fan says no again, as before)', r.json.customer.offers === false && r.json.customer.offers_stopped === true);
+    await inDb(async () => { await require('../src/config/db').col('customers').deleteMany({ id: { $in: quiet } }); });
+  }
   check("mail apps may show the shop's logo at the top of its emails (and the icon older emails show)", (await call('hills', 'GET', '/email-logo.png')).headers['cross-origin-resource-policy'] === 'cross-origin'
     && (await call('agro', 'GET', '/email-logo.png')).headers['cross-origin-resource-policy'] === 'cross-origin'
     && (await call('hills', 'GET', '/apple-touch-icon.png')).headers['cross-origin-resource-policy'] === 'cross-origin'
@@ -3301,6 +3412,88 @@ async function run() {
   // Last: it clears the orders the checks above made
   await checkClearOrders();
   await checkGoogleSignIn();
+  await checkStockCleared();
+}
+
+// ---- A date filter on the lists, days of one's own on the dashboards, what was spent on each kind
+// of expense, and the GST on sellers' commission in Settings (asked for on 31 Dec 2026) ----
+async function checkPeriods(store) {
+  const today = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+  const days = (from, to) => `from=${from}&to=${to}`;
+  const LONG_AGO = days('2020-01-01', '2020-01-31');
+  let r = await call('admin', 'POST', '/api/admin/expenses', { category: 'phone', payee: 'Phone company', amount: '250', gst: '45', method: 'upi', day: today }, store);
+  const phoneBill = r.json;
+  check('(an expense of today to count)', r.status === 201 && phoneBill.total === 29500, JSON.stringify(r.json));
+
+  for (const [name, url] of [['orders', '/api/admin/orders?filter=all&page=0'], ['sales outside the website', '/api/admin/sales?page=0'], ['purchases', '/api/admin/purchases?page=0'],
+    ['expenses', '/api/admin/expenses?page=0'], ['stock movements', '/api/admin/stock/moves?page=0']]) {
+    const all = (await call('admin', 'GET', url, undefined, store)).json;
+    const old = (await call('admin', 'GET', `${url}&${LONG_AGO}`, undefined, store)).json;
+    // The day of a row there is (orders have no day of their own: today's)
+    const day = (all.rows && all.rows[0] && all.rows[0].day) || today;
+    const now = (await call('admin', 'GET', `${url}&${days(day, day)}`, undefined, store)).json;
+    check(`the ${name} list shows only the days chosen`, all.total > 0 && old.total === 0 && old.rows.length === 0 && old.all === all.all && now.total > 0 && now.total <= all.total,
+      JSON.stringify([all.total, all.all, old.total, old.all, now.total]));
+  }
+
+  r = await call('admin', 'GET', `/api/admin/dashboard/period?days=custom&${days(today, today)}`, undefined, store);
+  check("the dashboard shows days of one's own, a point a day", r.status === 200 && r.json.days === 'custom' && r.json.from === today && r.json.to === today && r.json.series.length === 1
+    && r.json.series[0].day === today && typeof r.json.orders === 'number', JSON.stringify({ ...r.json, series: (r.json.series || []).length }).slice(0, 300));
+  r = await call('admin', 'GET', `/api/admin/dashboard/period?days=custom&from=2020-01-31&to=2020-01-01`, undefined, store);
+  check('…the earlier day first, however they were chosen, with nothing sold then', r.status === 200 && r.json.from === '2020-01-01' && r.json.to === '2020-01-31' && r.json.series.length === 31 && r.json.orders === 0 && r.json.revenue === 0,
+    JSON.stringify({ ...r.json, series: (r.json.series || []).length }).slice(0, 300));
+  check('…both days asked for', (await call('admin', 'GET', `/api/admin/dashboard/period?days=custom&from=${today}`, undefined, store)).status === 422);
+  r = await call('seller', 'GET', `/api/seller/dashboard/period?days=custom&${LONG_AGO}`);
+  check("the seller's dashboard too", r.status === 200 && r.json.days === 'custom' && r.json.series.length === 31 && r.json.orders === 0, JSON.stringify({ ...r.json, series: (r.json.series || []).length }).slice(0, 300));
+  check('…both days asked for', (await call('seller', 'GET', '/api/seller/dashboard/period?days=custom')).status === 422);
+
+  r = await call('admin', 'GET', `/api/admin/expenses/categories?${days(today, today)}`, undefined, store);
+  const phone = (r.json.categories || []).find((c) => c.category === 'phone');
+  check('the Expenses page adds up what was spent on each kind on the days chosen, the most first', r.status === 200 && !!phone && phone.label === 'Phone and internet' && phone.count === 1 && phone.total === 29500
+    && phone.amount === 25000 && phone.gst === 4500 && r.json.total === r.json.categories.reduce((total, c) => total + c.total, 0) && r.json.count === r.json.categories.reduce((total, c) => total + c.count, 0)
+    && r.json.gst === r.json.categories.reduce((total, c) => total + c.gst, 0) && r.json.categories.every((c, n, list) => !n || list[n - 1].total >= c.total), JSON.stringify(r.json));
+  r = await call('admin', 'GET', `/api/admin/expenses/categories?${LONG_AGO}`, undefined, store);
+  check('…nothing on days with none', r.status === 200 && r.json.categories.length === 0 && r.json.total === 0 && r.json.count === 0);
+  await call('admin', 'DELETE', `/api/admin/expenses/${phoneBill.id}`, undefined, store);
+
+  const settingsNow = (await call('admin', 'GET', '/api/admin/settings', undefined, store)).json;
+  check('sellers pay 18% GST on the commission unless the shop sets another rate', settingsNow.commission_gst_rate === 18, JSON.stringify(settingsNow.commission_gst_rate));
+  const resave = (change) => call('admin', 'PUT', '/api/admin/settings', { ...settingsNow, shipping_fee: (settingsNow.shipping_fee / 100).toFixed(2), free_shipping_over: (settingsNow.free_shipping_over / 100).toFixed(2), ...change }, store);
+  r = await resave({ commission_gst_rate: '150' });
+  check('…a rate between 0 and 100', r.status === 422 && !!r.json.errors && !!r.json.errors.commission_gst_rate, JSON.stringify(r.json));
+  r = await resave({ commission_gst_rate: '12' });
+  check('…which the admin changes in Settings', r.status === 200 && (await call('admin', 'GET', '/api/admin/settings', undefined, store)).json.commission_gst_rate === 12, `${r.status} ${JSON.stringify(r.json).slice(0, 200)}`);
+  await resave({ commission_gst_rate: '18' });
+  r = await call('admin', 'GET', `/api/admin/accounts/report?${days('2026-01-01', today)}`, undefined, store);
+  check("the accounts count the GST added on sellers' commission in the GST collected", r.status === 200 && typeof r.json.gst.commission === 'number' && r.json.gst.output >= r.json.gst.commission, JSON.stringify(r.json.gst));
+}
+
+// The Stock page's records made while trying it out go once, when the update starts (asked for on
+// 31 Dec 2026), each product's stock staying as it is. Last: it empties the Stock page.
+async function checkStockCleared() {
+  let before; let cleared; let after; let again; let flag; let stockBefore; let stockAfter;
+  await inDb(async () => {
+    const { col } = require('../src/config/db');
+    const Setting = require('../src/models/settingModel');
+    const Stock = require('../src/models/stockModel');
+    const counts = () => Promise.all(['stock_items', 'packings', 'stock_moves'].map((name) => col(name).countDocuments()));
+    const productStock = async () => JSON.stringify(await col('products').find({}, { projection: { _id: 0, id: 1, stock: 1 } }).sort({ id: 1 }).toArray());
+    await col('settings').deleteOne({ _id: 'stock_samples_cleared' });
+    await col('stock_items').insertOne({ id: 990001, store: 'hills', name: 'Sample loose tea', unit: 'g', stock: 5000, cost: 1 });
+    await col('packings').insertOne({ id: 990001, store: 'hills', item_id: 990001 });
+    await col('stock_moves').insertOne({ id: 990001, store: 'hills', type: 'purchase', qty: 5000 });
+    before = await counts();
+    stockBefore = await productStock();
+    cleared = await Stock.clearSamplesOnce();
+    after = await counts();
+    stockAfter = await productStock();
+    flag = await Setting.get('stock_samples_cleared');
+    await col('stock_moves').insertOne({ id: 990002, store: 'hills', type: 'purchase', qty: 1 });
+    again = await Stock.clearSamplesOnce();
+  });
+  check("the Stock page's loose stock, packing materials, packings and movements go, each product's stock staying", before.every((n) => n > 0) && after.every((n) => n === 0)
+    && cleared.items === before[0] && cleared.packings === before[1] && cleared.moves === before[2] && stockAfter === stockBefore && flag === '1', JSON.stringify({ before, cleared, after }));
+  check('…once only: what is recorded after stays', again === null);
 }
 
 // "Continue with Google" (services/googleService.js, accountController): the browser goes to Google
@@ -4400,6 +4593,106 @@ function checkModes() {
 // asked for on 30 Dec 2026): for one of the shop's customers, chosen or added by the shop, to an
 // address the admin adds to their book, paid outside the website, and from then on an order like any
 // other. Taken away again at the end, so the checks after these find the shop as it was.
+// The store's own change in the admin panel: a product's price, stock and photos, and which photos the
+// website shows (productController.storeChange)
+async function checkStoreChange(honey, sized, HILLS, HOUSE) {
+  const { UPLOAD_DIR } = require('../src/config/db');
+  const products = () => require('../src/config/db').col('products');
+  const moves = () => require('../src/config/db').col('stock_moves');
+  const KEEP = { _id: 0, price: 1, mrp: 1, stock: 1, unit: 1, weight: 1, variants: 1, image: 1, images: 1, hidden_images: 1, approval: 1, share_image: 1, share_of: 1 };
+  let saved;
+  let savedSized;
+  await inDb(async () => {
+    saved = await products().findOne({ id: honey.id }, { projection: KEEP });
+    savedSized = await products().findOne({ id: sized.id }, { projection: KEEP });
+    await products().updateOne({ id: honey.id }, { $set: { images: ['e2e-a.webp', 'e2e-b.webp', 'e2e-c.webp'], image: 'e2e-a.webp' }, $unset: { share_image: '', share_of: '', hidden_images: '' } });
+  });
+  const change = (id, body, headers = HILLS) => call('admin', 'PUT', `/api/admin/products/${id}/store-change`, body, headers);
+  const stockNow = async () => (await call('admin', 'GET', `/api/admin/products/${honey.id}`, undefined, HILLS)).json.stock;
+  const was = String(await stockNow());
+  const photos = (order, hidden = []) => ({ order: JSON.stringify(order), hidden: JSON.stringify(hidden) });
+  let r = await change(honey.id, { price: '345.00', mrp: '400', stock: was, stock_was: was, ...photos(['e2e-b.webp', 'e2e-a.webp', 'e2e-c.webp'], ['e2e-b.webp']) });
+  check('the admin changes a product\'s price and photos, keeping one photo off the website', r.status === 200 && r.json.price === 34500 && r.json.mrp === 40000
+    && r.json.images.join() === 'e2e-b.webp,e2e-a.webp,e2e-c.webp' && r.json.hidden_images.join() === 'e2e-b.webp' && r.json.image === 'e2e-a.webp', JSON.stringify(r.json).slice(0, 300));
+  check('…and the product stays approved: the store\'s own change needs no approval', r.json.approval === saved.approval && saved.approval === 'approved', r.json.approval);
+  check('…its stock left as it was, as it was not changed', r.json.stock === Number(was), `${r.json.stock} vs ${was}`);
+  r = await call('hills', 'GET', `/api/products/${honey.slug}`);
+  check('shoppers see only the photos shown, the first of them the main one', r.json.images.join() === 'e2e-a.webp,e2e-c.webp' && r.json.image === 'e2e-a.webp'
+    && r.json.hidden_images === undefined && r.json.price === 34500, JSON.stringify([r.json.images, r.json.image, r.json.hidden_images]));
+  r = await call('hills', 'GET', `/product/${honey.slug}`);
+  check('…the product page too, link previews and Google included', r.text.includes('e2e-a.webp') && r.text.includes('e2e-c.webp') && !r.text.includes('e2e-b.webp'));
+  r = await call('hills', 'GET', '/sitemap.xml');
+  check('…and the sitemap', r.text.includes('e2e-c.webp') && !r.text.includes('e2e-b.webp'));
+  r = await call('hills', 'GET', '/product-feed.xml');
+  check('…and the product feed', r.text.includes('e2e-a.webp') && !r.text.includes('e2e-b.webp'));
+  r = await call('hills', 'GET', `/api/products?q=${encodeURIComponent(honey.name)}`);
+  check('…and the shop\'s lists show the main photo shown', r.json.some((p) => p.id === honey.id && p.image === 'e2e-a.webp' && !(p.images || []).includes('e2e-b.webp')));
+
+  // A seller's save keeps the store's choice
+  const p = (await call(HOUSE, 'GET', `/api/seller/products/${honey.id}`)).json;
+  check('the seller panel is told which photos the shop keeps off the website', (p.hidden_images || []).join() === 'e2e-b.webp');
+  r = await call(HOUSE, 'PUT', `/api/seller/products/${honey.id}`, { store: p.store, name: p.name, category_id: p.category_id || '', unit: p.unit || '', price: (p.price / 100).toFixed(2), stock: String(p.stock), description: p.description || '',
+    tax_rate: String(p.tax_rate), hsn: p.hsn || '', brand: p.brand || '', mrp: p.mrp ? (p.mrp / 100).toFixed(2) : '', weight: p.weight ? String(p.weight) : '', sku: p.sku || '', barcode: p.barcode || '' });
+  check('…and saving it there keeps them off', r.status === 200 && r.json.hidden_images.join() === 'e2e-b.webp' && r.json.image === 'e2e-a.webp', JSON.stringify(r.json).slice(0, 200));
+  r = await call(HOUSE, 'PUT', `/api/seller/products/${honey.id}`, { store: p.store, name: p.name, category_id: p.category_id || '', unit: p.unit || '', price: (p.price / 100).toFixed(2), stock: String(p.stock), description: p.description || '',
+    tax_rate: String(p.tax_rate), hsn: p.hsn || '', brand: p.brand || '', mrp: p.mrp ? (p.mrp / 100).toFixed(2) : '', weight: p.weight ? String(p.weight) : '', sku: p.sku || '', barcode: p.barcode || '', order: JSON.stringify(['e2e-a.webp', 'e2e-b.webp']) });
+  check('…a photo removed there is no longer kept off', r.status === 200 && r.json.images.join() === 'e2e-a.webp,e2e-b.webp' && r.json.hidden_images.join() === 'e2e-b.webp', JSON.stringify([r.json.images, r.json.hidden_images]));
+  await call('admin', 'PUT', `/api/admin/products/${honey.id}/approval`, { approval: 'approved' }, HILLS);
+
+  // Stock: changed, it is recorded; left as the form found it, goods sold meanwhile are not put back
+  const before = await stockNow();
+  r = await change(honey.id, { price: '345', mrp: '', stock: String(before + 5), stock_was: String(before), ...photos(['e2e-a.webp', 'e2e-b.webp'], ['e2e-b.webp']) });
+  let moved = [];
+  await inDb(async () => { moved = await moves().find({ note: 'Stock changed in the admin panel' }).toArray(); });
+  check('a stock change is saved, and recorded with the stock\'s movements as the admin\'s', r.status === 200 && r.json.stock === before + 5 && r.json.mrp === null
+    && moved.length === 1 && moved[0].qty === 5 && moved[0].item.id === honey.id && !!moved[0].by, JSON.stringify([r.json.stock, moved]));
+  await inDb(async () => { await products().updateOne({ id: honey.id }, { $inc: { stock: -2 } }); });
+  r = await change(honey.id, { price: '345', mrp: '', stock: String(before + 5), stock_was: String(before + 5), ...photos(['e2e-a.webp', 'e2e-b.webp'], ['e2e-b.webp']) });
+  check('…while stock left as the form found it keeps what was sold meanwhile', r.status === 200 && r.json.stock === before + 3, String(r.json.stock));
+
+  // What is refused
+  const bad = await Promise.all([{ price: '' }, { price: '0' }, { price: '345', mrp: '300' }, { price: '345', stock: '2.5' }, { price: '345', mrp: 'abc' }]
+    .map((typed) => change(honey.id, { mrp: '', stock: String(before + 3), stock_was: String(before + 3), ...typed })));
+  check('a missing or wrong price, an MRP below it, or stock that is not a whole number is refused', bad.every((x) => x.status === 422) && !!bad[0].json.errors.price
+    && !!bad[2].json.errors.mrp && !!bad[3].json.errors.stock, bad.map((x) => `${x.status} ${JSON.stringify(x.json.errors)}`).join(' | '));
+  check('…and nothing is changed by it', (await call('admin', 'GET', `/api/admin/products/${honey.id}`, undefined, HILLS)).json.price === 34500);
+  check('a product that does not exist is not found', (await change(999999, { price: '1', mrp: '', stock: '1', stock_was: '1' })).status === 404);
+  check('shoppers cannot change a product', (await call('hills', 'PUT', `/api/admin/products/${honey.id}/store-change`, { price: '1', stock: '1' })).status !== 200);
+
+  // A new photo, and one removed
+  const filesBefore = fs.readdirSync(UPLOAD_DIR).length;
+  r = await sendForm('admin', 'PUT', `/api/admin/products/${honey.id}/store-change`, { price: '345', mrp: '', stock: String(before + 3), stock_was: String(before + 3), order: JSON.stringify(['new:0', 'e2e-a.webp']), hidden: JSON.stringify(['e2e-a.webp']) },
+    { field: 'images', name: 'jar.png', type: 'image/png', data: PIXEL }, HILLS);
+  const fresh = r.json.images && r.json.images[0];
+  check('a new photo is added, made the main one, while another is kept off the website', r.status === 200 && /\.png$/.test(fresh) && fs.existsSync(path.join(UPLOAD_DIR, fresh))
+    && r.json.image === fresh && r.json.images.length === 2 && r.json.hidden_images.join() === 'e2e-a.webp', JSON.stringify(r.json).slice(0, 300));
+  r = await change(honey.id, { price: '345', mrp: '', stock: String(before + 3), stock_was: String(before + 3), ...photos(['e2e-a.webp'], ['e2e-a.webp']) });
+  check('a photo removed is deleted; with every photo kept off, the website shows none', r.status === 200 && r.json.image === null && r.json.images.join() === 'e2e-a.webp'
+    && !fs.existsSync(path.join(UPLOAD_DIR, fresh)) && fs.readdirSync(UPLOAD_DIR).length === filesBefore, JSON.stringify([r.json.image, r.json.images]));
+  check('…and shoppers get no photo', (await call('hills', 'GET', `/api/products/${honey.slug}`)).json.images.length === 0);
+
+  // A product in sizes: each size's price, MRP and stock
+  const [s1, s2] = savedSized.variants;
+  r = await change(sized.id, { variants: JSON.stringify([{ id: s1.id, price: '150', mrp: '', stock: String(s1.stock + 1), stock_was: String(s1.stock) }, { id: s2.id, price: '99', mrp: '120', stock: String(s2.stock), stock_was: String(s2.stock) }]), ...photos([]) });
+  const after = r.json.variants || [];
+  check('in a product sold in sizes, each size\'s price, MRP and stock is changed; the product lists from the cheapest', r.status === 200
+    && after[0].price === 15000 && after[0].mrp === null && after[0].stock === s1.stock + 1 && after[1].price === 9900 && after[1].mrp === 12000
+    && r.json.price === 9900 && r.json.unit === s2.label && r.json.stock === s1.stock + 1 + s2.stock && after[0].sku === s1.sku, JSON.stringify(r.json).slice(0, 400));
+  r = await change(sized.id, { variants: JSON.stringify([{ id: s1.id, price: '-4', mrp: '', stock: '1', stock_was: '1' }]), ...photos([]) });
+  check('…a wrong one is refused, naming the size', r.status === 422 && String(r.json.errors.variants).startsWith(s1.label), JSON.stringify(r.json));
+
+  await inDb(async () => {
+    // Back as they were, the fields they did not have taken away again
+    const back = (was) => {
+      const missing = Object.keys(KEEP).filter((key) => key !== '_id' && !(key in was));
+      return { $set: was, ...(missing.length ? { $unset: Object.fromEntries(missing.map((key) => [key, ''])) } : {}) };
+    };
+    await products().updateOne({ id: honey.id }, back(saved));
+    await products().updateOne({ id: sized.id }, back(savedSized));
+    await moves().deleteMany({ note: 'Stock changed in the admin panel' });
+  });
+}
+
 async function checkOfflineOrders(honey, HILLS) {
   const me = (await call('hills', 'GET', '/api/account')).json.customer;
   const ADDRESS = { name: 'Lakshmi R', phone: '98765 43210', pincode: '643001', address: '12 Lake View', address2: 'Fern Hill Road', city: 'Ooty', state: 'Tamil Nadu' };
@@ -4419,6 +4712,20 @@ async function checkOfflineOrders(honey, HILLS) {
   r = await call('admin', 'POST', '/api/admin/customers', { name: 'Ravi Kumar', phone: '98400 11111' }, HILLS);
   const ravi = r.json;
   check('a customer with no email is added by the shop', r.status === 201 && ravi.email === '' && ravi.store === 'hills' && ravi.addresses.length === 0, JSON.stringify(r.json));
+  r = await call('admin', 'POST', '/api/admin/customers', { name: 'Lakshmi', phone: '98400 33333' }, HILLS);
+  const lakshmi = r.json;
+  check('…and another with no email in the same shop (only real emails must be unique)', r.status === 201 && lakshmi.email === '' && lakshmi.id !== ravi.id, `${r.status} ${JSON.stringify(r.json).slice(0, 200)}`);
+  await inDb(async () => { await require('../src/config/db').col('customers').deleteOne({ id: lakshmi.id }); });
+  // A database from before, its email index unique for every value ('' too), has it made again at start-up
+  let emailIndex;
+  await inDb(async () => {
+    const customers = require('../src/config/db').col('customers');
+    await customers.dropIndex('store_1_email_1');
+    await customers.createIndex({ store: 1, email: 1 }, { unique: true });
+  });
+  await inDb(async () => { emailIndex = (await require('../src/config/db').col('customers').indexes()).find((index) => index.name === 'store_1_email_1'); });
+  check('…and a database from before has its email index made again, for real emails only', !!emailIndex && emailIndex.unique === true
+    && JSON.stringify(emailIndex.partialFilterExpression) === JSON.stringify({ email: { $gt: '' } }), JSON.stringify(emailIndex));
   r = await call('admin', 'POST', '/api/admin/customers', { name: 'Meena', phone: '9840022222', email: 'Meena@Example.test' }, HILLS);
   const meena = r.json;
   check('…and one with an email', r.status === 201 && meena.email === 'meena@example.test', JSON.stringify(r.json));

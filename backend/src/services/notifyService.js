@@ -656,8 +656,8 @@ function passwordReset(customer, token, minutes) {
 
 // ---- Offers ----
 
-// Who has asked for offers is stored on the customer (customerModel.setOffers). A link in every
-// offer email stops them, signed so it only works for that customer.
+// Who has asked for offers, or said no to them, is stored on the customer (customerModel.setOffers).
+// A link in every offer email stops them, signed so it only works for that customer.
 // Reminders of a cart or wishlist left behind have a link of their own (`what`: "reminders"), which
 // stops only them.
 const secret = () => String(process.env.SESSION_SECRET || 'offers');
@@ -673,11 +673,14 @@ const unsubscribeLinks = (customer, what = 'offers') => {
   return { page: `${site}/unsubscribe?${query}`, oneClick: `${site}/api/unsubscribe/one-click?${query}` };
 };
 
-// The shop's customers who asked for offers: { id, name, email, phone, store }. Those without a
-// phone on their account get the one of their usual delivery address.
-async function audience(store) {
-  const people = await col('customers').find({ store, marketing_opt_in: true }, { projection: { _id: 0, id: 1, name: 1, email: 1, phone: 1, store: 1 } }).sort({ id: 1 }).toArray();
-  const missing = people.filter((p) => !whatsapp.toNumber(p.phone)).map((p) => p.id);
+// The shop's customers an offer is for (`to`): "asked", those who asked for offers; "all", every
+// customer but those who said no (customerModel.offersTo). Each is { id, name, email, phone, store,
+// asked }: WhatsApp goes only to those who asked, as WhatsApp's rules want. Those who asked, without
+// a phone on their account, get the one of their usual delivery address.
+async function audience(store, to = 'asked') {
+  const found = await col('customers').find({ store, ...Customer.offersTo(to) }, { projection: { _id: 0, id: 1, name: 1, email: 1, phone: 1, store: 1, marketing_opt_in: 1 } }).sort({ id: 1 }).toArray();
+  const people = found.map(({ marketing_opt_in: asked, ...person }) => ({ ...person, asked: !!asked }));
+  const missing = people.filter((p) => p.asked && !whatsapp.toNumber(p.phone)).map((p) => p.id);
   if (missing.length) {
     const addresses = await col('addresses').find({ customer_id: { $in: missing }, removed_at: null }, { projection: { _id: 0, customer_id: 1, phone: 1 } }).sort({ is_default_delivery: -1, id: -1 }).toArray();
     const phones = new Map();
@@ -687,9 +690,12 @@ async function audience(store) {
   return people;
 }
 
+// How many an offer reaches now: the `customers` who asked, by `email` and on `whatsapp`; and by
+// email if it goes to all customers (`all_email`), leaving out the `said_no` who stopped offers
 async function audienceCounts(store) {
-  const people = await audience(store);
-  return { customers: people.length, email: people.filter((p) => mail.EMAIL.test(p.email || '')).length, whatsapp: people.filter((p) => whatsapp.toNumber(p.phone)).length };
+  const [people, everyone, saidNo] = await Promise.all([audience(store), audience(store, 'all'), col('customers').countDocuments({ store, ...Customer.SAID_NO })]);
+  const byEmail = (list) => list.filter((p) => mail.EMAIL.test(p.email || '')).length;
+  return { customers: people.length, email: byEmail(people), whatsapp: people.filter((p) => whatsapp.toNumber(p.phone)).length, all_email: byEmail(everyone), said_no: saidNo };
 }
 
 const offerLink = (offer, shop) => offer.link || shop.url;
@@ -709,7 +715,8 @@ function offerEmail(offer, person, shop) {
       ...(offer.code ? [L.box('Use this code at checkout', offer.code, shop.colours)] : []),
       L.button('Shop now', offerLink(offer, shop), shop.colours.primary),
     ],
-    footer: [{ text: `You get these emails because you asked ${shop.name} for offers and sales.`, url: links.page, link: 'Unsubscribe' }],
+    // One who never asked for offers (an offer to all customers) is told why it came
+    footer: [{ text: person.asked === false ? `You get this email because you have an account at ${shop.name}. Don't want offers?` : `You get these emails because you asked ${shop.name} for offers and sales.`, url: links.page, link: 'Unsubscribe' }],
   });
   return {
     to: person.email, subject: offer.title, html, text, ...fromShop(shop), sender: 'offers',
@@ -818,7 +825,7 @@ async function sendReviewRequest(order, customer, products, prefs) {
 // Answers [{ channel, to, ok, logged, error }].
 async function offerTest(offer, store, { email: to, phone, name }) {
   const shop = await shopOf(store);
-  const person = { id: 0, store: shop.store, name: name || 'there', email: to, phone };
+  const person = { id: 0, store: shop.store, name: name || 'there', email: to, phone, asked: offer.to !== 'all' };
   const entry = { store: shop.store, event: 'offer_test' };
   const results = [];
   if (offer.channels.email && to) results.push({ channel: 'email', to, ...await email(entry, { ...offerEmail(offer, person, shop), subject: `[Test] ${offer.title}` }) });
@@ -826,23 +833,26 @@ async function offerTest(offer, store, { email: to, phone, name }) {
   return results;
 }
 
-// Sends an offer to everyone in the shop who asked for offers, one message at a time, in the
-// background. Answers the offer as saved; its counts grow as it goes (Campaign.findById).
+// Sends an offer to the shop's customers it is for (`offer.to`: audience), one message at a time,
+// in the background. Answers the offer as saved; its counts grow as it goes (Campaign.findById).
+// Its `audience` is how many customers get a message of it.
 async function sendOffer(offer, store) {
   const campaign = await Campaign.create({ ...offer, store });
   later('offer', async () => {
     const shop = await shopOf(store);
-    const people = await audience(store);
+    const byEmail = (person) => offer.channels.email && mail.EMAIL.test(person.email || '');
+    const onWhatsapp = (person) => offer.channels.whatsapp && person.asked && whatsapp.toNumber(person.phone);
+    const people = (await audience(store, offer.to)).filter((person) => byEmail(person) || onWhatsapp(person));
     await Campaign.setAudience(campaign.id, people.length);
     const gap = (channel) => ((channel === 'email' ? mail.status(store).mode : whatsapp.status(store).mode) === 'log' ? 0 : 400);
     for (const person of people) {
       const entry = { store, event: 'offer', campaign_id: campaign.id, customer_id: person.id };
-      if (offer.channels.email && mail.EMAIL.test(person.email || '')) {
+      if (byEmail(person)) {
         const result = await email(entry, offerEmail(offer, person, shop));
         await Campaign.count(campaign.id, 'email', result.ok ? 'sent' : 'failed');
         await pause(gap('email'));
       }
-      if (offer.channels.whatsapp && whatsapp.toNumber(person.phone)) {
+      if (onWhatsapp(person)) {
         const result = await chat(entry, offerChat(offer, person, shop));
         await Campaign.count(campaign.id, 'whatsapp', result.ok ? 'sent' : 'failed');
         await pause(gap('whatsapp'));

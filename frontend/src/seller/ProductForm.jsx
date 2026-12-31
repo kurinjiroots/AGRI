@@ -199,6 +199,8 @@ export function ProductForm({ id, initial, save, listPath = '/products' }) {
   // The product's photos in the order they will be shown; the first is the main one.
   // A saved photo has a `name`, one just chosen has its `file`. `url` is what to show.
   const [photos, setPhotos] = useState(() => (initial.images || []).map((name) => ({ key: name, name, url: `/uploads/${name}` })));
+  // The photos the store keeps off the website (admin panel): marked, and kept off when saved
+  const hiddenByShop = new Set(initial.hidden_images || []);
   const [errors, setErrors] = useState({});
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -409,6 +411,11 @@ export function ProductForm({ id, initial, save, listPath = '/products' }) {
                     '& .photo-tools': { opacity: { md: 0 }, transition: 'opacity .2s' }, '&:hover .photo-tools, &:focus-within .photo-tools': { opacity: 1 } }}>
                   <Box component="img" src={photo.url} alt="" sx={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }} />
                   {index === 0 && <Chip size="small" color="primary" label="Main photo" sx={{ position: 'absolute', left: 6, top: 6, fontWeight: 700 }} />}
+                  {photo.name && hiddenByShop.has(photo.name) && (
+                    <Tooltip title="The shop keeps this photo off the website">
+                      <Chip size="small" label="Not on website" data-hidden-by-shop sx={{ position: 'absolute', left: 6, bottom: 6, fontWeight: 700, bgcolor: 'rgba(255,255,255,.94)' }} />
+                    </Tooltip>
+                  )}
                   <Stack className="photo-tools" direction="row" spacing={0.5} sx={{ position: 'absolute', right: 6, top: 6 }}>
                     {index > 0 && (
                       <Tooltip title="Make this the main photo">

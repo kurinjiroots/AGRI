@@ -146,7 +146,8 @@ export function useServerTable(load, { filters = {}, pageSize = 10 } = {}) {
 // after it. `shown` and `total` say how many rows the search has left; `busy` that the
 // server is being asked. `download` adds the Download button (Excel or PDF): an async function
 // giving the report of what the list shows (ExportMenu.jsx); the search typed is noted on it.
-export function TableToolbar({ query, onQuery, shown, total, busy = false, placeholder = 'Search this list…', download = null, children }) {
+// `dates`: the list's date chips (PeriodFilter), on a row of their own under the search
+export function TableToolbar({ query, onQuery, shown, total, busy = false, placeholder = 'Search this list…', download = null, dates = null, children }) {
   const counted = query.trim() !== '' && shown !== undefined && total !== undefined && !busy;
   const searched = query.trim();
   const report = download && (async () => {
@@ -154,9 +155,9 @@ export function TableToolbar({ query, onQuery, shown, total, busy = false, place
     return searched ? { ...spec, subtitle: [spec.subtitle, `Search: “${searched}”`].filter(Boolean).join(' · ') } : spec;
   });
   return (
-    <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} data-table-toolbar
-      sx={{ p: 2, alignItems: { md: 'center' }, borderBottom: 1, borderColor: 'divider' }}>
-      <Stack direction="row" data-table-search sx={{ alignItems: 'center', flex: 1, minWidth: 0, px: 1.5, height: 42, borderRadius: '10px', bgcolor: admin.soft, border: 1, borderColor: 'divider',
+    <Box data-table-toolbar sx={{ p: 2, borderBottom: 1, borderColor: 'divider' }}>
+    <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} sx={{ alignItems: { md: 'center' } }}>
+      <Stack direction="row" data-table-search sx={{ alignItems: 'center', flex: 1, minWidth: 0, px: 2, height: 42, borderRadius: 99, bgcolor: admin.soft, border: 1, borderColor: 'transparent',
         transition: 'border-color .2s, box-shadow .2s, background-color .2s', '&:focus-within': { borderColor: 'primary.main', bgcolor: '#fff', boxShadow: `0 0 0 4px rgba(${brand.rgb.primary},.12)` } }}>
         <SearchIcon sx={{ color: 'text.secondary', mr: 1, fontSize: 20 }} />
         <InputBase value={query} onChange={(event) => onQuery(event.target.value)} placeholder={placeholder} sx={{ flex: 1, minWidth: 0, fontSize: '.95rem' }}
@@ -171,12 +172,15 @@ export function TableToolbar({ query, onQuery, shown, total, busy = false, place
         {query && <IconButton size="small" aria-label="Clear search" onClick={() => onQuery('')}><CloseIcon fontSize="small" /></IconButton>}
       </Stack>
       {(children || report) && (
-        <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 1.5, flexShrink: 0, alignItems: 'center', '& .MuiTextField-root': { minWidth: 170 } }}>
+        <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 1.5, flexShrink: 0, alignItems: 'center', '& .MuiTextField-root': { minWidth: 170 }, '& .MuiOutlinedInput-root': { borderRadius: 99 },
+          '& .MuiButton-outlined': { borderRadius: 99, bgcolor: admin.well, borderColor: 'transparent', '&:hover': { borderColor: 'primary.main' } } }}>
           {children}
           {report && <ExportButton report={report} disabled={shown === 0} />}
         </Stack>
       )}
     </Stack>
+    {dates && <Box data-table-dates sx={{ mt: 1.5 }}>{dates}</Box>}
+    </Box>
   );
 }
 

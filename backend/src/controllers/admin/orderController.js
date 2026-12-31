@@ -1,7 +1,7 @@
 const Order = require('../../models/orderModel');
 const orderService = require('../../services/orderService');
 const { ORDER_STATUSES } = require('../../utils/helpers');
-const { readList } = require('../../utils/listQuery');
+const { readList, periodOf } = require('../../utils/listQuery');
 const Setting = require('../../models/settingModel');
 const Shipments = require('../../services/shipmentService');
 const { adminMay } = require('../../middleware/auth');
@@ -151,8 +151,8 @@ exports.createOffline = async (req, res) => {
 // answer is one page: { rows, total, all, page, limit }.
 exports.list = async (req, res) => {
   const customer = Number(req.query.customer) || null;
-  // ?lines=1: with each order's lines (downloading the list)
-  res.json(await Order.search({ filter: req.query.filter, store: req.store, customer, onlyStore: !!req.shopOnly, lines: req.query.lines === '1' }, readList(req.query)));
+  // ?lines=1: with each order's lines (downloading the list); ?from and ?to: placed on those days
+  res.json(await Order.search({ filter: req.query.filter, store: req.store, customer, onlyStore: !!req.shopOnly, lines: req.query.lines === '1', period: periodOf(req.query) }, readList(req.query)));
 };
 
 // { total, paid, processing, ready, shipped, delivered, cancelled, unpaid, processingValue, readyValue, unpaidValue, currency }

@@ -8,6 +8,7 @@ const Review = require('../../models/reviewModel');
 const Setting = require('../../models/settingModel');
 const payments = require('../../services/paymentService');
 const ordering = require('../../services/orderingService');
+const { wholePeriod, daysIn, addDays, everyDay } = require('../../utils/listQuery');
 
 const DAYS = 30;
 const dayKey = (date) => date.toISOString().slice(0, 10);
@@ -23,6 +24,14 @@ async function salesSeries(days, store) {
     series.push({ day: dayKey(date), orders: row ? row.orders : 0, revenue: row ? row.revenue : 0 });
   }
   return series;
+}
+
+// Each day of days of one's own ({ from, to }), with zeros on days without sales: a year at most,
+// the last of them for a longer period
+async function salesSeriesIn(range, store) {
+  const shown = daysIn(range) > 366 ? { from: addDays(range.to, -365), to: range.to } : range;
+  const byDay = new Map((await Order.dailySales(shown, store)).map((row) => [row.day, row]));
+  return everyDay(shown).map((day) => ({ day, orders: byDay.get(day)?.orders || 0, revenue: byDay.get(day)?.revenue || 0 }));
 }
 
 const sum = (rows, field) => rows.reduce((total, row) => total + row[field], 0);
@@ -94,18 +103,22 @@ exports.show = async (req, res) => {
 };
 
 // The figures that depend on the period chosen at the top of the dashboard.
-// ?days=1 (today), 7, 30, 90 or 365; anything else is all time.
+// ?days=1 (today), 7, 30, 90 or 365; anything else is all time. ?days=custom with ?from and ?to:
+// days of one's own (asked for on 31 Dec 2026), compared with as many days just before them.
 const PERIODS = [1, 7, 30, 90, 365];
 exports.period = async (req, res) => {
   const store = req.store;
-  const days = PERIODS.includes(Number(req.query.days)) ? Number(req.query.days) : null;
+  const range = req.query.days === 'custom' ? wholePeriod(req.query) : null;
+  if (req.query.days === 'custom' && !range) return res.status(422).json({ error: 'Choose the first and the last day' });
+  const days = range || (PERIODS.includes(Number(req.query.days)) ? Number(req.query.days) : null);
   const paid = await Order.paidTotals(days, 0, store);
   // The same length of time just before, to say whether things went up or down
   const before = days ? await Order.paidTotals(days, days, store) : null;
   // The chart shows a day per point: a week at least, three months at most
-  const chartDays = days ? Math.min(Math.max(days, 7), 90) : 90;
+  const chartDays = range ? Math.min(daysIn(range), 366) : days ? Math.min(Math.max(days, 7), 90) : 90;
   res.json({
-    days,
+    days: range ? 'custom' : days,
+    ...(range ? { from: range.from, to: range.to } : {}),
     chartDays,
     revenue: paid.revenue,
     orders: paid.orders,
@@ -113,7 +126,7 @@ exports.period = async (req, res) => {
     averageOrder: paid.orders ? Math.round(paid.revenue / paid.orders) : 0,
     before: before && { revenue: before.revenue, orders: before.orders },
     newCustomers: days ? await Customer.countNew(days, req.store) : await Customer.count(req.store),
-    series: await salesSeries(chartDays, store),
+    series: range ? await salesSeriesIn(range, store) : await salesSeries(chartDays, store),
     statusCounts: Object.fromEntries((await Order.statusCounts(days, store)).map((row) => [row.status, row.n])),
     money: await Order.moneySplit(days, store),
     salesByCategory: await Order.salesByCategory(6, days, store),

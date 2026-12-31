@@ -133,13 +133,14 @@ function Detail({ icon, label, children }) {
   );
 }
 
-// Whether they get offers and sale news, by email and WhatsApp: saved as soon as it is switched
+// Whether they get offers and sale news, by email and WhatsApp: saved as soon as it is switched.
+// One who never said either way may still get an offer the shop emails to all its customers, so
+// is told so, and can say no.
 function OffersSwitch({ customer }) {
   const dispatch = useDispatch();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
-  async function change(event) {
-    const offers = event.target.checked;
+  async function save(offers) {
     setBusy(true);
     setError(null);
     try {
@@ -153,7 +154,7 @@ function OffersSwitch({ customer }) {
   return (
     <Box data-offers sx={{ mt: 2, p: 2, borderRadius: 3, border: `1px solid ${brand.tintLine}` }}>
       <FormControlLabel sx={{ m: 0, alignItems: 'flex-start', gap: 1 }}
-        control={<Switch checked={!!customer.offers} onChange={change} disabled={busy} inputProps={{ 'aria-label': 'Offers and sale news' }} />}
+        control={<Switch checked={!!customer.offers} onChange={(event) => save(event.target.checked)} disabled={busy} inputProps={{ 'aria-label': 'Offers and sale news' }} />}
         label={(
           <Box sx={{ pt: 0.75 }}>
             <Typography sx={{ fontWeight: 600 }}>Offers and sale news</Typography>
@@ -162,6 +163,12 @@ function OffersSwitch({ customer }) {
             </Typography>
           </Box>
         )} />
+      {!customer.offers && !customer.offers_stopped && (
+        <Stack direction="row" spacing={1} data-offers-undecided sx={{ mt: 1, alignItems: 'center', flexWrap: 'wrap' }}>
+          <Typography variant="body2" color="text.secondary">Now and then we may email you an offer.</Typography>
+          <Button size="small" onClick={() => save(false)} disabled={busy} data-offers-stop sx={{ px: 1 }}>No offer emails, thanks</Button>
+        </Stack>
+      )}
       {error && <ErrorAlert sx={{ mt: 1.5, mb: 0 }}>{error}</ErrorAlert>}
     </Box>
   );

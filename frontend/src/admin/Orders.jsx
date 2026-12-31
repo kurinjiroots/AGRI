@@ -51,6 +51,7 @@ const TestChip = () => (
 import { askApproval, confirmAction, notifyError, notifyInfo, notifySuccess } from '../utils/alerts.js';
 import { BackLink } from './Products.jsx';
 import { AdminEmpty, NoMatches, OrderTile, Pager, TabLabel, TableToolbar, useServerTable } from './tableTools.jsx';
+import { PeriodFilter, usePeriod } from './PeriodFilter.jsx';
 import { orderReport } from './exportColumns.js';
 import { currentStore, siteUrl, storeLabel } from '../site.js';
 
@@ -386,8 +387,10 @@ export function OrderList() {
   const [params] = useSearchParams();
   const requested = params.get('filter');
   const filter = FILTERS.some(([value]) => value === requested) ? requested : 'paid';
-  // The server searches the orders under the tab and sends one page of them at a time
-  const table = useServerTable(adminService.listOrders, { filters: { filter } });
+  // The server searches the orders under the tab and sends one page of them at a time; `period`:
+  // only those placed on the days chosen
+  const period = usePeriod('all');
+  const table = useServerTable(adminService.listOrders, { filters: { filter, from: period.from, to: period.to } });
   const orders = table.rows;
 
   // How many orders are under each tab; fetched again whenever an order here is changed
@@ -437,10 +440,11 @@ export function OrderList() {
       )}
       {orders && table.all > 0 && (
         <OrderTable orders={orders} onChanged={changed}
-          toolbar={<TableToolbar {...table.search} placeholder="Search by order number, customer, phone, town, product or SKU…"
-            download={async () => orderReport(await table.everyRow({ lines: 1 }), 'Orders', `Showing: ${(FILTERS.find(([value]) => value === filter) || [])[1] || 'All'}`)} />}
+          toolbar={<TableToolbar {...table.search} dates={<PeriodFilter period={period} label="Placed" />} placeholder="Search by order number, customer, phone, town, product or SKU…"
+            download={async () => orderReport(await table.everyRow({ lines: 1 }), 'Orders', [`Showing: ${(FILTERS.find(([value]) => value === filter) || [])[1] || 'All'}`, period.label && `Placed: ${period.label}`].filter(Boolean).join(' · '))}>
+          </TableToolbar>}
           footer={<Pager {...table.pager} />}
-          empty={table.total === 0 && <NoMatches onClear={() => table.setQuery('')} />} />
+          empty={table.total === 0 && <NoMatches onClear={() => { table.setQuery(''); period.setKey('all'); }} />} />
       )}
     </>
   );

@@ -28,9 +28,10 @@ import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import LocalMallOutlinedIcon from '@mui/icons-material/LocalMallOutlined';
 import { useMoney } from '../hooks.js';
 import { createPurchase, createSupplier, deletePurchase, getPurchase, listPurchases, listSuppliers, payPurchase, updatePurchase, updateSupplier } from '../services/adminService.js';
-import { ErrorAlert, Loading, PageHeader, TablePanel } from '../components/ui.jsx';
+import { DayTile, ErrorAlert, Loading, PageHeader, TablePanel } from '../components/ui.jsx';
 import { confirmAction, notifyError, notifySuccess } from '../utils/alerts.js';
 import { AdminEmpty, NoMatches, Pager, TableToolbar, useServerTable } from './tableTools.jsx';
+import { PeriodFilter, usePeriod } from './PeriodFilter.jsx';
 import { ExportButton } from './ExportMenu.jsx';
 import { billColumns, SUPPLIER_COLUMNS } from './exportColumns.js';
 import { fieldErrors, KG, linesText, MethodSelect, PaidChip, per, qtyText, rupees, StockSelect, stockChoices, todayIndia, useAccountOptions, useStock } from './stockTools.jsx';
@@ -350,7 +351,8 @@ function Bills({ reloadKey, onOpen }) {
   const money = useMoney();
   const options = useAccountOptions();
   const [state, setState] = useState('');
-  const table = useServerTable(listPurchases, { filters: { state, v: reloadKey }, pageSize: 25 });
+  const period = usePeriod('all');
+  const table = useServerTable(listPurchases, { filters: { state, from: period.from, to: period.to, v: reloadKey }, pageSize: 25 });
   return (
     <>
       {table.error && <ErrorAlert>{table.error.message}</ErrorAlert>}
@@ -358,8 +360,8 @@ function Bills({ reloadKey, onOpen }) {
         <AdminEmpty icon={<LocalMallOutlinedIcon />} title="No bills yet" text="Enter each supplier's bill: its goods go into stock at what they cost, and what is still owed is kept." />
       ) : (
         <TablePanel>
-          <TableToolbar {...table.search} placeholder="Search by supplier, bill number, item…"
-            download={async () => ({ title: 'Suppliers’ bills', subtitle: state === 'due' ? 'Still to pay' : state === 'paid' ? 'Paid' : undefined, columns: billColumns(options && options.methods), rows: await table.everyRow() })}>
+          <TableToolbar {...table.search} dates={<PeriodFilter period={period} label="Bill dates" />} placeholder="Search by supplier, bill number, item…"
+            download={async () => ({ title: 'Suppliers’ bills', subtitle: [state === 'due' ? 'Still to pay' : state === 'paid' ? 'Paid' : '', period.label].filter(Boolean).join(' · ') || undefined, columns: billColumns(options && options.methods), rows: await table.everyRow() })}>
             <TextField select size="small" label="Paid" value={state} onChange={(e) => setState(e.target.value)} fullWidth={false}
               slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
               <MenuItem value="">Every bill</MenuItem>
@@ -367,13 +369,13 @@ function Bills({ reloadKey, onOpen }) {
               <MenuItem value="paid">Paid</MenuItem>
             </TextField>
           </TableToolbar>
-          {table.total === 0 && <NoMatches onClear={() => { table.setQuery(''); setState(''); }} />}
+          {table.total === 0 && <NoMatches onClear={() => { table.setQuery(''); setState(''); period.setKey('all'); }} />}
           <Table size="small" sx={{ display: table.total === 0 ? 'none' : 'table' }}>
             <TableHead><TableRow><TableCell>Day</TableCell><TableCell>Supplier</TableCell><TableCell>Bill</TableCell><TableCell>Items</TableCell><TableCell align="right">Total</TableCell><TableCell align="right">Paid</TableCell></TableRow></TableHead>
             <TableBody>
               {table.rows.map((b) => (
                 <TableRow key={b.id} hover onClick={() => onOpen(b.id)} sx={{ cursor: 'pointer' }} data-bill-row={b.id}>
-                  <TableCell sx={{ whiteSpace: 'nowrap' }}>{b.day}</TableCell>
+                  <TableCell><DayTile day={b.day} /></TableCell>
                   <TableCell sx={{ fontWeight: 600 }}>{b.supplier_name}</TableCell>
                   <TableCell>{b.bill_no || '—'}</TableCell>
                   <TableCell><Typography variant="body2" color="text.secondary">{linesText(b.lines)}</Typography></TableCell>

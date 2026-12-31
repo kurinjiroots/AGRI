@@ -4,7 +4,7 @@
 const crypto = require('crypto');
 const { col, nextId, now, timeIn, dayBefore, PUBLIC } = require('../config/db');
 const { containing } = require('../utils/helpers');
-const { allOf, matchWords, numberOf, pageOf } = require('../utils/listQuery');
+const { allOf, matchWords, numberOf, pageOf, inPeriod } = require('../utils/listQuery');
 
 const C = () => col('customers');
 
@@ -15,6 +15,8 @@ const findByEmail = (email, store) => C().findOne({ email, store }, PUBLIC);
 const findByGoogle = (sub, store) => C().findOne({ google_sub: sub, store }, PUBLIC);
 
 // `offers`: they agreed to hear about offers and sales, by email and WhatsApp (admin › Offers).
+// `marketing_opt_in_at` is when they last said yes or no: none means they never said either way.
+// An offer the admin sends to all customers goes by email to those too, never to one who said no.
 // Made with "Continue with Google": `google` is their Google id, there is no password
 // (`passwordHash` null) and the email is confirmed, as Google has.
 // Made by the shop (`byShop`: who, for an order it took by phone or WhatsApp): no password until
@@ -47,10 +49,18 @@ async function updateProfile(id, { name, phone, offers, reminders }) {
   return findById(id);
 }
 
-// Whether they get offers and sales news (from their account, or the unsubscribe link)
+// Whether they get offers and sales news (from their account, or the unsubscribe link). A "no" is
+// kept even from someone who never asked (the unsubscribe link of an offer sent to all customers),
+// so no offer reaches them again.
 async function setOffers(id, on) {
-  await C().updateOne({ id, marketing_opt_in: { $ne: !!on } }, { $set: { marketing_opt_in: !!on, marketing_opt_in_at: now() } });
+  const changing = on ? { marketing_opt_in: { $ne: true } } : { $or: [{ marketing_opt_in: { $ne: false } }, { marketing_opt_in_at: null }] };
+  await C().updateOne({ id, ...changing }, { $set: { marketing_opt_in: !!on, marketing_opt_in_at: now() } });
 }
+
+// Customers who said no to offers (in their account, or with an unsubscribe link)
+const SAID_NO = { marketing_opt_in: { $ne: true }, marketing_opt_in_at: { $ne: null } };
+// Who an offer goes to (`to`): "all", every customer but those who said no; else those who asked
+const offersTo = (to) => (to === 'all' ? { $nor: [SAID_NO] } : { marketing_opt_in: true });
 
 // Whether they get reminders of what they left in their cart or wishlist (services/reminderService.js).
 // Everyone does until they stop them, with the link in a reminder or in their account.
@@ -182,7 +192,8 @@ async function withFigures(customers) {
 // One shop's customers
 const count = (store) => C().countDocuments({ store });
 // One shop's customers who registered in the last `days` days
-const countNew = (days, store) => C().countDocuments({ store, created_at: { $gt: `${dayBefore(days)} 23:59:59` } });
+// Customers who joined in the last `days` days, or on days of one's own ({ from, to }, India time)
+const countNew = (days, store) => C().countDocuments({ store, ...(days && typeof days === 'object' ? inPeriod(days, 'created_at', true) : { created_at: { $gt: `${dayBefore(days)} 23:59:59` } }) });
 
 const listForAdmin = async (store) => withFigures(await C().find({ store }, PUBLIC).sort({ id: -1 }).limit(1000).toArray());
 
@@ -203,9 +214,10 @@ async function findForAdmin(id) {
 // The fields that are safe to send to the browser. `google`: signs in with Google; `has_password`:
 // can also sign in with a password (one made with Google has none until they set one); `reminders`:
 // gets reminders of what they left in their cart or wishlist.
-// `free_delivery`: the shop delivers their orders free (setFreeDelivery).
-const toPublic = ({ id, store, name, email, phone, marketing_opt_in: offers, email_confirmed_at: confirmedAt, google_sub: google, password_hash: passwordHash, reminders_off: remindersOff, free_delivery: freeDelivery }) => ({
-  id, store, name, email, phone, offers: !!offers, email_confirmed: !!confirmedAt, google: !!google, has_password: !!passwordHash, reminders: !remindersOff, free_delivery: !!freeDelivery,
+// `free_delivery`: the shop delivers their orders free (setFreeDelivery). `offers_stopped`: they
+// said no to offers, so not even an offer to all customers reaches them.
+const toPublic = ({ id, store, name, email, phone, marketing_opt_in: offers, marketing_opt_in_at: offersSaid, email_confirmed_at: confirmedAt, google_sub: google, password_hash: passwordHash, reminders_off: remindersOff, free_delivery: freeDelivery }) => ({
+  id, store, name, email, phone, offers: !!offers, offers_stopped: !offers && !!offersSaid, email_confirmed: !!confirmedAt, google: !!google, has_password: !!passwordHash, reminders: !remindersOff, free_delivery: !!freeDelivery,
 });
 
 // Free delivery given to one customer by the shop (admin › Customers › the customer; asked for on
@@ -230,4 +242,4 @@ async function giveEachAShop() {
 // A few customers by id, as the admin picks them (e.g. for a discount code): { id, store, name, email, phone, offers }
 const briefs = async (ids) => (ids.length ? (await C().find({ id: { $in: ids } }, PUBLIC).sort({ name: 1 }).toArray()).map(toPublic) : []);
 
-module.exports = { setFreeDelivery, withFreeDelivery, briefs, findById, findByEmail, findByGoogle, linkGoogle, create, updateProfile, setOffers, setReminders, dateSavedParts, setPassword, newEmailToken, confirmEmail, CONFIRM_MINUTES, RESET_MINUTES, newResetToken, findByResetToken, resetPassword, saved, keepSaved, count, countNew, listForAdmin, search, findForAdmin, toPublic, giveEachAShop };
+module.exports = { setFreeDelivery, withFreeDelivery, briefs, findById, findByEmail, findByGoogle, linkGoogle, create, updateProfile, setOffers, SAID_NO, offersTo, setReminders, dateSavedParts, setPassword, newEmailToken, confirmEmail, CONFIRM_MINUTES, RESET_MINUTES, newResetToken, findByResetToken, resetPassword, saved, keepSaved, count, countNew, listForAdmin, search, findForAdmin, toPublic, giveEachAShop };

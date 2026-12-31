@@ -8,9 +8,7 @@ import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Divider from '@mui/material/Divider';
 import Link from '@mui/material/Link';
-import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useMoney } from '../hooks.js';
 import { getAccountsReport } from '../services/adminService.js';
@@ -19,26 +17,7 @@ import { accountsReport } from './exportColumns.js';
 import { ErrorAlert, Loading, PageHeader, Panel } from '../components/ui.jsx';
 import { admin as look } from '../theme.js';
 import { currentStore, storeLabel } from '../site.js';
-import { todayIndia } from './stockTools.jsx';
-
-const pad = (n) => String(n).padStart(2, '0');
-const lastDay = (year, month) => new Date(Date.UTC(year, month, 0)).getUTCDate(); // month 1–12
-
-// The periods to choose from. India's financial year runs from 1 April to 31 March.
-function periods() {
-  const today = todayIndia();
-  const [y, m] = today.split('-').map(Number);
-  const prevY = m === 1 ? y - 1 : y;
-  const prevM = m === 1 ? 12 : m - 1;
-  const fy = m >= 4 ? y : y - 1;
-  return {
-    month: { label: 'This month', from: `${y}-${pad(m)}-01`, to: today },
-    last_month: { label: 'Last month', from: `${prevY}-${pad(prevM)}-01`, to: `${prevY}-${pad(prevM)}-${lastDay(prevY, prevM)}` },
-    fy: { label: `This financial year (${fy}–${String(fy + 1).slice(2)})`, from: `${fy}-04-01`, to: today },
-    last_fy: { label: `Last financial year (${fy - 1}–${String(fy).slice(2)})`, from: `${fy - 1}-04-01`, to: `${fy}-03-31` },
-    custom: { label: 'Choose the days', from: null, to: null },
-  };
-}
+import { chipsOf, PeriodChips, periodChoices } from './PeriodFilter.jsx';
 
 // A line of the statement: a label, an amount, and a note or link
 function Line({ label, value, money, strong, minus, note, to, color }) {
@@ -68,7 +47,8 @@ export default function Accounts() {
   const money = useMoney();
   // Sellers sell in both shops when one app runs both; else each shop has its own
   const bothShops = useSelector((state) => (state.adminAuth.admin?.stores || []).length > 1);
-  const choices = periods();
+  // The periods of the other lists, but always some days (India's financial year runs from 1 April)
+  const choices = periodChoices({ all: false });
   const [period, setPeriod] = useState('month');
   const [custom, setCustom] = useState({ from: choices.month.from, to: choices.month.to });
   const [report, setReport] = useState(null);
@@ -88,20 +68,10 @@ export default function Accounts() {
   return (
     <>
       <PageHeader title="Accounts" subtitle={`Profit and loss, GST and dues for ${storeLabel(currentStore())}.`}
-        action={(
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-            <TextField select size="small" value={period} onChange={(e) => setPeriod(e.target.value)} sx={{ minWidth: 260 }} data-period>
-              {Object.entries(choices).map(([key, p]) => <MenuItem key={key} value={key}>{p.label}</MenuItem>)}
-            </TextField>
-            {period === 'custom' && (
-              <>
-                <TextField size="small" type="date" label="From" value={custom.from} onChange={(e) => setCustom({ ...custom, from: e.target.value })} slotProps={{ inputLabel: { shrink: true } }} />
-                <TextField size="small" type="date" label="To" value={custom.to} onChange={(e) => setCustom({ ...custom, to: e.target.value })} slotProps={{ inputLabel: { shrink: true } }} />
-              </>
-            )}
-            <ExportButton size="small" disabled={!r} report={async () => accountsReport(r)} />
-          </Stack>
-        )} />
+        action={<ExportButton size="small" disabled={!r} report={async () => accountsReport(r)} />} />
+      <Panel sx={{ p: { xs: 1.5, sm: 2 }, mb: 2.5 }} data-period>
+        <PeriodChips value={period} onChange={setPeriod} choices={chipsOf(choices)} label="Period" custom={custom} onCustom={setCustom} />
+      </Panel>
       {error && <ErrorAlert>{error}</ErrorAlert>}
       {!r ? <Loading /> : (
         <Box data-accounts>
@@ -149,6 +119,7 @@ export default function Accounts() {
               <Panel data-gst>
                 <Typography variant="h2" sx={{ mb: 1.5 }}>GST</Typography>
                 <Line money={money} label="Collected on online sales" value={r.gst.online} />
+                <Line money={money} label="Added on the commission sellers pay" value={r.gst.commission} />
                 <Line money={money} label="Collected on offline sales" value={r.gst.offline} />
                 <Line money={money} label="GST collected" value={r.gst.output} strong />
                 <Line money={money} label="Paid on suppliers' bills" value={r.gst.purchases} minus to="/purchases" />

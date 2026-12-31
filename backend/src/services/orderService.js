@@ -105,14 +105,17 @@ async function priceCart(items, pincode, store = 'agro', { coupon = '', customer
 const forShoppers = (cart) => ({ ...cart, lines: cart.lines.map((line) => ({ ...line, product: Product.forShoppers(line.product) })) });
 
 // Works out the store's commission on every line that belongs to a seller, at the seller's own
-// rate or the usual one of the shop the order is placed in. Done when the order is placed, not
-// while the cart is priced, so shoppers are never sent it.
+// rate or the usual one of the shop the order is placed in, and the GST the store adds on it
+// (`commission_gst`, at the shop's rate: both come off what the seller is paid). Done when the
+// order is placed, not while the cart is priced, so shoppers are never sent it.
 async function addCommission(cart, store) {
-  const usual = (await Setting.all(store)).commission_rate;
+  const settings = await Setting.all(store);
+  const usual = settings.commission_rate;
   for (const line of cart.lines) {
     const seller = line.product.seller_id && await Seller.findById(line.product.seller_id);
     const rate = seller ? (seller.commission_rate === null ? usual : seller.commission_rate) : 0;
     line.commission = Math.round((line.total * rate) / 100);
+    line.commission_gst = Math.round((line.commission * (settings.commission_gst_rate || 0)) / 100);
   }
   return cart;
 }

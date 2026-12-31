@@ -13,7 +13,8 @@ import StepLabel from '@mui/material/StepLabel';
 import Stepper from '@mui/material/Stepper';
 import TableContainer from '@mui/material/TableContainer';
 import Typography from '@mui/material/Typography';
-import { panel, statusTones } from '../theme.js';
+import { alpha, darken } from '@mui/material/styles';
+import { admin, panel, statusTones } from '../theme.js';
 import { formatMoney, STATUS_LABELS } from '../utils/format.js';
 import { brand } from '../brand.js';
 import { Ornament } from './boutique/parts.jsx';
@@ -30,9 +31,46 @@ export function Panel({ children, sx, ...props }) {
   return <Paper sx={{ ...panel, p: { xs: 2, sm: 3 }, ...sx }} {...props}>{children}</Paper>;
 }
 
-// Wraps a <Table>; wide tables scroll sideways on small screens instead of breaking the page
+// Wraps a list's <Table>; wide tables scroll sideways on small screens instead of breaking the page.
+// The look picked on 31 Dec 2026 from three drawn options ("C · Soft rows"): the list's toolbar is a
+// white card of its own, then each row a white rounded card on the page, under plain column names;
+// a totals row in the shop's deep colour; round page buttons.
 export function TablePanel({ children }) {
-  return <TableContainer component={Paper} sx={{ ...panel, '& tbody tr:last-child td': { borderBottom: 0 } }}>{children}</TableContainer>;
+  return <TableContainer data-table-panel sx={softRows}>{children}</TableContainer>;
+}
+const line = `1px solid ${admin.line}`;
+const softRows = {
+  pb: 0.5,
+  '& [data-table-toolbar]': { bgcolor: '#fff', border: line, borderRadius: '16px', boxShadow: admin.shadow, mb: 0.75 },
+  '& .MuiTable-root': { borderCollapse: 'separate', borderSpacing: '0 8px' },
+  '& .MuiTableHead-root .MuiTableCell-root': { bgcolor: 'transparent', border: 0, pt: 1.25, pb: 0, color: admin.muted, fontSize: '.78rem', fontWeight: 600 },
+  '& .MuiTableBody-root .MuiTableCell-root': { bgcolor: '#fff', borderTop: line, borderBottom: line, transition: 'background-color .15s' },
+  '& .MuiTableBody-root .MuiTableCell-sizeMedium': { py: 1.4 },
+  '& .MuiTableBody-root .MuiTableCell-root:first-of-type': { borderLeft: line, borderTopLeftRadius: 12, borderBottomLeftRadius: 12 },
+  '& .MuiTableBody-root .MuiTableCell-root:last-of-type': { borderRight: line, borderTopRightRadius: 12, borderBottomRightRadius: 12 },
+  '& .MuiTableBody-root .MuiTableRow-hover:hover .MuiTableCell-root': { bgcolor: admin.thead },
+  '& .MuiTableBody-root .MuiIconButton-root': { bgcolor: admin.canvas, '&:hover': { bgcolor: admin.line } },
+  '& .MuiTableFooter-root .MuiTableCell-root': { bgcolor: admin.sideTop, color: '#fff', border: 0, fontWeight: 700, fontSize: '.9rem' },
+  '& .MuiTableFooter-root .MuiTableCell-root:first-of-type': { borderTopLeftRadius: 12, borderBottomLeftRadius: 12 },
+  '& .MuiTableFooter-root .MuiTableCell-root:last-of-type': { borderTopRightRadius: 12, borderBottomRightRadius: 12 },
+  '& .MuiTablePagination-actions .MuiIconButton-root': { border: line, bgcolor: '#fff', width: 34, height: 34, ml: 0.75 },
+};
+
+// A day as a small tile in a list (the same look): the day of the month over its month, with the
+// year when it is not this one. `day`: "2026-12-31" (a time after it is left out).
+export function DayTile({ day }) {
+  const text = String(day || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return <span>{day || '—'}</span>;
+  const date = new Date(`${text}T00:00:00Z`);
+  const month = date.toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC' });
+  const thisYear = text.slice(0, 4) === String(new Date().getFullYear());
+  return (
+    <Box title={date.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })} data-day-tile={text}
+      sx={{ width: 46, py: 0.6, borderRadius: '10px', textAlign: 'center', lineHeight: 1.1, bgcolor: alpha(admin.accent, 0.16), color: darken(admin.accent, 0.45) }}>
+      <Box sx={{ fontSize: '1rem', fontWeight: 700 }}>{Number(text.slice(8))}</Box>
+      <Box sx={{ fontSize: '.64rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.04em', whiteSpace: 'nowrap' }}>{month}{thisYear ? '' : ` ’${text.slice(2, 4)}`}</Box>
+    </Box>
+  );
 }
 
 // Page title with an optional action on the right

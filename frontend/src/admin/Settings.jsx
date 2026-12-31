@@ -557,6 +557,7 @@ function StoreSettings({ section }) {
     test_customers: settings.test_customers || '',
     tax_inclusive: settings.tax_inclusive === false ? '0' : '1',
     commission_rate: String(settings.commission_rate ?? 0),
+    commission_gst_rate: String(settings.commission_gst_rate ?? 18),
     delivery_mode: settings.delivery_mode || 'flat',
     default_weight: String(settings.default_weight ?? 500),
     // Each row of the rates list, as typed
@@ -657,6 +658,7 @@ function StoreSettingsForm({ initial, section }) {
         {field('sales_email', 'Sales email', 'For bulk and business orders, shown in the footer and on the About page')}
         {field('currency', 'Currency', '3-letter code, e.g. INR')}
         {field('commission_rate', 'Seller commission (%)', "The store's share of what a seller sells, unless the seller has their own rate")}
+        {field('commission_gst_rate', 'GST on the commission (%)', 'Added on the commission and taken off what sellers are paid, for orders placed from now on')}
       </Box>
       <Typography variant="h2" sx={{ mt: 4, mb: 0.5 }}>Invoice details</Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>

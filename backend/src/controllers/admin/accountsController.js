@@ -203,6 +203,8 @@ exports.paySale = async (req, res) => {
 
 // ---- Expenses ----
 exports.expenses = async (req, res) => res.json(await Accounts.expenses(req.store, req.query));
+// What was spent on each kind of expense (?from, ?to)
+exports.expenseCategories = async (req, res) => res.json(await Accounts.expensesByCategory(req.store, req.query));
 
 async function saveExpense(req, res, expense) {
   const body = req.body || {};

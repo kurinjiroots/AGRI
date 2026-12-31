@@ -1,15 +1,16 @@
-// Offers the admin sends to a shop's customers who agreed to hear about them (admin › Offers):
-// { id, store, title, message, code, link, channels: { email, whatsapp }, status (sending, sent,
+// Offers the admin sends to a shop's customers (admin › Offers): { id, store, title, message, code,
+// link, to (asked: the customers who asked for offers; all: every customer but those who said no,
+// by email, and on WhatsApp only those who asked), channels: { email, whatsapp }, status (sending, sent,
 // stopped: the server restarted part way), audience, email: { sent, failed }, whatsapp: { sent,
 // failed }, created_at, finished_at }
 const { col, nextId, now, PUBLIC } = require('../config/db');
 
 const K = () => col('campaigns');
 
-async function create({ store, title, message, code, link, channels }) {
+async function create({ store, title, message, code, link, to, channels }) {
   const id = await nextId('campaigns');
   await K().insertOne({
-    id, store, title, message, code, link, channels, status: 'sending', audience: 0,
+    id, store, title, message, code, link, to: to === 'all' ? 'all' : 'asked', channels, status: 'sending', audience: 0,
     email: { sent: 0, failed: 0 }, whatsapp: { sent: 0, failed: 0 }, created_at: now(), finished_at: null,
   });
   return findById(id);

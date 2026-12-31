@@ -1,5 +1,7 @@
 // Products. Each belongs to one shop (`store`: agro or hills). Its photos are kept with it in
-// `images` (the main one first, and also in `image`, which is what lists and cards show).
+// `images`, in their order. The store can keep some of them off the website (`hidden_images`, set in
+// the admin panel): the panels show them, shoppers and search engines do not. `image` is the first
+// photo shown, the main one, which lists and cards show.
 const { col, nextId, now, PUBLIC } = require('../config/db');
 const { uniqueSlug, exactly, containing } = require('../utils/helpers');
 const { matchWords, numberOf, allOf, pageOf } = require('../utils/listQuery');
@@ -130,10 +132,12 @@ const findPublicBySlug = async (slug, store = 'agro') => {
 // What shoppers are sent of a product: all but the shop's own business, that is what it and each of
 // its sizes cost the shop (stockModel), the store's note on a seller's product, the pickup point
 // it is sent from, and the copy of its photo for link previews (seo.js uses that one itself)
-const PRIVATE = ['cost', 'approval', 'approval_note', 'pickup_id', 'share_image', 'share_of'];
+const PRIVATE = ['cost', 'approval', 'approval_note', 'pickup_id', 'share_image', 'share_of', 'hidden_images'];
 function forShoppers(product) {
   if (!product) return product;
   const shown = { ...product };
+  // Only the photos the store shows on the website
+  if (Array.isArray(shown.images)) shown.images = shownPhotos(product);
   for (const field of PRIVATE) delete shown[field];
   if (Array.isArray(shown.variants)) shown.variants = shown.variants.map(({ cost, ...size }) => size);
   return shown;
@@ -143,7 +147,7 @@ function forShoppers(product) {
 const findActiveById = async (id, store = 'agro') => P().findOne({ $and: [{ id, store }, await onSale()] }, PUBLIC);
 
 // For search engines (seo.js): every product on sale in a shop, and one with a photo
-const forSitemap = async (store) => P().find({ $and: [{ store }, await onSale()] }, { projection: { _id: 0, slug: 1, category_id: 1, image: 1, images: 1, created_at: 1, updated_at: 1 } })
+const forSitemap = async (store) => P().find({ $and: [{ store }, await onSale()] }, { projection: { _id: 0, slug: 1, category_id: 1, image: 1, images: 1, hidden_images: 1, created_at: 1, updated_at: 1 } })
   .sort({ id: 1 }).toArray();
 // For the product feed (seo.js): every product on sale in a shop, whole, with its categories
 const forFeed = async (store) => decorateAll(await P().find({ $and: [{ store }, await onSale()] }, PUBLIC).sort({ id: 1 }).toArray());
@@ -257,7 +261,16 @@ const findShown = async (id) => {
 };
 
 // Replaces the product's photos with `filenames`, in that order. The first becomes the main photo.
-const setImages = (id, filenames) => P().updateOne({ id }, { $set: { images: filenames, image: filenames[0] || null } });
+const setImages = (id, filenames) => P().updateOne({ id }, { $set: { images: filenames, image: filenames[0] || null, hidden_images: [] } });
+
+// The photos shoppers see, in order: all of them but those the store keeps off the website
+// (an old product with only `image` has that one)
+const shownPhotos = (product) => {
+  const hidden = new Set(product.hidden_images || []);
+  return (product.images && product.images.length ? product.images : [product.image]).filter((name) => name && !hidden.has(name));
+};
+// The main photo, the first one shown, of these photos with those `hidden` kept off the website
+const mainPhoto = (photos, hidden = []) => photos.find((name) => !hidden.includes(name)) || null;
 
 // ---- The picture link previews show (WhatsApp, Facebook, X…) ----
 // A JPEG copy of the main photo, made by the browser in the admin or seller panel and sent here:
@@ -436,11 +449,13 @@ async function create(values, photos, by = '') {
 // Without `v.store` the product stays in the shop it is in. Codes left empty keep the ones it had.
 // A pack size keeps its average cost (stockModel), which the form does not send.
 async function update(id, values, photos, by = '') {
-  const before = await P().findOne({ id }, { projection: { _id: 0, store: 1, sku: 1, barcode: 1, variants: 1, stock: 1, seller_id: 1 } });
+  const before = await P().findOne({ id }, { projection: { _id: 0, store: 1, sku: 1, barcode: 1, variants: 1, stock: 1, seller_id: 1, hidden_images: 1 } });
   const v = await withCodes(withSizeTotals(values), id, values.store || (before && before.store) || 'agro', before);
   const costs = new Map(((before && before.variants) || []).map((s) => [s.id, s.cost || 0]));
   v.variants = v.variants.map((s) => ({ ...s, cost: costs.get(s.id) || 0 }));
-  const set = { ...Object.fromEntries(FIELDS.map((field) => [field, v[field] ?? null])), weight: v.weight ?? null, variants: v.variants, images: photos, image: photos[0] || null, updated_at: now() };
+  // The photos the store keeps off the website stay off, those still there
+  const hidden = ((before && before.hidden_images) || []).filter((name) => photos.includes(name));
+  const set = { ...Object.fromEntries(FIELDS.map((field) => [field, v[field] ?? null])), weight: v.weight ?? null, variants: v.variants, images: photos, hidden_images: hidden, image: mainPhoto(photos, hidden), updated_at: now() };
   for (const field of TEXT_FIELDS) set[field] = v[field] || '';
   for (const field of SEO_FIELDS) if (v[field] !== undefined) set[field] = v[field] || '';
   if (v.store) set.store = v.store;
@@ -451,13 +466,38 @@ async function update(id, values, photos, by = '') {
   return findById(id);
 }
 
+// The store's own change to a product in the admin panel: its price, MRP and stock (`change`: for a
+// product in sizes, `variants`: [{ id, price, mrp, stock }], stock null where it is left as it is;
+// else { price, mrp, stock }), and its photos, in order, with those `hidden` kept off the website.
+// Its approval stays as it is. The shop's own stock changed is recorded with the stock's movements.
+async function storeChange(id, change, photos, hidden, by = '') {
+  const before = await P().findOne({ id }, { projection: { _id: 0, variants: 1, stock: 1, seller_id: 1, weight: 1 } });
+  if (!before) return null;
+  const set = { images: photos, hidden_images: hidden, image: mainPhoto(photos, hidden), updated_at: now() };
+  if ((before.variants || []).length) {
+    const typed = new Map((change.variants || []).map((size) => [size.id, size]));
+    const variants = before.variants.map((size) => {
+      const t = typed.get(size.id);
+      return t ? { ...size, price: t.price, mrp: t.mrp, stock: t.stock ?? size.stock } : size;
+    });
+    // The cheapest size's price, MRP, name and weight stand for the product, and the stock is their total
+    const v = withSizeTotals({ weight: before.weight, variants });
+    Object.assign(set, { variants, price: v.price, mrp: v.mrp, unit: v.unit, weight: v.weight, stock: v.stock });
+  } else {
+    Object.assign(set, { price: change.price, mrp: change.mrp, stock: change.stock ?? before.stock ?? 0 });
+  }
+  await P().updateOne({ id }, { $set: set });
+  if (!before.seller_id) await stockTyped(id, before, { variants: set.variants || [], stock: set.stock }, 'edit', by, 'Stock changed in the admin panel');
+  return findById(id);
+}
+
 // Stock of the shop's own product typed in its form, recorded with the stock's movements
 // (stockModel): the difference from before for the product, or for each of its pack sizes
-async function stockTyped(id, before, v, type, by) {
+async function stockTyped(id, before, v, type, by, said = '') {
   const Stock = require('./stockModel');
   const slots = (p) => (p && (p.variants || []).length ? new Map(p.variants.map((s) => [s.id, s.stock || 0])) : new Map([[null, (p && p.stock) || 0]]));
   const was = before ? slots(before) : new Map();
-  const note = type === 'opening' ? 'Added in the product form' : 'Stock typed in the product form';
+  const note = said || (type === 'opening' ? 'Added in the product form' : 'Stock typed in the product form');
   for (const [variantId, stock] of slots(v)) {
     const qty = stock - (was.get(variantId) || 0);
     if (qty) await Stock.record({ type, ref: { kind: 'product', id, variant_id: variantId }, qty, note, by });
@@ -539,6 +579,6 @@ const lowStock = (store) => P().find({ active: 1, stock: { $lte: 5 }, store }, {
   .sort({ stock: 1, name: 1 }).limit(10).toArray();
 
 module.exports = {
-  listPublic, brandsShown, findPublicBySlug, findActiveById, forShoppers, forSitemap, forFeed, anyWithPhoto, listAll, search, brands, setApproval, countPending, stockCounts, findById, findShown, create, update, remove, isOrdered, setActive, setFeatured, setFreeDelivery, usingCodes, fillMissingCodes, fillMissingHsn, isGtin, gtinCheckDigit, adjustStock, countActive, lowStock, stockOf,
+  listPublic, brandsShown, findPublicBySlug, findActiveById, forShoppers, shownPhotos, storeChange, forSitemap, forFeed, anyWithPhoto, listAll, search, brands, setApproval, countPending, stockCounts, findById, findShown, create, update, remove, isOrdered, setActive, setFeatured, setFreeDelivery, usingCodes, fillMissingCodes, fillMissingHsn, isGtin, gtinCheckDigit, adjustStock, countActive, lowStock, stockOf,
   inSize, withSizeTotals, setRating, onSale, sharePicture, needingSharePicture, setSharePicture,
 };

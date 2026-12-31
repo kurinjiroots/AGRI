@@ -7,7 +7,7 @@ const Setting = require('../../models/settingModel');
 const Pickup = require('../../models/pickupModel');
 const notify = require('../../services/notifyService');
 const { text, toMinor, EMAIL } = require('../../utils/helpers');
-const { readList } = require('../../utils/listQuery');
+const { readList, periodOf } = require('../../utils/listQuery');
 const { isGstin, isFssai } = require('../../services/invoiceService');
 
 // Reads the seller form. `existing` is the seller being edited, if any.
@@ -74,11 +74,41 @@ async function keepMainPickup(seller, values) {
   else await Pickup.mirror(Pickup.sellerOf(seller.id));
 }
 
-// Every seller, with the usual commission of the shop being managed and how many are waiting for approval.
-// ?q searches them; with ?page (and ?limit) `sellers` is one page: { rows, total, all, page, limit }.
-exports.list = async (req, res) => res.json({
-  sellers: await Seller.search(readList(req.query)), commission: (await Setting.all(req.store)).commission_rate, waiting: await Seller.countPending(),
-});
+// Every seller, with the usual commission of the shop being managed, the GST added on it, and how
+// many are waiting for approval. ?q searches them; with ?page (and ?limit) `sellers` is one page:
+// { rows, total, all, page, limit }. Each has `split`: what they sold on the days of ?from and ?to
+// (all time without them), split up (sellerModel.splitBySeller).
+exports.list = async (req, res) => {
+  const settings = await Setting.all(req.store);
+  const [sellers, split] = await Promise.all([Seller.search(readList(req.query)), Seller.splitBySeller(periodOf(req.query))]);
+  const withSplit = (rows) => rows.map((seller) => ({ ...seller, split: split.get(seller.id) || Seller.NO_SPLIT }));
+  res.json({
+    sellers: Array.isArray(sellers) ? withSplit(sellers) : { ...sellers, rows: withSplit(sellers.rows) },
+    commission: settings.commission_rate, commission_gst_rate: settings.commission_gst_rate, waiting: await Seller.countPending(),
+  });
+};
+
+// A seller's split for the days asked for (sellerModel.statement), with what it is worked out at:
+// their commission rate and the rate of GST added on it (commission_rate, commission_gst_rate: the
+// rates of the first shop they sell in), whether that shop's prices include GST, and its currency.
+// The seller panel shows the seller theirs.
+async function splitOf(seller, period) {
+  const settings = await Setting.all(Seller.storesOf(seller)[0]);
+  return {
+    from: (period && period.from) || null, to: (period && period.to) || null,
+    commission_rate: seller.commission_rate === null ? settings.commission_rate : seller.commission_rate,
+    commission_gst_rate: settings.commission_gst_rate, tax_inclusive: settings.tax_inclusive, currency: settings.currency,
+    ...await Seller.statement(seller.id, period),
+  };
+}
+exports.splitOf = splitOf;
+
+// One seller's split, with each item (?from, ?to)
+exports.split = async (req, res) => {
+  const seller = await Seller.findById(Number(req.params.id));
+  if (!seller) return res.status(404).json({ error: 'Seller not found' });
+  res.json(await splitOf(seller, periodOf(req.query)));
+};
 
 exports.show = async (req, res) => {
   const seller = await Seller.findById(Number(req.params.id));

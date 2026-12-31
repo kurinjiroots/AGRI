@@ -5,7 +5,7 @@ const { col, nextId, now, timeIn, dayBefore } = require('../config/db');
 const Product = require('./productModel');
 const Pickup = require('./pickupModel');
 const { STORES } = require('../config/sites');
-const { matchWords, numberOf, pageOf } = require('../utils/listQuery');
+const { matchWords, numberOf, pageOf, inPeriod, periodBefore } = require('../utils/listQuery');
 const { containing } = require('../utils/helpers');
 
 const O = () => col('orders');
@@ -72,7 +72,7 @@ async function create({ store = 'agro', customer, delivery, billing, notes, cart
       id: await nextId('order_items'), product_id: line.product.id, variant_id: line.product.variant_id ?? null, name: line.product.name, unit: line.product.unit || '',
       price: line.product.price, quantity: line.qty, discount: line.discount || 0, tax_rate: line.tax_rate || 0, tax: line.tax || 0, hsn: line.product.hsn || '',
       sku: line.product.sku || '', barcode: line.product.barcode || '',
-      seller_id: line.product.seller_id || null, commission: line.commission || 0, status: 'processing',
+      seller_id: line.product.seller_id || null, commission: line.commission || 0, commission_gst: line.commission_gst || 0, status: 'processing',
       pickup_id: point ? point.id : null, pickup_name: point ? point.name : '',
       // Kept as they were, so renaming the seller, or changing the product's weight or category,
       // later does not change this order: `weight` is one of the size bought, in grams (null when
@@ -253,7 +253,9 @@ function sellerPart({ items: all, status: orderStatus, ...order }, sellerId) {
   }
   const total = live.reduce((sum, l) => sum + l.price * l.quantity, 0);
   const commission = live.reduce((sum, l) => sum + l.commission, 0);
-  return { ...order, order_status: orderStatus, status, items: lines, total, commission, earning: total - commission };
+  // The GST the store adds on its commission (none on orders from before it was added)
+  const commissionGst = live.reduce((sum, l) => sum + (l.commission_gst || 0), 0);
+  return { ...order, order_status: orderStatus, status, items: lines, total, commission, commission_gst: commissionGst, earning: total - commission - commissionGst };
 }
 // One paid order with something of this seller's (sellerId null: the shop's own), as listForSeller
 // gives it, or null (`shops`: as listForSeller)
@@ -404,9 +406,11 @@ const searchMore = (word) => {
 // (with `customer`) all of one customer's orders, in either shop, that match the search `q`
 // `lines`: each order with its lines, and their sellers' names (downloading the list)
 // `onlyStore`: a customer's orders in `store` only (a shop's own admin login), not in both shops
-async function search({ filter, store, customer, lines = false, onlyStore = false }, list) {
+// `period`: only the orders placed on those days (listQuery.periodOf)
+async function search({ filter, store, customer, lines = false, onlyStore = false, period = null }, list) {
   const scope = customer ? { customer_id: customer, ...(FILTERS[filter] || {}), ...(onlyStore ? inStore(store) : {}) } : { ...(FILTERS[filter] || FILTERS.paid), ...inStore(store) };
-  return pageOf(O(), { scope, where: await matchWords(list.q, SEARCHED, searchMore), project: lines ? {} : { items: 0 }, list, cap: 500, shape: lines ? withSellerNames : undefined });
+  const where = { ...await matchWords(list.q, SEARCHED, searchMore), ...inPeriod(period, 'created_at', true) };
+  return pageOf(O(), { scope, where, project: lines ? {} : { items: 0 }, list, cap: 500, shape: lines ? withSellerNames : undefined });
 }
 
 async function withSellerNames(orders) {
@@ -421,7 +425,11 @@ const recentPaid = (store) => O().find({ payment_status: 'paid', ...inStore(stor
 
 // Limits a query to a period: the last `days` days up to today, or, with `skip`, the same
 // number of days before that (for "compared with the period before"). No days = all time.
+// `days` may be days of one's own instead ({ from, to }: listQuery.wholePeriod), India time; with
+// `skip` (any), the same number of days just before them.
+const chosen = (days) => !!days && typeof days === 'object';
 function within(days, field = 'paid_at', skip = 0) {
+  if (chosen(days)) return inPeriod(skip ? periodBefore(days) : days, field, true);
   const n = Math.floor(Number(days));
   if (!(n > 0)) return {};
   const back = Math.floor(Number(skip)) || 0;
@@ -441,10 +449,17 @@ async function paidTotals(days, skip, store) {
   return { orders: row?.orders || 0, revenue: row?.revenue || 0, tax: row?.tax || 0 };
 }
 
-// One row per day that had sales in the last `days` days: { day: 'YYYY-MM-DD', orders, revenue }
+// The days of a chart: the last `days` days by the day kept (UTC), or days of one's own (`days` a
+// period, as within()) by the day in India
+const chartDays = (days) => (chosen(days) ? within(days) : { paid_at: { $gt: `${dayBefore(days)} 23:59:59` } });
+const INDIA_DAY = { $dateToString: { date: { $dateFromString: { dateString: '$paid_at', format: '%Y-%m-%d %H:%M:%S', timezone: 'UTC' } }, format: '%Y-%m-%d', timezone: '+05:30' } };
+const chartDay = (days) => (chosen(days) ? INDIA_DAY : { $substrBytes: ['$paid_at', 0, 10] });
+
+// One row per day that had sales in the last `days` days (or days of one's own, see chartDays):
+// { day: 'YYYY-MM-DD', orders, revenue }
 const dailySales = async (days, store) => (await O().aggregate([
-  { $match: { ...SOLD, paid_at: { $gt: `${dayBefore(days)} 23:59:59` }, ...inStore(store) } },
-  { $group: { _id: { $substrBytes: ['$paid_at', 0, 10] }, orders: { $sum: 1 }, revenue: { $sum: '$total' } } },
+  { $match: { ...SOLD, ...chartDays(days), ...inStore(store) } },
+  { $group: { _id: chartDay(days), orders: { $sum: 1 }, revenue: { $sum: '$total' } } },
   { $sort: { _id: 1 } },
 ]).toArray()).map((row) => ({ day: row._id, orders: row.orders, revenue: row.revenue }));
 
@@ -452,10 +467,10 @@ const dailySales = async (days, store) => (await O().aggregate([
 // the shop's own items, for the house account) and what those items sold for. Cancelled lines
 // and orders are left out.
 const sellerDailySales = async (sellerId, days, shops = {}) => (await O().aggregate([
-  { $match: { ...SOLD, ...shops, paid_at: { $gt: `${dayBefore(days)} 23:59:59` }, 'items.seller_id': sellerId } },
+  { $match: { ...SOLD, ...shops, ...chartDays(days), 'items.seller_id': sellerId } },
   { $unwind: '$items' },
   { $match: { 'items.seller_id': sellerId, 'items.status': { $ne: 'cancelled' } } },
-  { $group: { _id: { $substrBytes: ['$paid_at', 0, 10] }, ids: { $addToSet: '$id' }, revenue: { $sum: { $multiply: ['$items.price', '$items.quantity'] } } } },
+  { $group: { _id: chartDay(days), ids: { $addToSet: '$id' }, revenue: { $sum: { $multiply: ['$items.price', '$items.quantity'] } } } },
   { $sort: { _id: 1 } },
 ]).toArray()).map((row) => ({ day: row._id, orders: row.ids.length, revenue: row.revenue }));
 

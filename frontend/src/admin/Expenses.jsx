@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import ButtonBase from '@mui/material/ButtonBase';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
@@ -17,6 +18,7 @@ import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
+import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
@@ -25,11 +27,13 @@ import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import PaymentsOutlinedIcon from '@mui/icons-material/PaymentsOutlined';
 import { useMoney } from '../hooks.js';
-import { createExpense, deleteExpense, listExpenses, updateExpense } from '../services/adminService.js';
-import { ErrorAlert, Loading, PageHeader, TablePanel } from '../components/ui.jsx';
+import { createExpense, deleteExpense, expenseCategories, listExpenses, updateExpense } from '../services/adminService.js';
+import { DayTile, ErrorAlert, Loading, PageHeader, Panel, TablePanel } from '../components/ui.jsx';
+import { ExportButton } from './ExportMenu.jsx';
 import { confirmAction, notifyError, notifySuccess } from '../utils/alerts.js';
 import { AdminEmpty, NoMatches, Pager, TableToolbar, useServerTable } from './tableTools.jsx';
-import { expenseColumns } from './exportColumns.js';
+import { PeriodFilter, usePeriod } from './PeriodFilter.jsx';
+import { EXPENSE_CATEGORY_COLUMNS, expenseColumns } from './exportColumns.js';
 import { fieldErrors, MethodSelect, rupees, todayIndia, useAccountOptions } from './stockTools.jsx';
 
 function ExpenseDialog({ open, expense, onClose, onSaved }) {
@@ -85,13 +89,75 @@ function ExpenseDialog({ open, expense, onClose, onSaved }) {
   );
 }
 
+// What was spent on each kind of expense in the days chosen below (asked for on 31 Dec 2026: "how
+// much we spent for each category"): a bar for each, the most first. A click on one shows only its
+// expenses in the list; again, all of them.
+function CategorySplit({ period, version, category, onCategory }) {
+  const money = useMoney();
+  const [data, setData] = useState(null);
+  const [error, setError] = useState(null);
+  useEffect(() => {
+    let live = true;
+    expenseCategories({ from: period.from, to: period.to })
+      .then((answer) => { if (live) { setData(answer); setError(null); } })
+      .catch((err) => { if (live) setError(err.message); });
+    return () => { live = false; };
+  }, [period.from, period.to, version]);
+  if (error) return <ErrorAlert>{error}</ErrorAlert>;
+  if (!data) return null;
+  const most = data.categories.length ? data.categories[0].total : 0;
+  const share = (total) => (data.total ? Math.round((total * 1000) / data.total) / 10 : 0);
+  return (
+    <Panel sx={{ mb: 2.5 }} data-expense-split>
+      <Stack direction={{ xs: 'column', sm: 'row' }} sx={{ justifyContent: 'space-between', alignItems: { sm: 'flex-start' }, gap: 1.5, mb: 1.5 }}>
+        <Box>
+          <Typography sx={{ fontWeight: 700, fontSize: '1.05rem' }}>Spent on each kind</Typography>
+          <Typography variant="body2" color="text.secondary" data-expense-split-total>
+            {money(data.total)} on {data.count} expense{data.count === 1 ? '' : 's'}{data.gst ? `, GST ${money(data.gst)} of it` : ''} · {period.label || 'all dates'}
+          </Typography>
+        </Box>
+        <ExportButton size="small" disabled={!data.categories.length}
+          report={async () => ({ title: 'Expenses by kind', subtitle: period.label || 'All dates', columns: EXPENSE_CATEGORY_COLUMNS, rows: data.categories.map((c) => ({ ...c, share: share(c.total) })) })} />
+      </Stack>
+      {!data.categories.length ? (
+        <Typography variant="body2" color="text.secondary">Nothing spent in these days.</Typography>
+      ) : (
+        <Stack spacing={0.5}>
+          {data.categories.map((c) => {
+            const picked = category === c.category;
+            const faded = category && !picked;
+            return (
+              <ButtonBase key={c.category} onClick={() => onCategory(picked ? '' : c.category)} data-expense-category={c.category} aria-pressed={picked}
+                sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr auto', md: 'minmax(180px, 240px) 1fr 130px' }, alignItems: 'center', columnGap: 2, rowGap: 0.5,
+                  textAlign: 'left', px: 1.25, py: 0.9, borderRadius: 2, opacity: faded ? 0.55 : 1, bgcolor: picked ? 'action.selected' : 'transparent', '&:hover': { bgcolor: 'action.hover' } }}>
+                <Box sx={{ minWidth: 0 }}>
+                  <Typography sx={{ fontWeight: 600, fontSize: '.92rem' }} noWrap>{c.label}</Typography>
+                  <Typography variant="caption" color="text.secondary">{c.count} expense{c.count === 1 ? '' : 's'}{c.gst ? ` · GST ${money(c.gst)}` : ''}</Typography>
+                </Box>
+                <Box sx={{ gridColumn: { xs: '1 / -1', md: 'auto' }, gridRow: { xs: 2, md: 'auto' }, height: 10, borderRadius: 5, bgcolor: 'action.hover', overflow: 'hidden' }}>
+                  <Box sx={{ height: '100%', width: `${most ? Math.max(2, (c.total * 100) / most) : 0}%`, borderRadius: 5, bgcolor: 'primary.main' }} />
+                </Box>
+                <Box sx={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                  <Typography sx={{ fontWeight: 700, fontSize: '.95rem', fontVariantNumeric: 'tabular-nums' }}>{money(c.total)}</Typography>
+                  <Typography variant="caption" color="text.secondary">{share(c.total)}%</Typography>
+                </Box>
+              </ButtonBase>
+            );
+          })}
+        </Stack>
+      )}
+    </Panel>
+  );
+}
+
 export default function Expenses() {
   const money = useMoney();
   const options = useAccountOptions();
   const [category, setCategory] = useState('');
   const [version, setVersion] = useState(0);
   const [editing, setEditing] = useState(undefined);
-  const table = useServerTable(listExpenses, { filters: { category, v: version }, pageSize: 25 });
+  const period = usePeriod('all');
+  const table = useServerTable(listExpenses, { filters: { category, from: period.from, to: period.to, v: version }, pageSize: 25 });
   const changed = () => setVersion((n) => n + 1);
   async function remove(expense) {
     if (!await confirmAction({ title: 'Delete this expense?', text: `${money(expense.total)} on ${expense.day}.` })) return;
@@ -108,23 +174,25 @@ export default function Expenses() {
       {!table.rows ? (!table.error && <Loading />) : table.all === 0 ? (
         <AdminEmpty icon={<PaymentsOutlinedIcon />} title="No expenses yet" text="Add the shop's running costs, so the profit and loss is complete." />
       ) : (
+        <>
+        <CategorySplit period={period} version={version} category={category} onCategory={setCategory} />
         <TablePanel>
-          <TableToolbar {...table.search} placeholder="Search by who was paid, bill number, note…"
-            download={async () => ({ title: 'Expenses', subtitle: category ? (options && options.categories[category]) || category : undefined, columns: expenseColumns(options && options.categories, options && options.methods), rows: await table.everyRow() })}>
+          <TableToolbar {...table.search} dates={<PeriodFilter period={period} />} placeholder="Search by who was paid, bill number, note…"
+            download={async () => ({ title: 'Expenses', subtitle: [category ? (options && options.categories[category]) || category : '', period.label].filter(Boolean).join(' · ') || undefined, columns: expenseColumns(options && options.categories, options && options.methods), rows: await table.everyRow() })}>
             <TextField select size="small" label="What for" value={category} onChange={(e) => setCategory(e.target.value)} fullWidth={false}
               slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}>
               <MenuItem value="">Everything</MenuItem>
               {Object.entries(categories).map(([key, label]) => <MenuItem key={key} value={key}>{label}</MenuItem>)}
             </TextField>
           </TableToolbar>
-          {table.total === 0 && <NoMatches onClear={() => { table.setQuery(''); setCategory(''); }} />}
+          {table.total === 0 && <NoMatches onClear={() => { table.setQuery(''); setCategory(''); period.setKey('all'); }} />}
           <Table size="small" sx={{ display: table.total === 0 ? 'none' : 'table' }}>
             <TableHead><TableRow><TableCell>Day</TableCell><TableCell>What for</TableCell><TableCell>Paid to</TableCell><TableCell align="right">Amount</TableCell><TableCell align="right">GST</TableCell><TableCell>How</TableCell><TableCell /></TableRow></TableHead>
             <TableBody>
               {table.rows.map((e) => (
                 <TableRow key={e.id} hover data-expense-row={e.id}>
-                  <TableCell sx={{ whiteSpace: 'nowrap' }}>{e.day}</TableCell>
-                  <TableCell><Typography sx={{ fontWeight: 600 }}>{categories[e.category] || e.category}</Typography>{e.note && <Typography variant="caption" color="text.secondary">{e.note}</Typography>}</TableCell>
+                  <TableCell><DayTile day={e.day} /></TableCell>
+                  <TableCell><Typography sx={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: 1 }}><Box component="span" sx={{ width: 8, height: 8, borderRadius: 99, bgcolor: 'primary.main', flexShrink: 0 }} />{categories[e.category] || e.category}</Typography>{e.note && <Typography variant="caption" color="text.secondary">{e.note}</Typography>}</TableCell>
                   <TableCell>{e.payee || '—'}{e.bill_no ? <Typography variant="caption" color="text.secondary" component="div">{e.bill_no}</Typography> : null}</TableCell>
                   <TableCell align="right">{money(e.amount)}</TableCell>
                   <TableCell align="right">{e.gst ? money(e.gst) : '—'}</TableCell>
@@ -139,6 +207,7 @@ export default function Expenses() {
           </Table>
           <Pager {...table.pager} />
         </TablePanel>
+        </>
       )}
       <ExpenseDialog open={editing !== undefined} expense={editing || null} onClose={() => setEditing(undefined)} onSaved={changed} />
     </>
