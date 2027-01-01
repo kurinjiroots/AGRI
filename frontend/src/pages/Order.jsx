@@ -31,7 +31,7 @@ import { purchased } from '../utils/metaPixel.js';
 // by the shop and ready for shipment, shipped, delivered), and what happens next
 const PROGRESS_NOTES = {
   processing: 'We have your order and are checking it. It will be ready for shipment soon.',
-  ready: 'Your order is approved and being packed. You will get the tracking number as soon as it ships.',
+  ready: 'Your order is approved and being packed, so it can no longer be cancelled. You will get the tracking number as soon as it ships.',
   shipped: 'Your order is on its way. Its delivery details are below.',
   delivered: 'Your order has been delivered. We hope you enjoy it!',
 };

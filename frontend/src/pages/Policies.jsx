@@ -69,7 +69,7 @@ export function ReturnsPolicy() {
   const settings = useSelector((state) => state.store.settings);
   const reach = reachOf(settings);
   const sections = [
-    ['Cancelling an order', <>You can cancel an order before it is shipped: contact <SupportLink /> with your order number{reach ? `, or ${reach}` : ''}. A paid order cancelled before it is shipped is refunded in full. Once it is shipped, it can no longer be cancelled.</>],
+    ['Cancelling an order', <>You can cancel an order only until we approve it: contact <SupportLink /> with your order number{reach ? `, or ${reach}` : ''}. A paid order cancelled before it is approved is refunded in full. Once we approve an order, we pack it and book its delivery, so it can no longer be cancelled.</>],
     ['Returns need our approval first', <>Please contact <SupportLink /> within 7 days of delivery with your order number, what is wrong, and photos of the product and its packaging. A return is possible only once we approve it. Please do not send anything back before then: a parcel sent back without our approval cannot be accepted.</>],
     ['What we can take back', `We approve a return when an item arrives damaged, is not what you ordered, is missing from the parcel, or is faulty. ${shopCopy.noReturns}`],
     ['Once your return is approved', 'We tell you how to send the item back, or arrange for it to be collected, and whether we will replace it or refund it. When the mistake is ours, you do not pay for sending it back.'],
