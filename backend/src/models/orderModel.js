@@ -144,8 +144,8 @@ async function markPaid(orderId) {
   require('../services/metaService').purchaseLater(orderId);
 }
 
-// The first time it is shipped (or marked delivered straight away) fixes the invoice date, and the
-// details of the suppliers the invoice names (services/invoiceService.js)
+// The first time it is shipped (or marked delivered straight away) issues the invoice, if approving
+// it has not already: its date and the details of the suppliers it names (services/invoiceService.js)
 async function markShipped(orderId) {
   const first = await O().updateOne({ id: orderId, shipped_at: null }, { $set: { shipped_at: now() } });
   if (first.modifiedCount) await require('../services/invoiceService').freeze(orderId);
@@ -193,6 +193,8 @@ async function setStatus(order, status) {
     await O().updateOne({ id: order.id }, {
       $set: { status, 'items.$[line].status': status, approved_at: status === 'ready' ? now() : null },
     }, { arrayFilters: [{ 'line.status': from }] });
+    // Approving a paid order issues its invoice (services/invoiceService.js), before any parcel is booked
+    if (status === 'ready') await require('../services/invoiceService').freeze(order.id);
     notify().orderStatus(order.id, status);
     return;
   }
@@ -264,7 +266,7 @@ async function findForSeller(orderId, sellerId, shops = {}) {
   return order ? sellerPart(order, sellerId) : null;
 }
 
-// The invoice of an order (services/invoiceService.js): issued once a paid order has been shipped,
+// The invoice of an order (services/invoiceService.js): issued once a paid order has been approved,
 // one sheet per supplier. Null while there is none. `lines` are its lines (items), if already read.
 const invoiceFor = async (order, lines) => require('../services/invoiceService').invoiceFor(order, lines || await items(order.id));
 

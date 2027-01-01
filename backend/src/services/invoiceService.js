@@ -12,7 +12,7 @@
 //
 // A sale outside the website (accountsModel, sales) has an invoice of its own too: the shop's, with
 // the sale's number (saleInvoice).
-const { col } = require('../config/db');
+const { col, now } = require('../config/db');
 const Setting = require('../models/settingModel');
 
 // GST state codes (the first two digits of a GSTIN)
@@ -83,24 +83,33 @@ async function currentSuppliers(order, items) {
   ];
 }
 
-// Keeps the suppliers' details on the order, once (when it is first shipped), and what its shop's
-// invoice numbers start with then (each shop its own series)
+// Keeps the suppliers' details on the order, once (when the invoice is first issued: the order is
+// approved, or shipped without being approved), what its shop's invoice numbers start with then
+// (each shop its own series), and the invoice's date (`invoiced_at`)
 async function freeze(orderId) {
   const order = await col('orders').findOne({ id: orderId });
-  if (!order || order.invoice_suppliers) return;
+  if (!order || order.invoice_suppliers || order.payment_status !== 'paid') return;
   const prefix = (await Setting.get('invoice_prefix', order.store || 'agro')) || PREFIX;
-  await col('orders').updateOne({ id: orderId, invoice_suppliers: null }, { $set: { invoice_suppliers: await currentSuppliers(order, order.items || []), invoice_prefix: prefix } });
+  await col('orders').updateOne({ id: orderId, invoice_suppliers: null }, {
+    $set: { invoice_suppliers: await currentSuppliers(order, order.items || []), invoice_prefix: prefix, invoiced_at: order.approved_at || order.shipped_at || now() },
+  });
 }
 
 // The invoice prefix of an invoice issued before each shop had its own
 const PREFIX = 'INV';
 
-// The number and date of the invoice: issued once a paid order has been shipped, not before.
-// Returns { number, date }, or null while there is none.
+// The number and date of the invoice: issued once a paid order has been approved (asked for on
+// 1 Jan 2027: "Invoice can download after order approval without booking delivery also"), or
+// shipped, not before, and not for a cancelled order. Returns { number, date }, or null while there
+// is none. Its date is the day it was first issued (`invoiced_at`, kept by freeze); an invoice
+// issued before 1 Jan 2027, when invoices came with the parcel, keeps its shipping day.
+// The customer has it once their delivery is booked (the order is shipped), the shop from approval
+const forCustomer = (order) => order.status === 'shipped' || order.status === 'delivered';
+
 function numberOf(order) {
-  const shipped = order.status === 'shipped' || order.status === 'delivered';
-  if (!shipped || order.payment_status !== 'paid') return null;
-  const date = order.shipped_at || order.paid_at || order.created_at;
+  const approved = !!order.approved_at || ['ready', 'shipped', 'delivered'].includes(order.status);
+  if (!approved || order.status === 'cancelled' || order.payment_status !== 'paid') return null;
+  const date = order.invoiced_at || (order.invoice_suppliers ? order.shipped_at : order.approved_at || order.shipped_at) || order.paid_at || order.created_at;
   return { number: `${order.invoice_prefix || PREFIX}-${date.slice(0, 4)}-${String(order.id).padStart(5, '0')}`, date };
 }
 
@@ -228,4 +237,4 @@ async function saleInvoice(sale) {
   };
 }
 
-module.exports = { invoiceFor, saleInvoice, numberOf, build, freeze, currentSuppliers, stateCode, isGstin, isFssai };
+module.exports = { invoiceFor, forCustomer, saleInvoice, numberOf, build, freeze, currentSuppliers, stateCode, isGstin, isFssai };

@@ -62,7 +62,8 @@ function QrCode({ text, size = 92, paper = 72 }) {
 
 // One supplier's invoice, on its own page
 // `first`: the sheet that carries the delivery charge; `last`: no page break after it
-function Sheet({ sheet, invoice, order, settings, first, last }) {
+// `link`: the invoice on the shop's website, for its QR code
+function Sheet({ sheet, invoice, order, settings, first, last, link }) {
   const money = (minor) => formatMoney(minor, order.currency);
   const { supplier } = sheet;
   const taxed = sheet.split !== 'none';
@@ -157,7 +158,7 @@ function Sheet({ sheet, invoice, order, settings, first, last }) {
           </Typography>
         </Box>
         <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', border: `1px solid ${line}`, borderRadius: 2, p: 1.25, justifySelf: { xs: 'start', sm: 'end' } }}>
-          <QrCode text={`${window.location.origin}/order/${order.token}/invoice`} />
+          <QrCode text={link} />
           <Box sx={{ maxWidth: 130 }}>
             <Typography sx={{ ...small, fontWeight: 700 }}>Scan to view online</Typography>
             <Typography sx={{ fontSize: '.72rem', color: 'text.secondary' }}>Opens this invoice on {settings.store_name}</Typography>
@@ -176,27 +177,35 @@ function Sheet({ sheet, invoice, order, settings, first, last }) {
   );
 }
 
+// The customer's invoice, from their order page: theirs once their delivery is booked (the admin
+// opens it from the order as soon as it is approved: admin/OrderInvoice.jsx)
 export default function Invoice() {
   const { token } = useParams();
-  const settings = useSelector((state) => state.store.settings);
   const { data: order, error, loading } = useLoad(fetchOrder, (state) => state.orders.current, token);
-  const invoice = order?.invoice;
+
+  if (loading && !order) return <Loading fullPage label="Preparing the invoice…" />;
+  if (error) return <EmptyState text={error.status === 404 ? 'We could not find that order.' : error.message} to="/" action="Back to the store" />;
+  if (!order.invoice) {
+    return <EmptyState title="No invoice yet" text="Your invoice is ready once your delivery is booked." to={`/order/${token}`} action="Back to the order" />;
+  }
+  return <InvoiceSheets order={order} link={`${window.location.origin}/order/${token}/invoice`}
+    back={<Button component={RouterLink} to={`/order/${token}`} startIcon={<ArrowBackIcon />}>Back to the order</Button>} />;
+}
+
+// An order's invoice sheets (order.invoice), with a button to print them or save them as a PDF.
+// `link`: the invoice on the shop's website (its QR code); `back`: a way back, if any.
+export function InvoiceSheets({ order, link, back = null }) {
+  const settings = useSelector((state) => state.store.settings);
+  const { invoice } = order;
 
   // The file name the browser suggests when the invoice is saved as a PDF
   useEffect(() => {
-    if (!invoice) return undefined;
     const before = document.title;
     document.title = `${invoice.number} ${settings.store_name}`;
     return () => { document.title = before; };
   }, [invoice, settings.store_name]);
 
-  if (loading && !order) return <Loading fullPage label="Preparing the invoice…" />;
-  if (error) return <EmptyState text={error.status === 404 ? 'We could not find that order.' : error.message} to="/" action="Back to the store" />;
-  if (!invoice) {
-    return <EmptyState title="No invoice yet" text="The invoice is issued when the order is shipped." to={`/order/${token}`} action="Back to the order" />;
-  }
   const sheets = invoice.sheets || [];
-
   return (
     <Box sx={pageSx}>
       {/* On paper: just the sheets. The white space round each is its own padding, so it is the
@@ -204,12 +213,12 @@ export default function Invoice() {
       <GlobalStyles styles={printStyles} />
 
       <Stack className="no-print" direction="row" spacing={1.5} sx={{ maxWidth: 840, mx: 'auto', mb: 2, justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', rowGap: 1 }}>
-        <Button component={RouterLink} to={`/order/${token}`} startIcon={<ArrowBackIcon />}>Back to the order</Button>
+        {back || <Box />}
         {sheets.length > 1 && <Typography variant="body2" color="text.secondary">This order has {sheets.length} invoices, one from each seller.</Typography>}
         <Button variant="contained" startIcon={<PrintOutlinedIcon />} onClick={() => window.print()}>Print / Save as PDF</Button>
       </Stack>
 
-      {sheets.map((sheet, index) => <Sheet key={sheet.number} sheet={sheet} invoice={invoice} order={order} settings={settings} first={index === 0} last={index === sheets.length - 1} />)}
+      {sheets.map((sheet, index) => <Sheet key={sheet.number} sheet={sheet} invoice={invoice} order={order} settings={settings} link={link} first={index === 0} last={index === sheets.length - 1} />)}
     </Box>
   );
 }

@@ -654,6 +654,7 @@ async function run() {
   // The order goes: placed (paid) → approved by the shop, ready for shipment → shipped → delivered
   r = await call('admin', 'GET', `/api/admin/orders/${order.id}`, undefined, HILLS);
   check('a paid order is placed, waiting for the shop to approve it', r.json.status === 'processing' && !r.json.approved_at && r.json.items.every((l) => l.status === 'processing'), r.json.status);
+  check('…with no invoice before the shop approves it', r.json.invoice === null && (await call('hills', 'GET', `/api/orders/${token}`)).json.invoice === null);
   r = await call('admin', 'POST', `/api/admin/orders/${order.id}/shipment`, undefined, HILLS);
   check('…and cannot be shipped before it is approved', r.status === 422 && /Approve the order first/.test(r.json.error), `${r.status} ${r.json.error}`);
   check('…nor marked shipped or delivered by hand', (await call('admin', 'PUT', `/api/admin/orders/${order.id}/status`, { status: 'shipped' }, HILLS)).status === 422
@@ -661,18 +662,24 @@ async function run() {
   r = await call('admin', 'PUT', `/api/admin/orders/${order.id}/status`, { status: 'ready' }, HILLS);
   check('approving it makes it ready for shipment, every line too', r.status === 200 && r.json.status === 'ready' && !!r.json.approved_at && r.json.items.every((l) => l.status === 'ready'), `${r.status} ${r.json.status}`);
   check('…the shopper sees it ready for shipment', (await call('hills', 'GET', `/api/orders/${token}`)).json.status === 'ready');
+  // The invoice is issued on approval, before any courier is booked (asked for on 1 Jan 2027)
+  const approvedInvoice = (await call('admin', 'GET', `/api/admin/orders/${order.id}`, undefined, HILLS)).json.invoice;
+  check('…and its invoice is issued on approval, before any courier is booked', !!approvedInvoice && /^KRH-\d{4}-\d{5}$/.test(approvedInvoice.number) && approvedInvoice.sheets.length === 1, approvedInvoice && approvedInvoice.number);
+  check('…for the shop only: the shopper gets it once their delivery is booked', (await call('hills', 'GET', `/api/orders/${token}`)).json.invoice === null);
   r = await call('admin', 'GET', '/api/admin/orders/counts', undefined, HILLS);
   check('…and it moves from the orders to approve to those ready to ship', r.json.processing === 0 && r.json.ready === 1 && r.json.readyValue === order.total && r.json.processingValue === 0, JSON.stringify(r.json));
   const readyDash = (await call('admin', 'GET', '/api/admin/dashboard', undefined, HILLS)).json;
   check('…on the dashboard too', readyDash.toApprove === 0 && readyDash.toFulfil === 1, `${readyDash.toApprove} ${readyDash.toFulfil}`);
   r = await call('admin', 'PUT', `/api/admin/orders/${order.id}/status`, { status: 'processing' }, HILLS);
   check('the approval can be taken back while nothing is sent', r.status === 200 && r.json.status === 'processing' && !r.json.approved_at && r.json.items.every((l) => l.status === 'processing'), `${r.status} ${r.json.status}`);
+  check('…and the invoice waits for it again', (await call('admin', 'GET', `/api/admin/orders/${order.id}`, undefined, HILLS)).json.invoice === null);
   r = await call('admin', 'PUT', `/api/admin/orders/${order.id}/status`, { status: 'ready' }, HILLS);
   r = await call('admin', 'POST', `/api/admin/orders/${order.id}/shipment`, undefined, HILLS);
   check('a shipment is entered (Shiprocket test mode)', r.status === 200 && !!r.json.shiprocket_shipment_id, `${r.status} ${JSON.stringify(r.json).slice(0, 120)}`);
   r = await call('admin', 'POST', `/api/admin/orders/${order.id}/shipment/awb`, undefined, HILLS);
   check('a courier is booked and the order is shipped, with an invoice', r.status === 200 && r.json.status === 'shipped' && !!r.json.awb && !!r.json.invoice, `${r.status} ${r.json.status}`);
   const invoice = r.json.invoice;
+  check('…the invoice it was approved with: the same number and date', invoice?.number === approvedInvoice?.number && invoice?.date === approvedInvoice?.date, `${invoice && invoice.date} ${approvedInvoice && approvedInvoice.date}`);
   check('a shipped order is not put back to ready or placed', (await call('admin', 'PUT', `/api/admin/orders/${order.id}/status`, { status: 'ready' }, HILLS)).status === 422
     && (await call('admin', 'PUT', `/api/admin/orders/${order.id}/status`, { status: 'processing' }, HILLS)).status === 422);
   const sheet = invoice && invoice.sheets && invoice.sheets[0];
@@ -690,7 +697,7 @@ async function run() {
   // An issued invoice keeps the details it was issued with
   r = await call('admin', 'PUT', '/api/admin/settings', { ...savedInvoiceSettings, ...sameMoney, legal_name: 'Renamed Later Ltd' }, HILLS);
   r = await call('hills', 'GET', `/api/orders/${token}`);
-  check('the shopper sees the order shipped, with its invoice', r.status === 200 && r.json.status === 'shipped' && !!r.json.invoice && r.json.items.every((l) => l.commission === undefined));
+  check('the shopper sees the order shipped, with its invoice', r.status === 200 && r.json.status === 'shipped' && !!r.json.invoice && r.json.invoice.number === approvedInvoice?.number && r.json.items.every((l) => l.commission === undefined));
   check('an issued invoice keeps the business details it was issued with', !!r.json.invoice && r.json.invoice.sheets[0].supplier.name === LEGAL_NAME, r.json.invoice && r.json.invoice.sheets[0].supplier.name);
   r = await call('admin', 'PUT', `/api/admin/orders/${order.id}/status`, { status: 'cancelled' }, HILLS);
   const stockAfterCancel = (await call('admin', 'GET', `/api/admin/products/${honeyProduct.id}`, undefined, HILLS)).json.stock;
@@ -3971,6 +3978,18 @@ function checkInvoiceSheets() {
   // A taxed order where only the seller's goods carry tax: the store's own sheet is still a bill of supply
   const [storeUntaxed, sellerTaxed] = build(order, [items[0], { ...items[1], tax: 0 }], suppliers, { number: 'INV-2026-00003' });
   check("each supplier's own goods decide between a tax invoice and a bill of supply", storeUntaxed.kind === 'bill_of_supply' && storeUntaxed.split === 'none' && sellerTaxed.split === 'igst', `${storeUntaxed.kind} ${storeUntaxed.split} ${sellerTaxed.split}`);
+
+  // When an invoice is issued, and its date
+  const { numberOf } = require('../src/services/invoiceService');
+  const fresh = numberOf({ id: 8, status: 'ready', payment_status: 'paid', approved_at: '2026-12-31 20:00:00', invoice_prefix: 'INV' });
+  check('an approved order not yet shipped has its invoice, dated the day it was approved', fresh?.number === 'INV-2026-00008' && fresh?.date === '2026-12-31 20:00:00', JSON.stringify(fresh));
+  const kept = numberOf({ id: 8, status: 'shipped', payment_status: 'paid', approved_at: '2026-12-31 20:00:00', invoiced_at: '2026-12-31 20:00:00', shipped_at: '2027-01-02 09:00:00', invoice_suppliers: [{}], invoice_prefix: 'INV' });
+  check('…and keeps that day once shipped', kept?.number === 'INV-2026-00008' && kept?.date === '2026-12-31 20:00:00', JSON.stringify(kept));
+  const older = numberOf({ id: 7, status: 'delivered', payment_status: 'paid', approved_at: '2026-12-30 10:00:00', shipped_at: '2027-01-02 09:00:00', invoice_suppliers: [{}], invoice_prefix: 'INV' });
+  check('an invoice issued when invoices came with the parcel keeps its shipping day and number', older?.number === 'INV-2027-00007' && older?.date === '2027-01-02 09:00:00', JSON.stringify(older));
+  check('…none while an order waits for approval, is unpaid or cancelled', numberOf({ id: 9, status: 'processing', payment_status: 'paid' }) === null
+    && numberOf({ id: 9, status: 'ready', payment_status: 'pending', approved_at: '2026-12-31 20:00:00' }) === null
+    && numberOf({ id: 9, status: 'cancelled', payment_status: 'paid', approved_at: '2026-12-31 20:00:00' }) === null);
 }
 
 // The live Kurinji Roots shop, given the sample range when it opened. On the next start every product
@@ -4736,6 +4755,25 @@ async function checkOfflineOrders(honey, HILLS) {
     await require('../src/controllers/accountController').login({ body: { email: 'meena@example.test', password: 'anything' }, store: 'hills', session: {} }, answer);
   });
   check('…who is told to use "Forgot password" when they first try to sign in', said.status === 401 && /Forgot password/.test(said.json.error), JSON.stringify(said));
+  // The shop sets a password for a customer who cannot sign in, and emails it to them (1 Jan 2027)
+  r = await call('admin', 'PUT', `/api/admin/customers/${meena.id}/password`, { password: 'short', email: true }, HILLS);
+  check('a password the shop sets needs 8 characters', r.status === 422 && !!r.json.errors.password, JSON.stringify(r.json));
+  const SHOP_SET = 'Shop-set-9xK2';
+  r = await call('admin', 'PUT', `/api/admin/customers/${meena.id}/password`, { password: SHOP_SET, email: true }, HILLS);
+  check('the shop sets a new password for a customer and emails it to them', r.status === 200 && r.json.emailed === true && r.json.email_error === '', JSON.stringify(r.json));
+  said = {};
+  await inDb(async () => {
+    const answer = { status(code) { said.status = code; return answer; }, json(sent) { said.json = sent; return answer; } };
+    await require('../src/controllers/accountController').login({ body: { email: 'meena@example.test', password: SHOP_SET }, store: 'hills', session: {} }, answer);
+  });
+  check('…who then signs in with it', !said.status && said.json?.customer?.id === meena.id, JSON.stringify(said).slice(0, 200));
+  check('…and the admin sees that they have a password now', (await call('admin', 'GET', `/api/admin/customers/${meena.id}`, undefined, HILLS)).json.has_password === true);
+  let setLog = [];
+  await inDb(async () => { setLog = await require('../src/config/db').col('notifications').find({ event: 'password_set' }).toArray(); });
+  check('…the email is in the notifications log, without the password', setLog.length === 1 && setLog[0].to === 'meena@example.test' && !JSON.stringify(setLog).includes(SHOP_SET), JSON.stringify(setLog).slice(0, 300));
+  r = await call('admin', 'PUT', `/api/admin/customers/${ravi.id}/password`, { password: 'Phone-told-77', email: true }, HILLS);
+  check('…and one with no email gets the password from the shop itself, no email tried', r.status === 200 && r.json.emailed === false && r.json.email_error === '', JSON.stringify(r.json));
+  check('…for a customer that exists only', (await call('admin', 'PUT', '/api/admin/customers/999999/password', { password: SHOP_SET }, HILLS)).status === 404);
   check('…and neither is a customer of the other shop', (await call('admin', 'GET', `/api/admin/customers?q=${encodeURIComponent('Ravi Kumar')}`, undefined, { 'X-Store': 'agro' })).json.length === 0);
 
   // The order: priced as it is filled in, then placed

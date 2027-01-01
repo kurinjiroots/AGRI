@@ -654,6 +654,27 @@ function passwordReset(customer, token, minutes) {
   });
 }
 
+// The shop set a new password for a customer who could not sign in (admin › Customers › the
+// customer): it is emailed to them with where to sign in and to choose their own. Sent straight
+// away from the orders mailbox; answers as email() does ({ ok, logged, error }). The log keeps only
+// the subject, never the password.
+async function passwordSet(customer, password) {
+  const shop = await shopOf(customer.store);
+  const { html, text } = L.render({
+    store: shop.store, shop: shop.name, contact: shop.contact, preheader: 'Your new password to sign in.',
+    parts: [
+      L.heading(`Your new password, ${firstName(customer.name)}`),
+      L.para(`${shop.name} has set a new password for your account, so you can sign in and see your orders.`),
+      L.box('Sign in with', customer.email, shop.colours),
+      L.box('Password', password, shop.colours),
+      L.button('Sign in', `${shop.url}/login`, shop.colours.primary),
+      L.small('For your safety, choose a password of your own once you are signed in: My account › Change password.'),
+      L.small('Did not ask for this? Reply to this email and let us know.'),
+    ],
+  });
+  return email({ store: shop.store, event: 'password_set', customer_id: customer.id }, { to: customer.email, subject: `Your new password at ${shop.name}`, html, text, ...fromShop(shop), sender: 'orders' });
+}
+
 // ---- Offers ----
 
 // Who has asked for offers, or said no to them, is stored on the customer (customerModel.setOffers).
@@ -918,7 +939,7 @@ async function tidy() {
 }
 
 module.exports = {
-  EVENTS, TEMPLATES, preferences, savePreferences, orderPaid, orderStatus, trackingChanged, bulkEnquiry, customerJoined, emailConfirmation, passwordReset, sellerWelcome, sellerPasswordReset,
+  EVENTS, TEMPLATES, preferences, savePreferences, orderPaid, orderStatus, trackingChanged, bulkEnquiry, customerJoined, emailConfirmation, passwordReset, passwordSet, sellerWelcome, sellerPasswordReset,
   isOn, reminderEmail, sendReminder, reviewEmail, sendReviewRequest, shopOf, TIMING_LIMITS,
   checkUnsubscribe, unsubscribeToken, audienceCounts, offerTest, offerEmail, offerChat, sendOffer, sendCoupon, testEmail, testWhatsApp, tidy, money,
 };

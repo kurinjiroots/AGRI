@@ -88,6 +88,7 @@ import Stock from './Stock.jsx';
 import Purchases from './Purchases.jsx';
 import OfflineSales from './OfflineSales.jsx';
 import SaleInvoice from './SaleInvoice.jsx';
+import OrderInvoice from './OrderInvoice.jsx';
 import Expenses from './Expenses.jsx';
 import Accounts from './Accounts.jsx';
 import Logins from './Logins.jsx';
@@ -558,6 +559,8 @@ export default function AdminApp() {
         <Routes>
           {/* An offline sale's invoice opens on its own, so only the invoice is printed */}
           <Route path="sales/:id/invoice" element={<SaleInvoice />} />
+          {/* A website order's invoice, from the moment the order is approved */}
+          <Route path="orders/:id/invoice" element={<OrderInvoice />} />
           <Route path="*" element={<Shell />} />
         </Routes>
       ) : <Login />}

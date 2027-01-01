@@ -206,9 +206,11 @@ async function search(list, store) {
   });
   return pageOf(C(), { where: allOf({ store }, where), project: { password_hash: 0, email_token: 0, reset_token: 0, saved_cart: 0, saved_wishlist: 0 }, list, shape: withFigures });
 }
+// One customer for the admin, with their figures and whether they have a password (the shop can set
+// one for them: admin › Customers › the customer)
 async function findForAdmin(id) {
   const customer = await findById(id);
-  return customer ? (await withFigures([customer]))[0] : null;
+  return customer ? { ...(await withFigures([customer]))[0], has_password: !!customer.password_hash } : null;
 }
 
 // The fields that are safe to send to the browser. `google`: signs in with Google; `has_password`:

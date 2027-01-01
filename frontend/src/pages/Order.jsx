@@ -144,7 +144,7 @@ export default function Order() {
           </Box>
         ))}
 
-        {/* The invoice comes with the parcel: it is there from the moment the order is shipped */}
+        {/* The invoice is theirs once their delivery is booked (the shop has it from approval) */}
         {paid && !cancelled && (
           <Stack direction="row" spacing={1.5} data-order-invoice={order.invoice ? 'ready' : 'waiting'}
             sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', rowGap: 1, mt: 2.5, p: 2, borderRadius: 3, bgcolor: order.invoice ? brand.tintMid : brand.bg, border: '1px solid', borderColor: order.invoice ? '#bfe3dd' : 'divider' }}>
@@ -153,7 +153,7 @@ export default function Order() {
               <Box sx={{ minWidth: 0 }}>
                 <Typography sx={{ fontWeight: 600 }}>{order.invoice ? `Invoice ${order.invoice.number}` : 'Invoice'}</Typography>
                 <Typography variant="body2" color="text.secondary">
-                  {order.invoice ? 'Open it to print or save as a PDF.' : 'Your invoice will be ready as soon as the order is shipped.'}
+                  {order.invoice ? 'Open it to print or save as a PDF.' : 'Your invoice will be ready as soon as your delivery is booked.'}
                 </Typography>
               </Box>
             </Stack>

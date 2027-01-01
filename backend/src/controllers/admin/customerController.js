@@ -1,4 +1,6 @@
+const bcrypt = require('bcryptjs');
 const Customer = require('../../models/customerModel');
+const notify = require('../../services/notifyService');
 const Address = require('../../models/addressModel');
 const Order = require('../../models/orderModel');
 const reminders = require('../../services/reminderService');
@@ -40,6 +42,24 @@ exports.create = async (req, res) => {
   if (Object.keys(errors).length) return res.status(422).json({ error: Object.values(errors)[0], errors, ...(taken ? { customer_id: taken.id } : {}) });
   const customer = await Customer.create({ name, email, phone, passwordHash: null, store: req.store, byShop: who(req) });
   res.status(201).json({ ...(await Customer.findForAdmin(customer.id)), addresses: [] });
+};
+
+// PUT /api/admin/customers/:id/password { password, email }: a new password the shop sets for a
+// customer who cannot sign in (asked for on 1 Jan 2027: "if customer dont know admin set password for
+// customers and sent email with them"). Their old password stops working, and a reset link they had
+// with it. With `email` and an email on the account, the password is emailed to them straight away;
+// the answer says whether it went: { ok, emailed, logged, email_error }.
+exports.setPassword = async (req, res) => {
+  const customer = await Customer.findById(Number(req.params.id));
+  if (!adminMay(req, customer)) return res.status(404).json({ error: 'Customer not found' });
+  const body = req.body || {};
+  const password = String(body.password || '');
+  if (password.length < 8) return res.status(422).json({ error: 'A password needs at least 8 characters', errors: { password: 'At least 8 characters' } });
+  if (password.length > 200) return res.status(422).json({ error: 'Password is too long', errors: { password: 'Password is too long' } });
+  await Customer.setPassword(customer.id, await bcrypt.hash(password, 12));
+  const wanted = !!body.email && !!customer.email;
+  const sent = wanted ? await notify.passwordSet(customer, password) : { ok: false };
+  res.json({ ok: true, emailed: !!sent.ok, logged: !!sent.logged, email_error: wanted && !sent.ok ? sent.error || 'The email could not be sent' : '' });
 };
 
 // An entry added to a customer's address book by the shop (or :addressId changed), for an order it

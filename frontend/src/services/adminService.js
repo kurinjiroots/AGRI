@@ -61,6 +61,8 @@ export const verifyOrderPayment = (id) => post(`/admin/orders/${id}/verify`);
 export const listTestOrders = () => get('/admin/orders/tests');
 // Free delivery for one customer's orders (on: true or false)
 export const setFreeDelivery = (id, on) => put(`/admin/customers/${id}/free-delivery`, { on });
+// A new password the shop sets for a customer, emailed to them when `email` is true: { ok, emailed, logged, email_error }
+export const setCustomerPassword = (id, password, email) => put(`/admin/customers/${id}/password`, { password, email });
 export const deleteTestOrders = (ids) => post('/admin/orders/tests/delete', { ids });
 export const deleteTestOrder = (id) => del(`/admin/orders/${id}`);
 

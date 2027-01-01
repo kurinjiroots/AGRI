@@ -2,7 +2,16 @@ import { useState } from 'react';
 import { Link as RouterLink, useParams } from 'react-router';
 import Avatar from '@mui/material/Avatar';
 import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import Checkbox from '@mui/material/Checkbox';
 import Chip from '@mui/material/Chip';
+import Dialog from '@mui/material/Dialog';
+import DialogActions from '@mui/material/DialogActions';
+import DialogContent from '@mui/material/DialogContent';
+import DialogTitle from '@mui/material/DialogTitle';
+import FormControlLabel from '@mui/material/FormControlLabel';
+import InputAdornment from '@mui/material/InputAdornment';
+import TextField from '@mui/material/TextField';
 import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
 import Switch from '@mui/material/Switch';
@@ -13,6 +22,7 @@ import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 import EmailOutlinedIcon from '@mui/icons-material/EmailOutlined';
+import KeyOutlinedIcon from '@mui/icons-material/KeyOutlined';
 import PaymentsOutlinedIcon from '@mui/icons-material/PaymentsOutlined';
 import PhoneOutlinedIcon from '@mui/icons-material/PhoneOutlined';
 import ReceiptLongOutlinedIcon from '@mui/icons-material/ReceiptLongOutlined';
@@ -67,6 +77,80 @@ function FreeDelivery({ customer, onChanged }) {
         </Box>
         <Switch checked={on} disabled={busy} onChange={change} slotProps={{ input: { 'aria-label': 'Free delivery for this customer', 'data-free-delivery-switch': true } }} />
       </Stack>
+    </Panel>
+  );
+}
+
+// A new password set by the shop for a customer who cannot sign in (asked for on 1 Jan 2027: "if
+// customer dont know admin set password for customers and sent email with them"): made here or
+// typed, and emailed to them when they have an email. Once signed in they can choose their own.
+const PASSWORD_LETTERS = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const makePassword = () => Array.from(crypto.getRandomValues(new Uint8Array(10)), (n) => PASSWORD_LETTERS[n % PASSWORD_LETTERS.length]).join('');
+
+function CustomerPassword({ customer, onChanged }) {
+  const [open, setOpen] = useState(false);
+  const [password, setPassword] = useState('');
+  const [send, setSend] = useState(true);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const hasEmail = !!customer.email;
+  const emailing = send && hasEmail;
+  function start() {
+    setPassword(makePassword());
+    setSend(hasEmail);
+    setError('');
+    setOpen(true);
+  }
+  async function save(event) {
+    event.preventDefault();
+    if (password.length < 8) { setError('At least 8 characters'); return; }
+    setBusy(true);
+    try {
+      const answer = await adminService.setCustomerPassword(customer.id, password, emailing);
+      setOpen(false);
+      if (answer.emailed) notifySuccess(`Password set and emailed to ${customer.email}`);
+      else if (answer.email_error) notifyError(`Password set, but the email could not be sent (${answer.email_error}). Tell ${customer.name} the password yourself.`);
+      else notifySuccess(`Password set. Tell ${customer.name} the password yourself.`);
+      onChanged();
+    } catch (err) {
+      setError((err.data && err.data.errors && err.data.errors.password) || err.message);
+    }
+    setBusy(false);
+  }
+  const how = customer.has_password ? 'They sign in with their email and a password.'
+    : customer.google ? 'They sign in with Google and have no password yet.' : 'No password yet: the shop added this customer, or they never set one.';
+  return (
+    <Panel data-customer-password={customer.has_password ? 'set' : 'none'}>
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ alignItems: { sm: 'center' } }}>
+        <Stack direction="row" spacing={2} sx={{ alignItems: 'center', flex: 1, minWidth: 0 }}>
+          <Avatar sx={{ bgcolor: 'action.hover', color: 'text.secondary', flexShrink: 0 }}><KeyOutlinedIcon /></Avatar>
+          <Box sx={{ minWidth: 0 }}>
+            <Typography sx={{ fontWeight: 600 }}>Password</Typography>
+            <Typography variant="body2" color="text.secondary">{how} If they cannot sign in, set a new password{hasEmail ? ' and email it to them' : ''}.</Typography>
+          </Box>
+        </Stack>
+        <Button variant="outlined" startIcon={<KeyOutlinedIcon />} onClick={start} data-set-password sx={{ flexShrink: 0, alignSelf: { xs: 'flex-start', sm: 'center' } }}>Set a new password</Button>
+      </Stack>
+      <Dialog open={open} onClose={() => { if (!busy) setOpen(false); }} fullWidth maxWidth="xs">
+        <Box component="form" onSubmit={save} noValidate data-password-dialog>
+          <DialogTitle>New password for {customer.name}</DialogTitle>
+          <DialogContent>
+            <TextField autoFocus label="New password" value={password} onChange={(e) => { setPassword(e.target.value); setError(''); }} error={!!error}
+              helperText={error || 'At least 8 characters. One is made for you; type your own if you like.'} sx={{ mt: 1 }}
+              slotProps={{
+                htmlInput: { autoComplete: 'off', spellCheck: false, 'data-new-password': true },
+                input: { endAdornment: <InputAdornment position="end"><Button size="small" onClick={() => { setPassword(makePassword()); setError(''); }}>Make another</Button></InputAdornment> },
+              }} />
+            <FormControlLabel sx={{ mt: 1.5 }} label={hasEmail ? `Email it to ${customer.email}` : 'No email on this account: tell them the password yourself'}
+              control={<Checkbox checked={emailing} disabled={!hasEmail} onChange={(e) => setSend(e.target.checked)} slotProps={{ input: { 'data-email-password': true } }} />} />
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>Their old password stops working. Once signed in, they can choose their own under My account › Change password.</Typography>
+          </DialogContent>
+          <DialogActions sx={{ px: 3, pb: 2.5 }}>
+            <Button onClick={() => setOpen(false)} disabled={busy}>Cancel</Button>
+            <Button type="submit" variant="contained" disabled={busy} data-save-password>{emailing ? 'Set and email it' : 'Set password'}</Button>
+          </DialogActions>
+        </Box>
+      </Dialog>
     </Panel>
   );
 }
@@ -193,6 +277,8 @@ export function CustomerDetail() {
           </Box>
         )}
       </Box>
+
+      <CustomerPassword customer={customer} onChanged={reload} />
 
       <FreeDelivery customer={customer} onChanged={reload} />
 

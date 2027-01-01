@@ -582,7 +582,7 @@ export function OrderDetail() {
               </>
             ) : <Row label="Provider">{order.payment_provider || '—'}{order.payment_mode === 'test' ? ' (test: no real money)' : order.payment_mode === 'live' ? ' (live)' : ''}</Row>}
             <Row label="Reference">{order.payment_ref || '—'}</Row>
-            <Row label="Invoice">{order.invoice ? order.invoice.number : paid && !cancelled ? 'Issued when shipped' : '—'}</Row>
+            <Row label="Invoice">{order.invoice ? order.invoice.number : paid && !cancelled ? 'Issued when approved' : '—'}</Row>
             {!paid && !cancelled && (
               <>
                 {order.pay_by && (
@@ -605,7 +605,7 @@ export function OrderDetail() {
               </Alert>
             )}
             {order.invoice && (
-              <Button component="a" href={siteUrl(order.store || 'agro', `/order/${order.token}/invoice`)} target="_blank" rel="noreferrer" variant="outlined" startIcon={<ReceiptLongOutlinedIcon />} data-admin-invoice sx={{ mt: 1.5 }}>Open invoice</Button>
+              <Button component="a" href={`/orders/${order.id}/invoice`} target="_blank" rel="noreferrer" variant="outlined" startIcon={<ReceiptLongOutlinedIcon />} data-admin-invoice sx={{ mt: 1.5 }}>Open invoice</Button>
             )}
           </Panel>
         </Box>

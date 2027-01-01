@@ -108,6 +108,7 @@ router.post('/customers/:id/addresses', customers.saveAddress);
 router.put('/customers/:id/addresses/:addressId', customers.saveAddress);
 router.post('/customers/:id/remind', customers.remind);
 router.put('/customers/:id/free-delivery', customers.freeDelivery);
+router.put('/customers/:id/password', customers.setPassword);
 router.get('/carts', customers.carts);
 
 router.get('/support', support.list);

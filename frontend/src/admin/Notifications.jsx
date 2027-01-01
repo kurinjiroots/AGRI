@@ -195,7 +195,7 @@ function Log({ events, version }) {
   const { reload } = table;
   const log = table.rows;
   useEffect(() => { if (version) reload(); }, [version]); // eslint-disable-line react-hooks/exhaustive-deps
-  const label = (key) => (events.find((e) => e.key === key) || {}).label || { offer: 'Offer', offer_test: 'Offer (test)', coupon_offer: 'Code for chosen customers', seller_password_reset: 'Seller password reset', password_reset: 'Password reset', test: 'Test' }[key] || key;
+  const label = (key) => (events.find((e) => e.key === key) || {}).label || { offer: 'Offer', offer_test: 'Offer (test)', coupon_offer: 'Code for chosen customers', seller_password_reset: 'Seller password reset', password_reset: 'Password reset', password_set: 'Password set by the shop', test: 'Test' }[key] || key;
   return (
     <Box sx={{ mt: 3 }} data-log>
       <Typography variant="h2" sx={{ mb: 1 }}>Recent messages</Typography>

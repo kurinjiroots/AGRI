@@ -8,6 +8,7 @@ const ordering = require('../services/orderingService');
 const shipments = require('../services/shipmentService');
 const { storeUrl } = require('../config/sites');
 const meta = require('../services/metaService');
+const { forCustomer } = require('../services/invoiceService');
 const { timeIn } = require('../config/db');
 const { text } = require('../utils/helpers');
 
@@ -37,7 +38,8 @@ async function publicOrder(order) {
       method: x.method || 'shiprocket', awb: x.awb || '', courier: x.courier || '', point: x.point || '', tracking_url: x.tracking_url || '', note: x.note || '',
       ...(x.seller_id ? { seller: true } : {}),
     })),
-    items, invoice: await Order.invoiceFor(order, items) };
+    // The invoice is theirs once their delivery is booked; the shop has it from approval
+    items, invoice: forCustomer(order) ? await Order.invoiceFor(order, items) : null };
 }
 
 const PAYMENT_START_FAILED = { error: 'We could not start the card payment. Please try again.' };
