@@ -1,10 +1,14 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useDispatch } from 'react-redux';
 import { Link as RouterLink, useNavigate, useParams, useSearchParams } from 'react-router';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
+import Dialog from '@mui/material/Dialog';
+import DialogActions from '@mui/material/DialogActions';
+import DialogContent from '@mui/material/DialogContent';
+import DialogTitle from '@mui/material/DialogTitle';
 import Divider from '@mui/material/Divider';
 import IconButton from '@mui/material/IconButton';
 import Link from '@mui/material/Link';
@@ -29,6 +33,8 @@ import TaskAltOutlinedIcon from '@mui/icons-material/TaskAltOutlined';
 import ReceiptLongOutlinedIcon from '@mui/icons-material/ReceiptLongOutlined';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
+import CloseIcon from '@mui/icons-material/Close';
+import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
 import { useLoad } from '../hooks.js';
 import { fetchDashboard } from '../slices/adminDashboardSlice.js';
 import { assignAwb, bookDirect, cancelBooking, changeTracking, chooseShipping, createShipment, fetchAdminOrder, packParcel, sendManually, setOrderStatus, verifyOrderPayment } from '../slices/adminOrderSlice.js';
@@ -216,6 +222,27 @@ function OrderActions({ order, onChanged }) {
   const test = order.payment_mode === 'test';
   // Delivered is marked on the order's own page only
   const next = paid && NEXT_STEP[order.status]?.[0] !== 'delivered' ? NEXT_STEP[order.status] : null;
+  // Approved and not yet sent: its parcels are booked with a courier in the popup. (A row of the list
+  // has only the parcels already booked, so one with all of them booked is left out.)
+  const booked = order.shipments || [];
+  const toBook = paid && order.status === 'ready' && !(booked.length && booked.every((x) => x.awb || x.method === 'direct'));
+  // Its invoice is issued when it is approved (the same rule as the server's, invoiceService numberOf):
+  // a row of the list does not carry the invoice itself
+  const invoiced = !!order.invoice || (paid && !cancelled && (!!order.approved_at || ['ready', 'shipped', 'delivered'].includes(order.status)));
+
+  // The popup with the whole order: its details, its invoice and booking its courier (asked for on
+  // 2 Jan 2027). The list behind it is fetched again once it is closed, not while it is open, so an
+  // order approved in it stays in its row, and the popup with it, until then.
+  const [viewing, setViewing] = useState(false);
+  const changedInPopup = useRef(false);
+  const view = () => { setAnchor(null); setViewing(true); };
+  const closeView = () => {
+    setViewing(false);
+    if (changedInPopup.current) {
+      changedInPopup.current = false;
+      onChanged();
+    }
+  };
 
   async function change(status) {
     setAnchor(null);
@@ -254,12 +281,19 @@ function OrderActions({ order, onChanged }) {
   return (
     <Stack direction="row" spacing={0.5} sx={{ justifyContent: 'flex-end', alignItems: 'center' }} data-order-actions={order.id}>
       {next && <Button size="small" variant="contained" disabled={busy} onClick={() => change(next[0])} sx={{ whiteSpace: 'nowrap' }}>{next[1]}</Button>}
+      {!next && toBook && <Button size="small" variant="contained" disabled={busy} startIcon={<LocalShippingOutlinedIcon />} onClick={view} sx={{ whiteSpace: 'nowrap' }} data-book-delivery={order.id}>Book delivery</Button>}
       {!paid && !cancelled && <Button size="small" variant="outlined" disabled={busy} onClick={checkPayment} sx={{ whiteSpace: 'nowrap' }}>Check payment</Button>}
+      <Tooltip title="Details, invoice and delivery">
+        <IconButton size="small" aria-label={`Details of order ${order.order_no}`} disabled={busy} onClick={view} data-open-popup={order.id}><VisibilityOutlinedIcon /></IconButton>
+      </Tooltip>
       <Tooltip title="More actions">
         <IconButton size="small" aria-label={`More actions for order ${order.id}`} disabled={busy} onClick={(event) => setAnchor(event.currentTarget)}><MoreVertIcon /></IconButton>
       </Tooltip>
+      <OrderPopup open={viewing} row={order} onClose={closeView} onChanged={() => { changedInPopup.current = true; }} />
       <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }}>
-        <MenuItem component={RouterLink} to={`/orders/${order.id}`}>View order</MenuItem>
+        <MenuItem onClick={view} data-menu-popup>Details, invoice and delivery</MenuItem>
+        {invoiced && <MenuItem component="a" href={`/orders/${order.id}/invoice`} target="_blank" rel="noreferrer" onClick={() => setAnchor(null)} data-menu-invoice>Open invoice</MenuItem>}
+        <MenuItem component={RouterLink} to={`/orders/${order.id}`}>Open order page</MenuItem>
         {others.map(([status, label]) => <MenuItem key={status} onClick={() => change(status)}>{label}</MenuItem>)}
         {(!cancelled || test) && <Divider />}
         {!cancelled && <MenuItem onClick={() => change('cancelled')} sx={{ color: 'error.main' }}>Cancel order</MenuItem>}
@@ -456,19 +490,21 @@ const PartLabel = ({ icon, children }) => (
   </Stack>
 );
 
-export function OrderDetail() {
-  const { id } = useParams();
+// One order as its page and its popup on the orders list show it, and what can be done to it there:
+// checking its payment, moving it to another step, approving it (booking each parcel as chosen under
+// Shipment) and sending its parcels. The slice keeps the order shown up to date with each answer.
+// `onChanged()` runs after each change (the popup tells the list once it is closed).
+function useOrderWork(id, onChanged = null) {
   const dispatch = useDispatch();
   const { data: order, error } = useLoad(fetchAdminOrder, (state) => state.adminOrders.detail, id);
   const [actionError, setActionError] = useState(null);
   const [busy, setBusy] = useState(false);
-  // What the payment provider said when the payment was last checked from this page
+  // What the payment provider said when the payment was last checked from here
   const [paymentNote, setPaymentNote] = useState(null);
   const changeStatus = useOrderStatus();
-  const deleteTestOrder = useDeleteTestOrder();
-  const navigate = useNavigate();
   // The courier rates, once the Courier rates panel has worked them out: the prices of what approving books
   const [rates, setRates] = useState(null);
+  const changed = () => onChanged?.();
 
   async function checkPayment() {
     setBusy(true);
@@ -476,8 +512,10 @@ export function OrderDetail() {
     setPaymentNote(null);
     try {
       const updated = await dispatch(verifyOrderPayment(id)).unwrap();
-      if (updated.payment_status === 'paid') notifySuccess(`Order ${updated.order_no} has been paid`);
-      else setPaymentNote(updated.payment_check?.note || 'The payment provider shows this order as not paid yet.');
+      if (updated.payment_status === 'paid') {
+        notifySuccess(`Order ${updated.order_no} has been paid`);
+        changed();
+      } else setPaymentNote(updated.payment_check?.note || 'The payment provider shows this order as not paid yet.');
     } catch (err) {
       setPaymentNote(null);
       setActionError(err.message);
@@ -504,7 +542,7 @@ export function OrderDetail() {
 
   const setStatus = async (status) => {
     setBusy(true);
-    await changeStatus(order, status);
+    if (await changeStatus(order, status)) changed();
     setBusy(false);
   };
 
@@ -516,9 +554,150 @@ export function OrderDetail() {
     const answer = plan.length ? await askToApprove(order, plan.map((p) => `${several ? `From ${p.point || 'the shop'}: ` : ''}${p.text}${p.problem ? ` (${p.problem})` : ''}`)) : 'only';
     if (!answer) return;
     setBusy(true);
-    await changeStatus(order, 'ready', { book: answer === 'book' });
+    if (await changeStatus(order, 'ready', { book: answer === 'book' })) changed();
     setBusy(false);
   }
+
+  return { order, error, busy, setBusy, actionError, paymentNote, checkPayment, shipping, setStatus, approve, setRates, changed };
+}
+
+// The order's number, marked when it is a test order or one the shop took itself
+const OrderTitle = ({ order }) => (
+  <>Order {order.order_no}{order.payment_mode === 'test' && <TestChip />}{order.channel === 'offline' && <Chip size="small" variant="outlined" color="primary" label="Offline order" sx={{ ml: 1, verticalAlign: 'middle' }} data-offline-chip />}</>
+);
+
+// A test order says so at the top; on its page with the button that deletes it
+function TestOrderAlert({ order, busy = false, onDelete = null }) {
+  if (order.payment_mode !== 'test') return null;
+  return (
+    <Alert severity="warning" sx={{ mb: 2, alignItems: 'center' }} data-test-order
+      action={onDelete && <Button color="error" variant="outlined" size="small" startIcon={<DeleteOutlinedIcon />} disabled={busy} onClick={onDelete} sx={{ whiteSpace: 'nowrap', bgcolor: 'background.paper' }} data-delete-test-order>Delete test order</Button>}>
+      A test order: {order.payment_status === 'paid' ? 'it was paid' : 'it is paid'} with the payment gateway&rsquo;s test keys, so no real money was taken. Do not send real goods for it.
+    </Alert>
+  );
+}
+
+// How far a paid order has got, with the button for its next step
+function ProgressPanel({ work: { order, busy, approve, setStatus } }) {
+  if (order.payment_status !== 'paid' || order.status === 'cancelled') return null;
+  return (
+    <Panel sx={{ mb: 2.5 }} data-order-progress>
+      <OrderProgress status={order.status}>
+        {NEXT_STEP[order.status]
+          ? <Button variant="contained" size="large" disabled={busy} onClick={() => (order.status === 'processing' ? approve() : setStatus(NEXT_STEP[order.status][0]))} sx={{ flexShrink: 0 }} data-next-step={NEXT_STEP[order.status][0]}>{NEXT_STEP[order.status][1]}</Button>
+          : order.status === 'ready'
+            ? <Typography variant="body2" sx={{ color: 'text.secondary', flexShrink: 0, textAlign: 'center', maxWidth: { md: 260 } }} data-ship-hint>
+              {(order.shipments || []).length ? 'Marked shipped once its parcels are sent: see Shipment below.' : 'Marked shipped once the sellers send their parcels.'}
+            </Typography>
+            : <Box sx={{ flexShrink: 0, textAlign: 'center', maxWidth: { md: 260 } }}>
+              <Typography color="success.main" sx={{ fontWeight: 600 }}>Order complete</Typography>
+              {/* Marked delivered by itself once the courier said so (trackingService) */}
+              {order.auto_delivered_at && <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }} data-auto-delivered>Marked delivered automatically: {order.delivered_by || 'the courier'} delivered it</Typography>}
+            </Box>}
+      </OrderProgress>
+    </Panel>
+  );
+}
+
+// An order's items, payment and invoice, its shipment and its customer: on its page and in its popup.
+// Every row runs the full width, and panels that share a row are the same height.
+function OrderSections({ work }) {
+  const { order, busy, approve, checkPayment, paymentNote, shipping, setRates, changed } = work;
+  const paid = order.payment_status === 'paid';
+  const cancelled = order.status === 'cancelled';
+  return (
+    <>
+      <Box data-order-row sx={{ display: 'grid', gap: 2.5, gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'minmax(0, 1fr) 380px' } }}>
+        <Panel data-order-panel="items">
+          <Typography variant="h2" sx={{ mb: 1 }}>Items</Typography>
+          <OrderItems order={order} codes />
+        </Panel>
+
+        <Panel data-order-panel="payment">
+          <Typography variant="h2" sx={{ mb: 1 }}>Payment details</Typography>
+          <Row label="Status"><PaymentChip order={order} /></Row>
+          <Row label="Amount">{formatMoney(order.total, order.currency)}</Row>
+          <Row label="Paid on">{paid ? formatDate(order.paid_at) : '—'}</Row>
+          {order.channel === 'offline' ? (
+            <>
+              <Row label="Paid by">{PAID_WITH[order.paid_with] || 'Cash'} (offline order)</Row>
+              <Row label="Taken by">{order.placed_by || '—'}</Row>
+            </>
+          ) : <Row label="Provider">{order.payment_provider || '—'}{order.payment_mode === 'test' ? ' (test: no real money)' : order.payment_mode === 'live' ? ' (live)' : ''}</Row>}
+          <Row label="Reference">{order.payment_ref || '—'}</Row>
+          <Row label="Invoice">{order.invoice ? order.invoice.number : paid && !cancelled ? 'Issued when approved' : '—'}</Row>
+          {!paid && !cancelled && (
+            <>
+              {order.pay_by && (
+                <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }} data-pay-by>
+                  If it is still not paid at {formatDate(order.pay_by)}, the payment gateway is asked one last time and the order is cancelled.
+                </Typography>
+              )}
+              <Button variant="outlined" disabled={busy} onClick={checkPayment} sx={{ mt: 1.5 }} data-check-payment>{busy ? 'Checking…' : 'Check payment again'}</Button>
+              {paymentNote && <Alert severity="info" sx={{ mt: 1.5 }} data-payment-note>Still not paid. {paymentNote}</Alert>}
+            </>
+          )}
+          {cancelled && !paid && order.cancel_reason === 'unpaid' && (
+            <Alert severity="info" sx={{ mt: 1.5 }} data-cancelled-unpaid>
+              Cancelled automatically{order.cancelled_at ? ` on ${formatDate(order.cancelled_at)}` : ''}: not paid within 15 minutes, and the payment gateway showed no payment. Nothing was charged.
+            </Alert>
+          )}
+          {paid && order.paid_after_cancel && (
+            <Alert severity="warning" sx={{ mt: 1.5 }} data-paid-after-cancel>
+              Paid after it had been cancelled for not being paid in time (the payment was already under way). It is back with the orders to send.
+            </Alert>
+          )}
+          {order.invoice && (
+            <Button component="a" href={`/orders/${order.id}/invoice`} target="_blank" rel="noreferrer" variant="outlined" startIcon={<ReceiptLongOutlinedIcon />} data-admin-invoice sx={{ mt: 1.5 }}>Open invoice</Button>
+          )}
+        </Panel>
+      </Box>
+
+      {/* Shown on every paid order, so the shipment can be booked from here whichever way delivery is charged; the courier rates are worked out at once while the order waits to be sent, on request after that */}
+      <OrderShipping order={order} api={shipping} canShip={paid && !cancelled} calculator onApprove={busy ? () => {} : approve} onRates={setRates} onChanged={changed} />
+
+      <Panel data-order-panel="customer">
+        <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mb: 2 }}>
+          <Typography variant="h2">Customer and addresses</Typography>
+          {order.customer_id && <Button component={RouterLink} to={`/customers/${order.customer_id}`} variant="outlined" size="small">View customer account</Button>}
+        </Stack>
+        <Box sx={{
+          display: 'grid', gap: { xs: 2.5, md: 0 }, gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'repeat(3, minmax(0, 1fr))' },
+          '& > *': { minWidth: 0, px: { md: 3 } }, '& > :first-of-type': { pl: { md: 0 } }, '& > :last-of-type': { pr: { md: 0 } },
+          '& > * + *': { borderLeft: { md: '1px dashed #d5dbe5' }, borderTop: { xs: '1px dashed #d5dbe5', md: 'none' }, pt: { xs: 2.5, md: 0 } },
+        }}>
+          <Box data-order-part="contact">
+            <PartLabel icon={<PersonOutlinedIcon />}>Contact</PartLabel>
+            <Typography sx={{ fontWeight: 700 }}>{order.customer_name}</Typography>
+            <Typography sx={{ overflowWrap: 'anywhere' }}><Link href={`mailto:${order.email}`} underline="hover">{order.email}</Link></Typography>
+            <Typography><Link href={`tel:${order.phone}`} underline="hover">{order.phone}</Link></Typography>
+            {order.notes && (
+              <Box sx={{ mt: 1.5, p: 1.5, borderRadius: 2, bgcolor: '#fff8e6', border: '1px solid #f2e2b6' }}>
+                <Typography variant="body2" sx={{ fontWeight: 700 }}>Note from the customer</Typography>
+                <Typography variant="body2" sx={{ whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}>{order.notes}</Typography>
+              </Box>
+            )}
+          </Box>
+          <Box data-order-part="delivery">
+            <PartLabel icon={<LocalShippingOutlinedIcon />}>Deliver to</PartLabel>
+            <AddressLines address={deliveryOf(order)} />
+          </Box>
+          <Box data-order-part="billing">
+            <PartLabel icon={<ReceiptLongOutlinedIcon />}>Bill to</PartLabel>
+            <AddressLines address={billingOf(order)} />
+          </Box>
+        </Box>
+      </Panel>
+    </>
+  );
+}
+
+export function OrderDetail() {
+  const { id } = useParams();
+  const work = useOrderWork(id);
+  const { order, error, busy, setBusy, actionError, setStatus } = work;
+  const deleteTestOrder = useDeleteTestOrder();
+  const navigate = useNavigate();
 
   async function removeTest() {
     setBusy(true);
@@ -535,116 +714,13 @@ export function OrderDetail() {
   return (
     <>
       <BackLink to="/orders">Orders</BackLink>
-      <PageHeader title={<>Order {order.order_no}{order.payment_mode === 'test' && <TestChip />}{order.channel === 'offline' && <Chip size="small" variant="outlined" color="primary" label="Offline order" sx={{ ml: 1, verticalAlign: 'middle' }} data-offline-chip />}</>} subtitle={`Placed ${formatDate(order.created_at)} in the ${storeLabel(order.store)} shop`} action={<StatusChip status={order.status} />} />
-      {order.payment_mode === 'test' && (
-        <Alert severity="warning" sx={{ mb: 2, alignItems: 'center' }} data-test-order
-          action={<Button color="error" variant="outlined" size="small" startIcon={<DeleteOutlinedIcon />} disabled={busy} onClick={removeTest} sx={{ whiteSpace: 'nowrap', bgcolor: 'background.paper' }} data-delete-test-order>Delete test order</Button>}>
-          A test order: {order.payment_status === 'paid' ? 'it was paid' : 'it is paid'} with the payment gateway&rsquo;s test keys, so no real money was taken. Do not send real goods for it.
-        </Alert>
-      )}
+      <PageHeader title={<OrderTitle order={order} />} subtitle={`Placed ${formatDate(order.created_at)} in the ${storeLabel(order.store)} shop`} action={<StatusChip status={order.status} />} />
+      <TestOrderAlert order={order} busy={busy} onDelete={removeTest} />
       {actionError && <ErrorAlert>{actionError}</ErrorAlert>}
+      <ProgressPanel work={work} />
 
-      {paid && !cancelled && (
-        <Panel sx={{ mb: 2.5 }} data-order-progress>
-          <OrderProgress status={order.status}>
-            {NEXT_STEP[order.status]
-              ? <Button variant="contained" size="large" disabled={busy} onClick={() => (order.status === 'processing' ? approve() : setStatus(NEXT_STEP[order.status][0]))} sx={{ flexShrink: 0 }} data-next-step={NEXT_STEP[order.status][0]}>{NEXT_STEP[order.status][1]}</Button>
-              : order.status === 'ready'
-                ? <Typography variant="body2" sx={{ color: 'text.secondary', flexShrink: 0, textAlign: 'center', maxWidth: { md: 260 } }} data-ship-hint>
-                  {(order.shipments || []).length ? 'Marked shipped once its parcels are sent: see Shipment below.' : 'Marked shipped once the sellers send their parcels.'}
-                </Typography>
-                : <Box sx={{ flexShrink: 0, textAlign: 'center', maxWidth: { md: 260 } }}>
-                  <Typography color="success.main" sx={{ fontWeight: 600 }}>Order complete</Typography>
-                  {/* Marked delivered by itself once the courier said so (trackingService) */}
-                  {order.auto_delivered_at && <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }} data-auto-delivered>Marked delivered automatically: {order.delivered_by || 'the courier'} delivered it</Typography>}
-                </Box>}
-          </OrderProgress>
-        </Panel>
-      )}
-
-      {/* Every row runs the full width, and panels that share a row are the same height */}
       <Stack spacing={2.5}>
-        <Box data-order-row sx={{ display: 'grid', gap: 2.5, gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'minmax(0, 1fr) 380px' } }}>
-          <Panel data-order-panel="items">
-            <Typography variant="h2" sx={{ mb: 1 }}>Items</Typography>
-            <OrderItems order={order} codes />
-          </Panel>
-
-          <Panel data-order-panel="payment">
-            <Typography variant="h2" sx={{ mb: 1 }}>Payment details</Typography>
-            <Row label="Status"><PaymentChip order={order} /></Row>
-            <Row label="Amount">{formatMoney(order.total, order.currency)}</Row>
-            <Row label="Paid on">{paid ? formatDate(order.paid_at) : '—'}</Row>
-            {order.channel === 'offline' ? (
-              <>
-                <Row label="Paid by">{PAID_WITH[order.paid_with] || 'Cash'} (offline order)</Row>
-                <Row label="Taken by">{order.placed_by || '—'}</Row>
-              </>
-            ) : <Row label="Provider">{order.payment_provider || '—'}{order.payment_mode === 'test' ? ' (test: no real money)' : order.payment_mode === 'live' ? ' (live)' : ''}</Row>}
-            <Row label="Reference">{order.payment_ref || '—'}</Row>
-            <Row label="Invoice">{order.invoice ? order.invoice.number : paid && !cancelled ? 'Issued when approved' : '—'}</Row>
-            {!paid && !cancelled && (
-              <>
-                {order.pay_by && (
-                  <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }} data-pay-by>
-                    If it is still not paid at {formatDate(order.pay_by)}, the payment gateway is asked one last time and the order is cancelled.
-                  </Typography>
-                )}
-                <Button variant="outlined" disabled={busy} onClick={checkPayment} sx={{ mt: 1.5 }} data-check-payment>{busy ? 'Checking…' : 'Check payment again'}</Button>
-                {paymentNote && <Alert severity="info" sx={{ mt: 1.5 }} data-payment-note>Still not paid. {paymentNote}</Alert>}
-              </>
-            )}
-            {cancelled && !paid && order.cancel_reason === 'unpaid' && (
-              <Alert severity="info" sx={{ mt: 1.5 }} data-cancelled-unpaid>
-                Cancelled automatically{order.cancelled_at ? ` on ${formatDate(order.cancelled_at)}` : ''}: not paid within 15 minutes, and the payment gateway showed no payment. Nothing was charged.
-              </Alert>
-            )}
-            {paid && order.paid_after_cancel && (
-              <Alert severity="warning" sx={{ mt: 1.5 }} data-paid-after-cancel>
-                Paid after it had been cancelled for not being paid in time (the payment was already under way). It is back with the orders to send.
-              </Alert>
-            )}
-            {order.invoice && (
-              <Button component="a" href={`/orders/${order.id}/invoice`} target="_blank" rel="noreferrer" variant="outlined" startIcon={<ReceiptLongOutlinedIcon />} data-admin-invoice sx={{ mt: 1.5 }}>Open invoice</Button>
-            )}
-          </Panel>
-        </Box>
-
-        {/* Shown on every paid order, so the shipment can be booked from here whichever way delivery is charged; the courier rates are worked out at once while the order waits to be sent, on request after that */}
-        <OrderShipping order={order} api={shipping} canShip={paid && !cancelled} calculator onApprove={busy ? () => {} : approve} onRates={setRates} />
-
-        <Panel data-order-panel="customer">
-          <Stack direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mb: 2 }}>
-            <Typography variant="h2">Customer and addresses</Typography>
-            {order.customer_id && <Button component={RouterLink} to={`/customers/${order.customer_id}`} variant="outlined" size="small">View customer account</Button>}
-          </Stack>
-          <Box sx={{
-            display: 'grid', gap: { xs: 2.5, md: 0 }, gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'repeat(3, minmax(0, 1fr))' },
-            '& > *': { minWidth: 0, px: { md: 3 } }, '& > :first-of-type': { pl: { md: 0 } }, '& > :last-of-type': { pr: { md: 0 } },
-            '& > * + *': { borderLeft: { md: '1px dashed #d5dbe5' }, borderTop: { xs: '1px dashed #d5dbe5', md: 'none' }, pt: { xs: 2.5, md: 0 } },
-          }}>
-            <Box data-order-part="contact">
-              <PartLabel icon={<PersonOutlinedIcon />}>Contact</PartLabel>
-              <Typography sx={{ fontWeight: 700 }}>{order.customer_name}</Typography>
-              <Typography sx={{ overflowWrap: 'anywhere' }}><Link href={`mailto:${order.email}`} underline="hover">{order.email}</Link></Typography>
-              <Typography><Link href={`tel:${order.phone}`} underline="hover">{order.phone}</Link></Typography>
-              {order.notes && (
-                <Box sx={{ mt: 1.5, p: 1.5, borderRadius: 2, bgcolor: '#fff8e6', border: '1px solid #f2e2b6' }}>
-                  <Typography variant="body2" sx={{ fontWeight: 700 }}>Note from the customer</Typography>
-                  <Typography variant="body2" sx={{ whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}>{order.notes}</Typography>
-                </Box>
-              )}
-            </Box>
-            <Box data-order-part="delivery">
-              <PartLabel icon={<LocalShippingOutlinedIcon />}>Deliver to</PartLabel>
-              <AddressLines address={deliveryOf(order)} />
-            </Box>
-            <Box data-order-part="billing">
-              <PartLabel icon={<ReceiptLongOutlinedIcon />}>Bill to</PartLabel>
-              <AddressLines address={billingOf(order)} />
-            </Box>
-          </Box>
-        </Panel>
+        <OrderSections work={work} />
 
         <Panel data-order-panel="status">
           <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} sx={{ alignItems: { md: 'center' }, justifyContent: 'space-between' }}>
@@ -664,6 +740,65 @@ export function OrderDetail() {
           </Stack>
         </Panel>
       </Stack>
+    </>
+  );
+}
+
+// The popup on the orders list with the whole order (asked for on 2 Jan 2027: "in popup all details
+// need to show and can book couriers"): all its page shows but the buttons that move it to another
+// step by hand (the row's ⋮ menu has those), with its invoice a click away. `row`: the order as the
+// list has it, for the title while the rest loads. On phones it fills the screen.
+function OrderPopup({ open, row, onClose, onChanged }) {
+  const phone = useMediaQuery((theme) => theme.breakpoints.down('sm'));
+  return (
+    // It does not keep the keyboard to itself: the questions asked from inside it (approving,
+    // cancelling a booking, a reason) open on top of it and need it
+    <Dialog open={open} onClose={onClose} fullWidth maxWidth="lg" fullScreen={phone} scroll="paper" disableEnforceFocus
+      aria-labelledby={`order-popup-${row.id}`} data-order-popup={row.order_no}>
+      <OrderPopupBody row={row} onClose={onClose} onChanged={onChanged} />
+    </Dialog>
+  );
+}
+
+// What is in the popup: mounted only while it is open, so the order is fetched afresh each time
+function OrderPopupBody({ row, onClose, onChanged }) {
+  const work = useOrderWork(row.id, onChanged);
+  const { order: loaded, error, actionError } = work;
+  const order = loaded || row;
+  return (
+    <>
+      <DialogTitle component="div" id={`order-popup-${row.id}`} sx={{ display: 'flex', alignItems: 'center', gap: 1.5, py: 1.75, pl: { xs: 2, sm: 3 }, pr: 1.5, borderBottom: 1, borderColor: 'divider' }}>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Typography variant="h2" component="h2"><OrderTitle order={order} /></Typography>
+          <Typography variant="body2" color="text.secondary">
+            {[`Placed ${formatDate(order.created_at)}`, order.customer_name, order.city, formatMoney(order.total, order.currency)].filter(Boolean).join(' · ')}
+          </Typography>
+          {/* Phones: the status under the words, so they keep the width */}
+          <Box sx={{ display: { xs: 'block', sm: 'none' }, mt: 0.75 }}><StatusChip status={order.status} /></Box>
+        </Box>
+        <Box sx={{ display: { xs: 'none', sm: 'block' }, flexShrink: 0 }}><StatusChip status={order.status} /></Box>
+        <IconButton aria-label="Close" onClick={onClose} sx={{ alignSelf: { xs: 'flex-start', sm: 'center' } }} data-close-popup><CloseIcon /></IconButton>
+      </DialogTitle>
+      {/* Relative: anything placed absolutely inside scrolls with the rest, never past the popup's edges */}
+      <DialogContent sx={{ position: 'relative', bgcolor: 'background.default', pt: '20px !important', pb: 3, px: { xs: 1.5, sm: 3 } }}>
+        {error && <ErrorAlert>{error.message}</ErrorAlert>}
+        {!loaded && !error && <Loading />}
+        {loaded && (
+          <>
+            <TestOrderAlert order={loaded} />
+            {actionError && <ErrorAlert>{actionError}</ErrorAlert>}
+            <ProgressPanel work={work} />
+            <Stack spacing={2.5}><OrderSections work={work} /></Stack>
+          </>
+        )}
+      </DialogContent>
+      <DialogActions sx={{ px: { xs: 2, sm: 3 }, py: 1.5, gap: 1, flexWrap: 'wrap', borderTop: 1, borderColor: 'divider' }}>
+        <Button component={RouterLink} to={`/orders/${row.id}`} sx={{ mr: 'auto' }}>Open order page</Button>
+        {order.invoice && (
+          <Button component="a" href={`/orders/${row.id}/invoice`} target="_blank" rel="noreferrer" variant="outlined" startIcon={<ReceiptLongOutlinedIcon />} data-popup-invoice>Invoice: print or save PDF</Button>
+        )}
+        <Button variant="contained" onClick={onClose}>Close</Button>
+      </DialogActions>
     </>
   );
 }

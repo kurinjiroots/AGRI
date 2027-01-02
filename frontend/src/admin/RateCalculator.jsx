@@ -74,7 +74,8 @@ function Place({ title, place }) {
 // all / air / surface. `cod`: the card is for cash on delivery, so its COD charges show.
 // Used by the calculator and by an order's "Courier rates".
 // Read out by screen readers, not shown
-const visuallyHidden = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap', border: 0, p: 0, m: '-1px' };
+// Sizes in px: in sx a width or height of 1 is 100%
+const visuallyHidden = { position: 'absolute', width: '1px', height: '1px', overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap', border: 0, p: 0, m: '-1px' };
 
 // `onPick(courier)` adds a "Ship with this" button to each courier (an order's parcel, booked from
 // its page), `busy` turning them off while one is being booked. `bookedId` marks the courier a
@@ -95,7 +96,7 @@ export function CourierList({ card, cod = false, onPick = null, busy = false, bo
         <Tab value="surface" label={`Surface (${count('surface')})`} />
       </Tabs>
       {shown.length === 0 ? <Typography color="text.secondary" sx={{ p: 2 }}>No {MODES[mode].label.toLowerCase()} courier serves this route.</Typography> : (
-        <Box sx={{ overflowX: 'auto' }}>
+        <Box sx={{ overflowX: 'auto', position: 'relative' }}>
           <Table>
             <TableHead>
               <TableRow>
